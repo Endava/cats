@@ -59,7 +59,6 @@ import java.util.stream.Collectors;
  */
 @CommandLine.Command(
         name = "template",
-        aliases = "fuzz",
         mixinStandardHelpOptions = true,
         usageHelpAutoWidth = true,
         description = "Run Fuzzers based on a supplied request template or query & path params",
@@ -71,11 +70,11 @@ import java.util.stream.Collectors;
                 "@|bold 1|@:Internal execution error: an exception occurred when executing command"},
         footerHeading = "%n@|bold,underline Examples:|@%n",
         footer = {"  Run fuzz tests for a given POST request:",
-                "    cats template -H header=value -X POST -d '{\"field1\":\"value1\",\"field2\":\"value2\",\"field3\":\"value3\"}' -t \"field1,field2,header\" -i \"2XX,4XX\" http://service-url ",
+                "    cats template -H header=value -X POST --data '{\"field1\":\"value1\",\"field2\":\"value2\",\"field3\":\"value3\"}' --targetFields \"field1,field2,header\" -i \"2XX,4XX\" http://service-url ",
                 "", "  Run fuzz tests for a given GET request:",
-                "    cats template -X GET -t \"path1,query1\" -i \"2XX,4XX\" http://service-url/path1?query1=test&query2",
+                "    cats template -X GET --targetFields \"path1,query1\" -i \"2XX,4XX\" http://service-url/path1?query1=test&query2",
                 "", "  Run fuzz tests for a given GET request in continuous fuzz mode for 5 seconds:",
-                "    cats template -X GET -t \"path1,query1\" -i \"2XX,4XX\" http://service-url/path1?query1=test&query2 --random --stopAfterTimeInSec 5"},
+                "    cats template -X GET --targetFields \"path1,query1\" -i \"2XX,4XX\" http://service-url/path1?query1=test&query2 --random --stopAfterTimeInSec 5"},
         versionProvider = VersionProvider.class)
 @Unremovable
 public class TemplateFuzzCommand implements Runnable, CommandLine.IExitCodeGenerator {
@@ -161,16 +160,16 @@ public class TemplateFuzzCommand implements Runnable, CommandLine.IExitCodeGener
             description = "Specifies the headers that will be passed along with the request and/or fuzzed. Default: @|bold,underline ${DEFAULT-VALUE}|@")
     Map<String, String> headers = Map.of(HttpHeaders.ACCEPT, "application/json", HttpHeaders.CONTENT_TYPE, "application/json");
 
-    @CommandLine.Option(names = {"--data", "-d"},
+    @CommandLine.Option(names = {"--data"},
             description = "Specifies the request body used for fuzzing. The request body must be a valid request for the supplied url." +
                     "If the value of the argument starts with @|bold @|@ it will be considered a file")
     String data;
 
-    @CommandLine.Option(names = {"--httpMethod", "-X"},
+    @CommandLine.Option(names = {"-X", "--httpMethod"},
             description = "The HTTP method. For HTTP methods requiring a body, a valid @|bold,underline --data|@ argument is required. Default: @|bold,underline ${DEFAULT-VALUE}|@")
     HttpMethod httpMethod = HttpMethod.POST;
 
-    @CommandLine.Option(names = {"--targetFields", "-t"},
+    @CommandLine.Option(names = {"--targetFields"},
             description = "A comma separated list of fully qualified request fields, HTTP headers, path and/or query parameters that the Fuzzers will apply to", split = ",")
     Set<String> targetFields;
 

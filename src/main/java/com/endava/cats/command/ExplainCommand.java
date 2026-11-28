@@ -2,6 +2,7 @@ package com.endava.cats.command;
 
 import com.endava.cats.annotations.Linter;
 import com.endava.cats.args.util.ProfileLoader;
+import com.endava.cats.command.model.ConfigOptions;
 import com.endava.cats.fuzzer.api.Fuzzer;
 import com.endava.cats.fuzzer.special.mutators.api.Mutator;
 import com.endava.cats.model.CatsResponse;
@@ -42,7 +43,10 @@ import java.util.Locale;
 public class ExplainCommand implements Runnable {
     private final PrettyLogger logger = PrettyLoggerFactory.getConsoleLogger();
 
-    @CommandLine.Option(names = {"-t", "--type"},
+    @CommandLine.Mixin
+    ConfigOptions configOptions;
+
+    @CommandLine.Option(names = {"--type"},
             description = "The type of element to explain. Valid values: ${COMPLETION-CANDIDATES}", required = true)
     Type type;
 

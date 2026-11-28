@@ -34,26 +34,26 @@ Use this skill after any `cats run`, `cats random`, or `cats template` execution
 
 ## 1. Review Problems & Export Investigation Artifacts (`cats triage`)
 
-Reports generated with `-b` contain 5XX except 501 plus high-severity security findings with explicit `CONFIRMED` confidence, CATS's highest level. Automated confirmation remains heuristic. `FIRM`, `TENTATIVE` and unassessed findings are suppressed even if normally errors or strict-promoted warnings. Keyword matches alone cannot promote a security finding. Explicit ignores still apply; exceptional-response, response-time and server-error leak handling remain. `-b -k` omits suppressed results and ordinary successes. Run without `-b` for all findings and use an unfiltered run before `--export-refdata`. Counts/CI gates can change; the former code filter remains available as `-i 2xx,4xx,501` without `-b`. Blackbox uses CATS security types independently of WFC codes. Findings without a matching standard WFC category use tool-specific exports: SSTI `913 CATS_SSTI`, XXE `914 CATS_XXE`, and path traversal `915 CATS_PATH_TRAVERSAL`; their confidence requirement is unchanged.
+Reports generated with `-b` contain 5XX except 501 plus high-severity security findings with explicit `CONFIRMED` confidence, CATS's highest level. Automated confirmation remains heuristic. `FIRM`, `TENTATIVE` and unassessed findings are suppressed even if normally errors or strict-promoted warnings. Keyword matches alone cannot promote a security finding. Explicit ignores still apply; exceptional-response, response-time and server-error leak handling remain. `-b -k` omits suppressed results and ordinary successes. Run without `-b` for all findings and use an unfiltered run before `--exportRefData`. Counts/CI gates can change; the former code filter remains available as `-i 2xx,4xx,501` without `-b`. Blackbox uses CATS security types independently of WFC codes. Findings without a matching standard WFC category use tool-specific exports: SSTI `913 CATS_SSTI`, XXE `914 CATS_XXE`, and path traversal `915 CATS_PATH_TRAVERSAL`; their confidence requirement is unchanged.
 
 Run `cats triage` on the report folder (default `cats-report`):
 ```bash
 cats triage -r cats-report -c <spec> -j \
-  --export-refdata refData.yml \
-  --export-correlations correlations.yml \
-  --export-contract-patch contract-patch.yml \
-  --export-reproducers reproducers.sh
+  --exportRefData refData.yml \
+  --exportCorrelations correlations.yml \
+  --exportContractPatch contract-patch.yml \
+  --exportReproducers reproducers.sh
 ```
-*(Only error test cases are triaged by default. Add `--include-warnings` / `-w` to include warning problems too.)*
+*(Only error test cases are triaged by default. Add `--includeWarnings` to include warning problems too.)*
 
-Console output omits full curl commands by default. Add `--show-reproducers` to include them, or use
-`--export-reproducers reproducers.sh` to write them separately. JSON always includes `curlReproducer`.
+Console output omits full curl commands by default. Add `--showReproducers` to include them, or use
+`--exportReproducers reproducers.sh` to write them separately. JSON always includes `curlReproducer`.
 The console's grouping-reduction percentage measures how much tests were grouped, not verified removal of false positives.
 
 The JSON is `problems[]` (in report rank order: errors first, then crashes, specific accepted-input findings, rejections, response violations, status codes, generic accepted input) → `occurrences[]`, each with `category`, `severityRank`, `diagnosis`, `remediation`, `fields`, `fuzzers`, `sampleTestIds`, `sample`, `curlReproducer`, `attribution` and, with `--verify`, `verificationStatus` / `verifiedStatusCode` / `verificationNote`. An occurrence takes the category of most of its tests; its representative (reproducer, `--verify`) is the lowest-numbered test of that category. `sample` contains the representative `testId`, actual `statusCode`, exact `expectedResponseCodes`, recorded `confidence` (when present), and bounded `evidence`. It is also the first entry of `sampleTestIds`, so the observation, curl and verification refer to the same request. The expectations describe that sample, not every test in the occurrence. Schema evidence prioritizes the validator errors; legacy XSS advice is omitted from the evidence excerpt while the original test details remain in `Test*.json`. `totalProblems` and `totalOccurrences` give the size of the work list.
 
 **Filtered reports:** triage still analyzes retained errors and warnings when a run used `--srs` (`--skipReportingForSuccess`).
-Successful `2XX` exchanges are needed for `--export-refdata` and successful setup steps in `cats replay --stateful`;
+Successful `2XX` exchanges are needed for `--exportRefData` and successful setup steps in `cats replay --stateful`;
 `--srw` (`--skipReportingForWarning`) additionally removes warning findings, and `-k` removes ignored outcomes.
 Re-run without the relevant filters when those omitted results are needed for mining, replay setup or comparison coverage.
 
@@ -89,7 +89,7 @@ Security signals use `SECURITY_REVIEW` unless the detector already recorded `CON
 
 Problems keep the rank of the report and occurrences are sorted by tests, so results do not depend on test numbering.
 
-New `TestN.json` files and summary `testCases[]` record `expectedResponseCodes` and `expectedOutcome` from the effective HTTP oracle, after `--fuzzConfig` overrides where the shared oracle applies. Exact alternatives stay exact: `["200", "201", "202", "204"]` does not mean every `2XX`. `SUCCESS` means only 2xx alternatives, `REJECTION` only 4xx, `ANY` all five HTTP families, `OTHER` mixed/redirect/server-error expectations, and `UNKNOWN` no known ordinary HTTP expectation. The code list remains authoritative. Custom tests without a typed HTTP oracle stay unknown; these fields do not describe additional security or schema assertions. Triage and problem explanations prefer the recorded codes; old files retain their existing prose fallback. This does not change problem grouping, `problemKeyVersion`, verdicts or WFC counts.
+New `TestN.json` files and summary `testCases[]` record `expectedResponseCodes` and `expectedOutcome` from the effective HTTP oracle, after `--fuzzersConfig` overrides where the shared oracle applies. Exact alternatives stay exact: `["200", "201", "202", "204"]` does not mean every `2XX`. `SUCCESS` means only 2xx alternatives, `REJECTION` only 4xx, `ANY` all five HTTP families, `OTHER` mixed/redirect/server-error expectations, and `UNKNOWN` no known ordinary HTTP expectation. The code list remains authoritative. Custom tests without a typed HTTP oracle stay unknown; these fields do not describe additional security or schema assertions. Triage and problem explanations prefer the recorded codes; old files retain their existing prose fallback. This does not change problem grouping, `problemKeyVersion`, verdicts or WFC counts.
 
 HTML_JS keeps All tests as the default and searches all embedded test data while rendering rows in batches. The Reason / Problem column shows the reason followed by its linked problem; success cases have no empty problem line. Hover truncated text for the full reason or problem label. Test-page banners read shared problem metadata from `CATS_PROBLEMS_INDEX`; each test entry retains only its problem and fields. HTML_ONLY retains its static table and the same combined column. Use the summary JSON for tooling instead of assuming all HTML_JS rows exist before rendering completes.
 
@@ -136,7 +136,7 @@ For each occurrence, open one `sampleTestIds` file and read `fuzzer`, `scenario`
 6. **`CONTRACT_MISMATCH`**: merge `contract-patch.yml` only when the `remediation` says the code is **undocumented** and the behavior is intended. A remediation of "align service status code or fuzzer expectations" is never fixed by the patch; apply steps 4/5.
 7. **`NOT_MATCHING_RESPONSE_SCHEMA`** (reported as warnings; needs a run without `--srw`; one `RESPONSE_VIOLATION` problem per declared schema) on `oneOf`/`anyOf` responses → try re-running with `--resolveXxxOfCombinationForResponses`. If the warning persists, fix the discriminator mapping or the response schema in the contract.
 8. **`Rate limited` (`RATE_LIMITED`, warning)** → the gateway/API kept answering `429 Too Many Requests` after `--maxRateLimitRetries` (or returned a `Retry-After` exceeding `--maxRetryAfterInSec`), so the test verdict is unknown. **This is a transport/throttling outcome, not an API defect** (and is never emitted as a WFC fault). Re-run the affected tests with `cats replay --warnings -r cats-report -s <server_url>` or lower the request rate with `--maxRequestsPerMinute`.
-9. **HTTP-semantics and behavior oracles** (usually classified `CONTRACT_MISMATCH`; pass `-w` / `--include-warnings` to include warning-level oracle findings in triage). These are server behavior bugs: never fix them with `contract-patch.yml`, `--refData` or `--correlations`.
+9. **HTTP-semantics and behavior oracles** (usually classified `CONTRACT_MISMATCH`; pass `--includeWarnings` to include warning-level oracle findings in triage). These are server behavior bugs: never fix them with `contract-patch.yml`, `--refData` or `--correlations`.
    - `Repeated PUT returned 201 Created` (`PutIdempotency`, error) → the PUT handler reports "created" for an existing resource. Return `200`/`204` on update (RFC 9110 §9.3.4).
    - `PUT on existing resource returned 201 Created` (`MisleadingCreatePut`, error) → a `GET` immediately before the `PUT` returned `2XX` proving the resource exists, yet the `PUT` returned `201 Created` instead of `200`/`204` (or the `GET` handler wrongly returns `200` for missing resources).
    - `PUT did not perform a full replacement` (`PartialUpdatePut`, warning) → `PUT` must replace the entire representation (RFC 9110 §9.3.4), not merge fields like `PATCH`. Either an omitted optional field retained its previous value or a shared writable field differed on the subsequent `GET`.
@@ -189,7 +189,7 @@ cats replay --errors --warnings -r cats-report -s <server_url>
 cats replay Test42 -r cats-report -s <server_url> --stateful
 
 # Export Test 42 + its upstream producer chain as a reusable --functionalFlow YAML regression test
-cats replay Test42 -r cats-report --export-flow reproducer-flow.yml
+cats replay Test42 -r cats-report --exportFlow reproducer-flow.yml
 ```
 
 ---
@@ -199,12 +199,12 @@ cats replay Test42 -r cats-report --export-flow reproducer-flow.yml
 Compare a current CATS report against a baseline report to detect new regressions vs. resolved findings:
 ```bash
 cats compare \
-  -b cats-report-baseline \
-  -t cats-report \
+  --baseline cats-report-baseline \
+  --target cats-report \
   --failOnNewWarnings \
   -j
 ```
-- `-b/--baseline` and `-t/--target` accept a report folder or a `cats-summary-report.json` file.
+- `--baseline` and `--target` accept a report folder or a `cats-summary-report.json` file.
 - Both summaries must have `problemKeyVersion: 1` and persisted `problems`. Missing or other versions exit `2` with: `<file> was written by a CATS version without problems (problemKeyVersion N, expected 1); re-run it with this CATS version`. No recomputation, count mode, `--compareBy` or `--compareScope`.
 - Identity is `(problemId, operation)`; `ACCEPTED_REQUEST` also includes each mutated field (empty string when there are no fields).
 - States: `NEW` (target only), `FIXED` (baseline only), `UNCHANGED` (matched by `ID` or `PATTERN`), `NOT_COMPARABLE` (all occurrence fuzzers absent from the other run's `testCases[].fuzzer`, including successful tests).

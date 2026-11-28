@@ -31,8 +31,8 @@ cats list --paths -c <spec> -j
 # to see the generated payload that correlation `when:` rules are evaluated against.
 cats generate -c <spec> -p /orders -X POST --seed 42 --pretty
 
-# oneOf/anyOf bodies produce several payloads; cap them with -l
-cats generate -c <spec> -p /orders -X POST -l 5 --pretty
+# oneOf/anyOf bodies produce several payloads; cap them with --limit
+cats generate -c <spec> -p /orders -X POST --limit 5 --pretty
 ```
 
 To scaffold starter `headers.yml`, `refData.yml`, and a starter functional flow file from the contract:
@@ -204,8 +204,8 @@ cats run -c <spec> -s <server_url> flows.yml --skipStepTags=destructive,slow
 - `cats run` applies `--headers`/`-H`, `--correlations`, and `--refData` as lower-precedence defaults before flow-level and step-level `headers:`, `correlate:`, `body:`, `omit:`, `path:`, and `query:` overrides. Step values always win.
 - `--stepTags` / `--skipStepTags` (or flow-level `stepTags:` / `skipStepTags:`, overridden by CLI flags) filter which flow `steps:` execute (case-insensitive; skip wins over include) without colliding with OpenAPI operation `--tags`. CATS logs a warning when untagged steps are excluded by `stepTags`.
 - Before sending any HTTP request, CATS validates the resolved flow and fails fast on missing imports, import cycles, undefined `${var}` references (including in `omit:` and `headers: "${var}"`), non-map `headers: "${var}"` references, or steps depending on variables / `$steps.<name>` / `$prev` produced by tag-excluded steps.
-- To export a `--refData` file populated with variables captured by `save:`, pass `--export-refdata <file.yml>`.
-- Supported auth/config/gate flags: `-H`, `--headers`, `--queryParams`, `-Q`, `--refData`, `-R`, `--correlations`, `--export-refdata`, `--stepTags`, `--skipStepTags`, `--wfcAuth`, `--basicAuth`, `--oneOfSelection`, `--seed`, `-o`, `--failOn`, `--qualityGate`, `--baseline`, `--failOnNewWarnings`.
+- To export a `--refData` file populated with variables captured by `save:`, pass `--exportRefData <file.yml>`.
+- Supported auth/config/gate flags: `-H`, `--headers`, `--queryParams`, `-Q`, `--refData`, `-R`, `--correlations`, `--exportRefData`, `--stepTags`, `--skipStepTags`, `--wfcAuth`, `--basicAuth`, `--oneOfSelection`, `--seed`, `-o`, `--failOn`, `--qualityGate`, `--baseline`, `--failOnNewWarnings`.
 
 ---
 

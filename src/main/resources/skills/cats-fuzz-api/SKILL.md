@@ -69,7 +69,7 @@ export API_TOKEN='eyJ...'
 - `--correlations correlations.yml` — applies cross-field `when` $\rightarrow$ `set` / `omit` rules to every built-in fuzzer request (see `/cats-write-tests` Section 3).
 
 **Choose reporting filters for the intended follow-up:** `--srs` (`--skipReportingForSuccess`) reduces report size while
-retaining errors and warnings for ordinary triage. Keep successful `2XX` exchanges for `cats triage --export-refdata` and
+retaining errors and warnings for ordinary triage. Keep successful `2XX` exchanges for `cats triage --exportRefData` and
 successful setup steps in `cats replay --stateful`. `--srw` (`--skipReportingForWarning`) additionally removes warnings;
 `-b -k` filters findings too. Comparison coverage is inferred from saved tests, so filtering can make an occurrence
 `NOT_COMPARABLE` even when its fuzzer ran successfully.
@@ -88,7 +88,7 @@ successful setup steps in `cats replay --stateful`. `--srw` (`--skipReportingFor
 | **`coverage`** | Fast positive + field-removal fuzzers to maximize `2XX` operation & code coverage (10 fuzzers) | `cats -c <spec> -s <url> --profile coverage` |
 | **`crash`** | High-yield boundary, type-coercion, control-char & injection fuzzers targeting `5XX` server faults (76 fuzzers) | `cats -c <spec> -s <url> --profile crash` |
 
-Other profiles: `compliance`, `type-coercion`, `health-check`, `full` (default). Inspect any profile with `cats explain -t PROFILE <name>`.
+Other profiles: `compliance`, `type-coercion`, `health-check`, `full` (default). Inspect any profile with `cats explain --type PROFILE <name>`.
 
 ### Scoped / Targeted Fuzzing
 ```bash
@@ -140,7 +140,7 @@ These robustness probes accept controlled `2XX`/`3XX`/`4XX` responses (including
 
 ---
 
-Blackbox security findings require explicit `CONFIRMED` confidence, CATS's highest level; automated confirmation remains heuristic. `FIRM`, `TENTATIVE` and unassessed findings are suppressed even if normally errors or promoted by `--strict`. Keyword matches alone cannot promote a security finding. Explicit `-i` remains literal (`-b -i 2xx` suppresses 2XX security findings); exceptional-response, response-time and server-error leak handling remain. This changes reporting and CI gates. Run without `-b` for all findings; `-i 2xx,4xx,501` without `-b` reproduces the former code filter. Use an unfiltered run before `cats triage --export-refdata`. Blackbox uses CATS security types independently of WFC codes. Findings without a matching standard WFC category use tool-specific exports: SSTI `913 CATS_SSTI`, XXE `914 CATS_XXE`, and path traversal `915 CATS_PATH_TRAVERSAL`; their confidence requirement is unchanged.
+Blackbox security findings require explicit `CONFIRMED` confidence, CATS's highest level; automated confirmation remains heuristic. `FIRM`, `TENTATIVE` and unassessed findings are suppressed even if normally errors or promoted by `--strict`. Keyword matches alone cannot promote a security finding. Explicit `-i` remains literal (`-b -i 2xx` suppresses 2XX security findings); exceptional-response, response-time and server-error leak handling remain. This changes reporting and CI gates. Run without `-b` for all findings; `-i 2xx,4xx,501` without `-b` reproduces the former code filter. Use an unfiltered run before `cats triage --exportRefData`. Blackbox uses CATS security types independently of WFC codes. Findings without a matching standard WFC category use tool-specific exports: SSTI `913 CATS_SSTI`, XXE `914 CATS_XXE`, and path traversal `915 CATS_PATH_TRAVERSAL`; their confidence requirement is unchanged.
 
 ## Step 4: Continuous Random Fuzzing (`cats random`)
 
@@ -158,15 +158,15 @@ When no OpenAPI contract exists, fuzz any HTTP endpoint directly from a request 
 cats template \
   -X POST \
   -H "Content-Type=application/json" \
-  -d '{"username":"admin","password":"secret"}' \
-  -t "username,password" \
+  --data '{"username":"admin","password":"secret"}' \
+  --targetFields "username,password" \
   --stopAfterTimeInSec 30 \
   http://localhost:8080/api/login
 ```
 
 ---
 
-## Step 6: Custom Security Payload Fuzzing (`--securityFuzzerFile security.yml`)
+## Step 6: Custom Security Payload Fuzzing (`--securityFlow security.yml`)
 
 Use `SecurityFuzzer` with the `steps:` + `fuzz:` syntax to inject inline `payloads` or custom wordlists (`payloadsFile`) across specific `fields`, `fieldTypes` (`string`, `email`, `headers`, `body`), or simultaneously across multiple fields (`mode: cross`), and chain subsequent steps in `steps:` to verify second-order SQLi / stored XSS:
 

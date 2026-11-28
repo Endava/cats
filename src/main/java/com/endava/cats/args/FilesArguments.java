@@ -62,7 +62,7 @@ public class FilesArguments {
     private FunctionalFlowDocument securityFlowDocument;
 
 
-    @CommandLine.Option(names = {"--errorLeaksKeywords", "-K"},
+    @CommandLine.Option(names = {"-K", "--errorLeaksKeywords"},
             description = "A properties file with error leaks keywords that will be used when processing responses to detect potential error leaks. If one of these keyword is found, the test case will be marked as error")
     @Setter
     private File errorLeaksKeywords;
@@ -120,7 +120,7 @@ public class FilesArguments {
     @Setter
     Map<String, Object> refDataArguments;
 
-    @CommandLine.Option(names = {"--functionalFlow", "--functionalFuzzerFile"},
+    @CommandLine.Option(names = {"--functionalFlow"},
             description = "The YAML file used by @|bold FunctionalFlowFuzzer|@ to execute sequential multi-step functional flows")
     @Getter
     @Setter
@@ -132,12 +132,12 @@ public class FilesArguments {
     @Setter
     private File correlationsFile;
 
-    @CommandLine.Option(names = {"--securityFuzzerFile"},
-            description = "The file used by the @|bold SecurityFuzzer|@ to inject special strings in order to exploit possible vulnerabilities")
+    @CommandLine.Option(names = {"--securityFlow"},
+            description = "The YAML file used by @|bold SecurityFuzzer|@ to inject special strings in order to exploit possible vulnerabilities")
     @Setter
     private File securityFuzzerFile;
 
-    @CommandLine.Option(names = {"--export-refdata", "--exportRefData"},
+    @CommandLine.Option(names = {"--exportRefData"},
             description = "Write a --refData YAML file populated with variables captured by FunctionalFlowFuzzer")
     @Getter
     @Setter
@@ -155,7 +155,7 @@ public class FilesArguments {
     @Setter
     private List<String> skipStepTags;
 
-    @CommandLine.Option(names = {"--mutators", "-m"},
+    @CommandLine.Option(names = {"-m", "--mutators"},
             description = "A folder containing custom mutators. This argument is taken in consideration only when using the `cats random` sub-command")
     @Getter
     @Setter
@@ -201,7 +201,7 @@ public class FilesArguments {
 
 
     /**
-     * Loads all supplied files for --securityFuzzerFile, --refData, --urlParams and --headers.
+     * Loads all supplied files for --securityFlow, --refData, --urlParams and --headers.
      *
      * @throws IOException if something happens during file processing
      */

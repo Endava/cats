@@ -72,7 +72,7 @@ cats lint -c openapi.yml
 
 # Group report failures into root-cause problems or compare against a previous baseline
 cats triage -r cats-report
-cats compare -b baseline-report -t cats-report
+cats compare --baseline baseline-report --target cats-report
 
 # Replay a recorded test case or print its standalone curl command
 cats replay Test12
@@ -134,12 +134,12 @@ cats -c openapi.yml -s http://localhost:8080 --tui
 `cats triage -r cats-report` groups individual failing test cases into deduplicated problem clusters with observed behavior, sample evidence, and next-step checks:
 
 ```shell
-# Print clustered error problems to the console (add -w / --include-warnings to include warnings, or -j for JSON)
+# Print clustered error problems to the console (add --includeWarnings to include warnings, or -j for JSON)
 cats triage -r cats-report
-cats triage -r cats-report --include-warnings
+cats triage -r cats-report --includeWarnings
 
 # Export standalone curl reproducers or re-verify live against the server
-cats triage -r cats-report --export-reproducers reproducers.sh
+cats triage -r cats-report --exportReproducers reproducers.sh
 cats triage -r cats-report --verify
 ```
 
@@ -148,7 +148,7 @@ cats triage -r cats-report --verify
 Compare two report folders (or their `cats-summary-report.json` files) to gate CI pipelines on newly introduced regressions:
 
 ```shell
-cats compare -b baseline-report -t current-report -j
+cats compare --baseline baseline-report --target current-report -j
 ```
 
 You can also pass `--baseline <report>` directly during a fuzzing run. Exit codes are `0` (no regression), `1` (new error occurrence, or new warning with `--failOnNewWarnings`), and `2` (invalid input).

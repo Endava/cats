@@ -27,7 +27,7 @@ public final class TriageConsoleRenderer {
             IntStream.range(0, problems.size()).forEach(index -> renderProblem(index + 1, problems.get(index)));
             renderCorrelations();
             if (!showReproducers && !problems.isEmpty()) {
-                logger.noFormat("  Reproducers: add --show-reproducers or --export-reproducers <file>.");
+                logger.noFormat("  Reproducers: add --showReproducers or --exportReproducers <file>.");
             }
             logger.noFormat(AnsiUtils.bold(BANNER));
         }
@@ -136,7 +136,7 @@ public final class TriageConsoleRenderer {
             if (report.synthesizedCorrelations().isEmpty()) {
                 return;
             }
-            logger.noFormat(AnsiUtils.bold("  Synthesized --correlations YAML Rules (pass --export-correlations <file>):"));
+            logger.noFormat(AnsiUtils.bold("  Synthesized --correlations YAML Rules (pass --exportCorrelations <file>):"));
             logger.noFormat(SEPARATOR);
             Splitter.on('\n').split(report.synthesizedCorrelationsYaml()).forEach(line -> logger.noFormat("  " + line));
         }

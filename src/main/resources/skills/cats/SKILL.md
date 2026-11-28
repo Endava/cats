@@ -53,14 +53,14 @@ For an initial high-signal view, `-b` retains 5XX except 501 and high-severity s
    ```bash
    cats -c <spec> -s <server_url> --profile ci --preseedCollectionGets -o cats-report
    ```
-   Keep successful results for this configuration-mining workflow: `--srs` removes the `2XX` exchanges needed by `triage --export-refdata` and successful setup steps in `replay --stateful`; `--srw` additionally removes warnings. Ordinary triage still works on retained findings. `-b -k` also filters results, and filtered reports can leave comparison coverage unavailable.
+   Keep successful results for this configuration-mining workflow: `--srs` removes the `2XX` exchanges needed by `triage --exportRefData` and successful setup steps in `replay --stateful`; `--srw` additionally removes warnings. Ordinary triage still works on retained findings. `-b -k` also filters results, and filtered reports can leave comparison coverage unavailable.
 2. Triage the report and auto-extract configuration fixes:
    ```bash
    cats triage -r cats-report -c <spec> -j \
-     --export-refdata refData.yml \
-     --export-correlations correlations.yml \
-     --export-contract-patch contract-patch.yml \
-     --export-reproducers reproducers.sh
+     --exportRefData refData.yml \
+     --exportCorrelations correlations.yml \
+     --exportContractPatch contract-patch.yml \
+     --exportReproducers reproducers.sh
    ```
 3. Open `cats-report/index.html`: the **Problems** tab lists the distinct problems ranked (crashes first), each with its operations × mutated fields; **All tests** keeps the full table with a Problem column. Then walk the per-occurrence decision tree in `/cats-triage-results` to choose between a backend fix, `--refData`, `--correlations`, a contract fix, or a CLI flag. Never pass exported files back unreviewed: synthesized correlation rules carry placeholder values (typed from the contract when `-c` is passed) and heuristic `when:` triggers, and mined refData pins disable runtime resource reuse for those parameters.
 4. For **`SERVER_CRASH_5XX`** occurrences (`SERVER_ERROR` problems): inspect the representative `Test*.json` and `curlReproducer`, fix the backend bug, and verify:

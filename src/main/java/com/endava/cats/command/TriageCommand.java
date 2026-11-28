@@ -46,13 +46,13 @@ import java.util.function.UnaryOperator;
         footer = {"  Triage the error problems of the default cats-report folder:",
                 "    cats triage",
                 "", "  Triage both error and warning problems, as JSON:",
-                "    cats triage --include-warnings -j",
+                "    cats triage --includeWarnings -j",
                 "", "  Replay 1 representative test per problem occurrence against a live server to verify fixes:",
                 "    cats triage -r cats-report --verify -s http://localhost:8080",
                 "", "  Mine a ready-to-use --refData file from 2XX exchanges and synthesize --correlations rules:",
-                "    cats triage -r cats-report -c openapi.yml --export-refdata refData.yml --export-correlations correlations.yml",
+                "    cats triage -r cats-report -c openapi.yml --exportRefData refData.yml --exportCorrelations correlations.yml",
                 "", "  Generate an OpenAPI contract patch for undocumented status codes observed during the run:",
-                "    cats triage -r cats-report -c openapi.yml --export-contract-patch contract-patch.yml"},
+                "    cats triage -r cats-report -c openapi.yml --exportContractPatch contract-patch.yml"},
         synopsisHeading = "%nUsage: ",
         versionProvider = VersionProvider.class)
 @Unremovable
@@ -82,27 +82,27 @@ public class TriageCommand implements Runnable, CommandLine.IExitCodeGenerator {
             description = "Replay 1 representative request per problem occurrence against the server and report FIXED, STILL_FAILING or INCONCLUSIVE.")
     boolean verify;
 
-    @CommandLine.Option(names = {"--show-reproducers", "--showReproducers"},
-            description = "Include full curl commands in console output. JSON and --export-reproducers always retain them.")
+    @CommandLine.Option(names = {"--showReproducers"},
+            description = "Include full curl commands in console output. JSON and --exportReproducers always retain them.")
     boolean showReproducers;
 
-    @CommandLine.Option(names = {"-w", "--include-warnings", "--includeWarnings"},
+    @CommandLine.Option(names = {"--includeWarnings"},
             description = "Include warning test cases in triage. By default only errors are triaged.")
     boolean includeWarnings;
 
-    @CommandLine.Option(names = {"--export-correlations", "--exportCorrelations"},
+    @CommandLine.Option(names = {"--exportCorrelations"},
             description = "Write synthesized --correlations YAML rules inferred from 4XX validation errors to the given file.")
     String exportCorrelationsFile;
 
-    @CommandLine.Option(names = {"--export-refdata", "--exportRefData"},
+    @CommandLine.Option(names = {"--exportRefData"},
             description = "Mine working path parameters and resource IDs from 2XX exchanges in the report and write a ready-to-use --refData YAML file.")
     String exportRefDataFile;
 
-    @CommandLine.Option(names = {"--export-contract-patch", "--exportContractPatch"},
+    @CommandLine.Option(names = {"--exportContractPatch"},
             description = "Write an OpenAPI paths overlay YAML containing undocumented status codes observed during the run.")
     String exportContractPatchFile;
 
-    @CommandLine.Option(names = {"--export-reproducers", "--exportReproducers"},
+    @CommandLine.Option(names = {"--exportReproducers"},
             description = "Write a shell script with one minimal curl reproducer per problem occurrence.")
     String exportReproducersFile;
 

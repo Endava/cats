@@ -122,7 +122,7 @@ public class FilterArguments {
     @Setter
     private List<String> skipFuzzers;
 
-    @CommandLine.Option(names = {"--httpMethods", "--httpMethod", "-X"},
+    @CommandLine.Option(names = {"-X", "--httpMethods", "--httpMethod"},
             description = "A comma separated list of HTTP methods to include. Default: @|bold,underline ${DEFAULT-VALUE}|@", split = ",")
     @Setter
     private List<HttpMethod> httpMethods = defaultHttpMethods();
@@ -775,7 +775,6 @@ public class FilterArguments {
      * If a custom profile file is provided, it will be loaded first.
      * If the profile specifies an empty fuzzer list, all fuzzers will run (full profile).
      * If user also specified --fuzzers, the user's fuzzer selection takes precedence and profile is ignored.
-     * If --health-check flag is set, the health-check profile will be used regardless of other profile settings.
      *
      * @param spec the PicoCli command spec for error reporting
      */

@@ -1,6 +1,7 @@
 package com.endava.cats.command;
 
 import com.endava.cats.args.ProcessingArguments;
+import com.endava.cats.command.model.ConfigOptions;
 import com.endava.cats.context.CatsGlobalContext;
 import com.endava.cats.factory.FuzzingDataFactory;
 import com.endava.cats.http.HttpMethod;
@@ -46,19 +47,23 @@ import java.util.Set;
 @Unremovable
 public class GenerateCommand implements Runnable, CommandLine.IExitCodeGenerator {
     private final PrettyLogger logger = PrettyLoggerFactory.getConsoleLogger();
+
+    @CommandLine.Mixin
+    ConfigOptions configOptions;
+
     @CommandLine.Option(names = {"-c", "--contract"},
             description = "The OpenAPI contract/spec", required = true)
     private String contract;
 
-    @CommandLine.Option(names = {"--httpMethod", "-X"},
+    @CommandLine.Option(names = {"-X", "--httpMethod"},
             description = "The HTTP method. Default: @|bold,underline ${DEFAULT-VALUE}|@")
     HttpMethod httpMethod = HttpMethod.POST;
 
-    @CommandLine.Option(names = {"--path", "-p"},
+    @CommandLine.Option(names = {"-p", "--path"},
             description = "The path to generate the payload for", required = true)
     private String path;
 
-    @CommandLine.Option(names = {"--limit", "-l"},
+    @CommandLine.Option(names = {"--limit"},
             description = "Max number of payloads to return. This might be useful when request body uses oneOf/anyOf combinations")
     private int limit;
 
@@ -74,7 +79,7 @@ public class GenerateCommand implements Runnable, CommandLine.IExitCodeGenerator
             description = "A custom mime type if the OpenAPI contract/spec uses content type negotiation versioning. Default: @|bold,underline ${DEFAULT-VALUE}|@")
     private String contentType = "application/json";
 
-    @CommandLine.Option(names = {"--selfReferenceDepth", "-L"},
+    @CommandLine.Option(names = {"-L", "--selfReferenceDepth"},
             description = "Max depth for request objects having cyclic dependencies. Default: @|bold,underline ${DEFAULT-VALUE}|@")
     private int selfReferenceDepth = 2;
 

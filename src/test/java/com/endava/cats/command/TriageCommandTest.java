@@ -29,7 +29,7 @@ class TriageCommandTest {
         Path export = folder.resolve("reproducers.sh");
         TriageCommand command = new TriageCommand();
 
-        int code = new CommandLine(command).execute("-r", folder.toString(), "--verify", "--export-reproducers", export.toString());
+        int code = new CommandLine(command).execute("-r", folder.toString(), "--verify", "--exportReproducers", export.toString());
 
         Assertions.assertThat(code).isEqualTo(2);
         Assertions.assertThat(command.getLastReport()).isNull();
@@ -41,7 +41,7 @@ class TriageCommandTest {
         TriageCommand command = new TriageCommand();
         Assertions.assertThat(command.showReproducers).isFalse();
 
-        new CommandLine(command).parseArgs("--show-reproducers");
+        new CommandLine(command).parseArgs("--showReproducers");
 
         Assertions.assertThat(command.showReproducers).isTrue();
     }
@@ -794,7 +794,7 @@ class TriageCommandTest {
                 }
                 """, StandardCharsets.UTF_8);
 
-        // 5. Negative fuzzer expecting 4XX should NOT synthesize correlation rules when --include-warnings is enabled
+        // 5. Negative fuzzer expecting 4XX should NOT synthesize correlation rules when --includeWarnings is enabled
         Files.writeString(tempDir.resolve("Test5.json"), """
                 {
                   "testId": "Test 5",

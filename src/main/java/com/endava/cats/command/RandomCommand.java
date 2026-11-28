@@ -73,7 +73,7 @@ public class RandomCommand implements Runnable, CommandLine.IExitCodeGenerator {
     @CommandLine.ArgGroup(heading = "%n@|bold,underline Stop Options:|@%n", exclusive = false, multiplicity = "1")
     StopArguments stopArguments;
 
-    @CommandLine.Option(names = {"--httpMethod", "-X"},
+    @CommandLine.Option(names = {"-X", "--httpMethod"},
             description = "The HTTP method. If not supplied, all HTTP methods in the contract will be fuzzed.")
     HttpMethod httpMethod;
 
@@ -85,7 +85,7 @@ public class RandomCommand implements Runnable, CommandLine.IExitCodeGenerator {
                     " which result in multiple payloads for a single endpoint and http method")
     Map<String, String> xxxOfSelections;
 
-    @CommandLine.Option(names = {"--path", "-p"},
+    @CommandLine.Option(names = {"-p", "--path"},
             description = "An API path for continuous fuzzing. If not supplied, all paths in the contract will be fuzzed.")
     String path;
 

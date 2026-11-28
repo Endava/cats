@@ -77,7 +77,7 @@ public class ProcessingArguments {
     private int randomHeadersNumber = 10000;
 
     @Setter
-    @CommandLine.Option(names = {"--selfReferenceDepth", "-L"},
+    @CommandLine.Option(names = {"-L", "--selfReferenceDepth"},
             description = "Max depth for request objects having cyclic dependencies. Default: @|bold,underline ${DEFAULT-VALUE}|@")
     private int selfReferenceDepth = 2;
 

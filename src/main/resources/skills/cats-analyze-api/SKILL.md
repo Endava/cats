@@ -85,8 +85,8 @@ cats lint -c <spec> \
 
 Useful discovery commands for linters:
 ```bash
-cats list -l -j
-cats explain -t LINTER <LinterName>
+cats list --linters -j
+cats explain --type LINTER <LinterName>
 ```
 
 ---

@@ -922,7 +922,7 @@ public class TestCaseListener {
     /**
      * If {@code --ignoreResponseCodes} is supplied and the response code received from the service
      * is in the ignored list, the method will actually report INFO instead of WARN.
-     * If {@code --skipReportingForIgnoredCodes} is also enabled, the reporting for these ignored codes will be skipped entirely.
+     * If {@code --skipReportingForIgnored} is also enabled, the reporting for these ignored codes will be skipped entirely.
      *
      * @param logger  the current logger
      * @param message message to be logged
@@ -940,7 +940,7 @@ public class TestCaseListener {
         } else if (ignoreArguments.isSkipReportingForWarnings()) {
             this.logger.debug(RECEIVED_RESPONSE_IS_MARKED_AS_IGNORED_SKIPPING);
             this.skipFromReporting(logger, message, params,
-                    "Skip reporting as --skipReportingForWarnings is enabled");
+                    "Skip reporting as --skipReportingForWarning is enabled");
         } else if (ignoreArguments.isNotIgnoredResponse(catsResponse) && !isSuppressedByBlackbox(testCase)) {
             this.logger.debug("Received response is not marked as ignored... reporting warn!");
             executionStatisticsListener.increaseWarns(testCase.getContractPath());
@@ -949,7 +949,7 @@ public class TestCaseListener {
         } else if (ignoreArguments.isSkipReportingForIgnoredCodes()) {
             this.logger.debug(RECEIVED_RESPONSE_IS_MARKED_AS_IGNORED_SKIPPING);
             this.skipFromReporting(logger, message, params,
-                    "Some response elements were marked as ignored and --skipReportingForIgnoredCodes is enabled.");
+                    "Some response elements were marked as ignored and --skipReportingForIgnored is enabled.");
         } else {
             testCase.setResultIgnoreDetails(Level.WARN.toString());
             this.logger.debug("Received response is marked as ignored... reporting info!");
@@ -1026,7 +1026,7 @@ public class TestCaseListener {
     /**
      * If {@code --ignoreResponseCodes} is supplied and the response code received from the service
      * is in the ignored list, the method will actually report INFO instead of ERROR.
-     * If {@code --skipReportingForIgnoredCodes} is also enabled, the reporting for these ignored codes will be skipped entirely.
+     * If {@code --skipReportingForIgnored} is also enabled, the reporting for these ignored codes will be skipped entirely.
      *
      * @param logger  the current logger
      * @param message message to be logged
@@ -1049,7 +1049,7 @@ public class TestCaseListener {
         } else if (ignoreArguments.isSkipReportingForIgnoredCodes()) {
             this.logger.debug(RECEIVED_RESPONSE_IS_MARKED_AS_IGNORED_SKIPPING);
             this.skipFromReporting(logger, message, params,
-                    "Some response elements were marked as ignored and --skipReportingForIgnoredCodes is enabled.");
+                    "Some response elements were marked as ignored and --skipReportingForIgnored is enabled.");
         } else {
             testCase.setResultIgnoreDetails(Level.ERROR.toString());
             this.logger.debug("Received response is marked as ignored... reporting info!");
@@ -1190,7 +1190,7 @@ public class TestCaseListener {
                 && ignoreArguments.isSkipReportingForIgnoredCodes()) {
             this.logger.debug(RECEIVED_RESPONSE_IS_MARKED_AS_IGNORED_SKIPPING);
             this.skipFromReporting(logger, message, params,
-                    "Some response elements were marked as ignored and --skipReportingForIgnoredCodes is enabled.");
+                    "Some response elements were marked as ignored and --skipReportingForIgnored is enabled.");
         } else if (catsResponse.exceedsExpectedResponseTime(reportingArguments.getMaxResponseTime())) {
             this.logger.debug("Received response time exceeds --maxResponseTimeInMs: actual {}, max {}",
                     catsResponse.getResponseTimeInMs(), reportingArguments.getMaxResponseTime());
@@ -1387,7 +1387,7 @@ public class TestCaseListener {
     }
 
     /**
-     * Returns the expected HTTP response code from the --fuzzConfig file
+     * Returns the expected HTTP response code from the --fuzzersConfig file
      *
      * @param fuzzer       the name of the fuzzer
      * @param defaultValue default value when property is not found

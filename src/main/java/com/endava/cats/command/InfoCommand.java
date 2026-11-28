@@ -1,5 +1,6 @@
 package com.endava.cats.command;
 
+import com.endava.cats.command.model.ConfigOptions;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.ConsoleUtils;
 import com.endava.cats.util.VersionProvider;
@@ -32,6 +33,10 @@ import picocli.CommandLine;
 @Unremovable
 public class InfoCommand implements Runnable {
     private final PrettyLogger logger = PrettyLoggerFactory.getConsoleLogger();
+
+    @CommandLine.Mixin
+    ConfigOptions configOptions;
+
     @CommandLine.Option(names = {"-j", "--json"},
             description = "Output to console in JSON format.")
     private boolean json;

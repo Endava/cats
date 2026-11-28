@@ -117,7 +117,7 @@ final class NotFoundClassifier {
     private String unresolvedPathRemediation(String path, String producerPath, boolean producerInSpec) {
         Map<String, Object> mined = context.minedRefData().get(path);
         if (mined != null) {
-            return "Run `cats triage --export-refdata refData.yml` to pin the working IDs mined from the report: " + mined;
+            return "Run `cats triage --exportRefData refData.yml` to pin the working IDs mined from the report: " + mined;
         }
         String parameters = OpenApiUtils.getPathVariables(path).stream().map(name -> name + ":<value>").collect(Collectors.joining(","));
         return producerInSpec && !producerPath.isEmpty()

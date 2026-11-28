@@ -48,14 +48,14 @@ public class AuthArguments {
             description = "Load fallback environment variables from a dotenv file instead of the auto-detected ./.env")
     private File envFile;
 
-    @CommandLine.Option(names = {"--noEnvFile", "--no-env-file"},
+    @CommandLine.Option(names = {"--noEnvFile"},
             description = "Disable automatic loading of ./.env")
     private boolean noEnvFile;
 
     private Path loadedEnvFile;
     private Map<String, String> envFileVariables = Map.of();
 
-    @CommandLine.Option(names = {"--basicAuth", "--basicauth"},
+    @CommandLine.Option(names = {"--basicAuth"},
             description = "A username:password pair, when using basic auth")
     private String basicAuth;
 

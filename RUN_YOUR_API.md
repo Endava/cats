@@ -45,7 +45,7 @@ cats -c openapi.yml -s https://staging.example.com \
 ```
 - **What to aim for**: **`0` errors**, after inspecting the evidence. Security findings require explicit `CONFIRMED` confidence, CATS's highest level. `FIRM`, `TENTATIVE` and unassessed findings are suppressed, including ordinary errors and strict-promoted warnings. Keyword matches alone cannot promote a security finding. Confirmation is automated and remains heuristic; exceptional-response, response-time and server-error leak handling remain.
 - **Migration:** blackbox counts and CI outcomes can change: confirmed 2XX security findings qualify, while unassessed findings and keyword-only leaks are suppressed. Run without `-b` to review all findings. Use `-i 2xx,4xx,501` without `-b` for the former code filter. Explicit `-i` still applies with `-b`; `-b -i 2xx` suppresses 2XX security findings.
-- Keep a separate run without `-b -k` before `cats triage --export-refdata`; filtered successes and warnings are needed for reference-data extraction.
+- Keep a separate run without `-b -k` before `cats triage --exportRefData`; filtered successes and warnings are needed for reference-data extraction.
 - SSTI and XXE use the same `CONFIRMED` security rule. WFC exports use CATS-specific categories where the standard has none: SSTI `913`, XXE `914`, and path traversal `915`. These replace generic/mismatched export labels; ordinary verdicts and problem identities are unchanged.
 
 ### Option B: Fast Validation & Security Smoke Test (`--profile quick`)
@@ -138,7 +138,7 @@ cats -c openapi.yml -s https://ci-env.example.com \
   --baseline ./baseline-cats-report
 
 # Or diff two existing report folders offline:
-cats compare -b ./baseline-cats-report -t ./cats-report
+cats compare --baseline ./baseline-cats-report --target ./cats-report
 ```
 
 ### Stage 2 — Enforce Contract & Input Validation Compliance

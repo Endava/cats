@@ -20,7 +20,7 @@ import java.util.List;
 @Getter
 @Setter
 public class UserArguments {
-    @CommandLine.Option(names = {"--words", "-w"},
+    @CommandLine.Option(names = {"-w", "--words"},
             description = "Specifies a custom user dictionary that will be used for fields and/or headers values fuzzing")
     File words;
 

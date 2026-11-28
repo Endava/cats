@@ -55,7 +55,7 @@ final class Remediations {
         String diagnosis = "Domain / cross-field validation rejected request (%s)".formatted(message.signature());
         return context.ruleFor(testCase)
                 .map(rule -> new ClusterClassification.Explanation(diagnosis,
-                        ("Review the synthesized --correlations rule for %s (`--export-correlations correlations.yml`): %s %s; "
+                        ("Review the synthesized --correlations rule for %s (`--exportCorrelations correlations.yml`): %s %s; "
                                 + "replace the placeholder and confirm the trigger exists in the generated payload.")
                                 .formatted(testCase.path(), describeWhen(rule), describeAction(rule))))
                 .orElseGet(() -> new ClusterClassification.Explanation(diagnosis,
@@ -87,7 +87,7 @@ final class Remediations {
 
     static String contractMismatch(TriageTestCase testCase, boolean undocumented) {
         if (undocumented) {
-            return "Confirm HTTP %d against the original contract for %s; if intended and missing, add it using `cats triage --export-contract-patch contract-patch.yml`."
+            return "Confirm HTTP %d against the original contract for %s; if intended and missing, add it using `cats triage --exportContractPatch contract-patch.yml`."
                     .formatted(testCase.statusCode(), testCase.operation());
         }
         if (testCase.expected().allows(testCase.statusCode())) {

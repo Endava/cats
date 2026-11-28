@@ -1,5 +1,6 @@
 package com.endava.cats.command;
 
+import com.endava.cats.command.model.ConfigOptions;
 import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.OpenApiUtils;
@@ -44,11 +45,14 @@ import java.util.Set;
 public class StatsCommand implements Runnable, CommandLine.IExitCodeGenerator {
     private final PrettyLogger logger = PrettyLoggerFactory.getConsoleLogger();
     private int exitCode = CommandLine.ExitCode.OK;
+    @CommandLine.Mixin
+    ConfigOptions configOptions;
+
     @CommandLine.Option(names = {"-j", "--json"},
             description = "Output to console in JSON format")
     private boolean json;
 
-    @CommandLine.Option(names = {"-d", "--detailed"},
+    @CommandLine.Option(names = {"--detailed"},
             description = "Enumerate additional elements from the Components section")
     private boolean detailed;
 
@@ -56,7 +60,7 @@ public class StatsCommand implements Runnable, CommandLine.IExitCodeGenerator {
             description = "The OpenAPI contract/spec", required = true)
     private String contract;
 
-    @CommandLine.Option(names = {"-s", "--skip"},
+    @CommandLine.Option(names = {"--skip"},
             description = "Details to skip printing on console. JSON output will still include them", split = ",")
     private List<Details> skip = Collections.emptyList();
 

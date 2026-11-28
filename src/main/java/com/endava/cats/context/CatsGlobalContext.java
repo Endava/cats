@@ -69,7 +69,7 @@ public class CatsGlobalContext {
 
 
     /**
-     * Returns the expected HTTP response code from the --fuzzConfig file
+     * Returns the expected HTTP response code from the --fuzzersConfig file
      *
      * @param fuzzer the name of the fuzzer
      * @return the value of the property if found or null otherwise

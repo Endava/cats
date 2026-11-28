@@ -31,9 +31,9 @@ import java.io.IOException;
                 "@|bold 1|@:New error occurrences (or warnings with --failOnNewWarnings)"},
         footerHeading = "%n@|bold,underline Examples:|@%n",
         footer = {"  Compare a baseline report folder against a PR report folder:",
-                "    cats compare -b baseline-report -t pr-report",
+                "    cats compare --baseline baseline-report --target pr-report",
                 "", "  Compare two reports and output JSON, failing on new warnings as well:",
-                "    cats compare -b baseline/cats-summary-report.json -t current/cats-summary-report.json --failOnNewWarnings -j"},
+                "    cats compare --baseline baseline/cats-summary-report.json --target current/cats-summary-report.json --failOnNewWarnings -j"},
         synopsisHeading = "%nUsage: ",
         versionProvider = VersionProvider.class)
 @Unremovable
@@ -43,11 +43,11 @@ public class CompareCommand implements Runnable, CommandLine.IExitCodeGenerator 
     @CommandLine.Mixin
     ConfigOptions configOptions;
 
-    @CommandLine.Option(names = {"-b", "--baseline"}, required = true,
+    @CommandLine.Option(names = {"--baseline"}, required = true,
             description = "Baseline cats-report folder or cats-summary-report.json file.")
     File baseline;
 
-    @CommandLine.Option(names = {"-t", "--target"}, required = true,
+    @CommandLine.Option(names = {"--target"}, required = true,
             description = "Target (current/PR) cats-report folder or cats-summary-report.json file.")
     File target;
 

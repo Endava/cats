@@ -44,7 +44,7 @@ class RemediationsTest {
         var rule = new SynthesizedCorrelationRule("/items", when, null, null, action, "child", "value", "invalid");
         var context = new ClassificationContext(Set.of(), Map.of(), Map.of(), Map.of(1, rule), Set.of(), null, null);
         assertThat(Remediations.crossField(test, new ErrorMessage("invalid", "invalid", false), context).remediation())
-                .contains(expectedWhen, expectedAction, "--export-correlations");
+                .contains(expectedWhen, expectedAction, "--exportCorrelations");
     }
 
     @Test

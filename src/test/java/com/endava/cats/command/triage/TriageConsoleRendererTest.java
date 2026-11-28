@@ -18,7 +18,7 @@ class TriageConsoleRendererTest {
         TriageConsoleRenderer.render(logger, report(), false);
 
         Mockito.verify(logger, Mockito.never()).noFormat(Mockito.contains("curl"));
-        Mockito.verify(logger).noFormat("  Reproducers: add --show-reproducers or --export-reproducers <file>.");
+        Mockito.verify(logger).noFormat("  Reproducers: add --showReproducers or --exportReproducers <file>.");
         Mockito.verify(logger).noFormat(Mockito.contains("Grouping Reduction:"));
         Mockito.verify(logger, Mockito.never()).noFormat(Mockito.contains("Signal-to-Noise"));
         Mockito.verify(logger).noFormat("        Sample Tests: Test 1");
@@ -32,7 +32,7 @@ class TriageConsoleRendererTest {
         TriageConsoleRenderer.render(logger, report(), true);
 
         Mockito.verify(logger).noFormat("        Reproducer  : curl -i http://localhost/items");
-        Mockito.verify(logger, Mockito.never()).noFormat(Mockito.contains("add --show-reproducers"));
+        Mockito.verify(logger, Mockito.never()).noFormat(Mockito.contains("add --showReproducers"));
     }
 
     @Test

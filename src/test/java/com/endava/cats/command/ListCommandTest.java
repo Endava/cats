@@ -106,7 +106,7 @@ class ListCommandTest {
     void shouldListLintersJson() {
         ListCommand spyListCommand = Mockito.spy(listCommand);
         CommandLine commandLine = new CommandLine(spyListCommand);
-        commandLine.execute("-l", "-j");
+        commandLine.execute("--linters", "-j");
         Mockito.verify(spyListCommand, Mockito.times(1)).listLinters();
         Mockito.verify(spyListCommand, Mockito.times(0)).displayFuzzers(Mockito.anyList(), Mockito.any());
     }
@@ -166,7 +166,7 @@ class ListCommandTest {
     void shouldListLinters() {
         ListCommand spyListCommand = Mockito.spy(listCommand);
         CommandLine commandLine = new CommandLine(spyListCommand);
-        commandLine.execute("-l");
+        commandLine.execute("--linters");
         Mockito.verify(spyListCommand, Mockito.times(1)).listLinters();
     }
 
@@ -182,9 +182,9 @@ class ListCommandTest {
     void shouldListFuzzersStrategies() {
         ListCommand spyListCommand = Mockito.spy(listCommand);
         CommandLine commandLine = new CommandLine(spyListCommand);
-        commandLine.execute("-s");
+        commandLine.execute("--fieldsFuzzingStrategies");
         Mockito.verify(spyListCommand, Mockito.times(1)).listFuzzerStrategies();
-        commandLine.execute("-s", "-j");
+        commandLine.execute("--fieldsFuzzingStrategies", "-j");
         Mockito.verify(spyListCommand, Mockito.times(2)).listFuzzerStrategies();
     }
 
@@ -192,7 +192,7 @@ class ListCommandTest {
     void shouldNotListFuzzersStrategies() {
         ListCommand spyListCommand = Mockito.spy(listCommand);
         CommandLine commandLine = new CommandLine(spyListCommand);
-        commandLine.execute("-s=false");
+        commandLine.execute("--fieldsFuzzingStrategies=false");
         Mockito.verify(spyListCommand, Mockito.times(0)).listFuzzerStrategies();
     }
 

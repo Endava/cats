@@ -60,7 +60,7 @@ public class LintCommand implements Runnable, CommandLine.IExitCodeGenerator {
     private String contract;
 
     @CommandLine.Option(names = {"--linters", "--linter"},
-            description = "A comma separated list of linters to run. They can be full or partial Linter names. All available can be listed using: @|bold cats list -l|@", split = ",")
+            description = "A comma separated list of linters to run. They can be full or partial Linter names. All available can be listed using: @|bold cats list --linters|@", split = ",")
     private List<String> linters;
 
     @CommandLine.Option(names = {"--skipLinters", "--skipLinter"},
@@ -91,7 +91,7 @@ public class LintCommand implements Runnable, CommandLine.IExitCodeGenerator {
             description = "A comma separated list of operationIds to ignore", split = ",")
     private List<String> skipOperationIds;
 
-    @CommandLine.Option(names = {"--httpMethods", "--httpMethod", "-X"},
+    @CommandLine.Option(names = {"-X", "--httpMethods", "--httpMethod"},
             description = "A comma separated list of HTTP methods to include", split = ",")
     private List<HttpMethod> httpMethods;
 

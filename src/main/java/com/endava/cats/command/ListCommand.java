@@ -7,6 +7,7 @@ import com.endava.cats.annotations.Linter;
 import com.endava.cats.annotations.ValidateAndSanitize;
 import com.endava.cats.annotations.ValidateAndTrim;
 import com.endava.cats.args.util.ProfileLoader;
+import com.endava.cats.command.model.ConfigOptions;
 import com.endava.cats.command.model.FuzzerListEntry;
 import com.endava.cats.command.model.MutatorEntry;
 import com.endava.cats.command.model.PathDetailsEntry;
@@ -80,6 +81,9 @@ public class ListCommand implements Runnable, CommandLine.IExitCodeGenerator {
     private final List<MutatorEntry> mutators;
     private final ProfileLoader profileLoader;
     private int exitCode = CommandLine.ExitCode.OK;
+
+    @CommandLine.Mixin
+    ConfigOptions configOptions;
 
     @CommandLine.ArgGroup(multiplicity = "1")
     ListCommandGroups listCommandGroups;
@@ -318,7 +322,7 @@ public class ListCommand implements Runnable, CommandLine.IExitCodeGenerator {
         if (json) {
             PrettyLoggerFactory.getConsoleLogger().noFormat(JsonUtils.GSON.toJson(FuzzingData.SetFuzzingStrategy.values()));
         } else {
-            logger.noFormat("Registered fieldsFuzzerStrategies: {}", Arrays.asList(FuzzingData.SetFuzzingStrategy.values()));
+            logger.noFormat("Registered fieldsFuzzingStrategies: {}", Arrays.asList(FuzzingData.SetFuzzingStrategy.values()));
         }
     }
 
@@ -390,7 +394,7 @@ public class ListCommand implements Runnable, CommandLine.IExitCodeGenerator {
 
     static class ListStrategies {
         @CommandLine.Option(
-                names = {"-s", "--fieldsFuzzerStrategies", "fieldsFuzzerStrategies"},
+                names = {"--fieldsFuzzingStrategies", "fieldsFuzzingStrategies"},
                 description = "Display all current registered Fields Fuzzing Strategies",
                 required = true)
         boolean strategies;
@@ -403,7 +407,7 @@ public class ListCommand implements Runnable, CommandLine.IExitCodeGenerator {
         boolean fuzzers;
 
         @CommandLine.Option(
-                names = {"-l", "--linters", "linters"},
+                names = {"--linters", "linters"},
                 description = "Display all current registered Linters")
         boolean linters;
     }
@@ -422,7 +426,7 @@ public class ListCommand implements Runnable, CommandLine.IExitCodeGenerator {
         boolean mutators;
 
         @CommandLine.Option(
-                names = {"--cmt", "--customMutatorTypes"},
+                names = {"--customMutatorTypes", "--cmt"},
                 description = "Display types supported by the Custom Mutator")
         boolean customMutatorTypes;
     }
@@ -438,7 +442,7 @@ public class ListCommand implements Runnable, CommandLine.IExitCodeGenerator {
                 description = "A path to display more info")
         private String path;
 
-        @CommandLine.Option(names = {"--tag"},
+        @CommandLine.Option(names = {"-t", "--tag"},
                 description = "Tag to filter paths")
         private String tag;
 

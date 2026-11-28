@@ -1,5 +1,6 @@
 package com.endava.cats.command;
 
+import com.endava.cats.command.model.ConfigOptions;
 import com.endava.cats.command.model.ValidContractEntry;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.OpenApiParseResult;
@@ -33,6 +34,9 @@ public class ValidateCommand implements Runnable, CommandLine.IExitCodeGenerator
     private final PrettyLogger logger = PrettyLoggerFactory.getConsoleLogger();
     private int exitCode = CommandLine.ExitCode.OK;
 
+    @CommandLine.Mixin
+    ConfigOptions configOptions;
+
     @CommandLine.Option(names = {"-c", "--contract"},
             description = "The OpenAPI contract/spec", required = true)
     private String contract;
@@ -41,7 +45,7 @@ public class ValidateCommand implements Runnable, CommandLine.IExitCodeGenerator
             description = "Output to console in JSON format")
     private boolean json;
 
-    @CommandLine.Option(names = {"-d", "--detailed"},
+    @CommandLine.Option(names = {"--detailed"},
             description = "Display details about why contract is not valid")
     private boolean detailed;
 

@@ -64,15 +64,15 @@ public class IgnoreArguments {
     private String compiledIgnoreRegexSource;
     private Pattern compiledIgnoreRegex;
 
-    @CommandLine.Option(names = {"-k", "--skipReportingForIgnoredCodes", "--skipReportingForIgnored", "--sri"},
+    @CommandLine.Option(names = {"-k", "--skipReportingForIgnored", "--sri"},
             description = "Skip reporting entirely for the ignored response codes, sizes, words and lines provided in the @|bold,underline --ignoreResponseXXX|@ arguments. Default: @|bold false|@ ")
     private boolean skipReportingForIgnoredCodes;
 
-    @CommandLine.Option(names = {"--srs", "--skipReportingForSuccess"},
+    @CommandLine.Option(names = {"--skipReportingForSuccess", "--srs"},
             description = "Skip reporting entirely for tests cases reported as success. Default: @|bold false|@ ")
     private boolean skipReportingForSuccess;
 
-    @CommandLine.Option(names = {"--srw", "--skipReportingForWarning"},
+    @CommandLine.Option(names = {"--skipReportingForWarning", "--srw"},
             description = "Skip reporting entirely for tests cases reported as warnings. Default: @|bold false|@ ")
     private boolean skipReportingForWarnings;
 

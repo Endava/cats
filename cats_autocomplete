@@ -160,7 +160,6 @@ function _complete_cats() {
   if [ "${COMP_LINE}" = "${COMP_WORDS[0]} replay" ];    then _picocli_cats; return $?; fi
   if [ "${COMP_LINE}" = "${COMP_WORDS[0]} run" ];    then _picocli_cats; return $?; fi
   if [ "${COMP_LINE}" = "${COMP_WORDS[0]} template" ];    then _picocli_cats; return $?; fi
-  if [ "${COMP_LINE}" = "${COMP_WORDS[0]} fuzz" ];    then _picocli_cats; return $?; fi
   if [ "${COMP_LINE}" = "${COMP_WORDS[0]} lint" ];    then _picocli_cats; return $?; fi
   if [ "${COMP_LINE}" = "${COMP_WORDS[0]} info" ];    then _picocli_cats; return $?; fi
   if [ "${COMP_LINE}" = "${COMP_WORDS[0]} stats" ];    then _picocli_cats; return $?; fi
@@ -186,43 +185,41 @@ function _complete_cats() {
   local cmds3=(replay)
   local cmds4=(run)
   local cmds5=(template)
-  local cmds6=(fuzz)
-  local cmds7=(lint)
-  local cmds8=(info)
-  local cmds9=(stats)
-  local cmds10=(validate)
-  local cmds11=(random)
-  local cmds12=(generate)
-  local cmds13=(explain)
-  local cmds14=(smoke)
-  local cmds15=(probe)
-  local cmds16=(compare)
-  local cmds17=(diff)
-  local cmds18=(init)
-  local cmds19=(analyze)
-  local cmds20=(blueprint)
-  local cmds21=(triage)
-  local cmds22=(diagnose)
-  local cmds23=(doctor)
+  local cmds6=(lint)
+  local cmds7=(info)
+  local cmds8=(stats)
+  local cmds9=(validate)
+  local cmds10=(random)
+  local cmds11=(generate)
+  local cmds12=(explain)
+  local cmds13=(smoke)
+  local cmds14=(probe)
+  local cmds15=(compare)
+  local cmds16=(diff)
+  local cmds17=(init)
+  local cmds18=(analyze)
+  local cmds19=(blueprint)
+  local cmds20=(triage)
+  local cmds21=(diagnose)
+  local cmds22=(doctor)
 
-  if CompWordsContainsArray "${cmds23[@]}"; then _picocli_cats_doctor; return $?; fi
-  if CompWordsContainsArray "${cmds22[@]}"; then _picocli_cats_diagnose; return $?; fi
-  if CompWordsContainsArray "${cmds21[@]}"; then _picocli_cats_triage; return $?; fi
-  if CompWordsContainsArray "${cmds20[@]}"; then _picocli_cats_blueprint; return $?; fi
-  if CompWordsContainsArray "${cmds19[@]}"; then _picocli_cats_analyze; return $?; fi
-  if CompWordsContainsArray "${cmds18[@]}"; then _picocli_cats_init; return $?; fi
-  if CompWordsContainsArray "${cmds17[@]}"; then _picocli_cats_diff; return $?; fi
-  if CompWordsContainsArray "${cmds16[@]}"; then _picocli_cats_compare; return $?; fi
-  if CompWordsContainsArray "${cmds15[@]}"; then _picocli_cats_probe; return $?; fi
-  if CompWordsContainsArray "${cmds14[@]}"; then _picocli_cats_smoke; return $?; fi
-  if CompWordsContainsArray "${cmds13[@]}"; then _picocli_cats_explain; return $?; fi
-  if CompWordsContainsArray "${cmds12[@]}"; then _picocli_cats_generate; return $?; fi
-  if CompWordsContainsArray "${cmds11[@]}"; then _picocli_cats_random; return $?; fi
-  if CompWordsContainsArray "${cmds10[@]}"; then _picocli_cats_validate; return $?; fi
-  if CompWordsContainsArray "${cmds9[@]}"; then _picocli_cats_stats; return $?; fi
-  if CompWordsContainsArray "${cmds8[@]}"; then _picocli_cats_info; return $?; fi
-  if CompWordsContainsArray "${cmds7[@]}"; then _picocli_cats_lint; return $?; fi
-  if CompWordsContainsArray "${cmds6[@]}"; then _picocli_cats_fuzz; return $?; fi
+  if CompWordsContainsArray "${cmds22[@]}"; then _picocli_cats_doctor; return $?; fi
+  if CompWordsContainsArray "${cmds21[@]}"; then _picocli_cats_diagnose; return $?; fi
+  if CompWordsContainsArray "${cmds20[@]}"; then _picocli_cats_triage; return $?; fi
+  if CompWordsContainsArray "${cmds19[@]}"; then _picocli_cats_blueprint; return $?; fi
+  if CompWordsContainsArray "${cmds18[@]}"; then _picocli_cats_analyze; return $?; fi
+  if CompWordsContainsArray "${cmds17[@]}"; then _picocli_cats_init; return $?; fi
+  if CompWordsContainsArray "${cmds16[@]}"; then _picocli_cats_diff; return $?; fi
+  if CompWordsContainsArray "${cmds15[@]}"; then _picocli_cats_compare; return $?; fi
+  if CompWordsContainsArray "${cmds14[@]}"; then _picocli_cats_probe; return $?; fi
+  if CompWordsContainsArray "${cmds13[@]}"; then _picocli_cats_smoke; return $?; fi
+  if CompWordsContainsArray "${cmds12[@]}"; then _picocli_cats_explain; return $?; fi
+  if CompWordsContainsArray "${cmds11[@]}"; then _picocli_cats_generate; return $?; fi
+  if CompWordsContainsArray "${cmds10[@]}"; then _picocli_cats_random; return $?; fi
+  if CompWordsContainsArray "${cmds9[@]}"; then _picocli_cats_validate; return $?; fi
+  if CompWordsContainsArray "${cmds8[@]}"; then _picocli_cats_stats; return $?; fi
+  if CompWordsContainsArray "${cmds7[@]}"; then _picocli_cats_info; return $?; fi
+  if CompWordsContainsArray "${cmds6[@]}"; then _picocli_cats_lint; return $?; fi
   if CompWordsContainsArray "${cmds5[@]}"; then _picocli_cats_template; return $?; fi
   if CompWordsContainsArray "${cmds4[@]}"; then _picocli_cats_run; return $?; fi
   if CompWordsContainsArray "${cmds3[@]}"; then _picocli_cats_replay; return $?; fi
@@ -240,9 +237,9 @@ function _picocli_cats() {
   local curr_word=${COMP_WORDS[COMP_CWORD]}
   local prev_word=${COMP_WORDS[COMP_CWORD-1]}
 
-  local commands="generate-completion help list replay run template fuzz lint info stats validate random generate explain smoke probe compare diff init analyze blueprint triage diagnose doctor"
-  local flag_opts="'--insecure' '--noEnvFile' '--no-env-file' '-A' '--checkHeaders' '-F' '--checkFields' '-T' '--checkHttp' '-C' '--checkContract' '--includeContract' '--includeLinters' '-W' '--includeWhitespaces' '-E' '--includeEmojis' '-U' '--includeControlChars' '-d' '--dryRun' '--skipDeprecatedOperations' '--ignoreResponseCodeUndocumentedCheck' '--iu' '--ignoreResponseBodyCheck' '--ib' '--checkFieldInResponse' '--ignoreErrorLeaksCheck' '--ie' '--ignoreResponseContentTypeCheck' '--it' '-k' '--skipReportingForIgnoredCodes' '--skipReportingForIgnored' '--sri' '--srs' '--skipReportingForSuccess' '--srw' '--skipReportingForWarning' '-b' '--blackbox' '--useExamples' '--useRequestBodyExamples' '--useResponseBodyExamples' '--useSchemaExamples' '--usePropertyExamples' '--cachePayloads' '--rfc7396' '--allowInvalidEnumValues' '--allowDifferentCaseEnumValues' '--checkAllowHeader' '--strictTypes' '--useDefaults' '--resolveXxxOfCombinationForResponses' '--reuseSuccessfulResources' '--preseedCollectionGets' '--http2PriorKnowledge' '-D' '--debug' '--printExecutionStatistics' '--printDetailedExecutionStatistics' '--timestampReports' '-j' '--json' '--tui' '--checkUpdate' '--color' '--showSecrets' '--printProgress' '--nameReplace' '--simpleReplace' '--matchInput' '--mi' '--includeAllInjectionPayloads' '--failOnNewWarnings' '--fillTimeBudget' '--withRandom' '-h' '--help' '-V' '--version'"
-  local arg_opts="'--configFile' '--maxRequestsPerMinute' '--maxRateLimitRetries' '--maxRetryAfterInSec' '--connectionTimeout' '--writeTimeout' '--readTimeout' '--callTimeout' '--maxResponseBytes' '--userAgent' '-c' '--contract' '-s' '--server' '--sslKeystore' '--sslKeystorePwd' '--sslKeyPwd' '--envFile' '--basicAuth' '--basicauth' '--proxyHost' '--proxyPort' '--authRefreshScript' '--ars' '--authRefreshInterval' '--ari' '--wfcAuth' '--wfcAuthName' '--errorLeaksKeywords' '-K' '--fuzzersConfig' '--urlParams' '-P' '--urlParam' '--headers' '-H' '--header' '--queryParams' '--pathsRunOrder' '-Q' '--queryParam' '--refData' '-R' '--refDataParam' '--functionalFlow' '--functionalFuzzerFile' '--correlations' '--correlate' '--securityFuzzerFile' '--export-refdata' '--exportRefData' '--mutators' '-m' '-f' '--fuzzers' '--fuzzer' '-p' '--paths' '--path' '--skipPaths' '--skipPath' '--skipFuzzers' '--skipFuzzer' '--httpMethods' '--httpMethod' '-X' '--skipHttpMethods' '--skipHttpMethod' '--fieldTypes' '--fieldType' '--skipFieldTypes' '--skipFieldType' '--fieldFormats' '--fieldFormat' '--skipFieldFormats' '--skipFieldFormat' '--skipFields' '--skipField' '--skipHeaders' '--skipHeader' '-t' '--tags' '--tag' '--skipTags' '--skipTag' '--operationIds' '--operationId' '--skipOperationIds' '--skipOperationId' '--skipFuzzersForExtension' '--skipFuzzerForExtension' '--profile' '--profileFile' '--mode' '-i' '--ignoreResponseCodes' '--ic' '--ignoreResponseSize' '--is' '--ignoreResponseWords' '--iw' '--ignoreResponseLines' '--il' '--ignoreResponseRegex' '--ir' '--fieldsFuzzingStrategy' '--maxFieldsToRemove' '--interactionStrength' '--edgeSpacesStrategy' '--sanitizationStrategy' '--largeStringsSize' '--randomHeadersNumber' '--selfReferenceDepth' '-L' '--contentType' '--oneOfSelection' '--anyOfSelection' '--limitXxxOfCombinations' '--limitFuzzedFields' '--maxPreseedCollectionGets' '--seed' '--discriminatorCasing' '-l' '--log' '-g' '--skipLog' '-O' '--onlyLog' '--reportFormat' '-o' '--output' '--tuiMaxResults' '--maxResponseTimeInMs' '--verbosity' '--mask' '--maskHeaders' '--maskFields' '--words' '-w' '--matchResponseCodes' '--mc' '--matchResponseSize' '--ms' '--matchResponseWords' '--mw' '--matchResponseLines' '--ml' '--matchResponseRegex' '--mr' '--failOn' '--qualityGate' '--baseline' '--stopAfterTimeInSec' '--st' '--stopAfterErrors' '--se' '--stopAfterTests' '--stopAfterMutations' '--sm'"
+  local commands="generate-completion help list replay run template lint info stats validate random generate explain smoke probe compare diff init analyze blueprint triage diagnose doctor"
+  local flag_opts="'--insecure' '--noEnvFile' '-A' '--checkHeaders' '-F' '--checkFields' '-T' '--checkHttp' '-C' '--checkContract' '--includeContract' '--includeLinters' '-W' '--includeWhitespaces' '-E' '--includeEmojis' '-U' '--includeControlChars' '-d' '--dryRun' '--skipDeprecatedOperations' '--ignoreResponseCodeUndocumentedCheck' '--iu' '--ignoreResponseBodyCheck' '--ib' '--checkFieldInResponse' '--ignoreErrorLeaksCheck' '--ie' '--ignoreResponseContentTypeCheck' '--it' '-k' '--skipReportingForIgnored' '--sri' '--skipReportingForSuccess' '--srs' '--skipReportingForWarning' '--srw' '-b' '--blackbox' '--useExamples' '--useRequestBodyExamples' '--useResponseBodyExamples' '--useSchemaExamples' '--usePropertyExamples' '--cachePayloads' '--rfc7396' '--allowInvalidEnumValues' '--allowDifferentCaseEnumValues' '--checkAllowHeader' '--strictTypes' '--useDefaults' '--resolveXxxOfCombinationForResponses' '--reuseSuccessfulResources' '--preseedCollectionGets' '--http2PriorKnowledge' '-D' '--debug' '--printExecutionStatistics' '--printDetailedExecutionStatistics' '--timestampReports' '-j' '--json' '--tui' '--checkUpdate' '--color' '--showSecrets' '--printProgress' '--nameReplace' '--simpleReplace' '--matchInput' '--mi' '--includeAllInjectionPayloads' '--failOnNewWarnings' '--fillTimeBudget' '--withRandom' '-h' '--help' '-V' '--version'"
+  local arg_opts="'--configFile' '--maxRequestsPerMinute' '--maxRateLimitRetries' '--maxRetryAfterInSec' '--connectionTimeout' '--writeTimeout' '--readTimeout' '--callTimeout' '--maxResponseBytes' '--userAgent' '-c' '--contract' '-s' '--server' '--sslKeystore' '--sslKeystorePwd' '--sslKeyPwd' '--envFile' '--basicAuth' '--proxyHost' '--proxyPort' '--authRefreshScript' '--ars' '--authRefreshInterval' '--ari' '--wfcAuth' '--wfcAuthName' '-K' '--errorLeaksKeywords' '--fuzzersConfig' '--urlParams' '-P' '--urlParam' '--headers' '-H' '--header' '--queryParams' '--pathsRunOrder' '-Q' '--queryParam' '--refData' '-R' '--refDataParam' '--functionalFlow' '--correlations' '--correlate' '--securityFlow' '--exportRefData' '--stepTags' '--stepTag' '--skipStepTags' '--skipStepTag' '-m' '--mutators' '-f' '--fuzzers' '--fuzzer' '-p' '--paths' '--path' '--skipPaths' '--skipPath' '--skipFuzzers' '--skipFuzzer' '-X' '--httpMethods' '--httpMethod' '--skipHttpMethods' '--skipHttpMethod' '--fieldTypes' '--fieldType' '--skipFieldTypes' '--skipFieldType' '--fieldFormats' '--fieldFormat' '--skipFieldFormats' '--skipFieldFormat' '--skipFields' '--skipField' '--skipHeaders' '--skipHeader' '-t' '--tags' '--tag' '--skipTags' '--skipTag' '--operationIds' '--operationId' '--skipOperationIds' '--skipOperationId' '--skipFuzzersForExtension' '--skipFuzzerForExtension' '--profile' '--profileFile' '--mode' '-i' '--ignoreResponseCodes' '--ic' '--ignoreResponseSize' '--is' '--ignoreResponseWords' '--iw' '--ignoreResponseLines' '--il' '--ignoreResponseRegex' '--ir' '--fieldsFuzzingStrategy' '--maxFieldsToRemove' '--interactionStrength' '--edgeSpacesStrategy' '--sanitizationStrategy' '--largeStringsSize' '--randomHeadersNumber' '-L' '--selfReferenceDepth' '--contentType' '--oneOfSelection' '--anyOfSelection' '--limitXxxOfCombinations' '--limitFuzzedFields' '--maxPreseedCollectionGets' '--seed' '--discriminatorCasing' '-l' '--log' '-g' '--skipLog' '-O' '--onlyLog' '--reportFormat' '-o' '--output' '--tuiMaxResults' '--maxResponseTimeInMs' '--verbosity' '--mask' '--maskHeaders' '--maskFields' '-w' '--words' '--matchResponseCodes' '--mc' '--matchResponseSize' '--ms' '--matchResponseWords' '--mw' '--matchResponseLines' '--ml' '--matchResponseRegex' '--mr' '--failOn' '--qualityGate' '--baseline' '--stopAfterTimeInSec' '--st' '--stopAfterErrors' '--se' '--stopAfterTests' '--stopAfterMutations' '--sm'"
   local httpMethods_option_args=("POST" "PUT" "GET" "TRACE" "DELETE" "PATCH" "HEAD" "OPTIONS" "CONNECT" "COPY" "MOVE" "PROPPATCH" "PROPFIND" "MKCOL" "LOCK" "UNLOCK" "SEARCH" "BIND" "UNBIND" "REBIND" "MKREDIRECTREF" "UPDATEREDIRECTREF" "ORDERPATCH" "ACL" "REPORT" "DIFF" "VERIFY" "PUBLISH" "UNPUBLISH" "BATCH" "VIEW" "PURGE" "DEBUG" "SUBSCRIBE" "UNSUBSCRIBE" "MERGE" "INDEX") # --httpMethods values
   local skippedHttpMethods_option_args=("POST" "PUT" "GET" "TRACE" "DELETE" "PATCH" "HEAD" "OPTIONS" "CONNECT" "COPY" "MOVE" "PROPPATCH" "PROPFIND" "MKCOL" "LOCK" "UNLOCK" "SEARCH" "BIND" "UNBIND" "REBIND" "MKREDIRECTREF" "UPDATEREDIRECTREF" "ORDERPATCH" "ACL" "REPORT" "DIFF" "VERIFY" "PUBLISH" "UNPUBLISH" "BATCH" "VIEW" "PURGE" "DEBUG" "SUBSCRIBE" "UNSUBSCRIBE" "MERGE" "INDEX") # --skipHttpMethods values
   local fieldTypes_option_args=("STRING" "NUMBER" "INTEGER" "BOOLEAN") # --fieldTypes values
@@ -313,7 +310,7 @@ function _picocli_cats() {
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
       return $?
       ;;
-    '--basicAuth'|'--basicauth')
+    '--basicAuth')
       return
       ;;
     '--proxyHost')
@@ -337,7 +334,7 @@ function _picocli_cats() {
     '--wfcAuthName')
       return
       ;;
-    '--errorLeaksKeywords'|'-K')
+    '-K'|'--errorLeaksKeywords')
       local IFS=$'\n'
       type compopt &>/dev/null && compopt -o filenames
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
@@ -388,7 +385,7 @@ function _picocli_cats() {
     '-R'|'--refDataParam')
       return
       ;;
-    '--functionalFlow'|'--functionalFuzzerFile')
+    '--functionalFlow')
       local IFS=$'\n'
       type compopt &>/dev/null && compopt -o filenames
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
@@ -400,19 +397,25 @@ function _picocli_cats() {
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
       return $?
       ;;
-    '--securityFuzzerFile')
+    '--securityFlow')
       local IFS=$'\n'
       type compopt &>/dev/null && compopt -o filenames
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
       return $?
       ;;
-    '--export-refdata'|'--exportRefData')
+    '--exportRefData')
       local IFS=$'\n'
       type compopt &>/dev/null && compopt -o filenames
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
       return $?
       ;;
-    '--mutators'|'-m')
+    '--stepTags'|'--stepTag')
+      return
+      ;;
+    '--skipStepTags'|'--skipStepTag')
+      return
+      ;;
+    '-m'|'--mutators')
       local IFS=$'\n'
       type compopt &>/dev/null && compopt -o filenames
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
@@ -430,7 +433,7 @@ function _picocli_cats() {
     '--skipFuzzers'|'--skipFuzzer')
       return
       ;;
-    '--httpMethods'|'--httpMethod'|'-X')
+    '-X'|'--httpMethods'|'--httpMethod')
       local IFS=$'\n'
       COMPREPLY=( $( compReplyArray "${httpMethods_option_args[@]}" ) )
       return $?
@@ -537,7 +540,7 @@ function _picocli_cats() {
     '--randomHeadersNumber')
       return
       ;;
-    '--selfReferenceDepth'|'-L')
+    '-L'|'--selfReferenceDepth')
       return
       ;;
     '--contentType')
@@ -589,10 +592,16 @@ function _picocli_cats() {
       COMPREPLY=( $( compReplyArray "${verbosity_option_args[@]}" ) )
       return $?
       ;;
-    '--mask'|'--maskHeaders'|'--maskFields')
+    '--mask')
       return
       ;;
-    '--words'|'-w')
+    '--maskHeaders')
+      return
+      ;;
+    '--maskFields')
+      return
+      ;;
+    '-w'|'--words')
       local IFS=$'\n'
       type compopt &>/dev/null && compopt -o filenames
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
@@ -688,16 +697,22 @@ function _picocli_cats_list() {
   local prev_word=${COMP_WORDS[COMP_CWORD-1]}
 
   local commands=""
-  local flag_opts="'-p' '--paths' 'paths' '--executionOrder' '--dependencyOrder' '-f' '--fuzzers' 'fuzzers' '-l' '--linters' 'linters' '-m' '--mutators' 'mutators' '--cmt' '--customMutatorTypes' '-s' '--fieldsFuzzerStrategies' 'fieldsFuzzerStrategies' '--formats' 'formats' '--profiles' 'profiles' '-j' '--json' '-h' '--help' '-V' '--version'"
-  local arg_opts="'--path' '--tag' '-c' '--contract'"
+  local flag_opts="'-p' '--paths' 'paths' '--executionOrder' '--dependencyOrder' '-f' '--fuzzers' 'fuzzers' '--linters' 'linters' '-m' '--mutators' 'mutators' '--customMutatorTypes' '--cmt' '--fieldsFuzzingStrategies' 'fieldsFuzzingStrategies' '--formats' 'formats' '--profiles' 'profiles' '-j' '--json' '-h' '--help' '-V' '--version'"
+  local arg_opts="'--configFile' '--path' '-t' '--tag' '-c' '--contract'"
 
   type compopt &>/dev/null && compopt +o default
 
   case ${prev_word} in
+    '--configFile')
+      local IFS=$'\n'
+      type compopt &>/dev/null && compopt -o filenames
+      COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
+      return $?
+      ;;
     '--path')
       return
       ;;
-    '--tag')
+    '-t'|'--tag')
       return
       ;;
     '-c'|'--contract')
@@ -721,12 +736,18 @@ function _picocli_cats_replay() {
   local prev_word=${COMP_WORDS[COMP_CWORD-1]}
 
   local commands=""
-  local flag_opts="'--insecure' '--noEnvFile' '--no-env-file' '-D' '--debug' '-v' '--verbose' '--errors' '--warnings' '--curl' '--stateful' '-h' '--help' '-V' '--version'"
-  local arg_opts="'--sslKeystore' '--sslKeystorePwd' '--sslKeyPwd' '--envFile' '--basicAuth' '--basicauth' '--proxyHost' '--proxyPort' '--authRefreshScript' '--ars' '--authRefreshInterval' '--ari' '--wfcAuth' '--wfcAuthName' '-H' '--header' '-R' '--refDataParam' '-s' '--server' '--callTimeout' '--maxResponseBytes' '-o' '--output' '--reportFolder' '-r' '--export-flow' '--exportFlow'"
+  local flag_opts="'--insecure' '--noEnvFile' '-D' '--debug' '-v' '--verbose' '--errors' '--warnings' '--curl' '--stateful' '-h' '--help' '-V' '--version'"
+  local arg_opts="'--configFile' '--sslKeystore' '--sslKeystorePwd' '--sslKeyPwd' '--envFile' '--basicAuth' '--proxyHost' '--proxyPort' '--authRefreshScript' '--ars' '--authRefreshInterval' '--ari' '--wfcAuth' '--wfcAuthName' '-H' '--header' '-R' '--refDataParam' '-s' '--server' '--callTimeout' '--maxResponseBytes' '-o' '--output' '-r' '--report' '--exportFlow'"
 
   type compopt &>/dev/null && compopt +o default
 
   case ${prev_word} in
+    '--configFile')
+      local IFS=$'\n'
+      type compopt &>/dev/null && compopt -o filenames
+      COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
+      return $?
+      ;;
     '--sslKeystore')
       return
       ;;
@@ -742,7 +763,7 @@ function _picocli_cats_replay() {
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
       return $?
       ;;
-    '--basicAuth'|'--basicauth')
+    '--basicAuth')
       return
       ;;
     '--proxyHost')
@@ -784,10 +805,10 @@ function _picocli_cats_replay() {
     '-o'|'--output')
       return
       ;;
-    '--reportFolder'|'-r')
+    '-r'|'--report')
       return
       ;;
-    '--export-flow'|'--exportFlow')
+    '--exportFlow')
       local IFS=$'\n'
       type compopt &>/dev/null && compopt -o filenames
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
@@ -811,8 +832,8 @@ function _picocli_cats_run() {
   local prev_word=${COMP_WORDS[COMP_CWORD-1]}
 
   local commands=""
-  local flag_opts="'--insecure' '--noEnvFile' '--no-env-file' '-D' '--debug' '--printExecutionStatistics' '--printDetailedExecutionStatistics' '--timestampReports' '-j' '--json' '--tui' '--checkUpdate' '--color' '--showSecrets' '--printProgress' '--useExamples' '--useRequestBodyExamples' '--useResponseBodyExamples' '--useSchemaExamples' '--usePropertyExamples' '--cachePayloads' '--rfc7396' '--allowInvalidEnumValues' '--allowDifferentCaseEnumValues' '--checkAllowHeader' '--strictTypes' '--useDefaults' '--resolveXxxOfCombinationForResponses' '--reuseSuccessfulResources' '--preseedCollectionGets' '--http2PriorKnowledge' '--ignoreResponseCodeUndocumentedCheck' '--iu' '--ignoreResponseBodyCheck' '--ib' '--checkFieldInResponse' '--ignoreErrorLeaksCheck' '--ie' '--ignoreResponseContentTypeCheck' '--it' '-k' '--skipReportingForIgnoredCodes' '--skipReportingForIgnored' '--sri' '--srs' '--skipReportingForSuccess' '--srw' '--skipReportingForWarning' '-b' '--blackbox' '--failOnNewWarnings' '-h' '--help' '-V' '--version'"
-  local arg_opts="'--configFile' '--maxRequestsPerMinute' '--maxRateLimitRetries' '--maxRetryAfterInSec' '--connectionTimeout' '--writeTimeout' '--readTimeout' '--callTimeout' '--maxResponseBytes' '--userAgent' '-c' '--contract' '-s' '--server' '--sslKeystore' '--sslKeystorePwd' '--sslKeyPwd' '--envFile' '--basicAuth' '--basicauth' '--proxyHost' '--proxyPort' '--authRefreshScript' '--ars' '--authRefreshInterval' '--ari' '--wfcAuth' '--wfcAuthName' '-l' '--log' '-g' '--skipLog' '-O' '--onlyLog' '--reportFormat' '-o' '--output' '--tuiMaxResults' '--maxResponseTimeInMs' '--verbosity' '--mask' '--maskHeaders' '--maskFields' '--errorLeaksKeywords' '-K' '--fuzzersConfig' '--urlParams' '-P' '--urlParam' '--headers' '-H' '--header' '--queryParams' '--pathsRunOrder' '-Q' '--queryParam' '--refData' '-R' '--refDataParam' '--functionalFlow' '--functionalFuzzerFile' '--correlations' '--correlate' '--securityFuzzerFile' '--export-refdata' '--exportRefData' '--mutators' '-m' '--fieldsFuzzingStrategy' '--maxFieldsToRemove' '--interactionStrength' '--edgeSpacesStrategy' '--sanitizationStrategy' '--largeStringsSize' '--randomHeadersNumber' '--selfReferenceDepth' '-L' '--contentType' '--oneOfSelection' '--anyOfSelection' '--limitXxxOfCombinations' '--limitFuzzedFields' '--maxPreseedCollectionGets' '--seed' '--discriminatorCasing' '-i' '--ignoreResponseCodes' '--ic' '--ignoreResponseSize' '--is' '--ignoreResponseWords' '--iw' '--ignoreResponseLines' '--il' '--ignoreResponseRegex' '--ir' '--failOn' '--qualityGate' '--baseline'"
+  local flag_opts="'--insecure' '--noEnvFile' '-D' '--debug' '--printExecutionStatistics' '--printDetailedExecutionStatistics' '--timestampReports' '-j' '--json' '--tui' '--checkUpdate' '--color' '--showSecrets' '--printProgress' '--useExamples' '--useRequestBodyExamples' '--useResponseBodyExamples' '--useSchemaExamples' '--usePropertyExamples' '--cachePayloads' '--rfc7396' '--allowInvalidEnumValues' '--allowDifferentCaseEnumValues' '--checkAllowHeader' '--strictTypes' '--useDefaults' '--resolveXxxOfCombinationForResponses' '--reuseSuccessfulResources' '--preseedCollectionGets' '--http2PriorKnowledge' '--ignoreResponseCodeUndocumentedCheck' '--iu' '--ignoreResponseBodyCheck' '--ib' '--checkFieldInResponse' '--ignoreErrorLeaksCheck' '--ie' '--ignoreResponseContentTypeCheck' '--it' '-k' '--skipReportingForIgnored' '--sri' '--skipReportingForSuccess' '--srs' '--skipReportingForWarning' '--srw' '-b' '--blackbox' '--failOnNewWarnings' '-h' '--help' '-V' '--version'"
+  local arg_opts="'--configFile' '--maxRequestsPerMinute' '--maxRateLimitRetries' '--maxRetryAfterInSec' '--connectionTimeout' '--writeTimeout' '--readTimeout' '--callTimeout' '--maxResponseBytes' '--userAgent' '-c' '--contract' '-s' '--server' '--sslKeystore' '--sslKeystorePwd' '--sslKeyPwd' '--envFile' '--basicAuth' '--proxyHost' '--proxyPort' '--authRefreshScript' '--ars' '--authRefreshInterval' '--ari' '--wfcAuth' '--wfcAuthName' '-l' '--log' '-g' '--skipLog' '-O' '--onlyLog' '--reportFormat' '-o' '--output' '--tuiMaxResults' '--maxResponseTimeInMs' '--verbosity' '--mask' '--maskHeaders' '--maskFields' '-K' '--errorLeaksKeywords' '--fuzzersConfig' '--urlParams' '-P' '--urlParam' '--headers' '-H' '--header' '--queryParams' '--pathsRunOrder' '-Q' '--queryParam' '--refData' '-R' '--refDataParam' '--functionalFlow' '--correlations' '--correlate' '--securityFlow' '--exportRefData' '--stepTags' '--stepTag' '--skipStepTags' '--skipStepTag' '-m' '--mutators' '--fieldsFuzzingStrategy' '--maxFieldsToRemove' '--interactionStrength' '--edgeSpacesStrategy' '--sanitizationStrategy' '--largeStringsSize' '--randomHeadersNumber' '-L' '--selfReferenceDepth' '--contentType' '--oneOfSelection' '--anyOfSelection' '--limitXxxOfCombinations' '--limitFuzzedFields' '--maxPreseedCollectionGets' '--seed' '--discriminatorCasing' '-i' '--ignoreResponseCodes' '--ic' '--ignoreResponseSize' '--is' '--ignoreResponseWords' '--iw' '--ignoreResponseLines' '--il' '--ignoreResponseRegex' '--ir' '--failOn' '--qualityGate' '--baseline'"
   local reportFormat_option_args=("HTML_ONLY" "HTML_JS" "JUNIT" "WFC_REPORT") # --reportFormat values
   local verbosity_option_args=("SUMMARY" "DETAILED") # --verbosity values
   local fieldsFuzzingStrategy_option_args=("POWERSET" "SIZE" "ONEBYONE" "PAIRWISE") # --fieldsFuzzingStrategy values
@@ -876,7 +897,7 @@ function _picocli_cats_run() {
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
       return $?
       ;;
-    '--basicAuth'|'--basicauth')
+    '--basicAuth')
       return
       ;;
     '--proxyHost')
@@ -928,10 +949,16 @@ function _picocli_cats_run() {
       COMPREPLY=( $( compReplyArray "${verbosity_option_args[@]}" ) )
       return $?
       ;;
-    '--mask'|'--maskHeaders'|'--maskFields')
+    '--mask')
       return
       ;;
-    '--errorLeaksKeywords'|'-K')
+    '--maskHeaders')
+      return
+      ;;
+    '--maskFields')
+      return
+      ;;
+    '-K'|'--errorLeaksKeywords')
       local IFS=$'\n'
       type compopt &>/dev/null && compopt -o filenames
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
@@ -982,7 +1009,7 @@ function _picocli_cats_run() {
     '-R'|'--refDataParam')
       return
       ;;
-    '--functionalFlow'|'--functionalFuzzerFile')
+    '--functionalFlow')
       local IFS=$'\n'
       type compopt &>/dev/null && compopt -o filenames
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
@@ -994,19 +1021,25 @@ function _picocli_cats_run() {
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
       return $?
       ;;
-    '--securityFuzzerFile')
+    '--securityFlow')
       local IFS=$'\n'
       type compopt &>/dev/null && compopt -o filenames
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
       return $?
       ;;
-    '--export-refdata'|'--exportRefData')
+    '--exportRefData')
       local IFS=$'\n'
       type compopt &>/dev/null && compopt -o filenames
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
       return $?
       ;;
-    '--mutators'|'-m')
+    '--stepTags'|'--stepTag')
+      return
+      ;;
+    '--skipStepTags'|'--skipStepTag')
+      return
+      ;;
+    '-m'|'--mutators')
       local IFS=$'\n'
       type compopt &>/dev/null && compopt -o filenames
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
@@ -1039,7 +1072,7 @@ function _picocli_cats_run() {
     '--randomHeadersNumber')
       return
       ;;
-    '--selfReferenceDepth'|'-L')
+    '-L'|'--selfReferenceDepth')
       return
       ;;
     '--contentType')
@@ -1115,8 +1148,8 @@ function _picocli_cats_template() {
   local prev_word=${COMP_WORDS[COMP_CWORD-1]}
 
   local commands=""
-  local flag_opts="'--insecure' '--noEnvFile' '--no-env-file' '-D' '--debug' '--printExecutionStatistics' '--printDetailedExecutionStatistics' '--timestampReports' '-j' '--json' '--tui' '--checkUpdate' '--color' '--showSecrets' '--printProgress' '--matchInput' '--mi' '--ignoreResponseCodeUndocumentedCheck' '--iu' '--ignoreResponseBodyCheck' '--ib' '--checkFieldInResponse' '--ignoreErrorLeaksCheck' '--ie' '--ignoreResponseContentTypeCheck' '--it' '-k' '--skipReportingForIgnoredCodes' '--skipReportingForIgnored' '--sri' '--srs' '--skipReportingForSuccess' '--srw' '--skipReportingForWarning' '-b' '--blackbox' '--fillTimeBudget' '--withRandom' '--nameReplace' '--simpleReplace' '--random' '-h' '--help' '-V' '--version'"
-  local arg_opts="'--configFile' '--maxRequestsPerMinute' '--maxRateLimitRetries' '--maxRetryAfterInSec' '--connectionTimeout' '--writeTimeout' '--readTimeout' '--callTimeout' '--maxResponseBytes' '--userAgent' '-c' '--contract' '-s' '--server' '--sslKeystore' '--sslKeystorePwd' '--sslKeyPwd' '--envFile' '--basicAuth' '--basicauth' '--proxyHost' '--proxyPort' '--authRefreshScript' '--ars' '--authRefreshInterval' '--ari' '--wfcAuth' '--wfcAuthName' '-l' '--log' '-g' '--skipLog' '-O' '--onlyLog' '--reportFormat' '-o' '--output' '--tuiMaxResults' '--maxResponseTimeInMs' '--verbosity' '--mask' '--maskHeaders' '--maskFields' '--matchResponseCodes' '--mc' '--matchResponseSize' '--ms' '--matchResponseWords' '--mw' '--matchResponseLines' '--ml' '--matchResponseRegex' '--mr' '-i' '--ignoreResponseCodes' '--ic' '--ignoreResponseSize' '--is' '--ignoreResponseWords' '--iw' '--ignoreResponseLines' '--il' '--ignoreResponseRegex' '--ir' '--stopAfterTimeInSec' '--st' '--stopAfterErrors' '--se' '--stopAfterTests' '--stopAfterMutations' '--sm' '--words' '-w' '--correlations' '--correlate' '--headers' '-H' '--header' '--data' '-d' '--httpMethod' '-X' '--targetFields' '-t' '--seed'"
+  local flag_opts="'--insecure' '--noEnvFile' '-D' '--debug' '--printExecutionStatistics' '--printDetailedExecutionStatistics' '--timestampReports' '-j' '--json' '--tui' '--checkUpdate' '--color' '--showSecrets' '--printProgress' '--matchInput' '--mi' '--ignoreResponseCodeUndocumentedCheck' '--iu' '--ignoreResponseBodyCheck' '--ib' '--checkFieldInResponse' '--ignoreErrorLeaksCheck' '--ie' '--ignoreResponseContentTypeCheck' '--it' '-k' '--skipReportingForIgnored' '--sri' '--skipReportingForSuccess' '--srs' '--skipReportingForWarning' '--srw' '-b' '--blackbox' '--fillTimeBudget' '--withRandom' '--nameReplace' '--simpleReplace' '--random' '-h' '--help' '-V' '--version'"
+  local arg_opts="'--configFile' '--maxRequestsPerMinute' '--maxRateLimitRetries' '--maxRetryAfterInSec' '--connectionTimeout' '--writeTimeout' '--readTimeout' '--callTimeout' '--maxResponseBytes' '--userAgent' '-c' '--contract' '-s' '--server' '--sslKeystore' '--sslKeystorePwd' '--sslKeyPwd' '--envFile' '--basicAuth' '--proxyHost' '--proxyPort' '--authRefreshScript' '--ars' '--authRefreshInterval' '--ari' '--wfcAuth' '--wfcAuthName' '-l' '--log' '-g' '--skipLog' '-O' '--onlyLog' '--reportFormat' '-o' '--output' '--tuiMaxResults' '--maxResponseTimeInMs' '--verbosity' '--mask' '--maskHeaders' '--maskFields' '--matchResponseCodes' '--mc' '--matchResponseSize' '--ms' '--matchResponseWords' '--mw' '--matchResponseLines' '--ml' '--matchResponseRegex' '--mr' '-i' '--ignoreResponseCodes' '--ic' '--ignoreResponseSize' '--is' '--ignoreResponseWords' '--iw' '--ignoreResponseLines' '--il' '--ignoreResponseRegex' '--ir' '--stopAfterTimeInSec' '--st' '--stopAfterErrors' '--se' '--stopAfterTests' '--stopAfterMutations' '--sm' '-w' '--words' '--correlations' '--correlate' '--headers' '-H' '--header' '--data' '-X' '--httpMethod' '--targetFields' '--seed'"
   local reportFormat_option_args=("HTML_ONLY" "HTML_JS" "JUNIT" "WFC_REPORT") # --reportFormat values
   local verbosity_option_args=("SUMMARY" "DETAILED") # --verbosity values
   local httpMethod_option_args=("POST" "PUT" "GET" "TRACE" "DELETE" "PATCH" "HEAD" "OPTIONS" "CONNECT" "COPY" "MOVE" "PROPPATCH" "PROPFIND" "MKCOL" "LOCK" "UNLOCK" "SEARCH" "BIND" "UNBIND" "REBIND" "MKREDIRECTREF" "UPDATEREDIRECTREF" "ORDERPATCH" "ACL" "REPORT" "DIFF" "VERIFY" "PUBLISH" "UNPUBLISH" "BATCH" "VIEW" "PURGE" "DEBUG" "SUBSCRIBE" "UNSUBSCRIBE" "MERGE" "INDEX") # --httpMethod values
@@ -1178,7 +1211,7 @@ function _picocli_cats_template() {
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
       return $?
       ;;
-    '--basicAuth'|'--basicauth')
+    '--basicAuth')
       return
       ;;
     '--proxyHost')
@@ -1230,7 +1263,13 @@ function _picocli_cats_template() {
       COMPREPLY=( $( compReplyArray "${verbosity_option_args[@]}" ) )
       return $?
       ;;
-    '--mask'|'--maskHeaders'|'--maskFields')
+    '--mask')
+      return
+      ;;
+    '--maskHeaders')
+      return
+      ;;
+    '--maskFields')
       return
       ;;
     '--matchResponseCodes'|'--mc')
@@ -1272,7 +1311,7 @@ function _picocli_cats_template() {
     '--stopAfterTests'|'--stopAfterMutations'|'--sm')
       return
       ;;
-    '--words'|'-w')
+    '-w'|'--words')
       local IFS=$'\n'
       type compopt &>/dev/null && compopt -o filenames
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
@@ -1293,225 +1332,15 @@ function _picocli_cats_template() {
     '-H'|'--header')
       return
       ;;
-    '--data'|'-d')
+    '--data')
       return
       ;;
-    '--httpMethod'|'-X')
+    '-X'|'--httpMethod')
       local IFS=$'\n'
       COMPREPLY=( $( compReplyArray "${httpMethod_option_args[@]}" ) )
       return $?
       ;;
-    '--targetFields'|'-t')
-      return
-      ;;
-    '--seed')
-      return
-      ;;
-  esac
-
-  if [[ "${curr_word}" == -* ]]; then
-    COMPREPLY=( $(compgen -W "${flag_opts} ${arg_opts}" -- "${curr_word}") )
-  else
-    local positionals=""
-    local IFS=$'\n'
-    COMPREPLY=( $(compgen -W "${commands// /$'\n'}${IFS}${positionals}" -- "${curr_word}") )
-  fi
-}
-
-# Generates completions for the options and subcommands of the `fuzz` subcommand.
-function _picocli_cats_fuzz() {
-  # Get completion data
-  local curr_word=${COMP_WORDS[COMP_CWORD]}
-  local prev_word=${COMP_WORDS[COMP_CWORD-1]}
-
-  local commands=""
-  local flag_opts="'--insecure' '--noEnvFile' '--no-env-file' '-D' '--debug' '--printExecutionStatistics' '--printDetailedExecutionStatistics' '--timestampReports' '-j' '--json' '--tui' '--checkUpdate' '--color' '--showSecrets' '--printProgress' '--matchInput' '--mi' '--ignoreResponseCodeUndocumentedCheck' '--iu' '--ignoreResponseBodyCheck' '--ib' '--checkFieldInResponse' '--ignoreErrorLeaksCheck' '--ie' '--ignoreResponseContentTypeCheck' '--it' '-k' '--skipReportingForIgnoredCodes' '--skipReportingForIgnored' '--sri' '--srs' '--skipReportingForSuccess' '--srw' '--skipReportingForWarning' '-b' '--blackbox' '--fillTimeBudget' '--withRandom' '--nameReplace' '--simpleReplace' '--random' '-h' '--help' '-V' '--version'"
-  local arg_opts="'--configFile' '--maxRequestsPerMinute' '--maxRateLimitRetries' '--maxRetryAfterInSec' '--connectionTimeout' '--writeTimeout' '--readTimeout' '--callTimeout' '--maxResponseBytes' '--userAgent' '-c' '--contract' '-s' '--server' '--sslKeystore' '--sslKeystorePwd' '--sslKeyPwd' '--envFile' '--basicAuth' '--basicauth' '--proxyHost' '--proxyPort' '--authRefreshScript' '--ars' '--authRefreshInterval' '--ari' '--wfcAuth' '--wfcAuthName' '-l' '--log' '-g' '--skipLog' '-O' '--onlyLog' '--reportFormat' '-o' '--output' '--tuiMaxResults' '--maxResponseTimeInMs' '--verbosity' '--mask' '--maskHeaders' '--maskFields' '--matchResponseCodes' '--mc' '--matchResponseSize' '--ms' '--matchResponseWords' '--mw' '--matchResponseLines' '--ml' '--matchResponseRegex' '--mr' '-i' '--ignoreResponseCodes' '--ic' '--ignoreResponseSize' '--is' '--ignoreResponseWords' '--iw' '--ignoreResponseLines' '--il' '--ignoreResponseRegex' '--ir' '--stopAfterTimeInSec' '--st' '--stopAfterErrors' '--se' '--stopAfterTests' '--stopAfterMutations' '--sm' '--words' '-w' '--correlations' '--correlate' '--headers' '-H' '--header' '--data' '-d' '--httpMethod' '-X' '--targetFields' '-t' '--seed'"
-  local reportFormat_option_args=("HTML_ONLY" "HTML_JS" "JUNIT" "WFC_REPORT") # --reportFormat values
-  local verbosity_option_args=("SUMMARY" "DETAILED") # --verbosity values
-  local httpMethod_option_args=("POST" "PUT" "GET" "TRACE" "DELETE" "PATCH" "HEAD" "OPTIONS" "CONNECT" "COPY" "MOVE" "PROPPATCH" "PROPFIND" "MKCOL" "LOCK" "UNLOCK" "SEARCH" "BIND" "UNBIND" "REBIND" "MKREDIRECTREF" "UPDATEREDIRECTREF" "ORDERPATCH" "ACL" "REPORT" "DIFF" "VERIFY" "PUBLISH" "UNPUBLISH" "BATCH" "VIEW" "PURGE" "DEBUG" "SUBSCRIBE" "UNSUBSCRIBE" "MERGE" "INDEX") # --httpMethod values
-
-  type compopt &>/dev/null && compopt +o default
-
-  case ${prev_word} in
-    '--configFile')
-      local IFS=$'\n'
-      type compopt &>/dev/null && compopt -o filenames
-      COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
-      return $?
-      ;;
-    '--maxRequestsPerMinute')
-      return
-      ;;
-    '--maxRateLimitRetries')
-      return
-      ;;
-    '--maxRetryAfterInSec')
-      return
-      ;;
-    '--connectionTimeout')
-      return
-      ;;
-    '--writeTimeout')
-      return
-      ;;
-    '--readTimeout')
-      return
-      ;;
-    '--callTimeout')
-      return
-      ;;
-    '--maxResponseBytes')
-      return
-      ;;
-    '--userAgent')
-      return
-      ;;
-    '-c'|'--contract')
-      return
-      ;;
-    '-s'|'--server')
-      return
-      ;;
-    '--sslKeystore')
-      return
-      ;;
-    '--sslKeystorePwd')
-      return
-      ;;
-    '--sslKeyPwd')
-      return
-      ;;
-    '--envFile')
-      local IFS=$'\n'
-      type compopt &>/dev/null && compopt -o filenames
-      COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
-      return $?
-      ;;
-    '--basicAuth'|'--basicauth')
-      return
-      ;;
-    '--proxyHost')
-      return
-      ;;
-    '--proxyPort')
-      return
-      ;;
-    '--authRefreshScript'|'--ars')
-      return
-      ;;
-    '--authRefreshInterval'|'--ari')
-      return
-      ;;
-    '--wfcAuth')
-      local IFS=$'\n'
-      type compopt &>/dev/null && compopt -o filenames
-      COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
-      return $?
-      ;;
-    '--wfcAuthName')
-      return
-      ;;
-    '-l'|'--log')
-      return
-      ;;
-    '-g'|'--skipLog')
-      return
-      ;;
-    '-O'|'--onlyLog')
-      return
-      ;;
-    '--reportFormat')
-      local IFS=$'\n'
-      COMPREPLY=( $( compReplyArray "${reportFormat_option_args[@]}" ) )
-      return $?
-      ;;
-    '-o'|'--output')
-      return
-      ;;
-    '--tuiMaxResults')
-      return
-      ;;
-    '--maxResponseTimeInMs')
-      return
-      ;;
-    '--verbosity')
-      local IFS=$'\n'
-      COMPREPLY=( $( compReplyArray "${verbosity_option_args[@]}" ) )
-      return $?
-      ;;
-    '--mask'|'--maskHeaders'|'--maskFields')
-      return
-      ;;
-    '--matchResponseCodes'|'--mc')
-      return
-      ;;
-    '--matchResponseSize'|'--ms')
-      return
-      ;;
-    '--matchResponseWords'|'--mw')
-      return
-      ;;
-    '--matchResponseLines'|'--ml')
-      return
-      ;;
-    '--matchResponseRegex'|'--mr')
-      return
-      ;;
-    '-i'|'--ignoreResponseCodes'|'--ic')
-      return
-      ;;
-    '--ignoreResponseSize'|'--is')
-      return
-      ;;
-    '--ignoreResponseWords'|'--iw')
-      return
-      ;;
-    '--ignoreResponseLines'|'--il')
-      return
-      ;;
-    '--ignoreResponseRegex'|'--ir')
-      return
-      ;;
-    '--stopAfterTimeInSec'|'--st')
-      return
-      ;;
-    '--stopAfterErrors'|'--se')
-      return
-      ;;
-    '--stopAfterTests'|'--stopAfterMutations'|'--sm')
-      return
-      ;;
-    '--words'|'-w')
-      local IFS=$'\n'
-      type compopt &>/dev/null && compopt -o filenames
-      COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
-      return $?
-      ;;
-    '--correlations'|'--correlate')
-      local IFS=$'\n'
-      type compopt &>/dev/null && compopt -o filenames
-      COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
-      return $?
-      ;;
-    '--headers')
-      local IFS=$'\n'
-      type compopt &>/dev/null && compopt -o filenames
-      COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
-      return $?
-      ;;
-    '-H'|'--header')
-      return
-      ;;
-    '--data'|'-d')
-      return
-      ;;
-    '--httpMethod'|'-X')
-      local IFS=$'\n'
-      COMPREPLY=( $( compReplyArray "${httpMethod_option_args[@]}" ) )
-      return $?
-      ;;
-    '--targetFields'|'-t')
+    '--targetFields')
       return
       ;;
     '--seed')
@@ -1536,7 +1365,7 @@ function _picocli_cats_lint() {
 
   local commands=""
   local flag_opts="'-D' '--debug' '--printExecutionStatistics' '--printDetailedExecutionStatistics' '--timestampReports' '-j' '--json' '--tui' '--checkUpdate' '--color' '--showSecrets' '--printProgress' '--strict' '--failOnNewWarnings' '--skipDeprecatedOperations' '-h' '--help' '-V' '--version'"
-  local arg_opts="'--configFile' '-l' '--log' '-g' '--skipLog' '-O' '--onlyLog' '--reportFormat' '-o' '--output' '--tuiMaxResults' '--maxResponseTimeInMs' '--verbosity' '--mask' '--maskHeaders' '--maskFields' '--pathNaming' '--pathVariablesNaming' '--queryParamsNaming' '--jsonObjectsNaming' '--jsonPropertiesNaming' '--headersNaming' '--enumsNaming' '--operationPrefixMapFile' '--failOn' '--qualityGate' '--baseline' '-c' '--contract' '--linters' '--linter' '--skipLinters' '--skipLinter' '-p' '--paths' '--path' '--skipPaths' '--skipPath' '-t' '--tags' '--tag' '--skipTags' '--skipTag' '--operationIds' '--operationId' '--skipOperationIds' '--skipOperationId' '--httpMethods' '--httpMethod' '-X' '--skipHttpMethods' '--skipHttpMethod' '--skipLintersForExtension' '--skipLinterForExtension'"
+  local arg_opts="'--configFile' '-l' '--log' '-g' '--skipLog' '-O' '--onlyLog' '--reportFormat' '-o' '--output' '--tuiMaxResults' '--maxResponseTimeInMs' '--verbosity' '--mask' '--maskHeaders' '--maskFields' '--pathNaming' '--pathVariablesNaming' '--queryParamsNaming' '--jsonObjectsNaming' '--jsonPropertiesNaming' '--headersNaming' '--enumsNaming' '--operationPrefixMapFile' '--failOn' '--qualityGate' '--baseline' '-c' '--contract' '--linters' '--linter' '--skipLinters' '--skipLinter' '-p' '--paths' '--path' '--skipPaths' '--skipPath' '-t' '--tags' '--tag' '--skipTags' '--skipTag' '--operationIds' '--operationId' '--skipOperationIds' '--skipOperationId' '-X' '--httpMethods' '--httpMethod' '--skipHttpMethods' '--skipHttpMethod' '--skipLintersForExtension' '--skipLinterForExtension'"
   local reportFormat_option_args=("HTML_ONLY" "HTML_JS" "JUNIT" "WFC_REPORT") # --reportFormat values
   local verbosity_option_args=("SUMMARY" "DETAILED") # --verbosity values
   local pathNaming_option_args=("SNAKE" "KEBAB" "HTTP_HEADER" "PASCAL" "CAMEL" "UPPER_UNDERSCORE" "LOWER_UNDERSCORE") # --pathNaming values
@@ -1586,7 +1415,13 @@ function _picocli_cats_lint() {
       COMPREPLY=( $( compReplyArray "${verbosity_option_args[@]}" ) )
       return $?
       ;;
-    '--mask'|'--maskHeaders'|'--maskFields')
+    '--mask')
+      return
+      ;;
+    '--maskHeaders')
+      return
+      ;;
+    '--maskFields')
       return
       ;;
     '--pathNaming')
@@ -1669,7 +1504,7 @@ function _picocli_cats_lint() {
     '--skipOperationIds'|'--skipOperationId')
       return
       ;;
-    '--httpMethods'|'--httpMethod'|'-X')
+    '-X'|'--httpMethods'|'--httpMethod')
       local IFS=$'\n'
       COMPREPLY=( $( compReplyArray "${httpMethods_option_args[@]}" ) )
       return $?
@@ -1697,10 +1532,22 @@ function _picocli_cats_lint() {
 function _picocli_cats_info() {
   # Get completion data
   local curr_word=${COMP_WORDS[COMP_CWORD]}
+  local prev_word=${COMP_WORDS[COMP_CWORD-1]}
 
   local commands=""
   local flag_opts="'-j' '--json' '-h' '--help' '-V' '--version'"
-  local arg_opts=""
+  local arg_opts="'--configFile'"
+
+  type compopt &>/dev/null && compopt +o default
+
+  case ${prev_word} in
+    '--configFile')
+      local IFS=$'\n'
+      type compopt &>/dev/null && compopt -o filenames
+      COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
+      return $?
+      ;;
+  esac
 
   if [[ "${curr_word}" == -* ]]; then
     COMPREPLY=( $(compgen -W "${flag_opts} ${arg_opts}" -- "${curr_word}") )
@@ -1718,17 +1565,23 @@ function _picocli_cats_stats() {
   local prev_word=${COMP_WORDS[COMP_CWORD-1]}
 
   local commands=""
-  local flag_opts="'-j' '--json' '-d' '--detailed' '-h' '--help' '-V' '--version'"
-  local arg_opts="'-c' '--contract' '-s' '--skip'"
+  local flag_opts="'-j' '--json' '--detailed' '-h' '--help' '-V' '--version'"
+  local arg_opts="'--configFile' '-c' '--contract' '--skip'"
   local skip_option_args=("TITLE" "DESCRIPTION" "VERSION" "DOCS" "OPENAPI_VERSION" "PATHS" "OPERATIONS" "DEPRECATED_OPERATIONS" "DEPRECATED_HEADERS" "OPERATIONS_MISSING_DESCRIPTION" "SERVERS" "SECURITY_SCHEMES" "UNUSED_SCHEMES" "TAGS" "TAGS_OPERATIONS" "VERSIONING" "CONSUMES" "PRODUCES" "HTTP_METHODS" "RATE_LIMIT" "TRACING" "IDEMPOTENCY" "AUTHENTICATION" "RESPONSE_CODES" "EXTENSIONS" "PAGINATION" "MONITORING") # --skip values
 
   type compopt &>/dev/null && compopt +o default
 
   case ${prev_word} in
+    '--configFile')
+      local IFS=$'\n'
+      type compopt &>/dev/null && compopt -o filenames
+      COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
+      return $?
+      ;;
     '-c'|'--contract')
       return
       ;;
-    '-s'|'--skip')
+    '--skip')
       local IFS=$'\n'
       COMPREPLY=( $( compReplyArray "${skip_option_args[@]}" ) )
       return $?
@@ -1751,12 +1604,18 @@ function _picocli_cats_validate() {
   local prev_word=${COMP_WORDS[COMP_CWORD-1]}
 
   local commands=""
-  local flag_opts="'-j' '--json' '-d' '--detailed' '-h' '--help' '-V' '--version'"
-  local arg_opts="'-c' '--contract'"
+  local flag_opts="'-j' '--json' '--detailed' '-h' '--help' '-V' '--version'"
+  local arg_opts="'--configFile' '-c' '--contract'"
 
   type compopt &>/dev/null && compopt +o default
 
   case ${prev_word} in
+    '--configFile')
+      local IFS=$'\n'
+      type compopt &>/dev/null && compopt -o filenames
+      COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
+      return $?
+      ;;
     '-c'|'--contract')
       return
       ;;
@@ -1778,8 +1637,8 @@ function _picocli_cats_random() {
   local prev_word=${COMP_WORDS[COMP_CWORD-1]}
 
   local commands=""
-  local flag_opts="'--insecure' '--noEnvFile' '--no-env-file' '-D' '--debug' '--printExecutionStatistics' '--printDetailedExecutionStatistics' '--timestampReports' '-j' '--json' '--tui' '--checkUpdate' '--color' '--showSecrets' '--printProgress' '--matchInput' '--mi' '--ignoreResponseCodeUndocumentedCheck' '--iu' '--ignoreResponseBodyCheck' '--ib' '--checkFieldInResponse' '--ignoreErrorLeaksCheck' '--ie' '--ignoreResponseContentTypeCheck' '--it' '-k' '--skipReportingForIgnoredCodes' '--skipReportingForIgnored' '--sri' '--srs' '--skipReportingForSuccess' '--srw' '--skipReportingForWarning' '-b' '--blackbox' '--fillTimeBudget' '--withRandom' '-h' '--help' '-V' '--version'"
-  local arg_opts="'--configFile' '--maxRequestsPerMinute' '--maxRateLimitRetries' '--maxRetryAfterInSec' '--connectionTimeout' '--writeTimeout' '--readTimeout' '--callTimeout' '--maxResponseBytes' '--userAgent' '-c' '--contract' '-s' '--server' '--sslKeystore' '--sslKeystorePwd' '--sslKeyPwd' '--envFile' '--basicAuth' '--basicauth' '--proxyHost' '--proxyPort' '--authRefreshScript' '--ars' '--authRefreshInterval' '--ari' '--wfcAuth' '--wfcAuthName' '-l' '--log' '-g' '--skipLog' '-O' '--onlyLog' '--reportFormat' '-o' '--output' '--tuiMaxResults' '--maxResponseTimeInMs' '--verbosity' '--mask' '--maskHeaders' '--maskFields' '--matchResponseCodes' '--mc' '--matchResponseSize' '--ms' '--matchResponseWords' '--mw' '--matchResponseLines' '--ml' '--matchResponseRegex' '--mr' '-i' '--ignoreResponseCodes' '--ic' '--ignoreResponseSize' '--is' '--ignoreResponseWords' '--iw' '--ignoreResponseLines' '--il' '--ignoreResponseRegex' '--ir' '--errorLeaksKeywords' '-K' '--fuzzersConfig' '--urlParams' '-P' '--urlParam' '--headers' '-H' '--header' '--queryParams' '--pathsRunOrder' '-Q' '--queryParam' '--refData' '-R' '--refDataParam' '--functionalFlow' '--functionalFuzzerFile' '--correlations' '--correlate' '--securityFuzzerFile' '--export-refdata' '--exportRefData' '--mutators' '-m' '--stopAfterTimeInSec' '--st' '--stopAfterErrors' '--se' '--stopAfterTests' '--stopAfterMutations' '--sm' '--httpMethod' '-X' '--contentType' '--oneOfSelection' '--anyOfSelection' '--path' '-p' '--seed'"
+  local flag_opts="'--insecure' '--noEnvFile' '-D' '--debug' '--printExecutionStatistics' '--printDetailedExecutionStatistics' '--timestampReports' '-j' '--json' '--tui' '--checkUpdate' '--color' '--showSecrets' '--printProgress' '--matchInput' '--mi' '--ignoreResponseCodeUndocumentedCheck' '--iu' '--ignoreResponseBodyCheck' '--ib' '--checkFieldInResponse' '--ignoreErrorLeaksCheck' '--ie' '--ignoreResponseContentTypeCheck' '--it' '-k' '--skipReportingForIgnored' '--sri' '--skipReportingForSuccess' '--srs' '--skipReportingForWarning' '--srw' '-b' '--blackbox' '--fillTimeBudget' '--withRandom' '-h' '--help' '-V' '--version'"
+  local arg_opts="'--configFile' '--maxRequestsPerMinute' '--maxRateLimitRetries' '--maxRetryAfterInSec' '--connectionTimeout' '--writeTimeout' '--readTimeout' '--callTimeout' '--maxResponseBytes' '--userAgent' '-c' '--contract' '-s' '--server' '--sslKeystore' '--sslKeystorePwd' '--sslKeyPwd' '--envFile' '--basicAuth' '--proxyHost' '--proxyPort' '--authRefreshScript' '--ars' '--authRefreshInterval' '--ari' '--wfcAuth' '--wfcAuthName' '-l' '--log' '-g' '--skipLog' '-O' '--onlyLog' '--reportFormat' '-o' '--output' '--tuiMaxResults' '--maxResponseTimeInMs' '--verbosity' '--mask' '--maskHeaders' '--maskFields' '--matchResponseCodes' '--mc' '--matchResponseSize' '--ms' '--matchResponseWords' '--mw' '--matchResponseLines' '--ml' '--matchResponseRegex' '--mr' '-i' '--ignoreResponseCodes' '--ic' '--ignoreResponseSize' '--is' '--ignoreResponseWords' '--iw' '--ignoreResponseLines' '--il' '--ignoreResponseRegex' '--ir' '-K' '--errorLeaksKeywords' '--fuzzersConfig' '--urlParams' '-P' '--urlParam' '--headers' '-H' '--header' '--queryParams' '--pathsRunOrder' '-Q' '--queryParam' '--refData' '-R' '--refDataParam' '--functionalFlow' '--correlations' '--correlate' '--securityFlow' '--exportRefData' '--stepTags' '--stepTag' '--skipStepTags' '--skipStepTag' '-m' '--mutators' '--stopAfterTimeInSec' '--st' '--stopAfterErrors' '--se' '--stopAfterTests' '--stopAfterMutations' '--sm' '-X' '--httpMethod' '--contentType' '--oneOfSelection' '--anyOfSelection' '-p' '--path' '--seed'"
   local reportFormat_option_args=("HTML_ONLY" "HTML_JS" "JUNIT" "WFC_REPORT") # --reportFormat values
   local verbosity_option_args=("SUMMARY" "DETAILED") # --verbosity values
   local httpMethod_option_args=("POST" "PUT" "GET" "TRACE" "DELETE" "PATCH" "HEAD" "OPTIONS" "CONNECT" "COPY" "MOVE" "PROPPATCH" "PROPFIND" "MKCOL" "LOCK" "UNLOCK" "SEARCH" "BIND" "UNBIND" "REBIND" "MKREDIRECTREF" "UPDATEREDIRECTREF" "ORDERPATCH" "ACL" "REPORT" "DIFF" "VERIFY" "PUBLISH" "UNPUBLISH" "BATCH" "VIEW" "PURGE" "DEBUG" "SUBSCRIBE" "UNSUBSCRIBE" "MERGE" "INDEX") # --httpMethod values
@@ -1841,7 +1700,7 @@ function _picocli_cats_random() {
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
       return $?
       ;;
-    '--basicAuth'|'--basicauth')
+    '--basicAuth')
       return
       ;;
     '--proxyHost')
@@ -1893,7 +1752,13 @@ function _picocli_cats_random() {
       COMPREPLY=( $( compReplyArray "${verbosity_option_args[@]}" ) )
       return $?
       ;;
-    '--mask'|'--maskHeaders'|'--maskFields')
+    '--mask')
+      return
+      ;;
+    '--maskHeaders')
+      return
+      ;;
+    '--maskFields')
       return
       ;;
     '--matchResponseCodes'|'--mc')
@@ -1926,7 +1791,7 @@ function _picocli_cats_random() {
     '--ignoreResponseRegex'|'--ir')
       return
       ;;
-    '--errorLeaksKeywords'|'-K')
+    '-K'|'--errorLeaksKeywords')
       local IFS=$'\n'
       type compopt &>/dev/null && compopt -o filenames
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
@@ -1977,7 +1842,7 @@ function _picocli_cats_random() {
     '-R'|'--refDataParam')
       return
       ;;
-    '--functionalFlow'|'--functionalFuzzerFile')
+    '--functionalFlow')
       local IFS=$'\n'
       type compopt &>/dev/null && compopt -o filenames
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
@@ -1989,19 +1854,25 @@ function _picocli_cats_random() {
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
       return $?
       ;;
-    '--securityFuzzerFile')
+    '--securityFlow')
       local IFS=$'\n'
       type compopt &>/dev/null && compopt -o filenames
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
       return $?
       ;;
-    '--export-refdata'|'--exportRefData')
+    '--exportRefData')
       local IFS=$'\n'
       type compopt &>/dev/null && compopt -o filenames
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
       return $?
       ;;
-    '--mutators'|'-m')
+    '--stepTags'|'--stepTag')
+      return
+      ;;
+    '--skipStepTags'|'--skipStepTag')
+      return
+      ;;
+    '-m'|'--mutators')
       local IFS=$'\n'
       type compopt &>/dev/null && compopt -o filenames
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
@@ -2016,7 +1887,7 @@ function _picocli_cats_random() {
     '--stopAfterTests'|'--stopAfterMutations'|'--sm')
       return
       ;;
-    '--httpMethod'|'-X')
+    '-X'|'--httpMethod')
       local IFS=$'\n'
       COMPREPLY=( $( compReplyArray "${httpMethod_option_args[@]}" ) )
       return $?
@@ -2027,7 +1898,7 @@ function _picocli_cats_random() {
     '--oneOfSelection'|'--anyOfSelection')
       return
       ;;
-    '--path'|'-p')
+    '-p'|'--path')
       return
       ;;
     '--seed')
@@ -2052,30 +1923,36 @@ function _picocli_cats_generate() {
 
   local commands=""
   local flag_opts="'-D' '--debug' '--pretty' '--useExamples' '-h' '--help' '-V' '--version'"
-  local arg_opts="'-c' '--contract' '--httpMethod' '-X' '--path' '-p' '--limit' '-l' '--contentType' '--selfReferenceDepth' '-L' '--seed'"
+  local arg_opts="'--configFile' '-c' '--contract' '-X' '--httpMethod' '-p' '--path' '--limit' '--contentType' '-L' '--selfReferenceDepth' '--seed'"
   local httpMethod_option_args=("POST" "PUT" "GET" "TRACE" "DELETE" "PATCH" "HEAD" "OPTIONS" "CONNECT" "COPY" "MOVE" "PROPPATCH" "PROPFIND" "MKCOL" "LOCK" "UNLOCK" "SEARCH" "BIND" "UNBIND" "REBIND" "MKREDIRECTREF" "UPDATEREDIRECTREF" "ORDERPATCH" "ACL" "REPORT" "DIFF" "VERIFY" "PUBLISH" "UNPUBLISH" "BATCH" "VIEW" "PURGE" "DEBUG" "SUBSCRIBE" "UNSUBSCRIBE" "MERGE" "INDEX") # --httpMethod values
 
   type compopt &>/dev/null && compopt +o default
 
   case ${prev_word} in
+    '--configFile')
+      local IFS=$'\n'
+      type compopt &>/dev/null && compopt -o filenames
+      COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
+      return $?
+      ;;
     '-c'|'--contract')
       return
       ;;
-    '--httpMethod'|'-X')
+    '-X'|'--httpMethod')
       local IFS=$'\n'
       COMPREPLY=( $( compReplyArray "${httpMethod_option_args[@]}" ) )
       return $?
       ;;
-    '--path'|'-p')
+    '-p'|'--path')
       return
       ;;
-    '--limit'|'-l')
+    '--limit')
       return
       ;;
     '--contentType')
       return
       ;;
-    '--selfReferenceDepth'|'-L')
+    '-L'|'--selfReferenceDepth')
       return
       ;;
     '--seed')
@@ -2100,13 +1977,19 @@ function _picocli_cats_explain() {
 
   local commands=""
   local flag_opts="'-h' '--help' '-V' '--version'"
-  local arg_opts="'-t' '--type'"
+  local arg_opts="'--configFile' '--type'"
   local type_option_args=("FUZZER" "LINTER" "PROFILE" "MUTATOR" "RESPONSE_CODE" "ERROR_REASON") # --type values
 
   type compopt &>/dev/null && compopt +o default
 
   case ${prev_word} in
-    '-t'|'--type')
+    '--configFile')
+      local IFS=$'\n'
+      type compopt &>/dev/null && compopt -o filenames
+      COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
+      return $?
+      ;;
+    '--type')
       local IFS=$'\n'
       COMPREPLY=( $( compReplyArray "${type_option_args[@]}" ) )
       return $?
@@ -2129,8 +2012,8 @@ function _picocli_cats_smoke() {
   local prev_word=${COMP_WORDS[COMP_CWORD-1]}
 
   local commands=""
-  local flag_opts="'--insecure' '--noEnvFile' '--no-env-file' '-d' '--dryRun' '--skipDeprecatedOperations' '-D' '--debug' '--printExecutionStatistics' '--printDetailedExecutionStatistics' '--timestampReports' '-j' '--json' '--tui' '--checkUpdate' '--color' '--showSecrets' '--printProgress' '--includeDelete' '-h' '--help' '-V' '--version'"
-  local arg_opts="'--configFile' '--maxRequestsPerMinute' '--maxRateLimitRetries' '--maxRetryAfterInSec' '--connectionTimeout' '--writeTimeout' '--readTimeout' '--callTimeout' '--maxResponseBytes' '--userAgent' '-c' '--contract' '-s' '--server' '--sslKeystore' '--sslKeystorePwd' '--sslKeyPwd' '--envFile' '--basicAuth' '--basicauth' '--proxyHost' '--proxyPort' '--authRefreshScript' '--ars' '--authRefreshInterval' '--ari' '--wfcAuth' '--wfcAuthName' '--errorLeaksKeywords' '-K' '--fuzzersConfig' '--urlParams' '-P' '--urlParam' '--headers' '-H' '--header' '--queryParams' '--pathsRunOrder' '-Q' '--queryParam' '--refData' '-R' '--refDataParam' '--functionalFlow' '--functionalFuzzerFile' '--correlations' '--correlate' '--securityFuzzerFile' '--export-refdata' '--exportRefData' '--mutators' '-m' '-f' '--fuzzers' '--fuzzer' '-p' '--paths' '--path' '--skipPaths' '--skipPath' '--skipFuzzers' '--skipFuzzer' '--httpMethods' '--httpMethod' '-X' '--skipHttpMethods' '--skipHttpMethod' '--fieldTypes' '--fieldType' '--skipFieldTypes' '--skipFieldType' '--fieldFormats' '--fieldFormat' '--skipFieldFormats' '--skipFieldFormat' '--skipFields' '--skipField' '--skipHeaders' '--skipHeader' '-t' '--tags' '--tag' '--skipTags' '--skipTag' '--operationIds' '--operationId' '--skipOperationIds' '--skipOperationId' '--skipFuzzersForExtension' '--skipFuzzerForExtension' '--profile' '--profileFile' '--mode' '-l' '--log' '-g' '--skipLog' '-O' '--onlyLog' '--reportFormat' '-o' '--output' '--tuiMaxResults' '--maxResponseTimeInMs' '--verbosity' '--mask' '--maskHeaders' '--maskFields'"
+  local flag_opts="'--insecure' '--noEnvFile' '-d' '--dryRun' '--skipDeprecatedOperations' '-D' '--debug' '--printExecutionStatistics' '--printDetailedExecutionStatistics' '--timestampReports' '-j' '--json' '--tui' '--checkUpdate' '--color' '--showSecrets' '--printProgress' '--includeDelete' '-h' '--help' '-V' '--version'"
+  local arg_opts="'--configFile' '--maxRequestsPerMinute' '--maxRateLimitRetries' '--maxRetryAfterInSec' '--connectionTimeout' '--writeTimeout' '--readTimeout' '--callTimeout' '--maxResponseBytes' '--userAgent' '-c' '--contract' '-s' '--server' '--sslKeystore' '--sslKeystorePwd' '--sslKeyPwd' '--envFile' '--basicAuth' '--proxyHost' '--proxyPort' '--authRefreshScript' '--ars' '--authRefreshInterval' '--ari' '--wfcAuth' '--wfcAuthName' '-K' '--errorLeaksKeywords' '--fuzzersConfig' '--urlParams' '-P' '--urlParam' '--headers' '-H' '--header' '--queryParams' '--pathsRunOrder' '-Q' '--queryParam' '--refData' '-R' '--refDataParam' '--functionalFlow' '--correlations' '--correlate' '--securityFlow' '--exportRefData' '--stepTags' '--stepTag' '--skipStepTags' '--skipStepTag' '-m' '--mutators' '-f' '--fuzzers' '--fuzzer' '-p' '--paths' '--path' '--skipPaths' '--skipPath' '--skipFuzzers' '--skipFuzzer' '-X' '--httpMethods' '--httpMethod' '--skipHttpMethods' '--skipHttpMethod' '--fieldTypes' '--fieldType' '--skipFieldTypes' '--skipFieldType' '--fieldFormats' '--fieldFormat' '--skipFieldFormats' '--skipFieldFormat' '--skipFields' '--skipField' '--skipHeaders' '--skipHeader' '-t' '--tags' '--tag' '--skipTags' '--skipTag' '--operationIds' '--operationId' '--skipOperationIds' '--skipOperationId' '--skipFuzzersForExtension' '--skipFuzzerForExtension' '--profile' '--profileFile' '--mode' '-l' '--log' '-g' '--skipLog' '-O' '--onlyLog' '--reportFormat' '-o' '--output' '--tuiMaxResults' '--maxResponseTimeInMs' '--verbosity' '--mask' '--maskHeaders' '--maskFields'"
   local httpMethods_option_args=("POST" "PUT" "GET" "TRACE" "DELETE" "PATCH" "HEAD" "OPTIONS" "CONNECT" "COPY" "MOVE" "PROPPATCH" "PROPFIND" "MKCOL" "LOCK" "UNLOCK" "SEARCH" "BIND" "UNBIND" "REBIND" "MKREDIRECTREF" "UPDATEREDIRECTREF" "ORDERPATCH" "ACL" "REPORT" "DIFF" "VERIFY" "PUBLISH" "UNPUBLISH" "BATCH" "VIEW" "PURGE" "DEBUG" "SUBSCRIBE" "UNSUBSCRIBE" "MERGE" "INDEX") # --httpMethods values
   local skippedHttpMethods_option_args=("POST" "PUT" "GET" "TRACE" "DELETE" "PATCH" "HEAD" "OPTIONS" "CONNECT" "COPY" "MOVE" "PROPPATCH" "PROPFIND" "MKCOL" "LOCK" "UNLOCK" "SEARCH" "BIND" "UNBIND" "REBIND" "MKREDIRECTREF" "UPDATEREDIRECTREF" "ORDERPATCH" "ACL" "REPORT" "DIFF" "VERIFY" "PUBLISH" "UNPUBLISH" "BATCH" "VIEW" "PURGE" "DEBUG" "SUBSCRIBE" "UNSUBSCRIBE" "MERGE" "INDEX") # --skipHttpMethods values
   local fieldTypes_option_args=("STRING" "NUMBER" "INTEGER" "BOOLEAN") # --fieldTypes values
@@ -2198,7 +2081,7 @@ function _picocli_cats_smoke() {
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
       return $?
       ;;
-    '--basicAuth'|'--basicauth')
+    '--basicAuth')
       return
       ;;
     '--proxyHost')
@@ -2222,7 +2105,7 @@ function _picocli_cats_smoke() {
     '--wfcAuthName')
       return
       ;;
-    '--errorLeaksKeywords'|'-K')
+    '-K'|'--errorLeaksKeywords')
       local IFS=$'\n'
       type compopt &>/dev/null && compopt -o filenames
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
@@ -2273,7 +2156,7 @@ function _picocli_cats_smoke() {
     '-R'|'--refDataParam')
       return
       ;;
-    '--functionalFlow'|'--functionalFuzzerFile')
+    '--functionalFlow')
       local IFS=$'\n'
       type compopt &>/dev/null && compopt -o filenames
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
@@ -2285,19 +2168,25 @@ function _picocli_cats_smoke() {
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
       return $?
       ;;
-    '--securityFuzzerFile')
+    '--securityFlow')
       local IFS=$'\n'
       type compopt &>/dev/null && compopt -o filenames
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
       return $?
       ;;
-    '--export-refdata'|'--exportRefData')
+    '--exportRefData')
       local IFS=$'\n'
       type compopt &>/dev/null && compopt -o filenames
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
       return $?
       ;;
-    '--mutators'|'-m')
+    '--stepTags'|'--stepTag')
+      return
+      ;;
+    '--skipStepTags'|'--skipStepTag')
+      return
+      ;;
+    '-m'|'--mutators')
       local IFS=$'\n'
       type compopt &>/dev/null && compopt -o filenames
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
@@ -2315,7 +2204,7 @@ function _picocli_cats_smoke() {
     '--skipFuzzers'|'--skipFuzzer')
       return
       ;;
-    '--httpMethods'|'--httpMethod'|'-X')
+    '-X'|'--httpMethods'|'--httpMethod')
       local IFS=$'\n'
       COMPREPLY=( $( compReplyArray "${httpMethods_option_args[@]}" ) )
       return $?
@@ -2408,7 +2297,13 @@ function _picocli_cats_smoke() {
       COMPREPLY=( $( compReplyArray "${verbosity_option_args[@]}" ) )
       return $?
       ;;
-    '--mask'|'--maskHeaders'|'--maskFields')
+    '--mask')
+      return
+      ;;
+    '--maskHeaders')
+      return
+      ;;
+    '--maskFields')
       return
       ;;
   esac
@@ -2429,8 +2324,8 @@ function _picocli_cats_probe() {
   local prev_word=${COMP_WORDS[COMP_CWORD-1]}
 
   local commands=""
-  local flag_opts="'--insecure' '--noEnvFile' '--no-env-file' '-d' '--dryRun' '--skipDeprecatedOperations' '-D' '--debug' '--printExecutionStatistics' '--printDetailedExecutionStatistics' '--timestampReports' '-j' '--json' '--tui' '--checkUpdate' '--color' '--showSecrets' '--printProgress' '--includeDelete' '-h' '--help' '-V' '--version'"
-  local arg_opts="'--configFile' '--maxRequestsPerMinute' '--maxRateLimitRetries' '--maxRetryAfterInSec' '--connectionTimeout' '--writeTimeout' '--readTimeout' '--callTimeout' '--maxResponseBytes' '--userAgent' '-c' '--contract' '-s' '--server' '--sslKeystore' '--sslKeystorePwd' '--sslKeyPwd' '--envFile' '--basicAuth' '--basicauth' '--proxyHost' '--proxyPort' '--authRefreshScript' '--ars' '--authRefreshInterval' '--ari' '--wfcAuth' '--wfcAuthName' '--errorLeaksKeywords' '-K' '--fuzzersConfig' '--urlParams' '-P' '--urlParam' '--headers' '-H' '--header' '--queryParams' '--pathsRunOrder' '-Q' '--queryParam' '--refData' '-R' '--refDataParam' '--functionalFlow' '--functionalFuzzerFile' '--correlations' '--correlate' '--securityFuzzerFile' '--export-refdata' '--exportRefData' '--mutators' '-m' '-f' '--fuzzers' '--fuzzer' '-p' '--paths' '--path' '--skipPaths' '--skipPath' '--skipFuzzers' '--skipFuzzer' '--httpMethods' '--httpMethod' '-X' '--skipHttpMethods' '--skipHttpMethod' '--fieldTypes' '--fieldType' '--skipFieldTypes' '--skipFieldType' '--fieldFormats' '--fieldFormat' '--skipFieldFormats' '--skipFieldFormat' '--skipFields' '--skipField' '--skipHeaders' '--skipHeader' '-t' '--tags' '--tag' '--skipTags' '--skipTag' '--operationIds' '--operationId' '--skipOperationIds' '--skipOperationId' '--skipFuzzersForExtension' '--skipFuzzerForExtension' '--profile' '--profileFile' '--mode' '-l' '--log' '-g' '--skipLog' '-O' '--onlyLog' '--reportFormat' '-o' '--output' '--tuiMaxResults' '--maxResponseTimeInMs' '--verbosity' '--mask' '--maskHeaders' '--maskFields'"
+  local flag_opts="'--insecure' '--noEnvFile' '-d' '--dryRun' '--skipDeprecatedOperations' '-D' '--debug' '--printExecutionStatistics' '--printDetailedExecutionStatistics' '--timestampReports' '-j' '--json' '--tui' '--checkUpdate' '--color' '--showSecrets' '--printProgress' '--includeDelete' '-h' '--help' '-V' '--version'"
+  local arg_opts="'--configFile' '--maxRequestsPerMinute' '--maxRateLimitRetries' '--maxRetryAfterInSec' '--connectionTimeout' '--writeTimeout' '--readTimeout' '--callTimeout' '--maxResponseBytes' '--userAgent' '-c' '--contract' '-s' '--server' '--sslKeystore' '--sslKeystorePwd' '--sslKeyPwd' '--envFile' '--basicAuth' '--proxyHost' '--proxyPort' '--authRefreshScript' '--ars' '--authRefreshInterval' '--ari' '--wfcAuth' '--wfcAuthName' '-K' '--errorLeaksKeywords' '--fuzzersConfig' '--urlParams' '-P' '--urlParam' '--headers' '-H' '--header' '--queryParams' '--pathsRunOrder' '-Q' '--queryParam' '--refData' '-R' '--refDataParam' '--functionalFlow' '--correlations' '--correlate' '--securityFlow' '--exportRefData' '--stepTags' '--stepTag' '--skipStepTags' '--skipStepTag' '-m' '--mutators' '-f' '--fuzzers' '--fuzzer' '-p' '--paths' '--path' '--skipPaths' '--skipPath' '--skipFuzzers' '--skipFuzzer' '-X' '--httpMethods' '--httpMethod' '--skipHttpMethods' '--skipHttpMethod' '--fieldTypes' '--fieldType' '--skipFieldTypes' '--skipFieldType' '--fieldFormats' '--fieldFormat' '--skipFieldFormats' '--skipFieldFormat' '--skipFields' '--skipField' '--skipHeaders' '--skipHeader' '-t' '--tags' '--tag' '--skipTags' '--skipTag' '--operationIds' '--operationId' '--skipOperationIds' '--skipOperationId' '--skipFuzzersForExtension' '--skipFuzzerForExtension' '--profile' '--profileFile' '--mode' '-l' '--log' '-g' '--skipLog' '-O' '--onlyLog' '--reportFormat' '-o' '--output' '--tuiMaxResults' '--maxResponseTimeInMs' '--verbosity' '--mask' '--maskHeaders' '--maskFields'"
   local httpMethods_option_args=("POST" "PUT" "GET" "TRACE" "DELETE" "PATCH" "HEAD" "OPTIONS" "CONNECT" "COPY" "MOVE" "PROPPATCH" "PROPFIND" "MKCOL" "LOCK" "UNLOCK" "SEARCH" "BIND" "UNBIND" "REBIND" "MKREDIRECTREF" "UPDATEREDIRECTREF" "ORDERPATCH" "ACL" "REPORT" "DIFF" "VERIFY" "PUBLISH" "UNPUBLISH" "BATCH" "VIEW" "PURGE" "DEBUG" "SUBSCRIBE" "UNSUBSCRIBE" "MERGE" "INDEX") # --httpMethods values
   local skippedHttpMethods_option_args=("POST" "PUT" "GET" "TRACE" "DELETE" "PATCH" "HEAD" "OPTIONS" "CONNECT" "COPY" "MOVE" "PROPPATCH" "PROPFIND" "MKCOL" "LOCK" "UNLOCK" "SEARCH" "BIND" "UNBIND" "REBIND" "MKREDIRECTREF" "UPDATEREDIRECTREF" "ORDERPATCH" "ACL" "REPORT" "DIFF" "VERIFY" "PUBLISH" "UNPUBLISH" "BATCH" "VIEW" "PURGE" "DEBUG" "SUBSCRIBE" "UNSUBSCRIBE" "MERGE" "INDEX") # --skipHttpMethods values
   local fieldTypes_option_args=("STRING" "NUMBER" "INTEGER" "BOOLEAN") # --fieldTypes values
@@ -2498,7 +2393,7 @@ function _picocli_cats_probe() {
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
       return $?
       ;;
-    '--basicAuth'|'--basicauth')
+    '--basicAuth')
       return
       ;;
     '--proxyHost')
@@ -2522,7 +2417,7 @@ function _picocli_cats_probe() {
     '--wfcAuthName')
       return
       ;;
-    '--errorLeaksKeywords'|'-K')
+    '-K'|'--errorLeaksKeywords')
       local IFS=$'\n'
       type compopt &>/dev/null && compopt -o filenames
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
@@ -2573,7 +2468,7 @@ function _picocli_cats_probe() {
     '-R'|'--refDataParam')
       return
       ;;
-    '--functionalFlow'|'--functionalFuzzerFile')
+    '--functionalFlow')
       local IFS=$'\n'
       type compopt &>/dev/null && compopt -o filenames
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
@@ -2585,19 +2480,25 @@ function _picocli_cats_probe() {
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
       return $?
       ;;
-    '--securityFuzzerFile')
+    '--securityFlow')
       local IFS=$'\n'
       type compopt &>/dev/null && compopt -o filenames
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
       return $?
       ;;
-    '--export-refdata'|'--exportRefData')
+    '--exportRefData')
       local IFS=$'\n'
       type compopt &>/dev/null && compopt -o filenames
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
       return $?
       ;;
-    '--mutators'|'-m')
+    '--stepTags'|'--stepTag')
+      return
+      ;;
+    '--skipStepTags'|'--skipStepTag')
+      return
+      ;;
+    '-m'|'--mutators')
       local IFS=$'\n'
       type compopt &>/dev/null && compopt -o filenames
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
@@ -2615,7 +2516,7 @@ function _picocli_cats_probe() {
     '--skipFuzzers'|'--skipFuzzer')
       return
       ;;
-    '--httpMethods'|'--httpMethod'|'-X')
+    '-X'|'--httpMethods'|'--httpMethod')
       local IFS=$'\n'
       COMPREPLY=( $( compReplyArray "${httpMethods_option_args[@]}" ) )
       return $?
@@ -2708,7 +2609,13 @@ function _picocli_cats_probe() {
       COMPREPLY=( $( compReplyArray "${verbosity_option_args[@]}" ) )
       return $?
       ;;
-    '--mask'|'--maskHeaders'|'--maskFields')
+    '--mask')
+      return
+      ;;
+    '--maskHeaders')
+      return
+      ;;
+    '--maskFields')
       return
       ;;
   esac
@@ -2730,7 +2637,7 @@ function _picocli_cats_compare() {
 
   local commands=""
   local flag_opts="'--failOnNewWarnings' '-j' '--json' '-h' '--help' '-V' '--version'"
-  local arg_opts="'--configFile' '-b' '--baseline' '-t' '--target'"
+  local arg_opts="'--configFile' '--baseline' '--target'"
 
   type compopt &>/dev/null && compopt +o default
 
@@ -2741,13 +2648,13 @@ function _picocli_cats_compare() {
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
       return $?
       ;;
-    '-b'|'--baseline')
+    '--baseline')
       local IFS=$'\n'
       type compopt &>/dev/null && compopt -o filenames
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
       return $?
       ;;
-    '-t'|'--target')
+    '--target')
       local IFS=$'\n'
       type compopt &>/dev/null && compopt -o filenames
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
@@ -2772,7 +2679,7 @@ function _picocli_cats_diff() {
 
   local commands=""
   local flag_opts="'--failOnNewWarnings' '-j' '--json' '-h' '--help' '-V' '--version'"
-  local arg_opts="'--configFile' '-b' '--baseline' '-t' '--target'"
+  local arg_opts="'--configFile' '--baseline' '--target'"
 
   type compopt &>/dev/null && compopt +o default
 
@@ -2783,13 +2690,13 @@ function _picocli_cats_diff() {
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
       return $?
       ;;
-    '-b'|'--baseline')
+    '--baseline')
       local IFS=$'\n'
       type compopt &>/dev/null && compopt -o filenames
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
       return $?
       ;;
-    '-t'|'--target')
+    '--target')
       local IFS=$'\n'
       type compopt &>/dev/null && compopt -o filenames
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
@@ -2921,8 +2828,8 @@ function _picocli_cats_triage() {
   local prev_word=${COMP_WORDS[COMP_CWORD-1]}
 
   local commands=""
-  local flag_opts="'--verify' '--show-reproducers' '--showReproducers' '-w' '--include-warnings' '--includeWarnings' '-j' '--json' '-h' '--help' '-V' '--version'"
-  local arg_opts="'--configFile' '-r' '--report' '-c' '--contract' '-s' '--server' '-H' '--header' '--export-correlations' '--exportCorrelations' '--export-refdata' '--exportRefData' '--export-contract-patch' '--exportContractPatch' '--export-reproducers' '--exportReproducers'"
+  local flag_opts="'--verify' '--showReproducers' '--includeWarnings' '-j' '--json' '-h' '--help' '-V' '--version'"
+  local arg_opts="'--configFile' '-r' '--report' '-c' '--contract' '-s' '--server' '-H' '--header' '--exportCorrelations' '--exportRefData' '--exportContractPatch' '--exportReproducers'"
 
   type compopt &>/dev/null && compopt +o default
 
@@ -2945,16 +2852,16 @@ function _picocli_cats_triage() {
     '-H'|'--header')
       return
       ;;
-    '--export-correlations'|'--exportCorrelations')
+    '--exportCorrelations')
       return
       ;;
-    '--export-refdata'|'--exportRefData')
+    '--exportRefData')
       return
       ;;
-    '--export-contract-patch'|'--exportContractPatch')
+    '--exportContractPatch')
       return
       ;;
-    '--export-reproducers'|'--exportReproducers')
+    '--exportReproducers')
       return
       ;;
   esac
@@ -2975,8 +2882,8 @@ function _picocli_cats_diagnose() {
   local prev_word=${COMP_WORDS[COMP_CWORD-1]}
 
   local commands=""
-  local flag_opts="'--verify' '--show-reproducers' '--showReproducers' '-w' '--include-warnings' '--includeWarnings' '-j' '--json' '-h' '--help' '-V' '--version'"
-  local arg_opts="'--configFile' '-r' '--report' '-c' '--contract' '-s' '--server' '-H' '--header' '--export-correlations' '--exportCorrelations' '--export-refdata' '--exportRefData' '--export-contract-patch' '--exportContractPatch' '--export-reproducers' '--exportReproducers'"
+  local flag_opts="'--verify' '--showReproducers' '--includeWarnings' '-j' '--json' '-h' '--help' '-V' '--version'"
+  local arg_opts="'--configFile' '-r' '--report' '-c' '--contract' '-s' '--server' '-H' '--header' '--exportCorrelations' '--exportRefData' '--exportContractPatch' '--exportReproducers'"
 
   type compopt &>/dev/null && compopt +o default
 
@@ -2999,16 +2906,16 @@ function _picocli_cats_diagnose() {
     '-H'|'--header')
       return
       ;;
-    '--export-correlations'|'--exportCorrelations')
+    '--exportCorrelations')
       return
       ;;
-    '--export-refdata'|'--exportRefData')
+    '--exportRefData')
       return
       ;;
-    '--export-contract-patch'|'--exportContractPatch')
+    '--exportContractPatch')
       return
       ;;
-    '--export-reproducers'|'--exportReproducers')
+    '--exportReproducers')
       return
       ;;
   esac
@@ -3029,8 +2936,8 @@ function _picocli_cats_doctor() {
   local prev_word=${COMP_WORDS[COMP_CWORD-1]}
 
   local commands=""
-  local flag_opts="'--verify' '--show-reproducers' '--showReproducers' '-w' '--include-warnings' '--includeWarnings' '-j' '--json' '-h' '--help' '-V' '--version'"
-  local arg_opts="'--configFile' '-r' '--report' '-c' '--contract' '-s' '--server' '-H' '--header' '--export-correlations' '--exportCorrelations' '--export-refdata' '--exportRefData' '--export-contract-patch' '--exportContractPatch' '--export-reproducers' '--exportReproducers'"
+  local flag_opts="'--verify' '--showReproducers' '--includeWarnings' '-j' '--json' '-h' '--help' '-V' '--version'"
+  local arg_opts="'--configFile' '-r' '--report' '-c' '--contract' '-s' '--server' '-H' '--header' '--exportCorrelations' '--exportRefData' '--exportContractPatch' '--exportReproducers'"
 
   type compopt &>/dev/null && compopt +o default
 
@@ -3053,16 +2960,16 @@ function _picocli_cats_doctor() {
     '-H'|'--header')
       return
       ;;
-    '--export-correlations'|'--exportCorrelations')
+    '--exportCorrelations')
       return
       ;;
-    '--export-refdata'|'--exportRefData')
+    '--exportRefData')
       return
       ;;
-    '--export-contract-patch'|'--exportContractPatch')
+    '--exportContractPatch')
       return
       ;;
-    '--export-reproducers'|'--exportReproducers')
+    '--exportReproducers')
       return
       ;;
   esac
