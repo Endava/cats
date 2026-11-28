@@ -35,9 +35,9 @@ import java.util.Set;
         usageHelpAutoWidth = true,
         description = "Generates valid requests based on the given OpenAPI spec",
         exitCodeListHeading = "%n@|bold,underline Exit Codes:|@%n",
-        exitCodeList = {"@|bold  0|@:Successful program execution",
+        exitCodeList = {"@|bold 0|@:Successful program execution",
                 "@|bold 2|@:Usage error: user input for the command was incorrect",
-                "@|bold 1|@:Internal execution error: an exception occurred when executing command"},
+                "@|bold 3|@:Runtime error: contract could not be parsed or payload could not be generated"},
         footerHeading = "%n@|bold,underline Examples:|@%n",
         footer = {"  Generate payloads for a POST on /test from a given OpenAPI contract:",
                 "    cats generate -c openapi.yml -X POST -p /test",
@@ -104,10 +104,11 @@ public class GenerateCommand implements Runnable, CommandLine.IExitCodeGenerator
         this.processingArguments = processingArguments;
     }
 
-    private int exitCodeDueToErrors = CommandLine.ExitCode.OK;
+    private int exitCodeDueToErrors = CatsExitCode.OK;
 
     @Override
     public void run() {
+        exitCodeDueToErrors = CatsExitCode.OK;
         try {
             processingArguments.setSelfReferenceDepth(this.selfReferenceDepth);
             processingArguments.setUseExamples(this.useExamples);
@@ -136,7 +137,7 @@ public class GenerateCommand implements Runnable, CommandLine.IExitCodeGenerator
         } catch (IOException | IllegalArgumentException e) {
             logger.fatal("Something went wrong while running CATS: {}", e.toString());
             logger.debug("Stacktrace: {}", e);
-            exitCodeDueToErrors = CommandLine.ExitCode.SOFTWARE;
+            exitCodeDueToErrors = CatsExitCode.RUNTIME_ERROR;
         }
     }
 

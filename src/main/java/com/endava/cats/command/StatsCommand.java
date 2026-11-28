@@ -32,9 +32,9 @@ import java.util.Set;
         usageHelpAutoWidth = true,
         description = "Prints statistics about an OpenAPI spec file",
         exitCodeListHeading = "%n@|bold,underline Exit Codes:|@%n",
-        exitCodeList = {"@|bold  0|@:Successful program execution",
+        exitCodeList = {"@|bold 0|@:Successful program execution",
                 "@|bold 2|@:Usage error: user input for the command was incorrect",
-                "@|bold 1|@:Internal execution error: an exception occurred when executing command"},
+                "@|bold 3|@:Runtime error: contract could not be read or parsed"},
         footerHeading = "%n@|bold,underline Examples:|@%n",
         footer = {"  Print stats for an OpenAPI contract:",
                 "    cats stats -c openapi.yml",
@@ -44,7 +44,7 @@ import java.util.Set;
 @Unremovable
 public class StatsCommand implements Runnable, CommandLine.IExitCodeGenerator {
     private final PrettyLogger logger = PrettyLoggerFactory.getConsoleLogger();
-    private int exitCode = CommandLine.ExitCode.OK;
+    private int exitCode = CatsExitCode.OK;
     @CommandLine.Mixin
     ConfigOptions configOptions;
 
@@ -162,10 +162,10 @@ public class StatsCommand implements Runnable, CommandLine.IExitCodeGenerator {
             } else {
                 displayText(stats);
             }
-            exitCode = CommandLine.ExitCode.OK;
+            exitCode = CatsExitCode.OK;
         } catch (Exception e) {
             logger.fatal("Something went wrong while running stats {}", e.toString());
-            exitCode = CommandLine.ExitCode.SOFTWARE;
+            exitCode = CatsExitCode.RUNTIME_ERROR;
         }
     }
 

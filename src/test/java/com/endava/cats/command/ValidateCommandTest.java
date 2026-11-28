@@ -35,7 +35,8 @@ class ValidateCommandTest {
     void shouldBeInvalidWhenException() {
         ValidateCommand validateCommandSpy = Mockito.spy(validateCommand);
         CommandLine commandLine = new CommandLine(validateCommandSpy);
-        commandLine.execute("--contract", "src/test/resources/notExistent.yml");
+        int exitCode = commandLine.execute("--contract", "src/test/resources/notExistent.yml");
+        org.assertj.core.api.Assertions.assertThat(exitCode).isEqualTo(CatsExitCode.RUNTIME_ERROR);
         Mockito.verify(validateCommandSpy, Mockito.times(1)).displayText(ArgumentMatchers.argThat(validContractEntry ->
                 !validContractEntry.valid() && validContractEntry.reasons().getFirst().contains("NoSuchFileException")));
     }
@@ -56,7 +57,8 @@ class ValidateCommandTest {
     void shouldBeInvalidWhenContractInvalid(boolean detailed, int times) {
         ValidateCommand validateCommandSpy = Mockito.spy(validateCommand);
         CommandLine commandLine = new CommandLine(validateCommandSpy);
-        commandLine.execute("--contract", "src/test/resources/petstore.yml", "--detailed=" + detailed);
+        int exitCode = commandLine.execute("--contract", "src/test/resources/petstore.yml", "--detailed=" + detailed);
+        org.assertj.core.api.Assertions.assertThat(exitCode).isEqualTo(CatsExitCode.FINDINGS);
         Mockito.verify(validateCommandSpy, Mockito.times(1)).displayText(ArgumentMatchers.argThat(validContractEntry ->
                 !validContractEntry.valid() && validContractEntry.reasons().getFirst().contains("attribute paths.'/pets-batch'(post).operationId is repeated")));
         Mockito.verify(validateCommandSpy, Mockito.times(times)).displayReasonLine(Mockito.any(ValidContractEntry.class));

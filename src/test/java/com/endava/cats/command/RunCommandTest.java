@@ -104,7 +104,7 @@ class RunCommandTest {
         try {
             ReflectionTestUtils.setField(runCommand, "file", invalidFlow);
             runCommand.run();
-            Assertions.assertThat(runCommand.getExitCode()).isEqualTo(CommandLine.ExitCode.SOFTWARE);
+            Assertions.assertThat(runCommand.getExitCode()).isEqualTo(CatsExitCode.RUNTIME_ERROR);
         } finally {
             deleteFile(invalidFlow);
             deleteFile(tempDir.toFile());
@@ -141,7 +141,7 @@ class RunCommandTest {
         File tempFile = createUnreadableFile();
         ReflectionTestUtils.setField(runCommand, "file", tempFile);
         runCommand.run();
-        Assertions.assertThat(runCommand.getExitCode()).isEqualTo(CommandLine.ExitCode.SOFTWARE);
+        Assertions.assertThat(runCommand.getExitCode()).isEqualTo(CatsExitCode.RUNTIME_ERROR);
         Mockito.verify(filterArguments, Mockito.times(0)).customFilter("SecurityFuzzer");
         Mockito.verify(filterArguments, Mockito.times(0)).customFilter("FunctionalFlowFuzzer");
 

@@ -275,7 +275,7 @@ class TriageCommandTest {
         TriageCommand missingCmd = new TriageCommand();
         missingCmd.reportFolder = tempDir.resolve("does-not-exist").toString();
         missingCmd.run();
-        Assertions.assertThat(missingCmd.getExitCode()).isEqualTo(CommandLine.ExitCode.SOFTWARE);
+        Assertions.assertThat(missingCmd.getExitCode()).isEqualTo(CatsExitCode.USAGE);
 
         TriageCommand emptyCmd = new TriageCommand();
         emptyCmd.reportFolder = tempDir.toString();

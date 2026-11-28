@@ -14,6 +14,7 @@ import com.endava.cats.command.triage.TriageProblem;
 import com.endava.cats.command.triage.SynthesizedCorrelationRule;
 import com.endava.cats.command.triage.TriageReport;
 import com.endava.cats.command.triage.TriageSample;
+import com.endava.cats.command.model.CatsRunJsonOutput;
 import com.endava.cats.command.model.FuzzerListEntry;
 import com.endava.cats.command.model.MutatorEntry;
 import com.endava.cats.command.model.PathDetailsEntry;
@@ -299,6 +300,7 @@ import java.util.UUID;
         AnalyzeCommand.BlueprintReport.class, AnalyzeCommand.ScoreBreakdown.class,
         AnalyzeCommand.ProducerConsumerChain.class,
         SmokeCommand.SmokeReport.class, SmokeCommand.OperationProbe.class,
+        CatsRunJsonOutput.class,
         InitCommand.InitResult.class, InitCommand.AgentPlatform.class,
         ComparisonResult.class, OccurrenceKey.class, OccurrenceDelta.class, OccurrenceDelta.State.class, OccurrenceDelta.MatchedBy.class,
         TestCaseExporter.ProblemBannerEntry.class,

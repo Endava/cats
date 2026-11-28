@@ -165,7 +165,7 @@ cats triage -r cats-report --verify -s <server_url> -j
   - **`FIXED`**: `SERVER_CRASH_5XX` now returns `< 500`; other occurrences return a code allowed by the test's `expectedResult` (e.g. `[400, 422]`, `4XX`).
   - **`STILL_FAILING`**: the original failure still reproduces.
   - **`INCONCLUSIVE`**: the replay cannot prove anything: a masked variable is missing, the request could not be sent, an unrelated `401`/`403` came back, a `404` came back for a test that originally got something else (stale IDs; use `cats replay TestN --stateful`), or the occurrence is contract-only drift.
-- Returns exit code `0` if every occurrence of a `SERVER_ERROR` problem is `FIXED`, or `1` if any is `STILL_FAILING` or `INCONCLUSIVE`.
+- Returns exit code `0` if every occurrence of a `SERVER_ERROR` problem is `FIXED`, `1` if any is `STILL_FAILING` or `INCONCLUSIVE`, `2` on usage/missing/incomplete report errors, or `3` on runtime/I/O errors.
 
 ---
 

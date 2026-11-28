@@ -1,15 +1,26 @@
 package com.endava.cats;
 
+import com.endava.cats.args.ApiArguments;
 import com.endava.cats.args.FilterArguments;
+import com.endava.cats.args.ReportingArguments;
+import com.endava.cats.command.CatsExitCode;
 import com.endava.cats.command.model.ConfigOptions;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import io.quarkus.test.junit.QuarkusTest;
 import jakarta.inject.Inject;
 import org.assertj.core.api.Assertions;
+import org.fusesource.jansi.Ansi;
+import io.github.ludovicianul.prettylogger.PrettyLogger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.test.util.ReflectionTestUtils;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collections;
@@ -25,6 +36,12 @@ class CatsMainTest {
 
     @Inject
     ConfigOptions configOptions;
+
+    @Inject
+    ApiArguments apiArguments;
+
+    @Inject
+    ReportingArguments reportingArguments;
 
     @TempDir
     Path tempDir;
@@ -87,8 +104,7 @@ class CatsMainTest {
             Assertions.assertThat(configOptions.getResolvedConfigFile())
                     .isEqualTo(dotProps.toAbsolutePath().normalize());
         } finally {
-            filterArguments.setSkipFuzzers(Collections.emptyList());
-            configOptions.setResolvedConfigFile(null);
+            resetSharedSingletons();
         }
     }
 
@@ -111,8 +127,124 @@ class CatsMainTest {
             Assertions.assertThat(configOptions.getResolvedConfigFile())
                     .isEqualTo(customProps.toAbsolutePath().normalize());
         } finally {
-            filterArguments.setSkipFuzzers(Collections.emptyList());
-            configOptions.setResolvedConfigFile(null);
+            resetSharedSingletons();
         }
+    }
+
+    @Test
+    void shouldEmitSingleValidJsonSummaryToStdoutWhenJsonFlagIsEnabled() throws IOException {
+        Path contractFile = tempDir.resolve("petstore-json.yml");
+        Path outputDir = tempDir.resolve("cats-report-json");
+        Files.copy(Path.of("src/test/resources/petstore-empty.yml"), contractFile);
+
+        PrintStream originalOut = System.out;
+        ByteArrayOutputStream capturedOut = new ByteArrayOutputStream();
+        System.setOut(new PrintStream(capturedOut, true, StandardCharsets.UTF_8));
+        try {
+            int exitCode = catsMain.run("lint", "-c", contractFile.toString(), "-j", "-o", outputDir.toString());
+
+            String stdout = capturedOut.toString(StandardCharsets.UTF_8).trim();
+            JsonObject parsed = JsonParser.parseString(stdout).getAsJsonObject();
+            Assertions.assertThat(exitCode).isEqualTo(CatsExitCode.FINDINGS);
+            Assertions.assertThat(parsed.get("exitCode").getAsInt()).isEqualTo(CatsExitCode.FINDINGS);
+            Assertions.assertThat(parsed.get("errors").getAsLong()).isGreaterThan(0);
+            Assertions.assertThat(parsed.get("qualityGatePassed").getAsBoolean()).isFalse();
+            Assertions.assertThat(parsed.getAsJsonArray("problems")).isNotEmpty();
+            Assertions.assertThat(parsed.get("reportPath").getAsString()).contains("cats-report-json");
+        } finally {
+            System.setOut(originalOut);
+            resetSharedSingletons();
+        }
+    }
+
+    @Test
+    void shouldSuppressConsoleProgressWhenQuietFlagIsEnabled() throws IOException {
+        Path contractFile = tempDir.resolve("petstore-quiet.yml");
+        Path outputDir = tempDir.resolve("cats-report-quiet");
+        Files.copy(Path.of("src/test/resources/petstore-empty.yml"), contractFile);
+
+        PrintStream originalOut = System.out;
+        PrintStream originalErr = System.err;
+        ByteArrayOutputStream capturedOut = new ByteArrayOutputStream();
+        ByteArrayOutputStream capturedErr = new ByteArrayOutputStream();
+        System.setOut(new PrintStream(capturedOut, true, StandardCharsets.UTF_8));
+        System.setErr(new PrintStream(capturedErr, true, StandardCharsets.UTF_8));
+        try {
+            int exitCode = catsMain.run("lint", "-c", contractFile.toString(), "-q", "-o", outputDir.toString());
+
+            Assertions.assertThat(exitCode).isEqualTo(CatsExitCode.FINDINGS);
+            Assertions.assertThat(capturedOut.toString(StandardCharsets.UTF_8)).isBlank();
+            Assertions.assertThat(capturedErr.toString(StandardCharsets.UTF_8)).doesNotContain("FUZZING");
+            Assertions.assertThat(Files.exists(outputDir.resolve("cats-summary-report.json"))).isTrue();
+        } finally {
+            System.setOut(originalOut);
+            System.setErr(originalErr);
+            resetSharedSingletons();
+        }
+    }
+
+    @Test
+    void shouldReturnRuntimeErrorExitCodeWhenContractCannotBeRead() {
+        try {
+            int exitCode = catsMain.run("lint", "-c", tempDir.resolve("missing.yml").toString(), "-q");
+
+            Assertions.assertThat(exitCode).isEqualTo(CatsExitCode.RUNTIME_ERROR);
+        } finally {
+            resetSharedSingletons();
+        }
+    }
+
+    @Test
+    void shouldPreserveNonTtyColorPolicyWithoutPicocliDefaultValueOverride() {
+        try {
+            catsMain.run("lint", "-c", tempDir.resolve("missing.yml").toString(), "-q");
+
+            Assertions.assertThat(reportingArguments.isColor()).isFalse();
+        } finally {
+            resetSharedSingletons();
+        }
+    }
+
+    @Test
+    void shouldReturnUsageExitCodeAndLeaveStdoutCleanWhenRequiredOptionMissingInJsonMode() {
+        PrintStream originalOut = System.out;
+        ByteArrayOutputStream capturedOut = new ByteArrayOutputStream();
+        System.setOut(new PrintStream(capturedOut, true, StandardCharsets.UTF_8));
+        try {
+            int exitCode = catsMain.run("-j");
+
+            Assertions.assertThat(exitCode).isEqualTo(CatsExitCode.USAGE);
+            Assertions.assertThat(capturedOut.toString(StandardCharsets.UTF_8)).isBlank();
+        } finally {
+            System.setOut(originalOut);
+            resetSharedSingletons();
+        }
+    }
+
+    @Test
+    void shouldRejectTuiCombinedWithJsonOrQuiet() {
+        try {
+            Assertions.assertThat(catsMain.run("--tui", "-j")).isEqualTo(CatsExitCode.USAGE);
+        } finally {
+            resetSharedSingletons();
+        }
+        try {
+            Assertions.assertThat(catsMain.run("--tui", "-q")).isEqualTo(CatsExitCode.USAGE);
+        } finally {
+            resetSharedSingletons();
+        }
+    }
+
+    private void resetSharedSingletons() {
+        apiArguments.setContract(null);
+        apiArguments.setServer(null);
+        filterArguments.setSkipFuzzers(Collections.emptyList());
+        configOptions.setResolvedConfigFile(null);
+        ReflectionTestUtils.setField(reportingArguments, "jsonOutput", false);
+        ReflectionTestUtils.setField(reportingArguments, "quiet", false);
+        ReflectionTestUtils.setField(reportingArguments, "tui", false);
+        reportingArguments.setColor(true);
+        PrettyLogger.enableColors();
+        Ansi.setEnabled(true);
     }
 }

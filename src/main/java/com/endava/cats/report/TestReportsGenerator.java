@@ -156,4 +156,8 @@ public class TestReportsGenerator {
     public void writeTopFuzzers(List<CatsTestCaseSummary> testCaseSummaries) {
         resolvePrimaryExporter().writeTopFuzzers(testCaseSummaries);
     }
+
+    public java.nio.file.Path getReportingPath() {
+        return resolvePrimaryExporter().getReportingPath();
+    }
 }

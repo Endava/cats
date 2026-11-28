@@ -35,9 +35,11 @@ import java.nio.file.Files;
         abbreviateSynopsis = true,
         synopsisHeading = "%nUsage: ",
         exitCodeListHeading = "%n@|bold,underline Exit Codes:|@%n",
-        exitCodeList = {"@|bold  0|@:Successful program execution",
+        exitCodeList = {"@|bold 0|@:Successful execution and quality gate passed",
+                "@|bold 1|@:Flow test findings violated the quality gate",
                 "@|bold 2|@:Usage error: user input for the command was incorrect",
-                "@|bold 1|@:Internal execution error: an exception occurred when executing command"},
+                "@|bold 3|@:Runtime error: flow file could not be read or an execution error occurred",
+                "@|bold 130|@:Execution cancelled by user"},
         footerHeading = "%n@|bold,underline Examples:|@%n",
         footer = {"  Run custom payloads using the SecurityFuzzer:",
                 "    cats run -c openapi.yml -s http://localhost:8080 securityFuzzer.yml",
@@ -133,6 +135,6 @@ public class RunCommand implements Runnable, CommandLine.IExitCodeGenerator {
 
     @Override
     public int getExitCode() {
-        return executionFailed ? CommandLine.ExitCode.SOFTWARE : catsCommand.getExitCode();
+        return executionFailed ? CatsExitCode.RUNTIME_ERROR : catsCommand.getExitCode();
     }
 }

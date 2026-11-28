@@ -99,7 +99,7 @@ class TemplateFuzzCommandTest {
 
         ReflectionTestUtils.invokeMethod(command, "completeLifecycle", "/pets", false);
 
-        Assertions.assertThat(command.getExitCode()).isEqualTo(CommandLine.ExitCode.SOFTWARE);
+        Assertions.assertThat(command.getExitCode()).isEqualTo(CatsExitCode.RUNTIME_ERROR);
     }
 
     @Test
@@ -184,7 +184,7 @@ class TemplateFuzzCommandTest {
         templateFuzzCommand.data = "@src/test/resources/dict_non_real.txt";
         templateFuzzCommand.run();
         Mockito.verifyNoInteractions(templateFuzzer);
-        Assertions.assertThat(templateFuzzCommand.getExitCode()).isEqualTo(CommandLine.ExitCode.SOFTWARE);
+        Assertions.assertThat(templateFuzzCommand.getExitCode()).isEqualTo(CatsExitCode.RUNTIME_ERROR);
     }
 
     @Test
@@ -294,6 +294,6 @@ class TemplateFuzzCommandTest {
         ReflectionTestUtils.setField(cmd, "executionStatisticsListener", stats);
 
         ReflectionTestUtils.invokeMethod(cmd, "completeLifecycle", "/pets", true);
-        Assertions.assertThat(cmd.getExitCode()).isEqualTo(CommandLine.ExitCode.SOFTWARE);
+        Assertions.assertThat(cmd.getExitCode()).isEqualTo(CatsExitCode.RUNTIME_ERROR);
     }
 }

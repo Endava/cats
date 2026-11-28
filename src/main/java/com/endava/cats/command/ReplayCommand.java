@@ -61,9 +61,9 @@ import java.util.stream.Stream;
         usageHelpAutoWidth = true,
         description = "Replay previously executed CATS tests",
         exitCodeListHeading = "%n@|bold,underline Exit Codes:|@%n",
-        exitCodeList = {"@|bold  0|@:Successful program execution",
+        exitCodeList = {"@|bold 0|@:Successful program execution",
                 "@|bold 2|@:Usage error: user input for the command was incorrect",
-                "@|bold 1|@:Internal execution error: an exception occurred when executing command"},
+                "@|bold 3|@:Runtime error: test file or replay execution failed"},
         footerHeading = "%n@|bold,underline Examples:|@%n",
         footer = {"  Replay Test 1 from the default reporting folder:",
                 "    cats replay Test1",
@@ -81,7 +81,7 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
     private final PrettyLogger logger = PrettyLoggerFactory.getLogger(ReplayCommand.class);
     private final ServiceCaller serviceCaller;
     private final TestCaseListener testCaseListener;
-    private int exitCode = CommandLine.ExitCode.OK;
+    private int exitCode = CatsExitCode.OK;
 
     @CommandLine.Parameters(
             description = "The list of CATS tests. When providing a .json extension it will be considered a path, " +
@@ -191,7 +191,7 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
     private List<String> loadTestIdsAndInitialStats(ReplayStats stats) {
         Path summaryPath = Paths.get(reportFolder, "cats-summary-report.json");
         if (!Files.exists(summaryPath)) {
-            exitCode = CommandLine.ExitCode.SOFTWARE;
+            exitCode = CatsExitCode.RUNTIME_ERROR;
             logger.error("Summary report not found at: {}", summaryPath);
             return Collections.emptyList();
         }
@@ -200,7 +200,7 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
             String content = Files.readString(summaryPath);
             SummaryReport report = JsonUtils.GSON.fromJson(content, SummaryReport.class);
             if (report == null || report.testCases == null) {
-                exitCode = CommandLine.ExitCode.SOFTWARE;
+                exitCode = CatsExitCode.RUNTIME_ERROR;
                 logger.error("Invalid summary report format");
                 return Collections.emptyList();
             }
@@ -219,7 +219,7 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
             }
             return Collections.unmodifiableList(selectedTests);
         } catch (IOException | RuntimeException e) {
-            exitCode = CommandLine.ExitCode.SOFTWARE;
+            exitCode = CatsExitCode.RUNTIME_ERROR;
             logger.error("Failed to read or parse summary report: {}", e.getMessage());
             logger.debug("Stacktrace:", e);
             return Collections.emptyList();
@@ -709,7 +709,7 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
             testCaseListener.writeHelperFiles();
             return true;
         } catch (Exception e) {
-            exitCode = CommandLine.ExitCode.SOFTWARE;
+            exitCode = CatsExitCode.RUNTIME_ERROR;
             logger.error("There was an issue creating the output folder: {}", e.getMessage());
             logger.debug("Stacktrace:", e);
             return false;
@@ -718,7 +718,7 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
 
     @Override
     public void run() {
-        exitCode = CommandLine.ExitCode.OK;
+        exitCode = CatsExitCode.OK;
         if (debug) {
             CatsUtil.setCatsLogLevel("ALL");
             logger.fav("Setting CATS log level to ALL!");
@@ -731,7 +731,7 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
 
         if ((tests == null || tests.length == 0) && !errors && !warnings) {
             logger.warning("No tests to replay. Provide test names as arguments or use --errors/--warnings");
-            exitCode = CommandLine.ExitCode.USAGE;
+            exitCode = CatsExitCode.USAGE;
             return;
         }
         ReplayStats stats = errors || warnings ? new ReplayStats() : null;
@@ -768,7 +768,7 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
             Files.writeString(outPath, flowYaml, StandardCharsets.UTF_8);
             logger.complete("Exported stateful functional flow reproducer to {}", outPath.toAbsolutePath());
         } catch (IOException e) {
-            exitCode = CommandLine.ExitCode.SOFTWARE;
+            exitCode = CatsExitCode.RUNTIME_ERROR;
             logger.error("Failed to export functional flow file {}: {}", exportFlowFile, e.getMessage());
         }
     }
@@ -785,13 +785,13 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
             }
             return true;
         } catch (IOException e) {
-            exitCode = CommandLine.ExitCode.SOFTWARE;
+            exitCode = CatsExitCode.RUNTIME_ERROR;
             logger.debug("Exception while replaying test!", e);
             logger.error("Something went wrong while replaying {}. If the test name ends with .json it is searched as a full path. " +
                     "If it doesn't have an extension it will be searched in the {} folder. Error message: {}", testCaseFileName, reportFolder, e.toString());
             return true;
         } catch (CatsException e) {
-            exitCode = CommandLine.ExitCode.SOFTWARE;
+            exitCode = CatsExitCode.RUNTIME_ERROR;
             logger.error(e.getMessage());
             logger.debug("Replay environment resolution failed", e);
             return false;

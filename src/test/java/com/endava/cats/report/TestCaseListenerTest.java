@@ -1817,9 +1817,9 @@ class TestCaseListenerTest {
                 new CatsConfiguration("/a", "test", "test", List.of(), 1, 2, 2, 2));
         ReflectionTestUtils.setField(testCaseListener, "globalContext", catsGlobalContext);
 
-        PrintStream originalOut = System.out;
+        PrintStream originalErr = System.err;
         ByteArrayOutputStream captured = new ByteArrayOutputStream();
-        System.setOut(new PrintStream(captured));
+        System.setErr(new PrintStream(captured));
         try {
             testCaseListener.startSession();
             testCaseListener.notifySummaryObservers("/a");
@@ -1830,7 +1830,7 @@ class TestCaseListenerTest {
             testCaseListener.notifySummaryObservers("/b");
             ReflectionTestUtils.invokeMethod(testCaseListener, "markAllPathsAsDone");
         } finally {
-            System.setOut(originalOut);
+            System.setErr(originalErr);
         }
 
         String output = captured.toString(StandardCharsets.UTF_8);

@@ -37,9 +37,9 @@ import java.util.stream.Collectors;
         description = "Analyze an OpenAPI contract's resource dependency graph, producer-consumer chains, and 0-100 Fuzzability Readiness Score without sending any HTTP requests.",
         abbreviateSynopsis = true,
         exitCodeListHeading = "%n@|bold,underline Exit Codes:|@%n",
-        exitCodeList = {"@|bold  0|@:Contract analyzed successfully",
+        exitCodeList = {"@|bold 0|@:Contract analyzed successfully",
                 "@|bold 2|@:Usage error: user input for the command was incorrect",
-                "@|bold 1|@:Contract could not be parsed"},
+                "@|bold 3|@:Runtime error: contract could not be read or parsed"},
         footerHeading = "%n@|bold,underline Examples:|@%n",
         footer = {"  Analyze an OpenAPI contract and print its Fuzzability Blueprint:",
                 "    cats analyze -c openapi.yml",
@@ -69,7 +69,7 @@ public class AnalyzeCommand implements Runnable, CommandLine.IExitCodeGenerator 
     boolean json;
 
     @Getter
-    private int exitCode = CommandLine.ExitCode.OK;
+    private int exitCode = CatsExitCode.OK;
 
     @Getter
     private BlueprintReport lastReport;
@@ -83,10 +83,10 @@ public class AnalyzeCommand implements Runnable, CommandLine.IExitCodeGenerator 
             }
             lastReport = buildBlueprint(openAPI);
             renderBlueprint(lastReport);
-            exitCode = CommandLine.ExitCode.OK;
+            exitCode = CatsExitCode.OK;
         } catch (IOException | RuntimeException e) {
             logger.error("Failed to analyze OpenAPI contract: {}", e.getMessage());
-            exitCode = CommandLine.ExitCode.SOFTWARE;
+            exitCode = CatsExitCode.RUNTIME_ERROR;
         }
     }
 

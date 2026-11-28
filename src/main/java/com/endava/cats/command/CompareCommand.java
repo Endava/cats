@@ -26,9 +26,9 @@ import java.io.IOException;
         description = "Compare problem occurrences in two cats-report folders or cats-summary-report.json files.",
         abbreviateSynopsis = true,
         exitCodeListHeading = "%n@|bold,underline Exit Codes:|@%n",
-        exitCodeList = {"@|bold  0|@:No new regressions detected compared to baseline",
-                "@|bold 2|@:Usage error: missing, invalid or incompatible report",
-                "@|bold 1|@:New error occurrences (or warnings with --failOnNewWarnings)"},
+        exitCodeList = {"@|bold 0|@:No new regressions detected compared to baseline",
+                "@|bold 1|@:New error occurrences (or warnings with --failOnNewWarnings)",
+                "@|bold 2|@:Usage error: missing, invalid or incompatible report"},
         footerHeading = "%n@|bold,underline Examples:|@%n",
         footer = {"  Compare a baseline report folder against a PR report folder:",
                 "    cats compare --baseline baseline-report --target pr-report",
@@ -60,21 +60,21 @@ public class CompareCommand implements Runnable, CommandLine.IExitCodeGenerator 
     boolean json;
 
     @Getter
-    private int exitCode = CommandLine.ExitCode.OK;
+    private int exitCode = CatsExitCode.OK;
 
     @Getter
     private ComparisonResult lastResult;
 
     @Override
     public void run() {
-        exitCode = CommandLine.ExitCode.OK;
+        exitCode = CatsExitCode.OK;
         lastResult = null;
         try {
             compareReports();
-            exitCode = lastResult.regression() ? CommandLine.ExitCode.SOFTWARE : CommandLine.ExitCode.OK;
+            exitCode = lastResult.regression() ? CatsExitCode.FINDINGS : CatsExitCode.OK;
         } catch (IOException | UnsupportedReportException e) {
             logger.error("Failed to compare reports: {}", e.getMessage());
-            exitCode = CommandLine.ExitCode.USAGE;
+            exitCode = CatsExitCode.USAGE;
         }
     }
 

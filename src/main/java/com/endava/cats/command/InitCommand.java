@@ -45,9 +45,9 @@ import java.util.Set;
         description = "Scaffold starter CATS configuration files from an OpenAPI contract and/or install CATS AI agent skills (--skills) for Devin, Codex, Claude Code, OpenCode, and Cursor.",
         abbreviateSynopsis = true,
         exitCodeListHeading = "%n@|bold,underline Exit Codes:|@%n",
-        exitCodeList = {"@|bold  0|@:Starter files or AI agent skills generated successfully",
+        exitCodeList = {"@|bold 0|@:Starter files or AI agent skills generated successfully",
                 "@|bold 2|@:Usage error: user input for the command was incorrect",
-                "@|bold 1|@:Contract could not be parsed or files could not be written"},
+                "@|bold 3|@:Runtime error: contract could not be parsed or files could not be written"},
         footerHeading = "%n@|bold,underline Examples:|@%n",
         footer = {"  Generate starter configuration files in the current directory:",
                 "    cats init -c openapi.yml",
@@ -104,7 +104,7 @@ public class InitCommand implements Runnable, CommandLine.IExitCodeGenerator {
     Path userHomeDir = Paths.get(System.getProperty("user.home", "."));
 
     @Getter
-    private int exitCode = CommandLine.ExitCode.OK;
+    private int exitCode = CatsExitCode.OK;
 
     @Getter
     private InitResult lastResult;
@@ -165,7 +165,7 @@ public class InitCommand implements Runnable, CommandLine.IExitCodeGenerator {
         boolean hasContract = StringUtils.isNotBlank(contract);
         if (!installSkills && !hasContract) {
             logger.error("Specify either -c <contract> to scaffold starter files, --skills [devin|codex|claude|opencode|cursor|all] to install AI agent skills, or both.");
-            exitCode = CommandLine.ExitCode.USAGE;
+            exitCode = CatsExitCode.USAGE;
             return;
         }
         try {
@@ -218,10 +218,10 @@ public class InitCommand implements Runnable, CommandLine.IExitCodeGenerator {
                     List.copyOf(skippedFiles),
                     suggestedCommand);
             renderOutput(lastResult, hasContract, installSkills);
-            exitCode = CommandLine.ExitCode.OK;
+            exitCode = CatsExitCode.OK;
         } catch (IOException | RuntimeException e) {
             logger.error("Failed to initialize CATS configuration: {}", e.getMessage());
-            exitCode = CommandLine.ExitCode.SOFTWARE;
+            exitCode = CatsExitCode.RUNTIME_ERROR;
         }
     }
 

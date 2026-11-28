@@ -1,7 +1,5 @@
 package com.endava.cats.util;
 
-import io.github.ludovicianul.prettylogger.PrettyLogger;
-import io.github.ludovicianul.prettylogger.PrettyLoggerFactory;
 import lombok.Getter;
 import org.apache.commons.lang3.StringUtils;
 import org.fusesource.jansi.Ansi;
@@ -17,8 +15,6 @@ import java.util.regex.Pattern;
 public abstract class ConsoleUtils {
     private static final String QUARKUS_PROXY_SUFFIX = "_Subclass";
     private static final String REGEX_TO_REMOVE_FROM_FUZZER_NAMES = "TrimValidate|ValidateTrim|SanitizeValidate|ValidateSanitize|Fuzzer";
-
-    private static final PrettyLogger LOGGER = PrettyLoggerFactory.getConsoleLogger();
 
     private static final Pattern ANSI_REMOVE_PATTERN = Pattern.compile("\u001B\\[[;\\d]*m");
     public static final String SEPARATOR = "  ";
@@ -177,7 +173,7 @@ public abstract class ConsoleUtils {
         String firstPart = path.substring(0, path.indexOf(SEPARATOR));
         String secondPart = path.substring(path.indexOf(SEPARATOR) + 1);
         String row = AnsiUtils.bold("\r" + firstPart + " " + ".".repeat(dots) + secondPart + " " + progress);
-        System.out.print("\033[" + linesUp + "A" + row + "\r\033[" + linesUp + "B");
+        System.err.print("\033[" + linesUp + "A" + row + "\r\033[" + linesUp + "B");
     }
 
     /**
@@ -203,8 +199,8 @@ public abstract class ConsoleUtils {
         String secondPart = path.substring(path.indexOf(SEPARATOR) + 1);
         String toPrint = AnsiUtils.bold(prefix + firstPart + " " + ".".repeat(dots) + secondPart + " " + progressChar);
 
-        //we just use system.out as the logger adds a new line
-        System.out.print(toPrint);
+        // write progress to stderr so stdout remains clean for machine-readable output
+        System.err.print(toPrint);
     }
 
     /**
@@ -223,9 +219,9 @@ public abstract class ConsoleUtils {
      * @param header The header text to be rendered.
      */
     public static void renderHeader(String header) {
-        LOGGER.noFormat(" ");
+        System.err.println();
         int equalsNo = (terminalWidth - header.length()) / 2;
-        LOGGER.noFormat(AnsiUtils.bold("=".repeat(equalsNo) + header + "=".repeat(equalsNo)));
+        System.err.println(AnsiUtils.bold("=".repeat(equalsNo) + header + "=".repeat(equalsNo)));
     }
 
     /**
@@ -236,14 +232,14 @@ public abstract class ConsoleUtils {
     public static void renderSameRowAndMoveToNextLine(String message) {
         int spacesToAdd = Math.max(getConsoleColumns(message.length()), 0);
 
-        //we just use system.out as the logger adds a new line
-        System.out.print("\r" + message + " ".repeat(spacesToAdd) + "\n");
+        // write progress to stderr so stdout remains clean for machine-readable output
+        System.err.print("\r" + message + " ".repeat(spacesToAdd) + "\n");
     }
 
     /**
      * Print an empty line to the console.
      */
     public static void emptyLine() {
-        LOGGER.noFormat(" ");
+        System.err.println();
     }
 }

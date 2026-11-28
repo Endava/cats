@@ -688,7 +688,7 @@ public class TestCaseListener {
     }
 
     private void renderGlobalFuzzersStatistics() {
-        if (reportingArguments.isTui()) {
+        if (reportingArguments.isConsoleOutputSuppressed()) {
             return;
         }
         long executions = executionStatisticsListener.getExecutionsPerPath("N/A");
@@ -742,6 +742,7 @@ public class TestCaseListener {
     public void startSession() {
         executionStatisticsListener.startSession();
         reportingInitialized = false;
+        lastProblems = List.of();
         testCaseMap.clear();
         testCaseSummaryDetails.clear();
         testCaseExecutionDetails.clear();
@@ -759,7 +760,7 @@ public class TestCaseListener {
         executionEventPublisher.publish(new CatsExecutionEvent.SessionStarted(Instant.now(), appName, appVersion,
                 appBuildTime, osDetails));
 
-        if (!reportingArguments.isTui()) {
+        if (!reportingArguments.isConsoleOutputSuppressed()) {
             ConsoleUtils.emptyLine();
         }
         logger.start("Starting {}-{}, build time {} UTC, platform {}",
@@ -815,6 +816,7 @@ public class TestCaseListener {
      */
     public ExecutionSummary endSession() {
         List<Problem> problems = prepareProblems();
+        this.lastProblems = problems;
         evaluateBaselineIfConfigured(problems);
         ExecutionSummary executionSummary = executionSummaryProvider.snapshot();
         if (!reportingInitialized) {
@@ -831,7 +833,7 @@ public class TestCaseListener {
             testReportsGenerator.writeSummary(testCaseSummaryDetails, executionSummary, problems);
             testReportsGenerator.printExecutionDetails(executionSummary);
             printBaselineComparisonIfConfigured();
-            if (!reportingArguments.isTui()) {
+            if (!reportingArguments.isConsoleOutputSuppressed()) {
                 writeRecordedErrorsIfPresent();
             }
         } catch (Exception e) {
@@ -865,6 +867,13 @@ public class TestCaseListener {
     private ComparisonResult lastBaselineComparison;
     @Getter
     private boolean baselineUsageError;
+    @Getter
+    private List<Problem> lastProblems = List.of();
+
+    public String getReportingPath() {
+        java.nio.file.Path path = testReportsGenerator != null ? testReportsGenerator.getReportingPath() : null;
+        return path != null ? path.toString() : reportingArguments.getOutputReportFolder();
+    }
 
     private List<Problem> prepareProblems() {
         ClusterCompute.assignErrorTemplates(testCaseSummaryDetails, globalContext.getOpenAPI());
@@ -899,7 +908,7 @@ public class TestCaseListener {
     }
 
     private void printBaselineComparisonIfConfigured() {
-        if (lastBaselineComparison != null && !reportingArguments.isTui() &&
+        if (lastBaselineComparison != null && !reportingArguments.isConsoleOutputSuppressed() &&
                 executionSummaryProvider != null && executionSummaryProvider.getQualityGateArguments() != null) {
             BaselineComparisonEngine.renderToConsole(logger, lastBaselineComparison);
         }

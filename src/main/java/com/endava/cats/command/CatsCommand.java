@@ -15,6 +15,7 @@ import com.endava.cats.args.SecurityFuzzerArguments;
 import com.endava.cats.args.StopArguments;
 import com.endava.cats.args.UserArguments;
 import com.endava.cats.auth.wfc.WfcAuthProvider;
+import com.endava.cats.command.model.CatsRunJsonOutput;
 import com.endava.cats.command.model.CommandContext;
 import com.endava.cats.command.model.ConfigOptions;
 import com.endava.cats.context.CatsGlobalContext;
@@ -46,6 +47,7 @@ import com.endava.cats.tui.model.RunConfigurationSnapshot;
 import com.endava.cats.util.AnsiUtils;
 import com.endava.cats.util.CatsRandom;
 import com.endava.cats.util.ConsoleUtils;
+import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.OpenApiRefExtractor;
 import com.endava.cats.util.OpenApiUtils;
 import com.endava.cats.util.SensitiveDataPolicy;
@@ -106,9 +108,10 @@ import java.util.concurrent.TimeUnit;
         customSynopsis = {"@|bold cats|@ @|fg(yellow) -c|@ <CONTRACT> @|fg(yellow) -s|@ <SERVER> [ADDITIONAL OPTIONS]",
                 "@|bold cats (list | replay | run | template | lint | info | stats | validate | random | generate | explain | smoke | compare | init | analyze | triage)|@ [OPTIONS]", "%n"},
         exitCodeListHeading = "%n@|bold,underline Exit Codes:|@%n",
-        exitCodeList = {"@|bold 0|@:Successful program execution",
+        exitCodeList = {"@|bold 0|@:Successful execution and quality gate passed",
+                "@|bold 1|@:Fuzzing or linting findings violated the quality gate",
                 "@|bold 2|@:Usage error: user input for the command was incorrect",
-                "@|bold 1|@:Internal execution error: an exception occurred when executing command",
+                "@|bold 3|@:Runtime error: an internal, configuration, or I/O execution error occurred",
                 "@|bold 130|@:Execution cancelled from the terminal interface"},
         footerHeading = "%n@|bold,underline Examples:|@%n",
         footer = {"  Run CATS in blackbox mode: 5XX errors (except 501) and CONFIRMED high-severity security findings:",
@@ -137,7 +140,7 @@ import java.util.concurrent.TimeUnit;
         })
 public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, AutoCloseable {
 
-    static final int CANCELLED_EXIT_CODE = 130;
+    static final int CANCELLED_EXIT_CODE = CatsExitCode.CANCELLED;
     private final PrettyLogger logger;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
 
@@ -244,8 +247,13 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
     @ConfigProperty(name = "quarkus.application.version", defaultValue = "1.0.0")
     String appVersion;
 
-    private int exitCodeDueToErrors = CommandLine.ExitCode.OK;
+    private int exitCodeDueToErrors = CatsExitCode.OK;
+    private boolean suppressJsonSummary;
     private final FuzzerWaveExecutor waveExecutor;
+
+    void setSuppressJsonSummary(boolean suppressJsonSummary) {
+        this.suppressJsonSummary = suppressJsonSummary;
+    }
 
     /**
      * Creates a new instance of CatsCommand.
@@ -305,15 +313,21 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
 
     @Override
     public void run() {
+        exitCodeDueToErrors = CatsExitCode.OK;
         if (reportingArguments.isTui()) {
             if (filterArguments.isDryRun()) {
                 logger.fatal("--tui cannot be combined with --dryRun");
-                exitCodeDueToErrors = CommandLine.ExitCode.USAGE;
+                exitCodeDueToErrors = CatsExitCode.USAGE;
+                return;
+            }
+            if (reportingArguments.isJsonOutput() || reportingArguments.isQuiet()) {
+                logger.fatal("--tui cannot be combined with --json or --quiet");
+                exitCodeDueToErrors = CatsExitCode.USAGE;
                 return;
             }
             if (reportingArguments.getTuiMaxResults() < 1) {
                 logger.fatal("--tuiMaxResults must be greater than zero");
-                exitCodeDueToErrors = CommandLine.ExitCode.USAGE;
+                exitCodeDueToErrors = CatsExitCode.USAGE;
                 return;
             }
             reportingArguments.processLogData();
@@ -321,11 +335,11 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
             try {
                 if (tuiLauncher.run(this::executeSession, serviceCaller::cancelActiveCalls,
                         reportingArguments.getTuiMaxResults())) {
-                    exitCodeDueToErrors = CANCELLED_EXIT_CODE;
+                    exitCodeDueToErrors = CatsExitCode.CANCELLED;
                 }
             } catch (RuntimeException e) {
                 terminalFailure = e;
-                exitCodeDueToErrors = CommandLine.ExitCode.SOFTWARE;
+                exitCodeDueToErrors = CatsExitCode.RUNTIME_ERROR;
             } finally {
                 reportingArguments.restoreLogDataAfterTui();
             }
@@ -339,6 +353,7 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
 
     private void executeSession() {
         boolean fuzzingCompleted = false;
+        boolean parameterError = false;
         try {
             testCaseListener.startSession();
             Future<VersionChecker.CheckResult> newVersion = this.checkForNewVersion();
@@ -349,32 +364,43 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
         } catch (InterruptedException _) {
             Thread.currentThread().interrupt();
             executionStatisticsListener.markCancelled("Execution cancelled by user");
-            exitCodeDueToErrors = CANCELLED_EXIT_CODE;
+            exitCodeDueToErrors = CatsExitCode.CANCELLED;
         } catch (CatsExecutionCancelledException e) {
             executionStatisticsListener.markCancelled(e.getMessage());
-            exitCodeDueToErrors = CANCELLED_EXIT_CODE;
+            exitCodeDueToErrors = CatsExitCode.CANCELLED;
         } catch (CatsExecutionLimitReachedException e) {
             executionStatisticsListener.markLimitReached(e.getMessage());
             logger.complete(e.getMessage());
+        } catch (CommandLine.ParameterException e) {
+            parameterError = true;
+            exitCodeDueToErrors = CatsExitCode.USAGE;
+            throw e;
         } catch (CatsException | IOException | ExecutionException | IllegalArgumentException e) {
             executionStatisticsListener.markFailed(e.toString());
             logger.fatal("Something went wrong while running CATS: {}", e.toString());
             logger.debug("Stacktrace: {}", e);
-            exitCodeDueToErrors = CommandLine.ExitCode.SOFTWARE;
+            exitCodeDueToErrors = CatsExitCode.RUNTIME_ERROR;
         } catch (RuntimeException e) {
             executionStatisticsListener.markFailed(e.toString());
+            exitCodeDueToErrors = CatsExitCode.RUNTIME_ERROR;
             throw e;
         } finally {
             executionStopController.finishSession();
             ExecutionSummary executionSummary = testCaseListener.endSession();
-            if (fuzzingCompleted) {
+            if (fuzzingCompleted && !reportingArguments.isConsoleOutputSuppressed()) {
                 this.printSuggestions();
                 this.printUnresolvedParameters();
             }
             if (testCaseListener.isBaselineUsageError()) {
-                exitCodeDueToErrors = CommandLine.ExitCode.USAGE;
-            } else if (executionSummary != null && executionSummary.outcome().status() == RunOutcome.Status.FAILED) {
-                exitCodeDueToErrors = CommandLine.ExitCode.SOFTWARE;
+                exitCodeDueToErrors = CatsExitCode.USAGE;
+            } else if (!parameterError && executionSummary != null && executionSummary.outcome().status() == RunOutcome.Status.FAILED) {
+                exitCodeDueToErrors = CatsExitCode.RUNTIME_ERROR;
+            }
+            if (!parameterError) {
+                emitJsonSummaryIfRequested(executionSummary);
+            }
+            if (reportingArguments.isQuiet() || reportingArguments.isJsonOutput()) {
+                reportingArguments.restoreLogDataAfterSuppression();
             }
             if (executionSummary != null && executionEventPublisher.hasSubscribers()) {
                 executionEventPublisher.publish(new CatsExecutionEvent.SessionEnded(Instant.now(), executionSummary));
@@ -382,10 +408,19 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
         }
     }
 
+    private void emitJsonSummaryIfRequested(ExecutionSummary executionSummary) {
+        if (!reportingArguments.isJsonOutput() || filterArguments.isDryRun() || suppressJsonSummary) {
+            return;
+        }
+        CatsRunJsonOutput jsonOutput = CatsRunJsonOutput.from(
+                getExitCode(), executionSummary, testCaseListener.getReportingPath(), testCaseListener.getLastProblems());
+        PrettyLoggerFactory.getConsoleLogger().noFormat(JsonUtils.GSON.toJson(jsonOutput));
+    }
+
     void printVersion(Future<VersionChecker.CheckResult> newVersion) throws ExecutionException, InterruptedException {
         VersionChecker.CheckResult checkResult = newVersion.get();
         logger.debug("Current version {}. Latest version {}", appVersion, checkResult.getVersion());
-        if (checkResult.isNewVersion()) {
+        if (checkResult.isNewVersion() && !reportingArguments.isConsoleOutputSuppressed()) {
             String message = AnsiUtils.boldBrightBlue("A new version is available: {}. Download url: {}");
             String currentVersionFormatted = AnsiUtils.boldBrightBlue(checkResult.getVersion());
             String downloadUrlFormatted = AnsiUtils.boldGreen(checkResult.getDownloadUrl());
@@ -660,10 +695,10 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
 
         if (qualityGateArguments.shouldFailBuild(errors, warnings)) {
             logger.debug("Build failed due to quality gate: {}", qualityGateArguments.getQualityGateDescription());
-            return CommandLine.ExitCode.SOFTWARE;
+            return CatsExitCode.FINDINGS;
         }
 
-        return CommandLine.ExitCode.OK;
+        return CatsExitCode.OK;
     }
 
     @Override

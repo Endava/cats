@@ -223,7 +223,7 @@ class ReplayCommandTest {
         replayCommand.tests = new String[]{"src/test/resources/Test12.json"};
         replayCommand.headersMap = new HashMap<>(Map.of("Authorization", "$$CATS_MISSING_REPLAY_TOKEN"));
         replayCommand.run();
-        Assertions.assertThat(replayCommand.getExitCode()).isEqualTo(CommandLine.ExitCode.SOFTWARE);
+        Assertions.assertThat(replayCommand.getExitCode()).isEqualTo(CatsExitCode.RUNTIME_ERROR);
         Mockito.verify(serviceCaller, Mockito.never()).callService(Mockito.any(), Mockito.anySet());
     }
 
@@ -307,7 +307,7 @@ class ReplayCommandTest {
 
         replayCommand.run();
 
-        Assertions.assertThat(replayCommand.getExitCode()).isEqualTo(CommandLine.ExitCode.SOFTWARE);
+        Assertions.assertThat(replayCommand.getExitCode()).isEqualTo(CatsExitCode.RUNTIME_ERROR);
         Mockito.verifyNoInteractions(serviceCaller);
     }
 
@@ -316,7 +316,7 @@ class ReplayCommandTest {
         replayCommand.tests = new String[]{"Test1212121212121"};
         replayCommand.run();
 
-        Assertions.assertThat(replayCommand.getExitCode()).isEqualTo(CommandLine.ExitCode.SOFTWARE);
+        Assertions.assertThat(replayCommand.getExitCode()).isEqualTo(CatsExitCode.RUNTIME_ERROR);
         Mockito.verifyNoInteractions(serviceCaller);
     }
 

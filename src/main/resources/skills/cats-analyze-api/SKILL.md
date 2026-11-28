@@ -26,7 +26,8 @@ Check whether the OpenAPI 3.0 / 3.1 / Swagger 2.0 specification parses cleanly:
 cats validate -c <spec> -j
 ```
 - Exit code `0`: Valid contract.
-- Exit code `!= 0`: Inspect the reported parser errors (unresolved `$ref`, invalid YAML/JSON syntax, missing required OpenAPI root fields) and fix them first.
+- Exit code `1`: Contract has OpenAPI validation errors — inspect the reported parser errors (unresolved `$ref`, invalid YAML/JSON syntax, missing required OpenAPI root fields) and fix them first.
+- Exit code `3`: Runtime/I/O error (contract file could not be read).
 
 ---
 

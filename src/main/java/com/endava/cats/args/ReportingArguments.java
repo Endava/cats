@@ -7,6 +7,7 @@ import io.github.ludovicianul.prettylogger.PrettyLoggerFactory;
 import io.github.ludovicianul.prettylogger.config.level.PrettyLevel;
 import jakarta.inject.Singleton;
 import lombok.Getter;
+import lombok.Setter;
 import picocli.CommandLine;
 
 import java.util.Arrays;
@@ -63,8 +64,12 @@ public class ReportingArguments {
     private String outputReportFolder = "cats-report";
 
     @CommandLine.Option(names = {"-j", "--json"},
-            description = "Make selected commands output to console in JSON format")
+            description = "Output structured execution results to stdout in JSON format and suppress human console progress")
     private boolean jsonOutput;
+
+    @CommandLine.Option(names = {"-q", "--quiet"},
+            description = "Suppress non-essential console progress, configuration, and summary output")
+    private boolean quiet;
 
     @CommandLine.Option(names = {"--tui"},
             description = "Run fuzzing in an interactive terminal interface")
@@ -78,8 +83,9 @@ public class ReportingArguments {
             description = "If true, it checks if there is a CATS update available and prints the release notes along with the download link. Default: @|bold,underline ${DEFAULT-VALUE}|@")
     private boolean checkUpdate;
 
-    @CommandLine.Option(names = {"--color"}, negatable = true, defaultValue = "true", fallbackValue = "true",
-            description = "If true, it enables coloured console output. Default: @|bold,underline ${DEFAULT-VALUE}|@")
+    @Setter
+    @CommandLine.Option(names = {"--color"}, negatable = true, fallbackValue = "true",
+            description = "If true, it enables coloured console output. Respects NO_COLOR, FORCE_COLOR, and TTY detection. Default: @|bold,underline true|@")
     private boolean color = true;
 
     @CommandLine.Option(names = {"--maxResponseTimeInMs"},
@@ -160,11 +166,25 @@ public class ReportingArguments {
 
 
     /**
+     * Returns whether human-oriented console progress, banners, and summaries should be suppressed.
+     *
+     * @return {@code true} when running in TUI, quiet, or JSON output mode
+     */
+    public boolean isConsoleOutputSuppressed() {
+        return tui || quiet || jsonOutput;
+    }
+
+    /**
      * Processes log data based on --verbosity.
      */
     public void processLogData() {
+        applyConfiguredColor();
         if (tui) {
             PrettyLogger.disableLevels(PrettyLevel.values());
+            return;
+        }
+        if (quiet || jsonOutput) {
+            PrettyLogger.enableLevels(PrettyLevel.FATAL);
             return;
         }
         if (verbosity == Verbosity.SUMMARY) {
@@ -174,11 +194,28 @@ public class ReportingArguments {
         }
     }
 
+    private void applyConfiguredColor() {
+        if (color) {
+            PrettyLogger.enableColors();
+            org.fusesource.jansi.Ansi.setEnabled(true);
+        } else {
+            PrettyLogger.disableColors();
+            org.fusesource.jansi.Ansi.setEnabled(false);
+        }
+    }
+
     /**
      * Restores the logging configuration after the terminal interface releases the console.
      * This matters when CATS is embedded and more than one command is executed in the same JVM.
      */
     public void restoreLogDataAfterTui() {
+        restoreLogDataAfterSuppression();
+    }
+
+    /**
+     * Restores logging levels configured for the active verbosity after a quiet, JSON, or TUI session.
+     */
+    public void restoreLogDataAfterSuppression() {
         if (verbosity == Verbosity.SUMMARY) {
             prepareSummaryLogging();
         } else {
@@ -215,7 +252,7 @@ public class ReportingArguments {
      * Enables additional logging typically needed to log statistical data after fuzzing is performed.
      */
     public void enableAdditionalLoggingIfSummary() {
-        if (!tui && this.isSummaryInConsole()) {
+        if (!isConsoleOutputSuppressed() && this.isSummaryInConsole()) {
             PrettyLogger.enableLevels(PrettyLevel.STAR, PrettyLevel.COMPLETE, PrettyLevel.NONE, PrettyLevel.INFO, PrettyLevel.TIMER, PrettyLevel.FATAL);
         }
     }
@@ -324,7 +361,7 @@ public class ReportingArguments {
      * @return true if --verbosity=SUMMARY, false otherwise
      */
     public boolean isSummaryInConsole() {
-        return !tui && verbosity == Verbosity.SUMMARY;
+        return !isConsoleOutputSuppressed() && verbosity == Verbosity.SUMMARY;
     }
 
     /**

@@ -168,7 +168,7 @@ public abstract class TestCaseExporter {
      * @param testCaseSummaryDetails a list of test case summaries
      */
     public void writeErrorsByReason(List<CatsTestCaseSummary> testCaseSummaryDetails) {
-        if (testCaseSummaryDetails == null || testCaseSummaryDetails.isEmpty()) {
+        if (reportingArguments.isConsoleOutputSuppressed() || testCaseSummaryDetails == null || testCaseSummaryDetails.isEmpty()) {
             return;
         }
         Map<String, Long> resultReasonCounts = testCaseSummaryDetails.stream()
@@ -196,7 +196,7 @@ public abstract class TestCaseExporter {
         if (reportingArguments.isPrintExecutionStatistics()) {
             Map<String, List<CatsTestCaseExecutionSummary>> executionDetails = extractExecutionDetails(executionSummaries);
 
-            if (!reportingArguments.isTui()) {
+            if (!reportingArguments.isConsoleOutputSuppressed()) {
                 ConsoleUtils.renderHeader(" Execution time details ");
             }
             emptyConsoleLine();
@@ -206,7 +206,7 @@ public abstract class TestCaseExporter {
             if (!allDetails.isEmpty()) {
                 writeExecutionTimesFile(allDetails);
             }
-        } else {
+        } else if (!reportingArguments.isConsoleOutputSuppressed()) {
             emptyConsoleLine();
             logger.info("Skip printing time execution statistics. You can use --printExecutionStatistics to enable this feature!");
         }
@@ -249,15 +249,17 @@ public abstract class TestCaseExporter {
                 .executions(executions).build();
 
 
-        logger.info("Details for path {} ", AnsiUtils.green(timeExecutionDetails.getPath()));
-        logger.timer(AnsiUtils.yellow("Average response time: {}ms"), AnsiUtils.bold(NumberFormat.getInstance().format(timeExecutionDetails.getAverage())));
-        logger.timer(AnsiUtils.red("Worst case response time: {}"), AnsiUtils.bold(timeExecutionDetails.getWorstCase().executionTimeString()));
-        logger.timer(AnsiUtils.green("Best case response time: {}"), AnsiUtils.bold(timeExecutionDetails.getBestCase().executionTimeString()));
-        emptyConsoleLine();
+        if (!reportingArguments.isConsoleOutputSuppressed()) {
+            logger.info("Details for path {} ", AnsiUtils.green(timeExecutionDetails.getPath()));
+            logger.timer(AnsiUtils.yellow("Average response time: {}ms"), AnsiUtils.bold(NumberFormat.getInstance().format(timeExecutionDetails.getAverage())));
+            logger.timer(AnsiUtils.red("Worst case response time: {}"), AnsiUtils.bold(timeExecutionDetails.getWorstCase().executionTimeString()));
+            logger.timer(AnsiUtils.green("Best case response time: {}"), AnsiUtils.bold(timeExecutionDetails.getBestCase().executionTimeString()));
+            emptyConsoleLine();
 
-        if (reportingArguments.isPrintDetailedExecutionStatistics()) {
-            logger.timer("{} executed tests (sorted by response time):  {}", timeExecutionDetails.getExecutions().size(), timeExecutionDetails.getExecutions());
-            logger.noFormat(" ");
+            if (reportingArguments.isPrintDetailedExecutionStatistics()) {
+                logger.timer("{} executed tests (sorted by response time):  {}", timeExecutionDetails.getExecutions().size(), timeExecutionDetails.getExecutions());
+                logger.noFormat(" ");
+            }
         }
         return timeExecutionDetails;
     }
@@ -276,6 +278,9 @@ public abstract class TestCaseExporter {
      * It also provides a message with a link to the generated report if available.
      */
     public void printExecutionDetails(ExecutionSummary executionSummary) {
+        if (reportingArguments.isConsoleOutputSuppressed()) {
+            return;
+        }
         String duration = Duration.ofMillis(System.currentTimeMillis() - t0).toString().toLowerCase(Locale.ROOT).substring(2);
 
         emptyConsoleLine();
@@ -515,6 +520,9 @@ public abstract class TestCaseExporter {
     }
 
     public void writeTopFuzzers(List<CatsTestCaseSummary> summaries) {
+        if (reportingArguments.isConsoleOutputSuppressed()) {
+            return;
+        }
         List<Map.Entry<String, Long>> topFuzzers = summaries.stream()
                 .filter(CatsTestCaseSummary::getError)          // only issues
                 .collect(Collectors.groupingBy(
@@ -583,7 +591,7 @@ public abstract class TestCaseExporter {
     }
 
     private void emptyConsoleLine() {
-        if (!reportingArguments.isTui()) {
+        if (!reportingArguments.isConsoleOutputSuppressed()) {
             ConsoleUtils.emptyLine();
         }
     }

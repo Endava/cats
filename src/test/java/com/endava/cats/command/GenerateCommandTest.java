@@ -104,7 +104,7 @@ class GenerateCommandTest {
     void shouldThrowExceptionWhenContractIssues(String contract) {
         CommandLine commandLine = new CommandLine(generateCommand);
         commandLine.execute("--contract", contract, "--path", "/pet", "--debug");
-        Assertions.assertThat(generateCommand.getExitCode()).isEqualTo(1);
+        Assertions.assertThat(generateCommand.getExitCode()).isEqualTo(CatsExitCode.RUNTIME_ERROR);
     }
 
     @Test

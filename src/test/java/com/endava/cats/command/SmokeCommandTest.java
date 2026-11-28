@@ -104,10 +104,15 @@ class SmokeCommandTest {
                 snapshot("GET", "/pets", 200, 5, "skipped")));
         Assertions.assertThat(emptyReport.verdict()).isEqualTo("NO_OPERATIONS_EXECUTED");
 
-        // 2. UNREACHABLE_SERVER (all I/O errors)
-        SmokeCommand.SmokeReport ioReport = smokeCommand.buildReport(List.of(
-                snapshot("GET", "/pets", 953, 5, "error")));
-        Assertions.assertThat(ioReport.verdict()).isEqualTo("UNREACHABLE_SERVER");
+        // 2. UNREACHABLE_SERVER (all I/O errors) returns RUNTIME_ERROR (3)
+        Mockito.doAnswer(_ -> {
+            catsCommand.executionEventPublisher.publish(new CatsExecutionEvent.TestCompleted(
+                    Instant.now(), snapshot("GET", "/pets", 953, 5, "error")));
+            return null;
+        }).when(catsCommand).run();
+        smokeCommand.run();
+        Assertions.assertThat(smokeCommand.getLastReport().verdict()).isEqualTo("UNREACHABLE_SERVER");
+        Assertions.assertThat(smokeCommand.getExitCode()).isEqualTo(CatsExitCode.RUNTIME_ERROR);
 
         // 3. AUTH_FAILURE_ALL_ENDPOINTS (all 401/403)
         Mockito.doAnswer(_ -> {

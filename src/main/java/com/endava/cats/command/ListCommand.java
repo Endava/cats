@@ -63,9 +63,9 @@ import java.util.stream.Collectors;
         usageHelpAutoWidth = true,
         description = "List Fuzzers, OpenAPI paths, OpenAPI formats, Mutators, Custom Mutator Types and FieldFuzzing strategies",
         exitCodeListHeading = "%n@|bold,underline Exit Codes:|@%n",
-        exitCodeList = {"@|bold  0|@:Successful program execution",
+        exitCodeList = {"@|bold 0|@:Successful program execution",
                 "@|bold 2|@:Usage error: user input for the command was incorrect",
-                "@|bold 1|@:Internal execution error: an exception occurred when executing command"},
+                "@|bold 3|@:Runtime error: contract could not be read or an execution error occurred"},
         footerHeading = "%n@|bold,underline Examples:|@%n",
         footer = {"  List all paths for an OpenAPI contract:",
                 "    cats list --paths -c openapi.yml",
@@ -80,7 +80,7 @@ public class ListCommand implements Runnable, CommandLine.IExitCodeGenerator {
     private final List<String> formats;
     private final List<MutatorEntry> mutators;
     private final ProfileLoader profileLoader;
-    private int exitCode = CommandLine.ExitCode.OK;
+    private int exitCode = CatsExitCode.OK;
 
     @CommandLine.Mixin
     ConfigOptions configOptions;
@@ -206,7 +206,7 @@ public class ListCommand implements Runnable, CommandLine.IExitCodeGenerator {
             logger.debug("Exception while reading contract!", e);
             logger.error("Error while reading contract. The file might not exist or is not reachable: {}. Error message: {}",
                     listCommandGroups.listContractOptions.contract, e.getMessage());
-            exitCode = CommandLine.ExitCode.SOFTWARE;
+            exitCode = CatsExitCode.RUNTIME_ERROR;
         }
     }
 

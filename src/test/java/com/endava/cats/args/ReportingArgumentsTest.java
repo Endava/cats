@@ -318,4 +318,19 @@ class ReportingArgumentsTest {
         Assertions.assertThat(unrelatedResponse.getResponse().getBody())
                 .isEqualTo("{\"id\":42,\"echoed\":{\"id\":\"[REDACTED]\"}}");
     }
+
+    @Test
+    void shouldSuppressConsoleSummaryWhenQuietOrJsonIsEnabled() {
+        ReportingArguments quietArgs = new ReportingArguments();
+        new CommandLine(quietArgs).parseArgs("-q");
+        Assertions.assertThat(quietArgs.isQuiet()).isTrue();
+        Assertions.assertThat(quietArgs.isConsoleOutputSuppressed()).isTrue();
+        Assertions.assertThat(quietArgs.isSummaryInConsole()).isFalse();
+
+        ReportingArguments jsonArgs = new ReportingArguments();
+        new CommandLine(jsonArgs).parseArgs("-j");
+        Assertions.assertThat(jsonArgs.isJsonOutput()).isTrue();
+        Assertions.assertThat(jsonArgs.isConsoleOutputSuppressed()).isTrue();
+        Assertions.assertThat(jsonArgs.isSummaryInConsole()).isFalse();
+    }
 }

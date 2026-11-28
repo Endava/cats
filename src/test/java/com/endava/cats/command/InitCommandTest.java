@@ -110,7 +110,7 @@ class InitCommandTest {
 
         initCommand.run();
 
-        Assertions.assertThat(initCommand.getExitCode()).isEqualTo(CommandLine.ExitCode.SOFTWARE);
+        Assertions.assertThat(initCommand.getExitCode()).isEqualTo(CatsExitCode.RUNTIME_ERROR);
     }
 
     @Test

@@ -39,9 +39,10 @@ import java.util.stream.Collectors;
         description = "Fast 1-request-per-operation health, route, and authentication check against a live server.",
         abbreviateSynopsis = true,
         exitCodeListHeading = "%n@|bold,underline Exit Codes:|@%n",
-        exitCodeList = {"@|bold  0|@:Smoke check passed (server reachable and no 5XX crashes)",
+        exitCodeList = {"@|bold 0|@:Smoke check passed (server reachable and no 5XX crashes)",
+                "@|bold 1|@:Smoke check detected 5XX server crashes or complete authentication failure",
                 "@|bold 2|@:Usage error: user input for the command was incorrect",
-                "@|bold 1|@:Smoke check detected 5XX server crashes, I/O failures, or complete authentication failure"},
+                "@|bold 3|@:Runtime error: server unreachable, I/O failures, or no operations executed"},
         footerHeading = "%n@|bold,underline Examples:|@%n",
         footer = {"  Run a fast smoke check against a staging server:",
                 "    cats smoke -c openapi.yml -s https://staging.example.com -H \"Authorization=Bearer $$TOKEN\"",
@@ -84,7 +85,7 @@ public class SmokeCommand implements Runnable, CommandLine.IExitCodeGenerator {
     CatsCommand catsCommand;
 
     @Getter
-    private int exitCode = CommandLine.ExitCode.OK;
+    private int exitCode = CatsExitCode.OK;
 
     @Getter
     private SmokeReport lastReport;
@@ -93,12 +94,15 @@ public class SmokeCommand implements Runnable, CommandLine.IExitCodeGenerator {
     public void run() {
         configureSmokeExecution();
         List<TestResultSnapshot> capturedTests = new ArrayList<>();
+        catsCommand.setSuppressJsonSummary(true);
         try (var _ = catsCommand.executionEventPublisher.subscribe(event -> {
             if (event instanceof CatsExecutionEvent.TestCompleted(_, var test)) {
                 capturedTests.add(test);
             }
         })) {
             catsCommand.run();
+        } finally {
+            catsCommand.setSuppressJsonSummary(false);
         }
         lastReport = buildReport(capturedTests);
         exitCode = computeExitCode(lastReport);
@@ -216,13 +220,13 @@ public class SmokeCommand implements Runnable, CommandLine.IExitCodeGenerator {
     }
 
     private static int computeExitCode(SmokeReport report) {
-        if (report.totalOperations() == 0 || report.ioErrors() > 0 || report.server5xx() > 0) {
-            return CommandLine.ExitCode.SOFTWARE;
+        if (report.totalOperations() == 0 || report.ioErrors() > 0) {
+            return CatsExitCode.RUNTIME_ERROR;
         }
-        if (report.authErrors() == report.totalOperations()) {
-            return CommandLine.ExitCode.SOFTWARE;
+        if (report.server5xx() > 0 || report.authErrors() == report.totalOperations()) {
+            return CatsExitCode.FINDINGS;
         }
-        return CommandLine.ExitCode.OK;
+        return CatsExitCode.OK;
     }
 
     private void renderReport(SmokeReport report) {

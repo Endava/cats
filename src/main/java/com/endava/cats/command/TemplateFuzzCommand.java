@@ -8,6 +8,7 @@ import com.endava.cats.args.MatchArguments;
 import com.endava.cats.args.ReportingArguments;
 import com.endava.cats.args.StopArguments;
 import com.endava.cats.args.UserArguments;
+import com.endava.cats.command.model.CatsRunJsonOutput;
 import com.endava.cats.command.model.ConfigOptions;
 import com.endava.cats.context.CatsGlobalContext;
 import com.endava.cats.dsl.DynamicValueResolver;
@@ -65,9 +66,10 @@ import java.util.stream.Collectors;
         abbreviateSynopsis = true,
         synopsisHeading = "%nUsage: ",
         exitCodeListHeading = "%n@|bold,underline Exit Codes:|@%n",
-        exitCodeList = {"@|bold  0|@:Successful program execution",
+        exitCodeList = {"@|bold 0|@:Successful program execution",
                 "@|bold 2|@:Usage error: user input for the command was incorrect",
-                "@|bold 1|@:Internal execution error: an exception occurred when executing command"},
+                "@|bold 3|@:Runtime error: an execution or I/O error occurred",
+                "@|bold 130|@:Execution cancelled by user"},
         footerHeading = "%n@|bold,underline Examples:|@%n",
         footer = {"  Run fuzz tests for a given POST request:",
                 "    cats template -H header=value -X POST --data '{\"field1\":\"value1\",\"field2\":\"value2\",\"field3\":\"value3\"}' --targetFields \"field1,field2,header\" -i \"2XX,4XX\" http://service-url ",
@@ -78,9 +80,8 @@ import java.util.stream.Collectors;
         versionProvider = VersionProvider.class)
 @Unremovable
 public class TemplateFuzzCommand implements Runnable, CommandLine.IExitCodeGenerator {
-    private static final int CANCELLED_EXIT_CODE = 130;
     private final PrettyLogger logger = PrettyLoggerFactory.getLogger(TemplateFuzzCommand.class);
-    private int exitCode = CommandLine.ExitCode.OK;
+    private int exitCode = CatsExitCode.OK;
 
     /**
      * Keyword used to mark fields to fuzz.
@@ -184,13 +185,14 @@ public class TemplateFuzzCommand implements Runnable, CommandLine.IExitCodeGener
 
     @Override
     public void run() {
-        exitCode = CommandLine.ExitCode.OK;
+        exitCode = CatsExitCode.OK;
         if (reportingArguments.isTui()) {
             throw new CommandLine.ParameterException(spec.commandLine(),
                     "--tui is not supported by the template command; use an OpenAPI-backed fuzzing command");
         }
         boolean sessionStarted = false;
         boolean fuzzerStarted = false;
+        boolean parameterError = false;
         String fuzzingPath = null;
         try {
             testCaseListener.startSession();
@@ -219,24 +221,29 @@ public class TemplateFuzzCommand implements Runnable, CommandLine.IExitCodeGener
             logger.info("{}", e.getMessage());
         } catch (CatsExecutionCancelledException e) {
             executionStatisticsListener.markCancelled(e.getMessage());
-            exitCode = CANCELLED_EXIT_CODE;
+            exitCode = CatsExitCode.CANCELLED;
         } catch (IOException e) {
             executionStatisticsListener.markFailed(e.toString());
-            exitCode = CommandLine.ExitCode.SOFTWARE;
+            exitCode = CatsExitCode.RUNTIME_ERROR;
             logger.debug("Exception while fuzzing given data!", e);
             logger.error("Something went wrong while fuzzing. The data file does not exist or is not reachable: {}. Error message: {}", data, e.getMessage());
         } catch (CommandLine.ParameterException e) {
+            parameterError = true;
+            exitCode = CatsExitCode.USAGE;
             throw e;
         } catch (RuntimeException e) {
             executionStatisticsListener.markFailed(e.toString());
-            exitCode = CommandLine.ExitCode.SOFTWARE;
+            exitCode = CatsExitCode.RUNTIME_ERROR;
             throw e;
         } finally {
             if (executionStopController != null) {
                 executionStopController.finishSession();
             }
             if (sessionStarted) {
-                completeLifecycle(fuzzingPath, fuzzerStarted);
+                completeLifecycle(fuzzingPath, fuzzerStarted, parameterError);
+            }
+            if (reportingArguments.isQuiet() || reportingArguments.isJsonOutput()) {
+                reportingArguments.restoreLogDataAfterSuppression();
             }
         }
     }
@@ -284,7 +291,11 @@ public class TemplateFuzzCommand implements Runnable, CommandLine.IExitCodeGener
         return "";
     }
 
-    private void completeLifecycle(String path, boolean fuzzerStarted) {
+    void completeLifecycle(String path, boolean fuzzerStarted) {
+        completeLifecycle(path, fuzzerStarted, false);
+    }
+
+    private void completeLifecycle(String path, boolean fuzzerStarted, boolean parameterError) {
         try {
             reportingArguments.enableAdditionalLoggingIfSummary();
             if (fuzzerStarted) {
@@ -292,19 +303,26 @@ public class TemplateFuzzCommand implements Runnable, CommandLine.IExitCodeGener
             }
         } catch (RuntimeException e) {
             executionStatisticsListener.markFailed("Fuzzer finalization failed: " + e.getMessage());
-            exitCode = CommandLine.ExitCode.SOFTWARE;
+            exitCode = CatsExitCode.RUNTIME_ERROR;
             logger.debug("Template fuzzer finalization failed", e);
         }
 
+        ExecutionSummary executionSummary = null;
         try {
-            ExecutionSummary executionSummary = testCaseListener.endSession();
-            if (executionSummary.outcome().status() == RunOutcome.Status.FAILED) {
-                exitCode = CommandLine.ExitCode.SOFTWARE;
+            executionSummary = testCaseListener.endSession();
+            if (!parameterError && executionSummary != null && executionSummary.outcome() != null
+                    && executionSummary.outcome().status() == RunOutcome.Status.FAILED) {
+                exitCode = CatsExitCode.RUNTIME_ERROR;
             }
         } catch (RuntimeException e) {
             executionStatisticsListener.markFailed("Session finalization failed: " + e.getMessage());
-            exitCode = CommandLine.ExitCode.SOFTWARE;
+            exitCode = CatsExitCode.RUNTIME_ERROR;
             logger.debug("Template session finalization failed", e);
+        }
+        if (!parameterError && reportingArguments.isJsonOutput()) {
+            CatsRunJsonOutput jsonOutput = CatsRunJsonOutput.from(
+                    exitCode, executionSummary, testCaseListener.getReportingPath(), testCaseListener.getLastProblems());
+            PrettyLoggerFactory.getConsoleLogger().noFormat(JsonUtils.GSON.toJson(jsonOutput));
         }
     }
 

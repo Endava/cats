@@ -237,7 +237,7 @@ class CatsCommandTest {
 
             command.run();
 
-            Assertions.assertThat(command.getExitCode()).isEqualTo(CommandLine.ExitCode.SOFTWARE);
+            Assertions.assertThat(command.getExitCode()).isEqualTo(CatsExitCode.RUNTIME_ERROR);
         }
     }
 

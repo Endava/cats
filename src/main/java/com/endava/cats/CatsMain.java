@@ -1,9 +1,12 @@
 package com.endava.cats;
 
+import com.endava.cats.args.ReportingArguments;
 import com.endava.cats.command.CatsCommand;
+import com.endava.cats.command.CatsExitCode;
 import com.endava.cats.command.model.ConfigOptions;
 import com.endava.cats.exception.CatsException;
 import com.endava.cats.util.CatsParamExceptionHandler;
+import com.endava.cats.util.TerminalColorPolicy;
 import io.github.ludovicianul.prettylogger.PrettyLogger;
 import io.github.ludovicianul.prettylogger.PrettyLoggerFactory;
 import io.quarkus.runtime.QuarkusApplication;
@@ -17,7 +20,6 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Properties;
@@ -36,6 +38,9 @@ public class CatsMain implements QuarkusApplication {
     ConfigOptions configOptions;
 
     @Inject
+    ReportingArguments reportingArguments;
+
+    @Inject
     CommandLine.IFactory factory;
 
     private final PrettyLogger logger = PrettyLoggerFactory.getLogger(CatsMain.class);
@@ -46,15 +51,24 @@ public class CatsMain implements QuarkusApplication {
             logger.fatal("Something unexpected happened: {}", e.getMessage());
             logger.debug("Stacktrace", e);
         });
+        CatsParamExceptionHandler paramExceptionHandler = new CatsParamExceptionHandler();
         CommandLine commandLine = new CommandLine(catsCommand, factory)
                 .setCaseInsensitiveEnumValuesAllowed(true)
                 .setColorScheme(colorScheme())
                 .setAbbreviatedOptionsAllowed(true)
                 .setAbbreviatedSubcommandsAllowed(true)
-                .setParameterExceptionHandler(new CatsParamExceptionHandler());
+                .setParameterExceptionHandler(paramExceptionHandler)
+                .setExecutionExceptionHandler((ex, cmd, parseResult) -> {
+                    if (ex instanceof CommandLine.ParameterException paramEx) {
+                        return paramExceptionHandler.handleParseException(paramEx, parseResult.originalArgs().toArray(String[]::new));
+                    }
+                    logger.fatal("Something unexpected happened: {}", ex.getMessage());
+                    logger.debug("Stacktrace", ex);
+                    return CatsExitCode.RUNTIME_ERROR;
+                });
 
         String[] normalizedArgs = KebabCaseOptionNormalizer.normalize(commandLine, args);
-        checkForConsoleColorsDisabled(normalizedArgs);
+        applyColorPolicy(commandLine, normalizedArgs);
         loadConfigIfSupplied(commandLine, normalizedArgs);
         return commandLine.execute(normalizedArgs);
     }
@@ -100,16 +114,28 @@ public class CatsMain implements QuarkusApplication {
         }
     }
 
-    private void checkForConsoleColorsDisabled(String... args) {
-        boolean colorsDisabled = Arrays.stream(args).anyMatch(arg -> arg.trim().toLowerCase(Locale.ROOT).equals("--no-color"));
-        if (colorsDisabled) {
+    private void applyColorPolicy(CommandLine commandLine, String... args) {
+        boolean colorsEnabled = TerminalColorPolicy.shouldEnableColor(args);
+        if (colorsEnabled) {
+            PrettyLogger.enableColors();
+            Ansi.setEnabled(true);
+            commandLine.setColorScheme(colorScheme(CommandLine.Help.Ansi.ON));
+        } else {
             PrettyLogger.disableColors();
             Ansi.setEnabled(false);
+            commandLine.setColorScheme(colorScheme(CommandLine.Help.Ansi.OFF));
+        }
+        if (reportingArguments != null) {
+            reportingArguments.setColor(colorsEnabled);
         }
     }
 
     CommandLine.Help.ColorScheme colorScheme() {
-        return new CommandLine.Help.ColorScheme.Builder()
+        return colorScheme(CommandLine.Help.Ansi.AUTO);
+    }
+
+    CommandLine.Help.ColorScheme colorScheme(CommandLine.Help.Ansi ansi) {
+        return new CommandLine.Help.ColorScheme.Builder(ansi)
                 .commands(CommandLine.Help.Ansi.Style.bold)
                 .options(CommandLine.Help.Ansi.Style.fg_yellow)
                 .parameters(CommandLine.Help.Ansi.Style.fg_yellow)

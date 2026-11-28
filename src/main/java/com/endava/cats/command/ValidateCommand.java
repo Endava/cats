@@ -22,9 +22,10 @@ import java.util.List;
         usageHelpAutoWidth = true,
         description = "Performs strict validation for a given OpenAPI spec",
         exitCodeListHeading = "%n@|bold,underline Exit Codes:|@%n",
-        exitCodeList = {"@|bold  0|@:Successful program execution",
+        exitCodeList = {"@|bold 0|@:OpenAPI specification is valid",
+                "@|bold 1|@:OpenAPI specification has validation errors",
                 "@|bold 2|@:Usage error: user input for the command was incorrect",
-                "@|bold 1|@:Internal execution error: an exception occurred when executing command"},
+                "@|bold 3|@:Runtime error: specification file could not be read"},
         footerHeading = "%n@|bold,underline Examples:|@%n",
         footer = {"  Check if a given OpenAPI contract is valid:",
                 "    cats validate -c openapi.yml"},
@@ -32,7 +33,7 @@ import java.util.List;
 @Unremovable
 public class ValidateCommand implements Runnable, CommandLine.IExitCodeGenerator {
     private final PrettyLogger logger = PrettyLoggerFactory.getConsoleLogger();
-    private int exitCode = CommandLine.ExitCode.OK;
+    private int exitCode = CatsExitCode.OK;
 
     @CommandLine.Mixin
     ConfigOptions configOptions;
@@ -52,6 +53,7 @@ public class ValidateCommand implements Runnable, CommandLine.IExitCodeGenerator
     @Override
     public void run() {
         boolean isValid = true;
+        boolean ioError = false;
         List<String> reasons = List.of("valid");
         String version = "N/A";
         try {
@@ -62,12 +64,16 @@ public class ValidateCommand implements Runnable, CommandLine.IExitCodeGenerator
                 isValid = false;
                 reasons = parseResult.getSwaggerParseResult().getMessages();
             }
+        } catch (java.io.IOException e) {
+            isValid = false;
+            ioError = true;
+            reasons = List.of(e.toString());
         } catch (Exception e) {
             isValid = false;
             reasons = List.of(e.toString());
         }
         ValidContractEntry validContractEntry = new ValidContractEntry(isValid, version, reasons);
-        exitCode = isValid ? CommandLine.ExitCode.OK : CommandLine.ExitCode.SOFTWARE;
+        exitCode = isValid ? CatsExitCode.OK : (ioError ? CatsExitCode.RUNTIME_ERROR : CatsExitCode.FINDINGS);
 
         printEntry(validContractEntry);
     }

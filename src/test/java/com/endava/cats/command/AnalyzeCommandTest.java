@@ -52,7 +52,7 @@ class AnalyzeCommandTest {
 
         analyzeCommand.run();
 
-        Assertions.assertThat(analyzeCommand.getExitCode()).isEqualTo(CommandLine.ExitCode.SOFTWARE);
+        Assertions.assertThat(analyzeCommand.getExitCode()).isEqualTo(CatsExitCode.RUNTIME_ERROR);
     }
 
     @Test

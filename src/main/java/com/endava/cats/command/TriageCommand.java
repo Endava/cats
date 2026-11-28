@@ -39,9 +39,10 @@ import java.util.function.UnaryOperator;
         description = "Triage the problems of a CATS report per operation (root-cause category, diagnosis, remediation, reproducer), verify fixes live against a server, mine working --refData from 2XX exchanges, and generate OpenAPI contract patches and --correlations rules.",
         abbreviateSynopsis = true,
         exitCodeListHeading = "%n@|bold,underline Exit Codes:|@%n",
-        exitCodeList = {"@|bold  0|@:Report triaged (and every server-error occurrence FIXED when --verify is enabled)",
-                "@|bold 2|@:Usage error: wrong input, or a report folder without problems written by this CATS version",
-                "@|bold 1|@:Execution error, or a server-error (5XX) problem occurrence that is not FIXED (still failing or inconclusive) during --verify"},
+        exitCodeList = {"@|bold 0|@:Report triaged (and every server-error occurrence FIXED when --verify is enabled)",
+                "@|bold 1|@:A server-error (5XX) problem occurrence is not FIXED (still failing or inconclusive) during --verify",
+                "@|bold 2|@:Usage error: wrong input, missing report folder, or report without problems written by this CATS version",
+                "@|bold 3|@:Runtime error: an I/O or internal execution error occurred"},
         footerHeading = "%n@|bold,underline Examples:|@%n",
         footer = {"  Triage the error problems of the default cats-report folder:",
                 "    cats triage",
@@ -113,7 +114,7 @@ public class TriageCommand implements Runnable, CommandLine.IExitCodeGenerator {
     UnaryOperator<String> environment = System::getenv;
 
     @Getter
-    private int exitCode = CommandLine.ExitCode.OK;
+    private int exitCode = CatsExitCode.OK;
 
     @Getter
     private TriageReport lastReport;
@@ -128,13 +129,13 @@ public class TriageCommand implements Runnable, CommandLine.IExitCodeGenerator {
             lastReport = new TriageEngine(triageOptions()).triage(folder, loadOpenApiIfSupplied());
             writeExports(lastReport);
             renderReport(lastReport);
-            exitCode = verify && TriageEngine.hasUnfixedServerCrash(lastReport) ? CommandLine.ExitCode.SOFTWARE : CommandLine.ExitCode.OK;
-        } catch (UnsupportedReportException e) {
+            exitCode = verify && TriageEngine.hasUnfixedServerCrash(lastReport) ? CatsExitCode.FINDINGS : CatsExitCode.OK;
+        } catch (UnsupportedReportException | IllegalArgumentException e) {
             logger.error("Cannot triage CATS report: {}", e.getMessage());
-            exitCode = CommandLine.ExitCode.USAGE;
+            exitCode = CatsExitCode.USAGE;
         } catch (IOException | RuntimeException e) {
             logger.error("Failed to triage CATS report: {}", e.getMessage());
-            exitCode = CommandLine.ExitCode.SOFTWARE;
+            exitCode = CatsExitCode.RUNTIME_ERROR;
         }
     }
 
