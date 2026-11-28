@@ -420,6 +420,9 @@ public class OpenAPIModelGeneratorV2 {
     }
 
     private List<GeneratedExample> buildExamplesForSchema(String name, Schema schema) {
+        if (isInlineStringChoice(schema)) {
+            return generateStringChoices(name, schema).stream().map(value -> namedExample(name, value)).toList();
+        }
         List<GeneratedExample> examples = new ArrayList<>();
         boolean hasOneOfOrAnyOf = CatsModelUtils.hasOneOf(schema) || CatsModelUtils.hasAnyOf(schema);
         boolean hasPropertiesAndComposed = (schema.getProperties() != null && !schema.getProperties().isEmpty()) && hasOneOfOrAnyOf;
@@ -432,8 +435,9 @@ public class OpenAPIModelGeneratorV2 {
         }
 
         if (CatsModelUtils.isAllOf(schema) || CatsModelUtils.isAllOfWithProperties(schema)) {
-            List<GeneratedExample> allOfExamples = resolveAllOfSchemaProperties(schema, name);
-            examples = combineExampleLists(examples, allOfExamples);
+            List<GeneratedExample> allOfExamples = scalarAllOfConstraints(schema).isEmpty()
+                    ? resolveAllOfSchemaProperties(schema, name) : defaultExampleFor(name, schema);
+            examples = applySharedAllOfPropertyConstraints(schema, combineExampleLists(examples, allOfExamples));
         }
 
         if (hasOneOfOrAnyOf) {
@@ -456,10 +460,14 @@ public class OpenAPIModelGeneratorV2 {
         if (resolvedExample == null) {
             return new ArrayList<>();
         }
+        return new ArrayList<>(List.of(namedExample(name, resolvedExample)));
+    }
+
+    private static GeneratedExample namedExample(String name, Object value) {
         Map<String, Object> defaultExample = new HashMap<>();
         String key = name != null && name.endsWith(".items") ? name.substring(0, name.lastIndexOf('.')) : name;
-        defaultExample.put(key, resolvedExample);
-        return new ArrayList<>(List.of(new GeneratedExample(defaultExample, Collections.emptySet())));
+        defaultExample.put(key, value);
+        return GeneratedExample.of(defaultExample);
     }
 
     /**
@@ -604,9 +612,6 @@ public class OpenAPIModelGeneratorV2 {
 
     private List<GeneratedExample> resolveAllOfSchemaProperties(Schema schema, String propertyName) {
         logger.trace("resolveAllOfSchemaProperties for schema {}", propertyName);
-        if (isStringPatternAllOf(schema)) {
-            return defaultExampleFor(propertyName, schema);
-        }
         List<GeneratedExample> examples = new ArrayList<>();
         keepOriginalSchema(propertyName, schema);
 
@@ -728,6 +733,9 @@ public class OpenAPIModelGeneratorV2 {
 
 
     private List<GeneratedExample> resolveAnyOfOneOfSchemaProperties(String propertyName, Schema<?> schema) {
+        if (isInlineStringChoice(schema)) {
+            return generateStringChoices(propertyName, schema).stream().map(GeneratedExample::of).toList();
+        }
         if (resolveAnyOfAsMultipleSchema) {
             return resolveAnyOfOneOfSchemaPropertiesWithMultipleSchemas(propertyName, schema);
         }
@@ -921,8 +929,9 @@ public class OpenAPIModelGeneratorV2 {
             addRefExample(propertyName, property, examples);
         } else if (CatsModelUtils.isObjectSchemaUsingOAT(property)) {
             examples.addAll(generateExamplesForSchema(propertyName, property));
-        } else if ((CatsModelUtils.isAllOf(property) || CatsModelUtils.isAllOfWithProperties(property)) && !isStringPatternAllOf(property)) {
-            examples.addAll(resolveAllOfSchemaProperties(property, propertyName));
+        } else if ((CatsModelUtils.isAllOf(property) || CatsModelUtils.isAllOfWithProperties(property)) && scalarAllOfConstraints(property).isEmpty()) {
+            List<GeneratedExample> allOfExamples = resolveAllOfSchemaProperties(property, propertyName);
+            examples.addAll(applySharedAllOfPropertyConstraints(property, allOfExamples));
         } else if (CatsModelUtils.isOneOf(property) || CatsModelUtils.isAnyOf(property)) {
             examples.addAll(resolveAnyOfOneOfSchemaProperties(propertyName, property));
         } else {
@@ -1440,9 +1449,12 @@ public class OpenAPIModelGeneratorV2 {
             return example;
         }
 
-        if (isStringPatternAllOf(propertySchema)) {
+        List<Schema<?>> constraints = scalarAllOfConstraints(propertySchema);
+        if (!constraints.isEmpty()) {
             keepOriginalSchema(propertyName, propertySchema);
-            return generateStringAllOf(propertyName, propertySchema);
+            boolean string = CatsModelUtils.isStringSchema(propertySchema);
+            Object previous = existingScalarAllOfCandidate(propertyName, propertySchema, constraints, string);
+            return previous != null ? previous : generateScalarIntersection(propertyName, constraints, string);
         }
 
         Object enumOrDefault = this.getEnumOrDefault(propertySchema);
@@ -1458,46 +1470,333 @@ public class OpenAPIModelGeneratorV2 {
         return generateExampleBySchemaType(propertyName, propertySchema);
     }
 
-    private static boolean isStringPatternAllOf(Schema<?> schema) {
-        return CatsModelUtils.isStringSchema(schema) && !CatsUtil.isEmpty(schema.getAllOf())
-                && isInlineStringConstraint(schema)
-                && schema.getAllOf().stream().allMatch(branch -> CatsUtil.isEmpty(branch.getAllOf()) && isInlineStringConstraint(branch))
-                && (schema.getPattern() != null || schema.getAllOf().stream().anyMatch(branch -> branch.getPattern() != null));
+    private List<Schema<?>> scalarAllOfConstraints(Schema<?> schema) {
+        boolean string = CatsModelUtils.isStringSchema(schema);
+        if ((!string && !isNumericSchema(schema)) || CatsUtil.isEmpty(schema.getAllOf())) {
+            return List.of();
+        }
+        List<Schema<?>> constraints = new ArrayList<>();
+        Set<Schema<?>> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+        return collectScalarConstraints(schema, string, constraints, visited) ? constraints : List.of();
     }
 
-    private static boolean isInlineStringConstraint(Schema<?> schema) {
-        return (CatsModelUtils.getPrimaryType(schema) == null || CatsModelUtils.isStringSchema(schema))
-                && schema.get$ref() == null && schema.get$dynamicRef() == null
+    private Object existingScalarAllOfCandidate(String propertyName, Schema<?> schema, List<Schema<?>> constraints, boolean string) {
+        List<Schema> branches = schema.getAllOf();
+        if (branches.stream().anyMatch(branch -> branch.get$ref() != null || !CatsUtil.isEmpty(branch.getAllOf()))
+                || branches.stream().noneMatch(branch -> CatsModelUtils.getPrimaryType(branch) != null)) {
+            return null;
+        }
+        Predicate<Object> matches;
+        try {
+            matches = scalarIntersectionValidator(constraints, string);
+        } catch (IllegalArgumentException _) {
+            return null;
+        }
+        Object candidate = resolveAllOfSchemaProperties(schema, propertyName).stream()
+                .flatMap(OpenAPIModelGeneratorV2::singleExampleValue).filter(matches).findFirst().orElse(null);
+        if (candidate == null) {
+            recordRequestSchema(currentProperty, schema);
+        }
+        return candidate;
+    }
+
+    private static Stream<Object> singleExampleValue(GeneratedExample generated) {
+        Map<String, Object> example = asMap(generated);
+        return example.size() == 1 ? example.values().stream() : Stream.empty();
+    }
+
+    private boolean collectScalarConstraints(Schema<?> schema, boolean string, List<Schema<?>> constraints, Set<Schema<?>> visited) {
+        if (schema == null || !isScalarConstraint(schema, string)) {
+            return false;
+        }
+        if (!visited.add(schema)) {
+            return true;
+        }
+        constraints.add(schema);
+        if (schema.get$ref() != null
+                && !collectScalarConstraints(globalContext.getSchemaFromReference(schema.get$ref()), string, constraints, visited)) {
+            return false;
+        }
+        return schema.getAllOf() == null || schema.getAllOf().stream()
+                .allMatch(branch -> collectScalarConstraints(branch, string, constraints, visited));
+    }
+
+    private List<GeneratedExample> applySharedAllOfPropertyConstraints(Schema<?> schema, List<GeneratedExample> examples) {
+        if (examples.isEmpty()) {
+            return examples;
+        }
+        Map<String, List<Schema<?>>> properties = new LinkedHashMap<>();
+        collectAllOfProperties(schema, properties, Collections.newSetFromMap(new IdentityHashMap<>()));
+        if (properties.values().stream().noneMatch(definitions -> definitions.size() > 1)) {
+            return examples;
+        }
+        List<GeneratedExample> repaired = new ArrayList<>(examples);
+        properties.forEach((name, definitions) -> {
+            if (definitions.size() > 1) {
+                applySharedScalarConstraints(name, definitions, repaired);
+            }
+        });
+        return repaired;
+    }
+
+    private void collectAllOfProperties(Schema<?> schema, Map<String, List<Schema<?>>> properties, Set<Schema<?>> visited) {
+        if (schema == null || !visited.add(schema)) {
+            return;
+        }
+        if (schema.getProperties() != null) {
+            schema.getProperties().forEach((name, field) -> properties.computeIfAbsent(name, ignored -> new ArrayList<>()).add(field));
+        }
+        if (schema.get$ref() != null) {
+            collectAllOfProperties(globalContext.getSchemaFromReference(schema.get$ref()), properties, visited);
+        }
+        if (schema.getAllOf() != null) {
+            schema.getAllOf().forEach(branch -> collectAllOfProperties(branch, properties, visited));
+        }
+    }
+
+    private void applySharedScalarConstraints(String name, List<Schema<?>> definitions, List<GeneratedExample> examples) {
+        List<Schema<?>> resolved = definitions.stream()
+                .map(this::resolveSchemaReference)
+                .filter(Objects::nonNull)
+                .toList();
+        boolean string = resolved.stream().anyMatch(CatsModelUtils::isStringSchema);
+        if (!string && resolved.stream().noneMatch(OpenAPIModelGeneratorV2::isNumericSchema)) {
+            return;
+        }
+        List<Schema<?>> parts = new ArrayList<>();
+        Set<Schema<?>> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+        if (!definitions.stream().allMatch(definition -> collectScalarConstraints(definition, string, parts, visited))) {
+            return;
+        }
+
+        Predicate<Object> matches;
+        try {
+            matches = scalarIntersectionValidator(parts, string);
+        } catch (IllegalArgumentException _) {
+            return;
+        }
+        Object replacement = null;
+        for (int index = 0; index < examples.size(); index++) {
+            GeneratedExample example = examples.get(index);
+            Map<String, Object> previous = asMap(example);
+            if (previous.containsKey(name) && !matches.test(previous.get(name))) {
+                if (replacement == null) {
+                    replacement = generateScalarIntersection(name, parts, string);
+                    if (!matches.test(replacement)) {
+                        return;
+                    }
+                }
+                // Branch examples may also be stored in the generator cache.
+                Map<String, Object> updated = new HashMap<>(previous);
+                updated.put(name, replacement);
+                examples.set(index, new GeneratedExample(updated, example.requiredFields()));
+            }
+        }
+    }
+
+    private Schema<?> resolveSchemaReference(Schema<?> schema) {
+        return schema != null && schema.get$ref() != null
+                ? globalContext.getSchemaFromReference(schema.get$ref()) : schema;
+    }
+
+    private static boolean isNumericSchema(Schema<?> schema) {
+        return CatsModelUtils.isIntegerSchema(schema) || CatsModelUtils.isNumberSchema(schema);
+    }
+
+    private static boolean isScalarConstraint(Schema<?> schema, boolean string) {
+        return isScalarConstraintShape(schema, string) && !CatsModelUtils.hasOneOf(schema) && !CatsModelUtils.hasAnyOf(schema);
+    }
+
+    private static boolean isScalarConstraintShape(Schema<?> schema, boolean string) {
+        return (CatsModelUtils.getPrimaryType(schema) == null || (string ? CatsModelUtils.isStringSchema(schema) : isNumericSchema(schema)))
+                && schema.get$dynamicRef() == null
                 && CatsUtil.isEmpty(schema.getProperties()) && schema.getDiscriminator() == null
-                && !CatsModelUtils.hasOneOf(schema) && !CatsModelUtils.hasAnyOf(schema)
                 && schema.getNot() == null && schema.getIf() == null;
     }
 
-    private String generateStringAllOf(String propertyName, Schema<?> schema) {
-        List<Schema<?>> constraints = new ArrayList<>();
-        constraints.add(schema);
-        schema.getAllOf().forEach(constraints::add);
-        List<String> expressions = constraints.stream().map(Schema::getPattern).filter(Objects::nonNull).distinct().toList();
-        return generateAndRecordIfExceptionThrown(propertyName, expressions.toString(),
-                () -> generateMatchingString(propertyName, constraints, expressions));
+    /**
+     * Indicates that request body generation needs the containing string schema as well as its alternatives.
+     * @param schema the request body schema
+     * @return whether selecting request bodies branch by branch would lose constraints
+     */
+    public static boolean requiresWholeStringChoice(Schema<?> schema) {
+        return isInlineStringChoice(schema) && (hasStringConstraints(schema)
+                || stringChoiceBranches(schema).stream().anyMatch(branch -> !CatsModelUtils.isStringSchema(branch))
+                || hasOverlappingStringValues(stringChoiceBranches(schema)));
     }
 
-    private String generateMatchingString(String propertyName, List<Schema<?>> constraints, List<String> expressions) {
-        int min = constraints.stream().map(Schema::getMinLength).filter(Objects::nonNull).mapToInt(Integer::intValue).max().orElse(0);
-        int max = constraints.stream().map(Schema::getMaxLength).filter(Objects::nonNull).mapToInt(Integer::intValue).min().orElse(Integer.MAX_VALUE);
-        List<Pattern> patterns = expressions.stream().map(Pattern::compile).toList();
-        Predicate<String> matches = value -> {
-            int length = value.codePointCount(0, value.length());
-            return length >= min && length <= max
-                    && constraints.stream().allMatch(part -> matchesStringConstraint(part, value))
-                    && patterns.stream().allMatch(pattern -> StringGenerator.containsPattern(value, pattern));
-        };
+    private static boolean isInlineStringChoice(Schema<?> schema) {
+        if (schema == null || CatsModelUtils.hasOneOf(schema) == CatsModelUtils.hasAnyOf(schema)
+                || schema.get$ref() != null || !CatsUtil.isEmpty(schema.getAllOf()) || !isScalarConstraintShape(schema, true)) {
+            return false;
+        }
+        List<Schema> branches = stringChoiceBranches(schema);
+        if (!CatsModelUtils.isStringSchema(schema) && branches.stream().noneMatch(CatsModelUtils::isStringSchema)) {
+            return false;
+        }
+        if (!branches.stream().allMatch(OpenAPIModelGeneratorV2::isInlineStringChoiceBranch)) {
+            return false;
+        }
+        return hasStringConstraints(schema) || branches.stream().anyMatch(branch -> !CatsModelUtils.isStringSchema(branch))
+                || (CatsModelUtils.hasOneOf(schema) && (branches.stream().anyMatch(branch -> allowedStrings(branch) == null)
+                || hasOverlappingStringValues(branches)));
+    }
+
+    private static boolean isInlineStringChoiceBranch(Schema<?> branch) {
+        return branch != null && branch.get$ref() == null && CatsUtil.isEmpty(branch.getAllOf())
+                && isScalarConstraint(branch, true) && (CatsModelUtils.isStringSchema(branch) || hasStringConstraints(branch));
+    }
+
+    private static boolean hasStringConstraints(Schema<?> schema) {
+        return schema.getPattern() != null || schema.getMinLength() != null || schema.getMaxLength() != null
+                || schema.getFormat() != null || schema.getEnum() != null || schema.getConst() != null;
+    }
+
+    private static List<?> allowedStrings(Schema<?> schema) {
+        return schema.getConst() != null ? List.of(schema.getConst()) : schema.getEnum();
+    }
+
+    private static boolean hasOverlappingStringValues(List<Schema> branches) {
+        Set<Object> seen = new HashSet<>();
+        for (Schema<?> branch : branches) {
+            List<?> allowed = allowedStrings(branch);
+            if (allowed != null) {
+                Set<?> strings = new HashSet<>(allowed);
+                if (strings.stream().filter(String.class::isInstance).anyMatch(value -> !seen.add(value))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static List<Schema> stringChoiceBranches(Schema<?> schema) {
+        return CatsModelUtils.hasOneOf(schema) ? schema.getOneOf() : schema.getAnyOf();
+    }
+
+    private List<String> generateStringChoices(String propertyName, Schema<?> parent) {
+        Set<String> values = new LinkedHashSet<>();
+        List<Schema> branches = stringChoiceBranches(parent);
+        int limit = resolveAnyOfAsMultipleSchema ? maxExamples : 1;
+        boolean oneOf = CatsModelUtils.hasOneOf(parent);
+        try {
+            Predicate<String> validChoice = buildStringChoiceValidator(branches, oneOf);
+            for (Schema<?> branch : branches) {
+                if (values.size() >= limit) {
+                    break;
+                }
+                generateStringChoiceBranch(propertyName, parent, branch, validChoice, oneOf).ifPresent(values::add);
+            }
+        } catch (IllegalArgumentException _) {
+            // An invalid pattern can prevent validating the enclosing choice.
+        } finally {
+            recordRequestSchema(currentProperty, parent);
+        }
+        if (values.isEmpty()) {
+            globalContext.recordError("A valid string could not be generated for the property '%s' using its alternatives.".formatted(propertyName));
+        }
+        return List.copyOf(values);
+    }
+
+    private static Predicate<String> buildStringChoiceValidator(List<Schema> branches, boolean oneOf) {
+        if (!oneOf) {
+            return candidate -> true;
+        }
+        List<StringConstraints> choices = branches.stream().map(branch -> StringConstraints.from(List.of(branch))).toList();
+        return candidate -> choices.stream().filter(choice -> choice.matches(candidate)).limit(2).count() == 1;
+    }
+
+    private Optional<String> generateStringChoiceBranch(String propertyName, Schema<?> parent, Schema<?> branch,
+                                                        Predicate<String> validChoice, boolean oneOf) {
+        try {
+            StringConstraints combined = StringConstraints.from(List.of(parent, branch));
+            Object example = existingStringChoiceCandidate(propertyName, branch);
+            String value = example instanceof String text && combined.matches(text) && validChoice.test(text)
+                    ? text : sampleMatchingString(propertyName, combined, validChoice);
+            return Optional.ofNullable(value);
+        } catch (IllegalArgumentException e) {
+            if (oneOf) {
+                throw e;
+            }
+            return Optional.empty();
+        }
+    }
+
+    private Object existingStringChoiceCandidate(String propertyName, Schema<?> branch) {
+        if (!CatsModelUtils.isStringSchema(branch)) {
+            return extractExampleFromSchema(branch, examplesFlags.useSchemaExamples() && !bypassDeclaredExamples);
+        }
+        return generateExamplesForSchema(propertyName, branch).stream().flatMap(OpenAPIModelGeneratorV2::singleExampleValue)
+                .filter(String.class::isInstance).findFirst().orElse(null);
+    }
+
+    private static Predicate<Object> scalarIntersectionValidator(List<Schema<?>> parts, boolean string) {
+        if (string) {
+            StringConstraints constraints = StringConstraints.from(parts);
+            return value -> value instanceof String text && constraints.matches(text);
+        }
+        return value -> NumericSchemaIntersection.matches(value, parts);
+    }
+
+    private Object generateScalarIntersection(String propertyName, List<Schema<?>> constraints, boolean string) {
+        Object example = validIntersectionExample(constraints, string);
+        if (example != null) {
+            return example;
+        }
+        if (string) {
+            return generateStringAllOf(propertyName, constraints);
+        }
+        BigDecimal value = NumericSchemaIntersection.generate(constraints, useDefaults);
+        if (value == null) {
+            globalContext.recordError("A valid number could not be generated for the property '%s' using its allOf constraints.".formatted(propertyName));
+        }
+        return value;
+    }
+
+    private Object validIntersectionExample(List<Schema<?>> constraints, boolean string) {
+        if (!examplesFlags.useSchemaExamples() || bypassDeclaredExamples) {
+            return null;
+        }
+        try {
+            Predicate<Object> matches = scalarIntersectionValidator(constraints, string);
+            for (Schema<?> schema : constraints.reversed()) {
+                Object example = extractExampleFromSchema(schema, true);
+                if (matches.test(example)) {
+                    return example;
+                }
+            }
+        } catch (IllegalArgumentException _) {
+            // Generation reports an invalid constraint if it cannot produce a value.
+        }
+        return null;
+    }
+
+    private String generateStringAllOf(String propertyName, List<Schema<?>> constraints) {
+        List<String> expressions = constraints.stream().map(Schema::getPattern).filter(Objects::nonNull).distinct().toList();
+        return generateAndRecordIfExceptionThrown(propertyName, expressions.toString(), () -> {
+            String value = sampleMatchingString(propertyName, StringConstraints.from(constraints, expressions), candidate -> true);
+            if (value == null) {
+                throw new IllegalArgumentException("No string found matching allOf constraints");
+            }
+            return value;
+        });
+    }
+
+    private String sampleMatchingString(String propertyName, StringConstraints combined, Predicate<String> additionalCheck) {
+        List<Schema<?>> constraints = combined.parts();
+        int min = combined.min();
+        int max = combined.max();
+        if (min > max) {
+            return null;
+        }
+        List<Pattern> patterns = combined.patterns();
+        Predicate<String> matches = candidate -> combined.matches(candidate) && additionalCheck.test(candidate);
 
         for (Schema<?> constraint : constraints) {
             if (constraint.getConst() != null || constraint.getEnum() != null) {
                 List<?> candidates = constraint.getConst() != null ? List.of(constraint.getConst()) : constraint.getEnum();
                 return candidates.stream().filter(String.class::isInstance).map(String.class::cast)
-                        .filter(matches).findFirst().orElseThrow();
+                        .filter(matches).findFirst().orElse(null);
             }
         }
 
@@ -1518,16 +1817,30 @@ public class OpenAPIModelGeneratorV2 {
             return value;
         }
 
-        if (min <= max && generationMax > 0) {
-            String value = sampleStringPatterns(patterns, min, generationMax, matches);
-            if (value != null) {
+        if (generationMax > 0) {
+            String value = patterns.isEmpty()
+                    ? sampleUnconstrainedString(generationSchema, min, generationMax, matches)
+                    : sampleStringPatterns(patterns, min, generationMax, matches);
+            if (value != null && matches.test(value)) {
                 return value;
             }
         }
-        if (matches.test("")) {
-            return "";
+        return matches.test("") ? "" : null;
+    }
+
+    private static String sampleUnconstrainedString(Schema<String> generationSchema, int min, int generationMax, Predicate<String> matches) {
+        String candidate = StringGenerator.generateValueBasedOnMinMax(generationSchema);
+        if (candidate != null && matches.test(candidate)) {
+            return candidate;
         }
-        throw new IllegalArgumentException("No string found matching allOf constraints");
+        int[] boundaryLengths = min > 0 && min != generationMax ? new int[]{min, generationMax} : new int[]{generationMax};
+        for (int length : boundaryLengths) {
+            String boundary = StringGenerator.generate(StringGenerator.ALPHANUMERIC_PLUS, length, length);
+            if (matches.test(boundary)) {
+                return boundary;
+            }
+        }
+        return null;
     }
 
     private static String sampleStringPatterns(List<Pattern> patterns, int min, int max, Predicate<String> matches) {
@@ -1567,6 +1880,25 @@ public class OpenAPIModelGeneratorV2 {
                 && (schema.getConst() == null || value.equals(schema.getConst()))
                 && (schema.getEnum() == null || schema.getEnum().contains(value))
                 && CatsModelUtils.isValueMatchingFormat(schema, value);
+    }
+
+    private record StringConstraints(List<Schema<?>> parts, int min, int max, List<Pattern> patterns) {
+        private static StringConstraints from(List<Schema<?>> parts) {
+            return from(parts, parts.stream().map(Schema::getPattern).filter(Objects::nonNull).distinct().toList());
+        }
+
+        private static StringConstraints from(List<Schema<?>> parts, List<String> expressions) {
+            int min = Math.max(0, parts.stream().map(Schema::getMinLength).filter(Objects::nonNull).mapToInt(Integer::intValue).max().orElse(0));
+            int max = parts.stream().map(Schema::getMaxLength).filter(Objects::nonNull).mapToInt(Integer::intValue).min().orElse(Integer.MAX_VALUE);
+            return new StringConstraints(parts, min, max, expressions.stream().map(Pattern::compile).toList());
+        }
+
+        private boolean matches(String value) {
+            int length = value.codePointCount(0, value.length());
+            return length >= min && length <= max
+                    && parts.stream().allMatch(part -> matchesStringConstraint(part, value))
+                    && patterns.stream().allMatch(pattern -> StringGenerator.containsPattern(value, pattern));
+        }
     }
 
     private Object resolvePropertyToExample(String propertyName, Schema propertySchema) {

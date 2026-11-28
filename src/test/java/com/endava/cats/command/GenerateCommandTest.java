@@ -10,6 +10,7 @@ import io.quarkus.test.junit.QuarkusTest;
 import jakarta.inject.Inject;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
@@ -104,5 +105,69 @@ class GenerateCommandTest {
         CommandLine commandLine = new CommandLine(generateCommand);
         commandLine.execute("--contract", contract, "--path", "/pet", "--debug");
         Assertions.assertThat(generateCommand.getExitCode()).isEqualTo(1);
+    }
+
+    @Test
+    void shouldGeneratePayloadForInlineAllOfRequestBody() {
+        GenerateCommand command = Mockito.spy(generateCommand);
+        int exitCode = new CommandLine(command).execute("-c", "src/test/resources/allof-string-patterns.yml",
+                "-p", "/inline-string", "-X", "POST", "--seed", "42");
+
+        Assertions.assertThat(exitCode).isZero();
+        ArgumentCaptor<List<String>> payloads = ArgumentCaptor.forClass(List.class);
+        Mockito.verify(command).printResult(payloads.capture());
+        Assertions.assertThat(payloads.getValue()).containsExactly("\"cats\"");
+    }
+
+    @Test
+    void shouldGenerateAllValidInlineStringAlternatives() {
+        GenerateCommand command = Mockito.spy(generateCommand);
+        int exitCode = new CommandLine(command).execute("-c", "src/test/resources/allof-string-patterns.yml",
+                "-p", "/inline-string-choice", "-X", "POST", "--seed", "42");
+
+        Assertions.assertThat(exitCode).isZero();
+        ArgumentCaptor<List<String>> payloads = ArgumentCaptor.forClass(List.class);
+        Mockito.verify(command).printResult(payloads.capture());
+        Assertions.assertThat(payloads.getValue()).containsExactly("\"apple\"", "\"banana\"");
+    }
+
+    @Test
+    void shouldPreserveSeededSelectionForDisjointTypedAlternatives() {
+        GenerateCommand command = Mockito.spy(generateCommand);
+        int exitCode = new CommandLine(command).execute("-c", "src/test/resources/allof-string-patterns.yml",
+                "-p", "/typed-string-choice", "-X", "POST", "--seed", "3");
+
+        Assertions.assertThat(exitCode).isZero();
+        ArgumentCaptor<List<String>> payloads = ArgumentCaptor.forClass(List.class);
+        Mockito.verify(command).printResult(payloads.capture());
+        Assertions.assertThat(payloads.getValue()).containsExactly("\"apple\"", "\"blueberry\"");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"typed-number, 5", "typed-string, EJHPHO"})
+    void shouldPreserveValidSeededScalarsFromTypedAllOfBranches(String path, String value) {
+        GenerateCommand command = Mockito.spy(generateCommand);
+        int exitCode = new CommandLine(command).execute("-c", "src/test/resources/allof-string-patterns.yml",
+                "-p", "/" + path, "-X", "POST", "--seed", "3");
+
+        Assertions.assertThat(exitCode).isZero();
+        ArgumentCaptor<List<String>> payloads = ArgumentCaptor.forClass(List.class);
+        Mockito.verify(command).printResult(payloads.capture());
+        Assertions.assertThat(payloads.getValue()).singleElement().satisfies(payload ->
+                Assertions.assertThat(JsonParser.parseString(payload).getAsJsonObject().get("value").getAsString()).isEqualTo(value));
+    }
+
+    @Test
+    void shouldGeneratePayloadForInlineObjectAllOfRequestBody() {
+        GenerateCommand command = Mockito.spy(generateCommand);
+        int exitCode = new CommandLine(command).execute("-c", "src/test/resources/allof-string-patterns.yml",
+                "-p", "/inline-object-allof", "-X", "POST", "--seed", "42");
+
+        Assertions.assertThat(exitCode).isZero();
+        ArgumentCaptor<List<String>> payloads = ArgumentCaptor.forClass(List.class);
+        Mockito.verify(command).printResult(payloads.capture());
+        Assertions.assertThat(payloads.getValue()).singleElement().satisfies(payload ->
+                Assertions.assertThat(JsonParser.parseString(payload))
+                        .isEqualTo(JsonParser.parseString("{\"name\":\"cats\",\"count\":7}")));
     }
 }

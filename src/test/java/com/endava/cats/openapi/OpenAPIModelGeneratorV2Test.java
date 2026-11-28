@@ -7,6 +7,8 @@ import com.endava.cats.util.CatsRandom;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.OpenApiUtils;
 import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import io.quarkus.test.junit.QuarkusTest;
 import io.swagger.parser.OpenAPIParser;
 import io.swagger.v3.oas.models.OpenAPI;
@@ -87,6 +89,237 @@ class OpenAPIModelGeneratorV2Test {
         String exampleJson = example.getFirst();
 
         Assertions.assertThat(exampleJson).contains("color").contains("red").contains("green").contains("blue");
+    }
+
+    @Test
+    void shouldGenerateScalarsUsingAllOfLengthAndNumericBounds() {
+        Schema<?> label = new StringSchema().minLength(5);
+        label.setAllOf(List.of(new Schema<>().minLength(7), new Schema<>().maxLength(7)));
+        Schema<?> quantity = new IntegerSchema();
+        quantity.setAllOf(List.of(new Schema<>().minimum(BigDecimal.valueOf(48)), new Schema<>().maximum(BigDecimal.valueOf(48))));
+        Schema<?> rate = new NumberSchema();
+        Schema<?> interval = new Schema<>().exclusiveMinimumValue(new BigDecimal("0.3")).exclusiveMaximumValue(new BigDecimal("0.7"));
+        rate.setAllOf(List.of(interval, new Schema<>().multipleOf(new BigDecimal("0.2")), new Schema<>().multipleOf(new BigDecimal("0.3"))));
+        Schema<?> root = new ObjectSchema().addProperty("label", label).addProperty("quantity", quantity).addProperty("rate", rate);
+        root.setRequired(List.of("label", "quantity", "rate"));
+        globalContext.putSchemaReference("ScalarConstraints", root);
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(false, false, false, false), 2, false, 2);
+
+        JsonObject payload = JsonParser.parseString(generator.generate("ScalarConstraints").getFirst()).getAsJsonObject();
+
+        Assertions.assertThat(payload.keySet()).containsExactlyInAnyOrder("label", "quantity", "rate");
+        Assertions.assertThat(payload.get("label").getAsString()).hasSize(7);
+        Assertions.assertThat(payload.get("quantity").getAsLong()).isEqualTo(48);
+        Assertions.assertThat(payload.get("rate").getAsBigDecimal()).isEqualByComparingTo("0.6");
+    }
+
+    @Test
+    void shouldApplyNestedAndReferencedScalarAllOfConstraints() {
+        StringSchema options = new StringSchema();
+        options.setEnum(List.of("a1", "apple"));
+        globalContext.putSchemaReference("Options", options);
+
+        Schema<?> inner = new Schema<>();
+        inner.setAllOf(List.of(new Schema<>().pattern("^apple$")));
+        Schema<?> nested = new StringSchema();
+        nested.setAllOf(List.of(new Schema<>().pattern("^[a-z]+$"), inner));
+        Schema<?> referenced = new StringSchema();
+        referenced.setAllOf(List.of(new Schema<>().$ref("#/components/schemas/Options"), new Schema<>().pattern("^[a-z]+$")));
+        Schema<?> root = new ObjectSchema().addProperty("nested", nested).addProperty("referenced", referenced);
+        root.setRequired(List.of("nested", "referenced"));
+        globalContext.putSchemaReference("NestedConstraints", root);
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(false, false, false, false), 2, false, 2);
+
+        JsonObject payload = JsonParser.parseString(generator.generate("NestedConstraints").getFirst()).getAsJsonObject();
+
+        Assertions.assertThat(payload).isEqualTo(JsonParser.parseString("{\"nested\":\"apple\",\"referenced\":\"apple\"}"));
+    }
+
+    @Test
+    void shouldIntersectConstraintsOnSharedAllOfProperties() {
+        StringSchema shared = new StringSchema();
+        shared.setEnum(List.of("shared"));
+        StringSchema options = new StringSchema();
+        options.setEnum(List.of("shared", "wrong"));
+        options.setExample("wrong");
+        Schema<?> base = new ObjectSchema().addProperty("value", shared).addProperty("base", new StringSchema().pattern("^base$"));
+        base.setRequired(List.of("base", "value"));
+        Schema<?> extension = new ObjectSchema().addProperty("value", options).addProperty("extension", new StringSchema().pattern("^extension$"));
+        extension.setRequired(List.of("extension"));
+        Schema<?> composed = new Schema<>();
+        composed.setAllOf(List.of(base, extension));
+        globalContext.putSchemaReference("SharedProperty", composed);
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(false, false, false, true), 2, false, 2);
+
+        Assertions.assertThat(generator.generateWithMetadata("SharedProperty")).singleElement().satisfies(generated -> {
+            Assertions.assertThat(JsonParser.parseString(generated.payload()))
+                    .isEqualTo(JsonParser.parseString("{\"value\":\"shared\",\"base\":\"base\",\"extension\":\"extension\"}"));
+            Assertions.assertThat(generated.requiredFields()).containsExactlyInAnyOrder("value", "base", "extension");
+        });
+    }
+
+    @Test
+    void shouldGeneratePatternAlternativesAndRejectOverlappingOneOfValues() {
+        Schema<?> patternChoice = new StringSchema();
+        patternChoice.setOneOf(List.of(new Schema<>().pattern("^apple$"), new Schema<>().pattern("^banana$")));
+        Schema<?> constrainedChoice = new StringSchema().pattern("^a");
+        constrainedChoice.setAnyOf(List.of(new Schema<>().pattern("^apple$"), new Schema<>().pattern("^banana$")));
+        StringSchema shared = new StringSchema();
+        shared.setEnum(List.of("shared"));
+        StringSchema overlapping = new StringSchema();
+        overlapping.setEnum(List.of("shared", "right"));
+        Schema<?> exclusive = new Schema<>();
+        exclusive.setOneOf(List.of(shared, overlapping));
+        Schema<?> root = new ObjectSchema().addProperty("patternChoice", patternChoice)
+                .addProperty("constrainedChoice", constrainedChoice).addProperty("exclusive", exclusive);
+        root.setRequired(List.of("patternChoice", "constrainedChoice", "exclusive"));
+        globalContext.putSchemaReference("StringChoices", root);
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(false, false, false, false), 2, false, 2);
+
+        Assertions.assertThat(generator.generate("StringChoices")).map(JsonParser::parseString).containsExactlyInAnyOrder(
+                JsonParser.parseString("{\"patternChoice\":\"apple\",\"constrainedChoice\":\"apple\",\"exclusive\":\"right\"}"),
+                JsonParser.parseString("{\"patternChoice\":\"banana\",\"constrainedChoice\":\"apple\",\"exclusive\":\"right\"}"));
+    }
+
+    @Test
+    void shouldKeepValidSchemaExamplesInScalarAllOf() {
+        Schema<?> stringExample = new StringSchema();
+        stringExample.setExample("KEEP");
+        Schema<?> label = new StringSchema();
+        label.setAllOf(List.of(stringExample, new Schema<>().maxLength(12)));
+        Schema<?> numericExample = new IntegerSchema();
+        numericExample.setExample(7);
+        Schema<?> quantity = new IntegerSchema();
+        quantity.setAllOf(List.of(numericExample, new Schema<>().minimum(BigDecimal.ONE)));
+        globalContext.putSchemaReference("ExampleConstraints", new ObjectSchema().addProperty("label", label).addProperty("quantity", quantity));
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(false, false, true, true), 2, false, 2);
+
+        Assertions.assertThat(generator.generate("ExampleConstraints")).map(JsonParser::parseString)
+                .containsExactly(JsonParser.parseString("{\"label\":\"KEEP\",\"quantity\":7}"));
+    }
+
+    @Test
+    void shouldKeepUsingTheTypedBranchInALegacyNullableChoice() {
+        Schema<?> date = new StringSchema().format("date-time");
+        Schema<?> choice = new Schema<>();
+        choice.setOneOf(List.of(date, new Schema<>().nullable(true)));
+        globalContext.putSchemaReference("NullableChoice", new ObjectSchema().addProperty("value", choice));
+        ValidDataFormat formats = Mockito.mock(ValidDataFormat.class);
+        Mockito.when(formats.generate(Mockito.same(date), Mockito.anyString())).thenReturn("2022-02-20T19:41:07Z");
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, formats,
+                new ProcessingArguments.ExamplesFlags(false, false, false, false), 2, false, 2);
+
+        Assertions.assertThat(generator.generate("NullableChoice")).map(JsonParser::parseString)
+                .containsExactly(JsonParser.parseString("{\"value\":\"2022-02-20T19:41:07Z\"}"));
+    }
+
+    @Test
+    void shouldIntersectSharedRefPropertiesAndAllOfWithParentProperties() {
+        StringSchema shared = new StringSchema();
+        shared.setEnum(List.of("shared"));
+        StringSchema options = new StringSchema();
+        options.setEnum(List.of("shared", "wrong"));
+        options.setExample("wrong");
+        globalContext.putSchemaReference("SharedValue", shared);
+        globalContext.putSchemaReference("OptionsValue", options);
+
+        Schema<?> base = new ObjectSchema().addProperty("value", new Schema<>().$ref("#/components/schemas/SharedValue"));
+        Schema<?> extension = new ObjectSchema().addProperty("value", new Schema<>().$ref("#/components/schemas/OptionsValue"));
+        Schema<?> composed = new Schema<>();
+        composed.setAllOf(List.of(base, extension));
+        globalContext.putSchemaReference("SharedRefProperty", composed);
+
+        Schema<?> withParentProps = new ObjectSchema().addProperty("code", new StringSchema().pattern("^ABC$"));
+        StringSchema branchCode = new StringSchema();
+        branchCode.setEnum(List.of("ABC", "XYZ"));
+        branchCode.setExample("XYZ");
+        withParentProps.setAllOf(List.of(new ObjectSchema().addProperty("code", branchCode)));
+        globalContext.putSchemaReference("ParentAndAllOfShared", withParentProps);
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(false, false, false, true), 2, false, 2);
+
+        Assertions.assertThat(generator.generate("SharedRefProperty")).map(JsonParser::parseString)
+                .containsExactly(JsonParser.parseString("{\"value\":\"shared\"}"));
+        Assertions.assertThat(generator.generate("ParentAndAllOfShared")).map(JsonParser::parseString)
+                .containsExactly(JsonParser.parseString("{\"code\":\"ABC\"}"));
+    }
+
+    @Test
+    void shouldSkipInvalidRegexBranchInAnyOfAndKeepValidAlternatives() {
+        Schema<?> choice = new StringSchema();
+        choice.setAnyOf(List.of(new Schema<>().pattern("[invalid"), new Schema<>().pattern("^banana$")));
+        globalContext.putSchemaReference("AnyOfWithInvalidBranch", new ObjectSchema().addProperty("value", choice));
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(false, false, false, false), 2, false, 2);
+
+        Assertions.assertThat(generator.generate("AnyOfWithInvalidBranch")).map(JsonParser::parseString)
+                .containsExactly(JsonParser.parseString("{\"value\":\"banana\"}"));
+    }
+
+    @Test
+    void shouldGenerateExclusiveValuesForOverlappingLengthRangeOneOfAndPreserveParentRequestSchema() {
+        Schema<?> choice = new StringSchema().maxLength(10);
+        choice.setOneOf(List.of(
+                new StringSchema().minLength(1).maxLength(5),
+                new StringSchema().minLength(3).maxLength(10)));
+        globalContext.putSchemaReference("OverlappingLengths", new ObjectSchema().addProperty("code", choice));
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(false, false, false, false), 2, false, 2);
+
+        List<String> payloads = generator.generate("OverlappingLengths");
+        List<Integer> lengths = payloads.stream()
+                .map(payload -> JsonParser.parseString(payload).getAsJsonObject().get("code").getAsString().length())
+                .toList();
+
+        Assertions.assertThat(lengths).hasSize(2);
+        Assertions.assertThat(lengths).anySatisfy(len -> Assertions.assertThat(len).isBetween(1, 2));
+        Assertions.assertThat(lengths).anySatisfy(len -> Assertions.assertThat(len).isBetween(6, 10));
+        Assertions.assertThat(generator.getRequestDataTypes().get("code")).isSameAs(choice);
+    }
+
+    @Test
+    void shouldLimitInlineStringChoiceToSingleValueWhenResolveAnyOfAsMultipleSchemaIsFalse() {
+        Schema<?> choice = new StringSchema();
+        choice.setAnyOf(List.of(new Schema<>().pattern("^apple$"), new Schema<>().pattern("^banana$")));
+        globalContext.putSchemaReference("SingleChoice", new ObjectSchema().addProperty("fruit", choice));
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(false, false, false, false), 2, false, 2, false);
+
+        Assertions.assertThat(generator.generate("SingleChoice")).map(JsonParser::parseString)
+                .containsExactly(JsonParser.parseString("{\"fruit\":\"apple\"}"));
+    }
+
+    @Test
+    void shouldHandleContradictoryAndCyclicScalarAllOfConstraintsWithoutCrashing() {
+        Schema<?> impossibleString = new StringSchema().minLength(10);
+        impossibleString.setAllOf(List.of(new Schema<>().maxLength(5)));
+        Schema<?> impossibleNumber = new IntegerSchema().minimum(BigDecimal.TEN);
+        impossibleNumber.setAllOf(List.of(new Schema<>().maximum(BigDecimal.valueOf(5))));
+        Schema<?> cyclicString = new StringSchema().pattern("^ok$");
+        cyclicString.setAllOf(List.of(new Schema<>().$ref("#/components/schemas/CyclicScalar")));
+        globalContext.putSchemaReference("CyclicScalar", cyclicString);
+
+        Schema<?> root = new ObjectSchema()
+                .addProperty("badString", impossibleString)
+                .addProperty("badNumber", impossibleNumber)
+                .addProperty("cyclic", new Schema<>().$ref("#/components/schemas/CyclicScalar"));
+        globalContext.putSchemaReference("EdgeScalars", root);
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(false, false, false, false), 2, false, 2);
+
+        JsonObject payload = JsonParser.parseString(generator.generate("EdgeScalars").getFirst()).getAsJsonObject();
+        Assertions.assertThat(payload.get("cyclic").getAsString()).isEqualTo("ok");
+        Assertions.assertThat(payload.has("badNumber")).isFalse();
     }
 
     @ParameterizedTest

@@ -60,3 +60,112 @@ paths:
       responses:
         '200':
           description: ok
+  /inline-string:
+    post:
+      operationId: createFromInlineString
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: string
+              allOf:
+                - pattern: '^cats$'
+                - pattern: '^[a-z]+$'
+      responses:
+        '200':
+          description: ok
+  /inline-string-choice:
+    post:
+      operationId: createFromInlineStringChoice
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: string
+              anyOf:
+                - pattern: '^apple$'
+                - pattern: '^banana$'
+      responses:
+        '200':
+          description: ok
+  /typed-string-choice:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: string
+                  enum: [apple, apricot]
+                - type: string
+                  enum: [banana, blueberry]
+      responses:
+        '200':
+          description: ok
+  /typed-number:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                value:
+                  type: integer
+                  allOf:
+                    - type: integer
+                      minimum: 1
+                    - type: integer
+                      minimum: 4
+                      maximum: 19
+      responses:
+        '200':
+          description: ok
+  /typed-string:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                value:
+                  type: string
+                  allOf:
+                    - type: string
+                      minLength: 2
+                    - type: string
+                      minLength: 5
+                      maxLength: 7
+      responses:
+        '200':
+          description: ok
+  /inline-object-allof:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - type: object
+                  required: [name]
+                  properties:
+                    name:
+                      type: string
+                      pattern: '^cats$'
+                - type: object
+                  required: [count]
+                  properties:
+                    count:
+                      type: integer
+                      minimum: 7
+                      maximum: 7
+      responses:
+        '200':
+          description: ok

@@ -666,16 +666,15 @@ public class FuzzingDataFactory {
      */
     private List<String> getCurrentRequestSchemaName(MediaType mediaType) {
         List<String> reqSchemas = new ArrayList<>();
-        if (mediaType.getSchema() != null) {
-            String currentRequestSchema = requestSchemaRef(mediaType.getSchema());
+        Schema<?> schema = mediaType.getSchema();
+        if (schema != null) {
+            String currentRequestSchema = requestSchemaRef(schema);
             if (currentRequestSchema != null) {
                 reqSchemas.add(CatsModelUtils.getSimpleRef(currentRequestSchema));
-            } else if (CatsModelUtils.isComposedSchema(mediaType.getSchema())) {
-                addComposedSchemaNames(mediaType.getSchema(), reqSchemas);
+            } else if ((CatsModelUtils.hasOneOf(schema) || CatsModelUtils.hasAnyOf(schema)) && !OpenAPIModelGeneratorV2.requiresWholeStringChoice(schema)) {
+                addComposedSchemaNames(schema, reqSchemas);
             } else {
-                String refForSchema = SYNTH_SCHEMA_NAME + CatsRandom.alphabetic(5);
-                reqSchemas.add(refForSchema);
-                globalContext.putSchemaReference(refForSchema, mediaType.getSchema());
+                reqSchemas.add(calculateSchemaRef(schema));
             }
         }
         return reqSchemas;

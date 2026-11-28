@@ -429,4 +429,17 @@ class StringGeneratorTest {
         Boolean workerMatch = ReflectionTestUtils.invokeMethod(StringGenerator.class, "matchWithLargerStack", match);
         Assertions.assertThat(workerMatch).isTrue();
     }
+
+    @ParameterizedTest
+    @CsvSource({
+            "cats, at, true",
+            "cats, ^cat, true",
+            "cats, s$, true",
+            "cats, ^at$, false",
+            "cats, [0-9], false"
+    })
+    void shouldCheckSubstringMatchWithContainsPattern(String value, String regex, boolean expected) {
+        Assertions.assertThat(StringGenerator.containsPattern(value, java.util.regex.Pattern.compile(regex)))
+                .isEqualTo(expected);
+    }
 }
