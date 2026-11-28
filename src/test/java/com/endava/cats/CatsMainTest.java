@@ -91,4 +91,28 @@ class CatsMainTest {
             configOptions.setResolvedConfigFile(null);
         }
     }
+
+    @Test
+    void shouldAcceptKebabCaseFlagsInCatsMainRun() throws IOException {
+        Path contractFile = tempDir.resolve("petstore.yml");
+        Path outputDir = tempDir.resolve("cats-report-kebab");
+        Path customProps = tempDir.resolve("custom.properties");
+        Files.copy(Path.of("src/test/resources/petstore-empty.yml"), contractFile);
+        Files.writeString(customProps, "lint.skipLinters=Versions\n");
+
+        try {
+            int exitCode = catsMain.run("lint", "-c", contractFile.toString(),
+                    "--config-file", customProps.toString(),
+                    "--skip-linters", "PathTags",
+                    "-o", outputDir.toString());
+
+            Assertions.assertThat(exitCode).isGreaterThanOrEqualTo(0);
+            Assertions.assertThat(filterArguments.getSkipFuzzers()).contains("PathTags");
+            Assertions.assertThat(configOptions.getResolvedConfigFile())
+                    .isEqualTo(customProps.toAbsolutePath().normalize());
+        } finally {
+            filterArguments.setSkipFuzzers(Collections.emptyList());
+            configOptions.setResolvedConfigFile(null);
+        }
+    }
 }

@@ -46,8 +46,6 @@ public class CatsMain implements QuarkusApplication {
             logger.fatal("Something unexpected happened: {}", e.getMessage());
             logger.debug("Stacktrace", e);
         });
-        checkForConsoleColorsDisabled(args);
-
         CommandLine commandLine = new CommandLine(catsCommand, factory)
                 .setCaseInsensitiveEnumValuesAllowed(true)
                 .setColorScheme(colorScheme())
@@ -55,8 +53,10 @@ public class CatsMain implements QuarkusApplication {
                 .setAbbreviatedSubcommandsAllowed(true)
                 .setParameterExceptionHandler(new CatsParamExceptionHandler());
 
-        loadConfigIfSupplied(commandLine, args);
-        return commandLine.execute(args);
+        String[] normalizedArgs = KebabCaseOptionNormalizer.normalize(commandLine, args);
+        checkForConsoleColorsDisabled(normalizedArgs);
+        loadConfigIfSupplied(commandLine, normalizedArgs);
+        return commandLine.execute(normalizedArgs);
     }
 
     private void loadConfigIfSupplied(CommandLine commandLine, String... args) {
@@ -120,7 +120,7 @@ public class CatsMain implements QuarkusApplication {
     }
 
     File findConfigFile(String[] args) {
-        String explicitConfig = extractOptionValue(args, "--configFile");
+        String explicitConfig = extractOptionValue(args, "--configFile", "--config-file");
         if (explicitConfig != null) {
             return new File(explicitConfig);
         }
