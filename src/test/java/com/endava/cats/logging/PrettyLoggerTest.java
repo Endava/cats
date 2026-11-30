@@ -48,9 +48,17 @@ class PrettyLoggerTest {
         Assertions.assertThat(PrettyLogger.isLevelEnabled(PrettyLevel.ERROR)).isTrue();
         Assertions.assertThat(PrettyLogger.isLevelEnabled(PrettyLevel.INFO)).isFalse();
 
-        PrettyLogger.disableLevels(PrettyLevel.INFO);
+        PrettyLogger.disableLevels(PrettyLevel.SUCCESS);
+        Assertions.assertThat(PrettyLogger.isLevelEnabled(PrettyLevel.SUCCESS)).isFalse();
+        Assertions.assertThat(PrettyLogger.isLevelEnabled(PrettyLevel.ERROR)).isTrue();
         Assertions.assertThat(PrettyLogger.isLevelEnabled(PrettyLevel.INFO)).isFalse();
-        Assertions.assertThat(PrettyLogger.isLevelEnabled(PrettyLevel.WARNING)).isTrue();
+        Assertions.assertThat(PrettyLogger.isLevelEnabled(PrettyLevel.WARNING)).isFalse();
+
+        PrettyLogger.enableLevels(PrettyLevel.values());
+        PrettyLogger.disableLevels(PrettyLevel.INFO);
+        PrettyLogger.disableLevels(PrettyLevel.WARNING);
+        Assertions.assertThat(PrettyLogger.isLevelEnabled(PrettyLevel.INFO)).isFalse();
+        Assertions.assertThat(PrettyLogger.isLevelEnabled(PrettyLevel.WARNING)).isFalse();
         Assertions.assertThat(PrettyLogger.isLevelEnabled(PrettyLevel.ERROR)).isTrue();
 
         PrettyLogger.disableLevels(PrettyLevel.values());
@@ -126,11 +134,13 @@ class PrettyLoggerTest {
 
         consoleLogger.info("hello {}", "cats");
         consoleLogger.config("mode={}", "fast");
+        consoleLogger.warn("careful {}", "now");
         consoleLogger.error("boom {}", 500);
         consoleLogger.fatal("crash", new IllegalStateException("disk full"));
 
         PrettyLogger.disableLevels(PrettyLevel.values());
         consoleLogger.info("suppressed info");
+        consoleLogger.warn("suppressed warn");
         consoleLogger.error("suppressed error");
         consoleLogger.noFormat("{\"status\":\"{}\"}", "ok");
 
@@ -142,11 +152,14 @@ class PrettyLoggerTest {
                 .contains("⚙ mode=fast")
                 .contains("{\"status\":\"ok\"}")
                 .doesNotContain("suppressed info")
+                .doesNotContain("careful now")
                 .doesNotContain("boom 500");
 
         Assertions.assertThat(stderr)
+                .contains("⚠ careful now")
                 .contains("✖ boom 500")
                 .contains("‼ crash: java.lang.IllegalStateException: disk full")
+                .doesNotContain("suppressed warn")
                 .doesNotContain("suppressed error");
     }
 

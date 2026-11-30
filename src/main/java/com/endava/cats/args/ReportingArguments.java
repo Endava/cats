@@ -244,7 +244,11 @@ public class ReportingArguments {
             CatsUtil.setCatsLogLevel("ALL");
             logger.fav("Setting CATS log level to ALL!");
         }
-        PrettyLogger.enableLevels(getAsPrettyLevelList(this.onlyLog).toArray(new PrettyLevel[0]));
+        if (this.onlyLog == null || this.onlyLog.isEmpty()) {
+            PrettyLogger.enableLevels(PrettyLevel.values());
+        } else {
+            PrettyLogger.enableLevels(getAsPrettyLevelList(this.onlyLog).toArray(new PrettyLevel[0]));
+        }
         PrettyLogger.disableLevels(getAsPrettyLevelList(this.skipLogs).toArray(new PrettyLevel[0]));
     }
 

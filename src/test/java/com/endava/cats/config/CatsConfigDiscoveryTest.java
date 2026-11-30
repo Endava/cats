@@ -132,4 +132,36 @@ class CatsConfigDiscoveryTest {
                 .hasMessageContaining("cats.yml")
                 .hasMessageContaining("cats init");
     }
+
+    @Test
+    void shouldDiscoverConfigFromAttachedShortContractOption() throws IOException {
+        Path contractDir = Files.createDirectories(tempDir.resolve("attached-spec"));
+        Path contractFile = contractDir.resolve("openapi.yml");
+        Path configFile = contractDir.resolve("cats.yml");
+        Files.writeString(contractFile, "openapi: 3.0.3\n");
+        Files.writeString(configFile, "profile: ci\n");
+
+        Optional<CatsConfigDiscovery.DiscoveredConfig> found = CatsConfigDiscovery.discover(
+                new String[]{"lint", "-c" + contractFile}, tempDir);
+
+        Assertions.assertThat(found).isPresent();
+        Assertions.assertThat(found.get().path()).isEqualTo(configFile.toAbsolutePath().normalize());
+        Assertions.assertThat(found.get().explicit()).isFalse();
+    }
+
+    @Test
+    void shouldNotSkipWorkingDirectoryConfigWhenContractOptionIsBlank() throws IOException {
+        Path parentDir = Files.createDirectories(tempDir.resolve("blank-contract-parent"));
+        Path childDir = Files.createDirectories(parentDir.resolve("service"));
+        Path parentConfig = parentDir.resolve("cats.yml");
+        Path childConfig = childDir.resolve("cats.yml");
+        Files.writeString(parentConfig, "profile: full\n");
+        Files.writeString(childConfig, "profile: ci\n");
+
+        Optional<CatsConfigDiscovery.DiscoveredConfig> found = CatsConfigDiscovery.discover(
+                new String[]{"lint", "--contract="}, childDir);
+
+        Assertions.assertThat(found).isPresent();
+        Assertions.assertThat(found.get().path()).isEqualTo(childConfig.toAbsolutePath().normalize());
+    }
 }

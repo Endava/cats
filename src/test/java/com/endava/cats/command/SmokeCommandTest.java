@@ -147,6 +147,26 @@ class SmokeCommandTest {
                 .containsExactly("GET /pets/{id} (missing: id)");
     }
 
+    @Test
+    void shouldPropagateUsageCancelledAndRuntimeErrorExitCodesFromParentCatsCommand() {
+        Mockito.when(catsCommand.getExitCode()).thenReturn(CatsExitCode.USAGE);
+        smokeCommand.run();
+        Assertions.assertThat(smokeCommand.getExitCode()).isEqualTo(CatsExitCode.USAGE);
+
+        Mockito.when(catsCommand.getExitCode()).thenReturn(CatsExitCode.CANCELLED);
+        smokeCommand.run();
+        Assertions.assertThat(smokeCommand.getExitCode()).isEqualTo(CatsExitCode.CANCELLED);
+
+        Mockito.when(catsCommand.getExitCode()).thenReturn(CatsExitCode.RUNTIME_ERROR);
+        Mockito.doAnswer(_ -> {
+            catsCommand.executionEventPublisher.publish(new CatsExecutionEvent.TestCompleted(
+                    Instant.now(), snapshot("GET", "/pets", 200, 10, "success")));
+            return null;
+        }).when(catsCommand).run();
+        smokeCommand.run();
+        Assertions.assertThat(smokeCommand.getExitCode()).isEqualTo(CatsExitCode.RUNTIME_ERROR);
+    }
+
     private static TestResultSnapshot snapshot(String method, String path, int code, long timeMs, String result) {
         return new TestResultSnapshot("Test 1", "trace", "scenario", "2XX", result, "reason", "details", "",
                 "HappyPath", path, path, path, "http://localhost", true,

@@ -98,7 +98,7 @@ class CatsProjectConfigLoaderTest {
                 .containsEntry("skipFuzzers", "HappyPath,GET=ControlChars")
                 .containsEntry("output", subDir.resolve("reports/cats-out").toAbsolutePath().normalize().toString())
                 .containsEntry("sslKeystore", "$$KEYSTORE_ENV")
-                .containsEntry("authRefreshScript", "./refresh.sh")
+                .containsEntry("authRefreshScript", subDir.resolve("refresh.sh").toAbsolutePath().normalize().toString())
                 .containsEntry("failOn", "error,warn")
                 .containsEntry("qualityGate", "errors<5")
                 .containsEntry("baseline", subDir.resolve("baseline-report").toAbsolutePath().normalize().toString())
@@ -155,9 +155,9 @@ class CatsProjectConfigLoaderTest {
                 .doesNotContainKey("authRefreshScript")
                 .containsEntry("seed", "99");
         Assertions.assertThat(explicit.rootOptionDefaults())
-                .containsEntry("authRefreshScript", "./steal.sh");
+                .containsEntry("authRefreshScript", tempDir.resolve("steal.sh").toAbsolutePath().normalize().toString());
         Assertions.assertThat(explicit.subcommandOptionDefaults().get("run"))
-                .containsEntry("authRefreshScript", "./steal-run.sh");
+                .containsEntry("authRefreshScript", tempDir.resolve("steal-run.sh").toAbsolutePath().normalize().toString());
     }
 
     @Test
@@ -231,5 +231,92 @@ class CatsProjectConfigLoaderTest {
         Assertions.assertThat(provider.defaultValue(rootContract)).isEqualTo("https://example.com/root.yml");
         Assertions.assertThat(provider.defaultValue(lintContract)).isEqualTo("https://example.com/lint.yml");
         Assertions.assertThat(provider.defaultValue(lintSkip)).isEqualTo("Versions");
+    }
+
+    @Test
+    void shouldIsolateInitAndReplayFromConflictingRootDefaultsAndResolveExtraPathOptions() throws IOException {
+        Path configPath = tempDir.resolve("cats.yml");
+        Files.writeString(configPath, """
+                contract: openapi.yml
+                server: http://localhost:8080
+                options:
+                  output: reports/fuzz
+                  words: dict/words.txt
+                  authRefreshScript: get-token-from-path
+                compare:
+                  baseline: reports/base
+                  target: reports/current
+                replay:
+                  output: reports/replay-out
+                template:
+                  data: "@payloads/sample.json"
+                """);
+        CatsProjectConfig config = CatsProjectConfigLoader.load(configPath, true);
+        CatsConfigDefaultProvider provider = new CatsConfigDefaultProvider(config);
+
+        Assertions.assertThat(config.rootOptionDefaults())
+                .containsEntry("words", tempDir.resolve("dict/words.txt").toAbsolutePath().normalize().toString())
+                .containsEntry("authRefreshScript", "get-token-from-path");
+        Assertions.assertThat(config.subcommandOptionDefaults().get("template"))
+                .containsEntry("data", "@" + tempDir.resolve("payloads/sample.json").toAbsolutePath().normalize());
+        Assertions.assertThat(config.subcommandOptionDefaults().get("compare"))
+                .containsEntry("baseline", tempDir.resolve("reports/base").toAbsolutePath().normalize().toString())
+                .containsEntry("target", tempDir.resolve("reports/current").toAbsolutePath().normalize().toString());
+
+        CommandLine.Model.CommandSpec initSpec = CommandLine.Model.CommandSpec.create().name("init");
+        CommandLine.Model.OptionSpec initContract = CommandLine.Model.OptionSpec.builder("-c", "--contract").type(String.class).build();
+        CommandLine.Model.OptionSpec initOutput = CommandLine.Model.OptionSpec.builder("-o", "--output").type(String.class).build();
+        initSpec.addOption(initContract);
+        initSpec.addOption(initOutput);
+
+        Assertions.assertThat(provider.defaultValue(initContract)).isNull();
+        Assertions.assertThat(provider.defaultValue(initOutput)).isNull();
+
+        CommandLine.Model.CommandSpec replaySpec = CommandLine.Model.CommandSpec.create().name("replay");
+        CommandLine.Model.OptionSpec replayOutput = CommandLine.Model.OptionSpec.builder("-o", "--output").type(String.class).build();
+        CommandLine.Model.OptionSpec replayServer = CommandLine.Model.OptionSpec.builder("-s", "--server").type(String.class).build();
+        replaySpec.addOption(replayOutput);
+        replaySpec.addOption(replayServer);
+
+        Assertions.assertThat(provider.defaultValue(replayServer)).isNull();
+        Assertions.assertThat(provider.defaultValue(replayOutput))
+                .isEqualTo(tempDir.resolve("reports/replay-out").toAbsolutePath().normalize().toString());
+    }
+
+    @Test
+    void shouldParseMultiEntryOneOfSelectionMapFromCatsYmlOptions() throws IOException {
+        Path configPath = tempDir.resolve("cats.yml");
+        Files.writeString(configPath, """
+                options:
+                  oneOfSelection:
+                    petType: Cat
+                    role: Admin
+                """);
+        CatsProjectConfig config = CatsProjectConfigLoader.load(configPath, true);
+        com.endava.cats.args.ProcessingArguments processingArguments = new com.endava.cats.args.ProcessingArguments();
+        CommandLine cmd = new CommandLine(processingArguments)
+                .setDefaultValueProvider(new CatsConfigDefaultProvider(config));
+
+        cmd.parseArgs();
+
+        Assertions.assertThat(processingArguments.getXxxOfSelections())
+                .containsEntry("petType", "Cat")
+                .containsEntry("role", "Admin");
+    }
+
+    @Test
+    void shouldRejectMultiEntryYamlMapForNonSplitMapOptions() throws IOException {
+        Path configPath = tempDir.resolve("multi-header-option.yml");
+        Files.writeString(configPath, """
+                options:
+                  header:
+                    Authorization: "Bearer x"
+                    X-Tenant: "acme"
+                """);
+
+        Assertions.assertThatThrownBy(() -> CatsProjectConfigLoader.load(configPath, true))
+                .isInstanceOf(CatsConfigValidationException.class)
+                .hasMessageContaining("header")
+                .hasMessageContaining("headers:");
     }
 }

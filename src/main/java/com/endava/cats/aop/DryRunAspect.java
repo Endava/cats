@@ -102,7 +102,7 @@ public class DryRunAspect {
                     })
                     .toList();
             logger.noFormat(JsonUtils.GSON.toJson(pathTests));
-        } else {
+        } else if (!reportingArguments.isQuiet()) {
             logger.noFormat("\n");
             CatsUtil.setCatsLogLevel("INFO");
             logger.noFormat("Number of tests that will be run with this configuration: {}", paths.values().stream().reduce(0, Integer::sum));

@@ -104,8 +104,13 @@ public class SmokeCommand implements Runnable, CommandLine.IExitCodeGenerator {
         } finally {
             catsCommand.setSuppressJsonSummary(false);
         }
+        int parentExitCode = catsCommand.getExitCode();
+        if (parentExitCode == CatsExitCode.USAGE || parentExitCode == CatsExitCode.CANCELLED) {
+            exitCode = parentExitCode;
+            return;
+        }
         lastReport = buildReport(capturedTests);
-        exitCode = computeExitCode(lastReport);
+        exitCode = parentExitCode == CatsExitCode.RUNTIME_ERROR ? CatsExitCode.RUNTIME_ERROR : computeExitCode(lastReport);
         renderReport(lastReport);
     }
 

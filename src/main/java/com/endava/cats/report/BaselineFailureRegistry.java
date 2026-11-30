@@ -142,7 +142,7 @@ public class BaselineFailureRegistry {
         if (StringUtils.isBlank(fuzzer)) {
             return "";
         }
-        return ConsoleUtils.removeTrimSanitize(ConsoleUtils.sanitizeFuzzerName(fuzzer.trim()));
+        return ConsoleUtils.removeFuzzerSuffix(ConsoleUtils.sanitizeFuzzerName(fuzzer.trim()));
     }
 
     private static boolean isSeedFuzzer(String normalizedFuzzer) {

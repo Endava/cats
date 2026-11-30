@@ -43,6 +43,7 @@ import java.util.Locale;
 public class ExplainCommand implements Runnable {
     private final PrettyLogger logger = PrettyLoggerFactory.getConsoleLogger();
 
+    @Inject
     @CommandLine.Mixin
     ConfigOptions configOptions;
 
@@ -102,6 +103,7 @@ public class ExplainCommand implements Runnable {
     }
 
     void displayProfileInfo() {
+        syncProjectProfiles();
         var allProfiles = profileLoader.getAvailableProfilesDetails();
         boolean hasExactMatch = allProfiles.stream()
                 .anyMatch(profile -> profile.name().equalsIgnoreCase(info));
@@ -116,14 +118,24 @@ public class ExplainCommand implements Runnable {
                     logger.noFormat("* Profile {} - {}", profile.name(), profile.description());
                     for (String fuzzerName : profile.fuzzers()) {
                         fuzzers.stream()
-                                .filter(fuzzer -> ConsoleUtils.removeTrimSanitize(fuzzer.toString())
-                                        .equalsIgnoreCase(ConsoleUtils.removeTrimSanitize(fuzzerName)))
+                                .filter(fuzzer -> ConsoleUtils.removeFuzzerSuffix(fuzzer.toString())
+                                        .equalsIgnoreCase(ConsoleUtils.removeFuzzerSuffix(fuzzerName)))
                                 .findFirst()
                                 .ifPresentOrElse(
                                         fuzzer -> logger.noFormat("  - {} - {}", fuzzerName, fuzzer.description()),
                                         () -> logger.noFormat("  - {}", fuzzerName));
                     }
                 });
+    }
+
+    private void syncProjectProfiles() {
+        if (configOptions == null) {
+            return;
+        }
+        profileLoader.resetToBuiltInProfiles();
+        if (configOptions.getProjectConfig() != null) {
+            profileLoader.loadProfiles(configOptions.getProjectConfig().customProfiles());
+        }
     }
 
     void displayMutatorInfo() {

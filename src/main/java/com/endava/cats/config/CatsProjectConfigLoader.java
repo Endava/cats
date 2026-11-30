@@ -47,9 +47,19 @@ public final class CatsProjectConfigLoader {
 
     private static final Set<String> PATH_VALUED_OPTIONS = Set.of(
             "contract", "headers", "refData", "queryParams", "correlations", "correlate", "wfcAuth",
-            "baseline", "envFile", "profileFile", "functionalFlow", "securityFlow",
+            "baseline", "target", "envFile", "profileFile", "functionalFlow", "securityFlow",
             "sslKeystore", "mutators", "operationPrefixMapFile", "fuzzersConfig",
-            "errorLeaksKeywords", "pathsRunOrder", "output", "report");
+            "errorLeaksKeywords", "pathsRunOrder", "output", "report", "words");
+
+    private static final Set<String> SCRIPT_PATH_OPTIONS = Set.of("authRefreshScript", "ars");
+
+    private static final Set<String> SPLITTABLE_MAP_OPTIONS = Set.of("oneOfSelection", "anyOfSelection");
+
+    private static final Map<String, String> TOP_LEVEL_SECTION_BY_MAP_OPTION = Map.of(
+            "header", "headers",
+            "refDataParam", "refData",
+            "queryParam", "queryParams",
+            "urlParam", "urlParams");
 
     private static final Set<String> RESTRICTED_AUTO_DISCOVERY_OPTIONS = Set.of("authrefreshscript", "ars");
 
@@ -218,6 +228,14 @@ public final class CatsProjectConfigLoader {
             return String.join(",", items);
         }
         if (valueNode.isObject()) {
+            if (valueNode.size() > 1 && !SPLITTABLE_MAP_OPTIONS.contains(key)) {
+                String topLevelSection = TOP_LEVEL_SECTION_BY_MAP_OPTION.get(key);
+                String guidance = topLevelSection != null
+                        ? "use the top-level '%s:' section in cats.yml instead".formatted(topLevelSection)
+                        : "pass repeated CLI flags instead";
+                throw new CatsConfigValidationException(
+                        "Option '%s' cannot accept multiple entries as a YAML map in cats.yml; %s.".formatted(key, guidance));
+            }
             return valueNode.properties().stream()
                     .map(entry -> entry.getKey() + "=" + entry.getValue().asText())
                     .collect(Collectors.joining(","));
@@ -226,9 +244,19 @@ public final class CatsProjectConfigLoader {
     }
 
     private static String resolveOptionValue(String optionName, String value, Path baseDir) {
-        if (baseDir == null || value == null || value.isBlank() || !PATH_VALUED_OPTIONS.contains(optionName)) {
+        if (baseDir == null || value == null || value.isBlank()) {
             return value;
         }
+        if ("data".equals(optionName) && value.startsWith("@") && value.length() > 1) {
+            return "@" + resolveRelativePath(value.substring(1), baseDir);
+        }
+        if (!shouldResolvePath(optionName, value)) {
+            return value;
+        }
+        return resolveRelativePath(value, baseDir);
+    }
+
+    private static String resolveRelativePath(String value, Path baseDir) {
         if (value.startsWith("http://") || value.startsWith("https://") || value.startsWith("$$")) {
             return value;
         }
@@ -238,6 +266,13 @@ public final class CatsProjectConfigLoader {
         } catch (InvalidPathException _) {
             return value;
         }
+    }
+
+    private static boolean shouldResolvePath(String optionName, String value) {
+        if (PATH_VALUED_OPTIONS.contains(optionName)) {
+            return true;
+        }
+        return SCRIPT_PATH_OPTIONS.contains(optionName) && (value.contains("/") || value.contains("\\"));
     }
 
     private static Map<String, Map<String, Object>> extractScopedMap(JsonNode node) {

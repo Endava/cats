@@ -69,12 +69,12 @@ public abstract class ConsoleUtils {
     }
 
     /**
-     * Remove specific substrings from a fuzzer name based on a regular expression pattern.
+     * Remove the {@code Fuzzer} suffix from a fuzzer name.
      *
      * @param currentName The current fuzzer name.
      * @return The modified fuzzer name.
      */
-    public static String removeTrimSanitize(String currentName) {
+    public static String removeFuzzerSuffix(String currentName) {
         return currentName.replaceAll(REGEX_TO_REMOVE_FROM_FUZZER_NAMES, "");
     }
 
@@ -88,7 +88,7 @@ public abstract class ConsoleUtils {
         if (fuzzerClass == null) {
             return "";
         }
-        return removeTrimSanitize(sanitizeFuzzerName(fuzzerClass.getSimpleName()));
+        return removeFuzzerSuffix(sanitizeFuzzerName(fuzzerClass.getSimpleName()));
     }
 
     /**
@@ -102,7 +102,7 @@ public abstract class ConsoleUtils {
         if (StringUtils.isBlank(candidateName) || fuzzerClass == null) {
             return false;
         }
-        String normalizedCandidate = removeTrimSanitize(sanitizeFuzzerName(candidateName.trim()));
+        String normalizedCandidate = removeFuzzerSuffix(sanitizeFuzzerName(candidateName.trim()));
         return normalizedCandidate.equalsIgnoreCase(simpleFuzzerName(fuzzerClass));
     }
 
@@ -117,7 +117,7 @@ public abstract class ConsoleUtils {
         if (StringUtils.isBlank(candidateName) || fuzzerClasses == null || fuzzerClasses.isEmpty()) {
             return false;
         }
-        String normalizedCandidate = removeTrimSanitize(sanitizeFuzzerName(candidateName.trim()));
+        String normalizedCandidate = removeFuzzerSuffix(sanitizeFuzzerName(candidateName.trim()));
         return fuzzerClasses.stream()
                 .anyMatch(clazz -> normalizedCandidate.equalsIgnoreCase(simpleFuzzerName(clazz)));
     }

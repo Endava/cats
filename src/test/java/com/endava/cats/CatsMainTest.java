@@ -319,6 +319,143 @@ class CatsMainTest {
         }
     }
 
+    @Test
+    void shouldExposeCustomProfilesFromCatsYmlInListAndExplainCommands() throws IOException {
+        Path catsYml = tempDir.resolve("cats.yml");
+        Files.writeString(catsYml, """
+                profiles:
+                  custom-team:
+                    description: "Custom team profile"
+                    fuzzers:
+                      - HappyPath
+                """);
+
+        PrintStream originalOut = System.out;
+        ByteArrayOutputStream listOut = new ByteArrayOutputStream();
+        ByteArrayOutputStream explainOut = new ByteArrayOutputStream();
+        try {
+            System.setOut(new PrintStream(listOut, true, StandardCharsets.UTF_8));
+            int listCode = catsMain.run("list", "--profiles", "-j", "--configFile", catsYml.toString());
+
+            System.setOut(new PrintStream(explainOut, true, StandardCharsets.UTF_8));
+            int explainCode = catsMain.run("explain", "--type", "PROFILE", "custom-team", "--configFile", catsYml.toString());
+
+            Assertions.assertThat(listCode).isEqualTo(CatsExitCode.OK);
+            Assertions.assertThat(listOut.toString(StandardCharsets.UTF_8)).contains("custom-team");
+            Assertions.assertThat(explainCode).isEqualTo(CatsExitCode.OK);
+            Assertions.assertThat(explainOut.toString(StandardCharsets.UTF_8))
+                    .contains("custom-team")
+                    .contains("Custom team profile")
+                    .contains("HappyPath");
+        } finally {
+            System.setOut(originalOut);
+            resetSharedSingletons();
+        }
+    }
+
+    @Test
+    void shouldNotOverwriteExistingCatsYmlWhenRunningInitSkillsForce() throws IOException {
+        Path contractFile = tempDir.resolve("petstore.yml");
+        Files.copy(Path.of("src/test/resources/petstore-empty.yml"), contractFile);
+        Path catsYml = tempDir.resolve("cats.yml");
+        String originalConfig = """
+                contract: petstore.yml
+                server: https://custom.example.com
+                options:
+                  output: custom-report-dir
+                """;
+        Files.writeString(catsYml, originalConfig);
+
+        try {
+            int exitCode = catsMain.run("init", "--skills", "devin", "--force",
+                    "-o", tempDir.toString(), "--configFile", catsYml.toString());
+
+            Assertions.assertThat(exitCode).isEqualTo(CatsExitCode.OK);
+            Assertions.assertThat(Files.readString(catsYml)).isEqualTo(originalConfig);
+            Assertions.assertThat(Files.exists(tempDir.resolve("functionalTests.yml"))).isFalse();
+            Assertions.assertThat(Files.exists(tempDir.resolve(".devin/skills/cats/SKILL.md"))).isTrue();
+        } finally {
+            resetSharedSingletons();
+        }
+    }
+
+    @Test
+    void shouldRejectUnknownOptionKeysInCatsYmlWithUsageExitCode() throws IOException {
+        Path badRootOption = tempDir.resolve("bad-root-option.yml");
+        Files.writeString(badRootOption, """
+                options:
+                  skpFuzzers:
+                    - HappyPath
+                """);
+        Path badSubcommandOption = tempDir.resolve("bad-sub-option.yml");
+        Files.writeString(badSubcommandOption, """
+                lint:
+                  nonExistentLintFlag: true
+                """);
+        Path selfReferencingConfigFile = tempDir.resolve("self-config-file.yml");
+        Files.writeString(selfReferencingConfigFile, """
+                options:
+                  configFile: other.yml
+                """);
+
+        try {
+            Assertions.assertThat(catsMain.run("info", "--configFile", badRootOption.toString()))
+                    .isEqualTo(CatsExitCode.USAGE);
+            Assertions.assertThat(catsMain.run("info", "--configFile", badSubcommandOption.toString()))
+                    .isEqualTo(CatsExitCode.USAGE);
+            Assertions.assertThat(catsMain.run("info", "--configFile", selfReferencingConfigFile.toString()))
+                    .isEqualTo(CatsExitCode.USAGE);
+        } finally {
+            resetSharedSingletons();
+        }
+    }
+
+    @Test
+    void shouldSupportListFuzzersAndListPathsWhenCatsYmlDefinesContract() throws IOException {
+        Path contractFile = tempDir.resolve("petstore.yml");
+        Files.copy(Path.of("src/test/resources/petstore-empty.yml"), contractFile);
+        Path catsYml = tempDir.resolve("cats.yml");
+        Files.writeString(catsYml, "contract: petstore.yml\n");
+
+        PrintStream originalOut = System.out;
+        ByteArrayOutputStream fuzzersOut = new ByteArrayOutputStream();
+        ByteArrayOutputStream pathsOut = new ByteArrayOutputStream();
+        try {
+            System.setOut(new PrintStream(fuzzersOut, true, StandardCharsets.UTF_8));
+            int fuzzersCode = catsMain.run("list", "--fuzzers", "-j", "--configFile", catsYml.toString());
+
+            System.setOut(new PrintStream(pathsOut, true, StandardCharsets.UTF_8));
+            int pathsCode = catsMain.run("list", "--paths", "-j", "--configFile", catsYml.toString());
+
+            Assertions.assertThat(fuzzersCode).isEqualTo(CatsExitCode.OK);
+            Assertions.assertThat(fuzzersOut.toString(StandardCharsets.UTF_8)).contains("HappyPath");
+            Assertions.assertThat(pathsCode).isEqualTo(CatsExitCode.OK);
+            Assertions.assertThat(pathsOut.toString(StandardCharsets.UTF_8)).contains("/pets/{id}");
+        } finally {
+            System.setOut(originalOut);
+            resetSharedSingletons();
+        }
+    }
+
+    @Test
+    void shouldAllowHelpAndVersionEvenWhenExplicitOrInvalidConfigFileIsPassed() throws IOException {
+        Path brokenConfig = tempDir.resolve("broken-cats.yml");
+        Files.writeString(brokenConfig, "unknownRootKey: true\n");
+
+        try {
+            Assertions.assertThat(catsMain.run("--help", "--configFile", brokenConfig.toString()))
+                    .isEqualTo(CatsExitCode.OK);
+            Assertions.assertThat(catsMain.run("lint", "--help", "--configFile", brokenConfig.toString()))
+                    .isEqualTo(CatsExitCode.OK);
+            Assertions.assertThat(catsMain.run("--version", "--configFile", brokenConfig.toString()))
+                    .isEqualTo(CatsExitCode.OK);
+            Assertions.assertThat(catsMain.run("help", "lint"))
+                    .isEqualTo(CatsExitCode.OK);
+        } finally {
+            resetSharedSingletons();
+        }
+    }
+
     private void resetSharedSingletons() {
         apiArguments.setContract(null);
         apiArguments.setServer(null);

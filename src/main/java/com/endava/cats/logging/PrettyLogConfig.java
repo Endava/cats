@@ -66,9 +66,17 @@ public final class PrettyLogConfig {
         if (levels == null || levels.length == 0) {
             return;
         }
-        EnumSet<PrettyLevel> remaining = EnumSet.allOf(PrettyLevel.class);
-        Arrays.stream(levels).filter(Objects::nonNull).forEach(remaining::remove);
-        GLOBAL_CONFIG.updateAndGet(current -> new Snapshot(remaining, current.colorEnabled()));
+        Set<PrettyLevel> toDisable = EnumSet.noneOf(PrettyLevel.class);
+        Arrays.stream(levels).filter(Objects::nonNull).forEach(toDisable::add);
+        if (toDisable.isEmpty()) {
+            return;
+        }
+        GLOBAL_CONFIG.updateAndGet(current -> {
+            EnumSet<PrettyLevel> remaining = EnumSet.noneOf(PrettyLevel.class);
+            remaining.addAll(current.enabledLevels());
+            remaining.removeAll(toDisable);
+            return new Snapshot(remaining, current.colorEnabled());
+        });
     }
 
     static void enableColors() {

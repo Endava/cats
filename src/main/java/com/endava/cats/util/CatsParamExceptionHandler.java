@@ -1,5 +1,6 @@
 package com.endava.cats.util;
 
+import com.endava.cats.command.CatsExitCode;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
 import picocli.CommandLine;
@@ -15,6 +16,6 @@ public class CatsParamExceptionHandler implements CommandLine.IParameterExceptio
         logger.fatal(AnsiUtils.red("{}"), ex.getMessage());
         logger.fatal(AnsiUtils.bold("Try cats --help for the full list of arguments"));
 
-        return CommandLine.ExitCode.USAGE;
+        return CatsExitCode.USAGE;
     }
 }

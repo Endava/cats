@@ -195,13 +195,13 @@ public class TestCaseListener {
      * @param fuzzer the class representing the fuzzer
      */
     public void beforeFuzz(Class<?> fuzzer, String path, String httpMethod) {
-        String clazz = ConsoleUtils.removeTrimSanitize(fuzzer.getSimpleName()).replaceAll("[a-z]", "");
+        String clazz = ConsoleUtils.removeFuzzerSuffix(fuzzer.getSimpleName()).replaceAll("[a-z]", "");
         MDC.put(FUZZER, ConsoleUtils.centerWithAnsiColor(clazz, getKeyDefault().length(), Ansi.Color.MAGENTA));
-        MDC.put(FUZZER_KEY, ConsoleUtils.removeTrimSanitize(fuzzer.getSimpleName()));
+        MDC.put(FUZZER_KEY, ConsoleUtils.removeFuzzerSuffix(fuzzer.getSimpleName()));
         MDC.put(CONTRACT_PATH, path);
         MDC.put(HTTP_METHOD, httpMethod);
         executionEventPublisher.publish(new CatsExecutionEvent.FuzzerStarted(Instant.now(),
-                ConsoleUtils.removeTrimSanitize(fuzzer.getSimpleName()), path, httpMethod));
+                ConsoleUtils.removeFuzzerSuffix(fuzzer.getSimpleName()), path, httpMethod));
         this.notifySummaryObservers(path);
     }
 

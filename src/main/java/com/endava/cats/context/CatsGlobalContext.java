@@ -263,12 +263,11 @@ public class CatsGlobalContext {
      * Prints the recorded errors if present.
      */
     public void writeRecordedErrorsIfPresent() {
-        PrettyLogger consoleLogger = PrettyLoggerFactory.getConsoleLogger();
         if (recordedErrors.isEmpty()) {
             return;
         }
-        consoleLogger.noFormat(ansi().bold().fgRed().a("\nThere were errors during fuzzers execution. It's recommended to fix them in order for all fuzzers to properly run: ").reset().toString());
-        recordedErrors.forEach(error -> consoleLogger.noFormat("  -> " + error));
+        System.err.println(ansi().bold().fgRed().a("\nThere were errors during fuzzers execution. It's recommended to fix them in order for all fuzzers to properly run: ").reset());
+        recordedErrors.forEach(error -> System.err.println("  -> " + error));
     }
 
     /**

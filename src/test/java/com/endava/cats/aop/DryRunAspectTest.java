@@ -66,4 +66,23 @@ class DryRunAspectTest {
         Map<?, ?> paths = (Map<?, ?>) ReflectionTestUtils.getField(aspect, "paths");
         Assertions.assertThat(paths).isEmpty();
     }
+
+    @Test
+    void shouldSuppressHumanDryRunSummaryWhenQuietIsEnabled() {
+        ReportingArguments reportingArguments = Mockito.mock(ReportingArguments.class);
+        ExecutionSummaryProvider summaryProvider = Mockito.mock(ExecutionSummaryProvider.class);
+        PrettyLogger mockLogger = Mockito.mock(PrettyLogger.class);
+        ExecutionSummary summary = new ExecutionSummary(0, 0, 0, 0, 0, 0, 0, 0,
+                Map.of(), Map.of(), true, "", RunOutcome.completed());
+        DryRunAspect aspect = new DryRunAspect();
+        ReflectionTestUtils.setField(aspect, "reportingArguments", reportingArguments);
+        ReflectionTestUtils.setField(aspect, "executionSummaryProvider", summaryProvider);
+        ReflectionTestUtils.setField(aspect, "logger", mockLogger);
+        Mockito.when(reportingArguments.isJsonOutput()).thenReturn(false);
+        Mockito.when(reportingArguments.isQuiet()).thenReturn(true);
+        Mockito.when(summaryProvider.snapshot()).thenReturn(summary);
+
+        Assertions.assertThat(aspect.endSession()).isSameAs(summary);
+        Mockito.verifyNoInteractions(mockLogger);
+    }
 }

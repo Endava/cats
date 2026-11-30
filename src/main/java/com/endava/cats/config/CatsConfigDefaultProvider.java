@@ -2,17 +2,26 @@ package com.endava.cats.config;
 
 import picocli.CommandLine;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Picocli {@link CommandLine.IDefaultValueProvider} backed by a parsed {@link CatsProjectConfig}.
  * <p>
  * Looks up option defaults first in the owning subcommand's block (e.g. {@code lint:}), then in
  * {@code rootOptionDefaults} (top-level {@code contract}, {@code server}, {@code profile},
- * {@code options}, and {@code qualityGate}).
+ * {@code options}, and {@code qualityGate}), while isolating subcommands whose option semantics
+ * conflict with root fuzzing defaults (such as {@code init} and {@code replay}).
  */
 public class CatsConfigDefaultProvider implements CommandLine.IDefaultValueProvider {
     private static final String LONG_OPTION_PREFIX = "--";
+    private static final Set<String> ISOLATED_FROM_ROOT_DEFAULTS = Set.of("init");
+    private static final Map<String, Set<String>> EXCLUDED_ROOT_OPTIONS_BY_SUBCOMMAND = Map.of(
+            "replay", Set.of("output", "server"));
 
     private final CatsProjectConfig config;
 
@@ -28,20 +37,82 @@ public class CatsConfigDefaultProvider implements CommandLine.IDefaultValueProvi
         CommandLine.Model.OptionSpec optionSpec = (CommandLine.Model.OptionSpec) argSpec;
         String commandName = optionSpec.command() != null ? optionSpec.command().name() : "";
         Map<String, String> subcommandDefaults = config.subcommandOptionDefaults().getOrDefault(commandName, Map.of());
-        String subcommandValue = findMatchingOption(optionSpec, subcommandDefaults);
+        String subcommandValue = findMatchingOption(optionSpec, subcommandDefaults, Set.of());
         if (subcommandValue != null) {
             return subcommandValue;
         }
-        return findMatchingOption(optionSpec, config.rootOptionDefaults());
+        if (ISOLATED_FROM_ROOT_DEFAULTS.contains(commandName)) {
+            return null;
+        }
+        Set<String> excludedRootOptions = EXCLUDED_ROOT_OPTIONS_BY_SUBCOMMAND.getOrDefault(commandName, Set.of());
+        return findMatchingOption(optionSpec, config.rootOptionDefaults(), excludedRootOptions);
     }
 
-    private static String findMatchingOption(CommandLine.Model.OptionSpec optionSpec, Map<String, String> defaults) {
+    /**
+     * Validates that every configured key in {@code options:} and per-subcommand sections matches
+     * a registered long CLI option on the corresponding Picocli command.
+     *
+     * @param rootCommand the root Picocli {@link CommandLine}
+     * @param config      the loaded project configuration
+     * @throws CatsConfigValidationException if any configured option name is unknown
+     */
+    public static void validateOptionKeys(CommandLine rootCommand, CatsProjectConfig config) {
+        if (rootCommand == null || config == null) {
+            return;
+        }
+        List<String> errors = new ArrayList<>();
+        Set<String> rootKnownOptions = registeredLongOptionNames(rootCommand);
+        config.rootOptionDefaults().keySet().stream()
+                .filter(key -> !rootKnownOptions.contains(key))
+                .map(key -> "options.%s: unknown option (use camelCase CLI option names; run 'cats --help' to list valid options)"
+                        .formatted(key))
+                .forEach(errors::add);
+
+        config.subcommandOptionDefaults().forEach((subcommandName, defaults) ->
+                validateSubcommandOptionKeys(rootCommand, subcommandName, defaults, errors));
+
+        if (!errors.isEmpty()) {
+            throw new CatsConfigValidationException(
+                    "Invalid CATS configuration in %s:\n  - %s".formatted(config.sourcePath(), String.join("\n  - ", errors)));
+        }
+    }
+
+    private static void validateSubcommandOptionKeys(CommandLine rootCommand, String subcommandName,
+                                                     Map<String, String> defaults, List<String> errors) {
+        CommandLine subcommand = rootCommand.getSubcommands().get(subcommandName);
+        if (subcommand == null) {
+            return;
+        }
+        Set<String> knownOptions = registeredLongOptionNames(subcommand);
+        defaults.keySet().stream()
+                .filter(key -> !knownOptions.contains(key))
+                .map(key -> "%s.%s: unknown option for subcommand '%s' (run 'cats %s --help' to list valid options)"
+                        .formatted(subcommandName, key, subcommandName, subcommandName))
+                .forEach(errors::add);
+    }
+
+    private static Set<String> registeredLongOptionNames(CommandLine command) {
+        return command.getCommandSpec().options().stream()
+                .flatMap(option -> Stream.of(option.names()))
+                .filter(name -> name.startsWith(LONG_OPTION_PREFIX))
+                .map(name -> name.substring(LONG_OPTION_PREFIX.length()))
+                .filter(name -> !"configFile".equals(name))
+                .collect(Collectors.toSet());
+    }
+
+    private static String findMatchingOption(CommandLine.Model.OptionSpec optionSpec,
+                                             Map<String, String> defaults,
+                                             Set<String> excludedOptions) {
         if (defaults.isEmpty()) {
             return null;
         }
         for (String name : optionSpec.names()) {
             if (name.startsWith(LONG_OPTION_PREFIX)) {
-                String value = defaults.get(name.substring(LONG_OPTION_PREFIX.length()));
+                String optionKey = name.substring(LONG_OPTION_PREFIX.length());
+                if (excludedOptions.contains(optionKey)) {
+                    continue;
+                }
+                String value = defaults.get(optionKey);
                 if (value != null) {
                     return value;
                 }

@@ -32,8 +32,13 @@ final class ConsolePrettyLogger extends PrettyLogger {
         if (level != PrettyLevel.NONE && !isLevelEnabled(level)) {
             return;
         }
-        PrintStream target = level.slf4jLevel() == Level.ERROR ? err.get() : out.get();
+        PrintStream target = isStderrLevel(level) ? err.get() : out.get();
         target.println(renderLine(level, message, params));
+    }
+
+    private static boolean isStderrLevel(PrettyLevel level) {
+        Level slf4jLevel = level.slf4jLevel();
+        return slf4jLevel == Level.ERROR || slf4jLevel == Level.WARN;
     }
 
     private String renderLine(PrettyLevel level, String message, Object... params) {

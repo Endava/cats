@@ -554,7 +554,7 @@ final class FuzzerWaveExecutor {
     }
 
     private boolean isInWave(Fuzzer fuzzer, Set<String> waveLowerNames) {
-        String sanitized = ConsoleUtils.removeTrimSanitize(fuzzer.toString()).toLowerCase(Locale.ROOT);
+        String sanitized = ConsoleUtils.removeFuzzerSuffix(fuzzer.toString()).toLowerCase(Locale.ROOT);
         String simple = fuzzer.getClass().getSimpleName().replace("Fuzzer", "").toLowerCase(Locale.ROOT);
         return waveLowerNames.contains(sanitized) || waveLowerNames.contains(simple);
     }

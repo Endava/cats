@@ -33,6 +33,6 @@
     "responseTimeInMs": "90"
   },
   "path": "/accessors",
-  "fuzzer": "LeadingControlCharsInFieldsValidateTrimFuzzer",
+  "fuzzer": "LeadingControlCharsInFieldsFuzzer",
   "fullRequestPath": "http://localhost:8200/v1/auth/token/accessors?list=UUUU"
 }

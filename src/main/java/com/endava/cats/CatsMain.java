@@ -66,13 +66,39 @@ public class CatsMain implements QuarkusApplication {
 
         String[] normalizedArgs = KebabCaseOptionNormalizer.normalize(commandLine, args);
         applyColorPolicy(commandLine, normalizedArgs);
-        try {
-            loadConfigIfSupplied(commandLine, normalizedArgs);
-        } catch (CatsConfigValidationException e) {
-            logger.fatal("{}", e.getMessage());
-            return CatsExitCode.USAGE;
+        if (isHelpVersionOrMetaCommand(normalizedArgs)) {
+            resetConfigOptions();
+        } else {
+            try {
+                loadConfigIfSupplied(commandLine, normalizedArgs);
+            } catch (CatsConfigValidationException e) {
+                logger.fatal("{}", e.getMessage());
+                return CatsExitCode.USAGE;
+            } catch (RuntimeException e) {
+                logger.fatal("Failed to load CATS configuration: {}", e.getMessage());
+                logger.debug("Stacktrace", e);
+                return CatsExitCode.RUNTIME_ERROR;
+            }
         }
         return commandLine.execute(normalizedArgs);
+    }
+
+    private static boolean isHelpVersionOrMetaCommand(String... args) {
+        if (args == null || args.length == 0) {
+            return false;
+        }
+        if ("help".equals(args[0]) || "generate-completion".equals(args[0])) {
+            return true;
+        }
+        for (String arg : args) {
+            if ("--".equals(arg)) {
+                return false;
+            }
+            if ("-h".equals(arg) || "--help".equals(arg) || "-V".equals(arg) || "--version".equals(arg)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void loadConfigIfSupplied(CommandLine commandLine, String... args) {
@@ -83,6 +109,7 @@ public class CatsMain implements QuarkusApplication {
         }
         CatsConfigDiscovery.DiscoveredConfig found = discovered.get();
         CatsProjectConfig projectConfig = CatsProjectConfigLoader.load(found.path(), found.explicit());
+        CatsConfigDefaultProvider.validateOptionKeys(commandLine, projectConfig);
         if (configOptions != null) {
             configOptions.setResolvedConfigFile(projectConfig.sourcePath());
             configOptions.setProjectConfig(projectConfig);

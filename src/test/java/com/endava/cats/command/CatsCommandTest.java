@@ -1275,7 +1275,7 @@ class CatsCommandTest {
     void shouldMatchEveryWaveFuzzerNameAgainstARegisteredFirstPhaseFuzzer() {
         Set<String> allRegisteredFuzzerNames = registeredFuzzers.stream()
                 .flatMap(f -> Stream.of(
-                        ConsoleUtils.removeTrimSanitize(f.toString()).toLowerCase(Locale.ROOT),
+                        ConsoleUtils.removeFuzzerSuffix(f.toString()).toLowerCase(Locale.ROOT),
                         f.getClass().getSimpleName().replace("Fuzzer", "").toLowerCase(Locale.ROOT)))
                 .collect(Collectors.toSet());
 

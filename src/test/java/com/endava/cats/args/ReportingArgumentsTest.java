@@ -97,6 +97,30 @@ class ReportingArgumentsTest {
     }
 
     @Test
+    void shouldCombineOnlyLogWithSkipLogAndRestoreDefaultDetailedLevelsAfterQuiet() {
+        ReportingArguments combined = new ReportingArguments();
+        new CommandLine(combined).parseArgs("--verbosity", "DETAILED", "--onlyLog", "error,warning", "--skipLog", "warning");
+
+        ReportingArguments quietDetailed = new ReportingArguments();
+        new CommandLine(quietDetailed).parseArgs("--quiet", "--verbosity", "DETAILED");
+
+        try {
+            combined.processLogData();
+            Assertions.assertThat(PrettyLogger.isLevelEnabled(PrettyLevel.ERROR)).isTrue();
+            Assertions.assertThat(PrettyLogger.isLevelEnabled(PrettyLevel.WARNING)).isFalse();
+            Assertions.assertThat(PrettyLogger.isLevelEnabled(PrettyLevel.INFO)).isFalse();
+
+            quietDetailed.processLogData();
+            Assertions.assertThat(PrettyLogger.isLevelEnabled(PrettyLevel.INFO)).isFalse();
+            quietDetailed.restoreLogDataAfterSuppression();
+            Assertions.assertThat(PrettyLogger.isLevelEnabled(PrettyLevel.INFO)).isTrue();
+            Assertions.assertThat(PrettyLogger.isLevelEnabled(PrettyLevel.WARNING)).isTrue();
+        } finally {
+            PrettyLogger.enableLevels(PrettyLevel.values());
+        }
+    }
+
+    @Test
     void shouldRejectInvalidReportFormat() {
         ReportingArguments reportingArguments = new ReportingArguments();
         CommandLine commandLine = new CommandLine(reportingArguments).setCaseInsensitiveEnumValuesAllowed(true);

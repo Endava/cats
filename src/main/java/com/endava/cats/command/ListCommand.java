@@ -33,6 +33,7 @@ import io.swagger.v3.oas.models.PathItem;
 import io.swagger.v3.oas.models.Paths;
 import jakarta.enterprise.inject.Any;
 import jakarta.enterprise.inject.Instance;
+import jakarta.inject.Inject;
 import lombok.extern.slf4j.Slf4j;
 import org.fusesource.jansi.Ansi;
 import picocli.CommandLine;
@@ -80,6 +81,7 @@ public class ListCommand implements Runnable, CommandLine.IExitCodeGenerator {
     private final ProfileLoader profileLoader;
     private int exitCode = CatsExitCode.OK;
 
+    @Inject
     @CommandLine.Mixin
     ConfigOptions configOptions;
 
@@ -137,6 +139,7 @@ public class ListCommand implements Runnable, CommandLine.IExitCodeGenerator {
     }
 
     void listProfiles() {
+        syncProjectProfiles();
         Collection<ProfileLoader.Profile> profiles = profileLoader.getAvailableProfilesDetails();
         if (json) {
             PrettyLoggerFactory.getConsoleLogger().noFormat(JsonUtils.GSON.toJson(profiles));
@@ -145,6 +148,16 @@ public class ListCommand implements Runnable, CommandLine.IExitCodeGenerator {
             profiles.stream()
                     .map(profile -> " ◼ " + AnsiUtils.boldGreen(profile.name()) + " (" + profile.description() + "): " + profile.fuzzers() + System.lineSeparator())
                     .forEach(logger::noFormat);
+        }
+    }
+
+    private void syncProjectProfiles() {
+        if (configOptions == null) {
+            return;
+        }
+        profileLoader.resetToBuiltInProfiles();
+        if (configOptions.getProjectConfig() != null) {
+            profileLoader.loadProfiles(configOptions.getProjectConfig().customProfiles());
         }
     }
 
@@ -356,7 +369,7 @@ public class ListCommand implements Runnable, CommandLine.IExitCodeGenerator {
         String typeOfFuzzers = annotation.getSimpleName().replace("Fuzzer", "");
         logger.noFormat(" ");
         logger.noFormat(message, fuzzers.size(), typeOfFuzzers);
-        fuzzers.stream().map(fuzzer -> " ◼ " + AnsiUtils.boldGreen(ConsoleUtils.removeTrimSanitize(fuzzer.toString())) + " - " + fuzzer.description()).forEach(logger::noFormat);
+        fuzzers.stream().map(fuzzer -> " ◼ " + AnsiUtils.boldGreen(ConsoleUtils.removeFuzzerSuffix(fuzzer.toString())) + " - " + fuzzer.description()).forEach(logger::noFormat);
     }
 
     static class ListCommandGroups {

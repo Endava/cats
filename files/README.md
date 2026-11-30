@@ -17,9 +17,9 @@ CATS supports both CLI-level headers using `-H` and path/method-scoped headers u
 
 ---
 
-## 2. Web Fuzzing Commons Auth File (`--wfcAuth` / `--authConfig`)
+## 2. Web Fuzzing Commons Auth File (`--wfcAuth`)
 
-CATS can read a Web Fuzzing Commons authentication file using `--wfcAuth <FILE>` (or `--authConfig <FILE>`). If the file contains multiple authentication entries, select one with `--wfcAuthName <NAME>`.
+CATS can read a Web Fuzzing Commons authentication file using `--wfcAuth <FILE>`. If the file contains multiple authentication entries, select one with `--wfcAuthName <NAME>`.
 
 - [wfc-auth.yml](./wfc-auth.yml) — shows both static authentication headers and a dynamic login flow that extracts a token from the login response.
 - [wfc-auth-static-token.yml](./wfc-auth-static-token.yml) — fixed `Authorization` header.
@@ -35,8 +35,8 @@ Use `--refData <FILE>` to pin fixed field values or omit fields from generated p
 
 [referenceFields.yml](./referenceFields.yml) demonstrates:
 - **`all:`**, **wildcard path prefixes (`"/pets*":`)**, **exact paths (`"/pets/{id}":`)**, and **HTTP method scoping (`"POST /pets":`)**
-- **Dot-notation (`pet.id`, `owner.country`)** and `#`-notation (`pet#id`) for nested JSON fields
-- **Dynamic shorthand functions (`#(uuid)`)** and SpEL (`T(...)`)
+- **Dot-notation (`pet.id`, `owner.country`)** for nested JSON fields
+- **Dynamic shorthand functions (`#(uuid)`)** and environment variables (`$$VAR`)
 - **`omit: [...]`** to remove fields from outgoing payloads and skip fuzzing them
 
 ---

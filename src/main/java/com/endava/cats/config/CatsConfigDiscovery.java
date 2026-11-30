@@ -1,8 +1,12 @@
 package com.endava.cats.config;
 
+import com.endava.cats.logging.PrettyLogger;
+import com.endava.cats.logging.PrettyLoggerFactory;
+
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -16,9 +20,13 @@ import java.util.Optional;
  *   <li>Contract directory (when {@code -c}/{@code --contract} points to a local file).</li>
  *   <li>Working directory walking upward to the nearest {@code .git} boundary (inclusive).</li>
  * </ol>
+ * Legacy {@code .cats.properties} files are ignored during auto-discovery (with a warning)
+ * and rejected when supplied explicitly via {@code --configFile}.
  */
 public final class CatsConfigDiscovery {
+    private static final PrettyLogger LOGGER = PrettyLoggerFactory.getLogger(CatsConfigDiscovery.class);
     private static final List<String> DEFAULT_CONFIG_NAMES = List.of("cats.yml", "cats.yaml");
+    private static final String LEGACY_DEFAULT_CONFIG_NAME = ".cats.properties";
     private static final String LEGACY_PROPERTIES_SUFFIX = ".properties";
 
     private CatsConfigDiscovery() {
@@ -40,8 +48,15 @@ public final class CatsConfigDiscovery {
             return Optional.of(resolveExplicitConfig(explicitArg.get(), baseDir));
         }
 
-        return findInContractDirectory(safeArgs, baseDir)
-                .or(() -> findWalkingUpToGitRoot(baseDir));
+        List<Path> legacyCandidates = new ArrayList<>();
+        Optional<DiscoveredConfig> discovered = findInContractDirectory(safeArgs, baseDir, legacyCandidates)
+                .or(() -> findWalkingUpToGitRoot(baseDir, legacyCandidates));
+        if (discovered.isEmpty()) {
+            legacyCandidates.stream().distinct().findFirst().ifPresent(legacyPath ->
+                    LOGGER.warn("Ignoring legacy {} at {}; migrate to cats.yml or run 'cats init -c <contract>' to generate a starter cats.yml.",
+                            LEGACY_DEFAULT_CONFIG_NAME, legacyPath));
+        }
+        return discovered;
     }
 
     private static DiscoveredConfig resolveExplicitConfig(String rawPath, Path baseDir) {
@@ -69,25 +84,26 @@ public final class CatsConfigDiscovery {
         }
     }
 
-    private static Optional<DiscoveredConfig> findInContractDirectory(String[] args, Path baseDir) {
+    private static Optional<DiscoveredConfig> findInContractDirectory(String[] args, Path baseDir,
+                                                                      List<Path> legacyCandidates) {
         Optional<String> contractArg = extractOptionValue(args, "-c", "--contract");
-        if (contractArg.isEmpty() || isRemoteUrl(contractArg.get())) {
+        if (contractArg.isEmpty() || contractArg.get().isBlank() || isRemoteUrl(contractArg.get())) {
             return Optional.empty();
         }
         try {
             Path contractPath = Path.of(contractArg.get());
             Path resolved = (contractPath.isAbsolute() ? contractPath : baseDir.resolve(contractPath))
                     .toAbsolutePath().normalize();
-            return findInDirectory(resolved.getParent()).map(path -> new DiscoveredConfig(path, false));
+            return findInDirectory(resolved.getParent(), legacyCandidates).map(path -> new DiscoveredConfig(path, false));
         } catch (InvalidPathException _) {
             return Optional.empty();
         }
     }
 
-    private static Optional<DiscoveredConfig> findWalkingUpToGitRoot(Path startDir) {
+    private static Optional<DiscoveredConfig> findWalkingUpToGitRoot(Path startDir, List<Path> legacyCandidates) {
         Path current = startDir;
         while (current != null) {
-            Optional<Path> found = findInDirectory(current);
+            Optional<Path> found = findInDirectory(current, legacyCandidates);
             if (found.isPresent()) {
                 return Optional.of(new DiscoveredConfig(found.get(), false));
             }
@@ -99,7 +115,7 @@ public final class CatsConfigDiscovery {
         return Optional.empty();
     }
 
-    private static Optional<Path> findInDirectory(Path directory) {
+    private static Optional<Path> findInDirectory(Path directory, List<Path> legacyCandidates) {
         if (directory == null || !Files.isDirectory(directory)) {
             return Optional.empty();
         }
@@ -108,6 +124,10 @@ public final class CatsConfigDiscovery {
             if (Files.isRegularFile(candidate)) {
                 return Optional.of(candidate.toAbsolutePath().normalize());
             }
+        }
+        Path legacyCandidate = directory.resolve(LEGACY_DEFAULT_CONFIG_NAME);
+        if (Files.isRegularFile(legacyCandidate)) {
+            legacyCandidates.add(legacyCandidate.toAbsolutePath().normalize());
         }
         return Optional.empty();
     }
@@ -148,7 +168,14 @@ public final class CatsConfigDiscovery {
             if (arg.startsWith(optionName + "=")) {
                 return Optional.of(arg.substring(optionName.length() + 1));
             }
+            if (isShortOption(optionName) && arg.startsWith(optionName) && arg.length() > optionName.length()) {
+                return Optional.of(arg.substring(optionName.length()));
+            }
         }
         return Optional.empty();
+    }
+
+    private static boolean isShortOption(String optionName) {
+        return optionName.length() == 2 && optionName.startsWith("-") && !optionName.startsWith("--");
     }
 }
