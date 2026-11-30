@@ -66,6 +66,32 @@ class CatsTestReportTest {
         Assertions.assertThat(CatsTestReport.sanitizeXml10(null)).isEmpty();
     }
 
+    @ParameterizedTest
+    @CsvSource({
+            "500, POST, HappyPathFuzzer, Unexpected response code: 500, SERVER_ERROR_5XX",
+            "953, GET, HappyPathFuzzer, Connection refused, TRANSPORT_ERROR",
+            "999, ####, PathCaseLinter, Path not kebab-case, CONTRACT_LINT",
+            "200, POST, SqlInjectionInStringFieldsFuzzer, SQL injection vulnerability detected, SQL_INJECTION",
+            "200, GET, HappyPathFuzzer, Response does not match schema, SCHEMA_VALIDATION_FAILURE",
+            "400, POST, HappyPathFuzzer, Unexpected response code: 400, UNEXPECTED_RESPONSE_CODE",
+            "200, POST, RemoveFieldsFuzzer, Unexpected behaviour: 200, UNEXPECTED_BEHAVIOUR",
+            "200, GET, HappyPathFuzzer, Response time exceeds max, CALL_TIMEOUT",
+            "400, GET, HappyPathFuzzer, Custom error reason, ASSERTION_FAILURE"
+    })
+    void shouldClassifySemanticJunitFailureTypes(int status, String method, String fuzzer, String reason, String expectedType) {
+        CatsTestCase tc = new CatsTestCase();
+        tc.setTestId("Test 1");
+        tc.setResult("error");
+        tc.setResultReason(reason);
+        tc.setFuzzer(fuzzer);
+        tc.setContractPath("/pets");
+        tc.setRequest(CatsRequest.builder().httpMethod(method).build());
+        tc.setResponse(CatsResponse.builder().responseCode(status).responseTimeInMs(10).body("{}").build());
+
+        CatsTestCaseSummary summary = CatsTestCaseSummary.fromCatsTestCase(tc);
+        Assertions.assertThat(CatsTestReport.JunitTestCase.classifyFailureType(summary)).isEqualTo(expectedType);
+    }
+
     private static CatsTestCaseSummary createSummary(String id, String result, int status, String method, String fuzzer, long ms) {
         CatsTestCase tc = new CatsTestCase();
         tc.setTestId(id);

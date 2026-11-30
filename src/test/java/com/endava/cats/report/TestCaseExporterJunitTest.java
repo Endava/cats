@@ -123,6 +123,23 @@ class TestCaseExporterJunitTest {
         Assertions.assertThat(totalErrors).isEqualTo(3);
         Assertions.assertThat(totalFailures).isEqualTo(2);
         Assertions.assertThat(totalSkipped).isEqualTo(1);
+
+        NodeList testCaseNodes = root.getElementsByTagName("testcase");
+        Assertions.assertThat(((Element) testCaseNodes.item(0)).getAttribute("name")).isEqualTo("Test1 - POST /pets");
+        Assertions.assertThat(((Element) testCaseNodes.item(6)).getAttribute("name")).isEqualTo("Test7 - /Pets");
+
+        NodeList errorNodes = root.getElementsByTagName("error");
+        Assertions.assertThat(((Element) errorNodes.item(0)).getAttribute("type")).isEqualTo("SERVER_ERROR_5XX");
+        Assertions.assertThat(((Element) errorNodes.item(1)).getAttribute("type")).isEqualTo("TRANSPORT_ERROR");
+        Assertions.assertThat(((Element) errorNodes.item(2)).getAttribute("type")).isEqualTo("TRANSPORT_ERROR");
+
+        NodeList failureNodes = root.getElementsByTagName("failure");
+        Assertions.assertThat(((Element) failureNodes.item(0)).getAttribute("type")).isEqualTo("UNEXPECTED_BEHAVIOUR");
+        Assertions.assertThat(((Element) failureNodes.item(1)).getAttribute("type")).isEqualTo("CONTRACT_LINT");
+
+        Element skippedNode = (Element) root.getElementsByTagName("skipped").item(0);
+        Assertions.assertThat(skippedNode.getAttribute("type")).isEqualTo("warning");
+        Assertions.assertThat(skippedNode.getAttribute("message")).isEqualTo("WARN - Undocumented response code");
     }
 
     @Test

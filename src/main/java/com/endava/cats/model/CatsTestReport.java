@@ -186,28 +186,79 @@ public class CatsTestReport {
     /**
      * XML-1.0-sanitized view of a {@link CatsTestCaseSummary} rendered in {@code junit.xml}.
      */
-    public record JunitTestCase(String key, String path, String fuzzer, String timeToExecuteInSec,
-                                String result, String resultReason, String resultDetails,
-                                String detailMessage, String skippedMessage,
+    public record JunitTestCase(String key, String displayName, String path, String fuzzer, String timeToExecuteInSec,
+                                String result, String failureType, String resultReason, String resultDetails,
+                                String detailMessage, String skippedHeader, String skippedMessage,
                                 boolean warning, boolean junitError, boolean junitFailure) {
         static JunitTestCase from(CatsTestCaseSummary summary) {
+            String key = sanitizeXml10(summary.getKey());
+            String path = sanitizeXml10(summary.getPath());
             String reason = sanitizeXml10(summary.getResultReason());
             String details = sanitizeXml10(summary.getResultDetails());
             String detailMessage = joinNonBlank(reason, details);
+            String skippedHeader = reason.isBlank() ? "WARN" : "WARN - " + reason;
             String skippedMessage = detailMessage.isEmpty() ? "WARN" : "WARN - " + detailMessage;
             return new JunitTestCase(
-                    sanitizeXml10(summary.getKey()),
-                    sanitizeXml10(summary.getPath()),
+                    key,
+                    formatDisplayName(key, summary.getHttpMethod(), path),
+                    path,
                     sanitizeXml10(summary.getFuzzer()),
                     formatJunitTime(summary.getTimeToExecuteInSec()),
                     sanitizeXml10(summary.getResult()),
+                    classifyFailureType(summary),
                     reason,
                     details,
                     detailMessage,
+                    skippedHeader,
                     skippedMessage,
                     summary.getWarning(),
                     summary.isJunitError(),
                     summary.isJunitFailure());
+        }
+
+        private static String formatDisplayName(String key, String rawMethod, String path) {
+            String method = sanitizeXml10(rawMethod).trim();
+            boolean validMethod = !method.isEmpty() && !"####".equals(method) && !"N/A".equalsIgnoreCase(method);
+            return validMethod
+                    ? "%s - %s %s".formatted(key, method.toUpperCase(Locale.ROOT), path)
+                    : "%s - %s".formatted(key, path);
+        }
+
+        static String classifyFailureType(CatsTestCaseSummary summary) {
+            if (summary.isOfflineLinterTest()) {
+                return "CONTRACT_LINT";
+            }
+            Optional<SecurityFindingType> securityType = SecurityFindingType.fromReason(summary.getResultReason());
+            if (securityType.isPresent()) {
+                return securityType.get().name();
+            }
+            if (summary.is5xxResponse()) {
+                return "SERVER_ERROR_5XX";
+            }
+            if (summary.is9xxResponse() || summary.getHttpResponseCode() <= 0) {
+                return "TRANSPORT_ERROR";
+            }
+            return classifyAssertionReason(summary.getResultReason());
+        }
+
+        private static String classifyAssertionReason(String reason) {
+            if (reason == null || reason.isBlank()) {
+                return "ASSERTION_FAILURE";
+            }
+            String lower = reason.toLowerCase(Locale.ROOT);
+            if (lower.contains("schema") || lower.contains("content-type") || lower.contains("not matching")) {
+                return "SCHEMA_VALIDATION_FAILURE";
+            }
+            if (lower.contains("response code")) {
+                return "UNEXPECTED_RESPONSE_CODE";
+            }
+            if (lower.contains("behaviour") || lower.contains("behavior")) {
+                return "UNEXPECTED_BEHAVIOUR";
+            }
+            if (lower.contains("response time")) {
+                return "PERFORMANCE_THRESHOLD_EXCEEDED";
+            }
+            return "ASSERTION_FAILURE";
         }
 
         private static String joinNonBlank(String reason, String details) {

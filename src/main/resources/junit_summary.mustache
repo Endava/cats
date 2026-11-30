@@ -5,15 +5,15 @@
     <testsuite name="{{fuzzer}}" skipped="{{warnings}}" errors="{{errors}}" failures="{{failures}}"
                tests="{{totalTests}}" time="{{time}}" timestamp="{{timestampIso}}">
         {{#testCases}}
-        <testcase name="{{key}} - {{path}}" classname="{{fuzzer}}" time="{{timeToExecuteInSec}}">
+        <testcase name="{{displayName}}" classname="{{fuzzer}}" time="{{timeToExecuteInSec}}">
             {{#warning}}
-            <skipped>{{skippedMessage}}</skipped>
+            <skipped type="warning" message="{{skippedHeader}}">{{skippedMessage}}</skipped>
             {{/warning}}
             {{#junitError}}
-            <error type="{{result}}" message="{{resultReason}}">{{detailMessage}}</error>
+            <error type="{{failureType}}" message="{{resultReason}}">{{detailMessage}}</error>
             {{/junitError}}
             {{#junitFailure}}
-            <failure type="{{result}}" message="{{resultReason}}">{{detailMessage}}</failure>
+            <failure type="{{failureType}}" message="{{resultReason}}">{{detailMessage}}</failure>
             {{/junitFailure}}
         </testcase>
         {{/testCases}}
