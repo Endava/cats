@@ -20,8 +20,8 @@ import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.WordUtils;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import io.github.ludovicianul.prettylogger.PrettyLogger;
-import io.github.ludovicianul.prettylogger.PrettyLoggerFactory;
+import com.endava.cats.logging.PrettyLogger;
+import com.endava.cats.logging.PrettyLoggerFactory;
 import jakarta.inject.Singleton;
 
 import java.util.List;

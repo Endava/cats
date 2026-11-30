@@ -14,8 +14,8 @@ import com.endava.cats.model.CatsResultFactory;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.util.ConsoleUtils;
-import io.github.ludovicianul.prettylogger.PrettyLogger;
-import io.github.ludovicianul.prettylogger.PrettyLoggerFactory;
+import com.endava.cats.logging.PrettyLogger;
+import com.endava.cats.logging.PrettyLoggerFactory;
 import io.swagger.v3.oas.models.PathItem;
 import jakarta.inject.Singleton;
 

@@ -2,8 +2,8 @@ package com.endava.cats.dsl.impl;
 
 import com.endava.cats.dsl.api.Parser;
 import com.endava.cats.exception.CatsException;
-import io.github.ludovicianul.prettylogger.PrettyLogger;
-import io.github.ludovicianul.prettylogger.PrettyLoggerFactory;
+import com.endava.cats.logging.PrettyLogger;
+import com.endava.cats.logging.PrettyLoggerFactory;
 
 import java.io.BufferedReader;
 import java.nio.charset.StandardCharsets;

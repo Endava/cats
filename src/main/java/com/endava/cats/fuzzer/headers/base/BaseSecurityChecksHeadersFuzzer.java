@@ -10,8 +10,8 @@ import com.endava.cats.model.CatsHeader;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.model.RequestTarget;
 import com.endava.cats.util.ConsoleUtils;
-import io.github.ludovicianul.prettylogger.PrettyLogger;
-import io.github.ludovicianul.prettylogger.PrettyLoggerFactory;
+import com.endava.cats.logging.PrettyLogger;
+import com.endava.cats.logging.PrettyLoggerFactory;
 
 import java.util.ArrayList;
 import java.util.List;

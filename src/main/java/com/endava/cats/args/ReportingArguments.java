@@ -2,9 +2,9 @@ package com.endava.cats.args;
 
 import com.endava.cats.util.CatsUtil;
 import com.endava.cats.util.SensitiveDataPolicy;
-import io.github.ludovicianul.prettylogger.PrettyLogger;
-import io.github.ludovicianul.prettylogger.PrettyLoggerFactory;
-import io.github.ludovicianul.prettylogger.config.level.PrettyLevel;
+import com.endava.cats.logging.PrettyLogger;
+import com.endava.cats.logging.PrettyLoggerFactory;
+import com.endava.cats.logging.PrettyLevel;
 import jakarta.inject.Singleton;
 import lombok.Getter;
 import lombok.Setter;

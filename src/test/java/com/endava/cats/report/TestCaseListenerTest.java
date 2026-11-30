@@ -40,7 +40,7 @@ import com.endava.cats.tui.event.CatsExecutionEventPublisher;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import io.github.ludovicianul.prettylogger.PrettyLogger;
+import com.endava.cats.logging.PrettyLogger;
 import io.quarkus.test.junit.QuarkusTest;
 import io.swagger.v3.core.util.Json31;
 import io.swagger.v3.oas.models.Components;

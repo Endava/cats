@@ -2,8 +2,8 @@ package com.endava.cats.fuzzer.contract.base;
 
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.report.TestCaseListener;
-import io.github.ludovicianul.prettylogger.PrettyLogger;
-import io.github.ludovicianul.prettylogger.PrettyLoggerFactory;
+import com.endava.cats.logging.PrettyLogger;
+import com.endava.cats.logging.PrettyLoggerFactory;
 import lombok.Getter;
 import org.apache.commons.collections4.MapUtils;
 

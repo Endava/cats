@@ -9,7 +9,7 @@ import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.model.ExpectedResponse;
 import com.endava.cats.model.RequestTarget;
-import io.github.ludovicianul.prettylogger.PrettyLogger;
+import com.endava.cats.logging.PrettyLogger;
 import lombok.Builder;
 import lombok.NonNull;
 import lombok.Singular;

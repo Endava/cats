@@ -6,7 +6,7 @@ import com.endava.cats.model.ProblemKind;
 import com.endava.cats.util.JsonUtils;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import io.github.ludovicianul.prettylogger.PrettyLogger;
+import com.endava.cats.logging.PrettyLogger;
 import io.quarkus.test.junit.QuarkusTest;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;

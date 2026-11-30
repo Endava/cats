@@ -8,7 +8,7 @@ import com.endava.cats.model.FuzzingData;
 import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.util.JsonUtils;
 import com.google.gson.JsonElement;
-import io.github.ludovicianul.prettylogger.PrettyLogger;
+import com.endava.cats.logging.PrettyLogger;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 

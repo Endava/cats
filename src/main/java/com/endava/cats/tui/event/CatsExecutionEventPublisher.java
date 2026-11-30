@@ -1,7 +1,7 @@
 package com.endava.cats.tui.event;
 
-import io.github.ludovicianul.prettylogger.PrettyLogger;
-import io.github.ludovicianul.prettylogger.PrettyLoggerFactory;
+import com.endava.cats.logging.PrettyLogger;
+import com.endava.cats.logging.PrettyLoggerFactory;
 import jakarta.enterprise.context.ApplicationScoped;
 
 import java.util.Objects;

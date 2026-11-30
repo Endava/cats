@@ -3,8 +3,8 @@ package com.endava.cats.dsl.impl;
 import com.endava.cats.dsl.api.Parser;
 import com.endava.cats.util.CatsRandom;
 import com.jayway.jsonpath.JsonPath;
-import io.github.ludovicianul.prettylogger.PrettyLogger;
-import io.github.ludovicianul.prettylogger.PrettyLoggerFactory;
+import com.endava.cats.logging.PrettyLogger;
+import com.endava.cats.logging.PrettyLoggerFactory;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.commons.lang3.StringUtils;
 

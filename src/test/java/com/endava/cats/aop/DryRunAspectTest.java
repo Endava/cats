@@ -8,7 +8,7 @@ import com.endava.cats.model.ExecutionSummary;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.model.RunOutcome;
 import com.endava.cats.report.TestCaseListener;
-import io.github.ludovicianul.prettylogger.PrettyLogger;
+import com.endava.cats.logging.PrettyLogger;
 import io.quarkus.test.junit.QuarkusTest;
 import jakarta.interceptor.InvocationContext;
 import org.assertj.core.api.Assertions;

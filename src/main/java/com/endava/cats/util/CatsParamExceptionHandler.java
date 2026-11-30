@@ -1,7 +1,7 @@
 package com.endava.cats.util;
 
-import io.github.ludovicianul.prettylogger.PrettyLogger;
-import io.github.ludovicianul.prettylogger.PrettyLoggerFactory;
+import com.endava.cats.logging.PrettyLogger;
+import com.endava.cats.logging.PrettyLoggerFactory;
 import picocli.CommandLine;
 
 /**

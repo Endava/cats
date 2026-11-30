@@ -1,7 +1,7 @@
 package com.endava.cats.model;
 
-import io.github.ludovicianul.prettylogger.PrettyLogger;
-import io.github.ludovicianul.prettylogger.PrettyLoggerFactory;
+import com.endava.cats.logging.PrettyLogger;
+import com.endava.cats.logging.PrettyLoggerFactory;
 
 import java.util.ArrayList;
 import java.util.Arrays;

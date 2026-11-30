@@ -5,8 +5,8 @@ import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.CatsTestCase;
 import com.endava.cats.model.RequestTarget;
 import com.endava.cats.util.SensitiveDataPolicy;
-import io.github.ludovicianul.prettylogger.PrettyLogger;
-import io.github.ludovicianul.prettylogger.config.level.PrettyLevel;
+import com.endava.cats.logging.PrettyLogger;
+import com.endava.cats.logging.PrettyLevel;
 import io.quarkus.test.junit.QuarkusTest;
 import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.OpenAPI;
@@ -88,10 +88,9 @@ class ReportingArgumentsTest {
             arguments.processLogData();
             arguments.restoreLogDataAfterTui();
 
-            @SuppressWarnings("unchecked")
-            Map<String, Boolean> levels = (Map<String, Boolean>) ReflectionTestUtils.getField(PrettyLogger.class, "LEVELS_MAP");
-            Assertions.assertThat(levels).containsEntry("ERROR", true).containsEntry("SUCCESS", true)
-                    .containsEntry("INFO", false);
+            Assertions.assertThat(PrettyLogger.isLevelEnabled(PrettyLevel.ERROR)).isTrue();
+            Assertions.assertThat(PrettyLogger.isLevelEnabled(PrettyLevel.SUCCESS)).isTrue();
+            Assertions.assertThat(PrettyLogger.isLevelEnabled(PrettyLevel.INFO)).isFalse();
         } finally {
             PrettyLogger.enableLevels(PrettyLevel.values());
         }

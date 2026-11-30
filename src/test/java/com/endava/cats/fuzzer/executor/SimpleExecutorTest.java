@@ -11,7 +11,7 @@ import com.endava.cats.model.FuzzingData;
 import com.endava.cats.model.ExpectedResponse;
 import com.endava.cats.model.RequestTarget;
 import com.endava.cats.report.TestCaseListener;
-import io.github.ludovicianul.prettylogger.PrettyLogger;
+import com.endava.cats.logging.PrettyLogger;
 import io.quarkus.test.junit.QuarkusTest;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;

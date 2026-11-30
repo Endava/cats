@@ -6,7 +6,7 @@ import com.endava.cats.model.ProblemKind;
 import com.endava.cats.report.problem.OccurrenceDelta;
 import com.endava.cats.report.problem.OccurrenceDelta.MatchedBy;
 import com.endava.cats.report.problem.OccurrenceDelta.State;
-import io.github.ludovicianul.prettylogger.PrettyLogger;
+import com.endava.cats.logging.PrettyLogger;
 import io.quarkus.test.junit.QuarkusTest;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;

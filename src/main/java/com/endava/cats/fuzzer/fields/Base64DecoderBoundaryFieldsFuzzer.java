@@ -9,8 +9,8 @@ import com.endava.cats.model.FuzzingData;
 import com.endava.cats.strategy.FuzzingStrategy;
 import com.endava.cats.util.ConsoleUtils;
 import com.endava.cats.util.JsonUtils;
-import io.github.ludovicianul.prettylogger.PrettyLogger;
-import io.github.ludovicianul.prettylogger.PrettyLoggerFactory;
+import com.endava.cats.logging.PrettyLogger;
+import com.endava.cats.logging.PrettyLoggerFactory;
 import jakarta.inject.Singleton;
 
 /** Exercises Base64 decoder tails at block boundaries using a bounded set of valid and malformed values. */

@@ -6,8 +6,8 @@ import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.OpenApiParseResult;
 import com.endava.cats.util.OpenApiUtils;
 import com.endava.cats.util.VersionProvider;
-import io.github.ludovicianul.prettylogger.PrettyLogger;
-import io.github.ludovicianul.prettylogger.PrettyLoggerFactory;
+import com.endava.cats.logging.PrettyLogger;
+import com.endava.cats.logging.PrettyLoggerFactory;
 import io.quarkus.arc.Unremovable;
 import picocli.CommandLine;
 

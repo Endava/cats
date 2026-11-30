@@ -12,7 +12,7 @@ import com.endava.cats.report.problem.OccurrenceDelta.State;
 import com.endava.cats.report.problem.OccurrenceKey;
 import com.endava.cats.report.problem.ServerMessagePattern;
 import com.endava.cats.util.JsonUtils;
-import io.github.ludovicianul.prettylogger.PrettyLogger;
+import com.endava.cats.logging.PrettyLogger;
 
 import java.io.IOException;
 import java.io.Reader;

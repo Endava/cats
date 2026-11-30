@@ -4,7 +4,7 @@ import com.endava.cats.http.ResponseCodeFamilyDynamic;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.report.TestCaseListener;
-import io.github.ludovicianul.prettylogger.PrettyLogger;
+import com.endava.cats.logging.PrettyLogger;
 import jakarta.inject.Singleton;
 
 import java.util.List;

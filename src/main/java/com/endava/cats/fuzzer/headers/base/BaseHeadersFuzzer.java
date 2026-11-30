@@ -5,8 +5,8 @@ import com.endava.cats.fuzzer.executor.HeadersIteratorExecutor;
 import com.endava.cats.fuzzer.executor.HeadersIteratorExecutorContext;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.util.ConsoleUtils;
-import io.github.ludovicianul.prettylogger.PrettyLogger;
-import io.github.ludovicianul.prettylogger.PrettyLoggerFactory;
+import com.endava.cats.logging.PrettyLogger;
+import com.endava.cats.logging.PrettyLoggerFactory;
 
 /**
  * Fuzzer that iterates through all headers and executes fuzzing according to a given {@link BaseHeadersFuzzerContext}.

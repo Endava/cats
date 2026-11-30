@@ -2,7 +2,7 @@ package com.endava.cats.command.triage;
 
 import com.endava.cats.util.AnsiUtils;
 import com.google.common.base.Splitter;
-import io.github.ludovicianul.prettylogger.PrettyLogger;
+import com.endava.cats.logging.PrettyLogger;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.List;

@@ -3,7 +3,7 @@ package com.endava.cats.dsl.impl;
 
 import com.endava.cats.dsl.api.Parser;
 import com.endava.cats.exception.CatsException;
-import io.github.ludovicianul.prettylogger.PrettyLogger;
+import com.endava.cats.logging.PrettyLogger;
 import io.quarkus.test.junit.QuarkusTest;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;

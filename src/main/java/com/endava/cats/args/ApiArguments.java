@@ -2,8 +2,8 @@ package com.endava.cats.args;
 
 import com.endava.cats.util.CatsUtil;
 import com.endava.cats.util.OpenApiServerExtractor;
-import io.github.ludovicianul.prettylogger.PrettyLogger;
-import io.github.ludovicianul.prettylogger.PrettyLoggerFactory;
+import com.endava.cats.logging.PrettyLogger;
+import com.endava.cats.logging.PrettyLoggerFactory;
 import io.swagger.v3.oas.models.OpenAPI;
 import jakarta.inject.Singleton;
 import lombok.Getter;

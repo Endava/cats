@@ -1,7 +1,7 @@
 package com.endava.cats.util;
 
-import io.github.ludovicianul.prettylogger.PrettyLogger;
-import io.github.ludovicianul.prettylogger.config.level.PrettyLevel;
+import com.endava.cats.logging.PrettyLogger;
+import com.endava.cats.logging.PrettyLevel;
 import io.quarkus.test.junit.callback.QuarkusTestBeforeEachCallback;
 import io.quarkus.test.junit.callback.QuarkusTestMethodContext;
 
