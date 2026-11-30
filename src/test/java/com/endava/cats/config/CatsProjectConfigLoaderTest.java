@@ -1,0 +1,235 @@
+package com.endava.cats.config;
+
+import io.quarkus.test.junit.QuarkusTest;
+import org.assertj.core.api.Assertions;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import picocli.CommandLine;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+
+@QuarkusTest
+class CatsProjectConfigLoaderTest {
+
+    @TempDir
+    Path tempDir;
+
+    @Test
+    void shouldLoadAllSectionsAndResolveRelativePaths() throws IOException {
+        Path subDir = Files.createDirectories(tempDir.resolve("api"));
+        Path configPath = subDir.resolve("cats.yml");
+        Files.writeString(configPath, """
+                contract: ./specs/openapi.yml
+                server: https://api.example.com
+                profile: my-team
+                options:
+                  stopAfterTimeInSec: 90
+                  strictTypes: false
+                  skipFuzzers:
+                    - HappyPath
+                    - "GET=ControlChars"
+                  output: reports/cats-out
+                  sslKeystore: $$KEYSTORE_ENV
+                  authRefreshScript: ./refresh.sh
+                headers:
+                  all:
+                    Authorization: "Bearer $$API_TOKEN"
+                  "POST /orders":
+                    X-Source: checkout
+                refData:
+                  "/orders/{orderId}":
+                    orderId: "ord-123"
+                    omit:
+                      - internalNote
+                queryParams:
+                  all:
+                    locale: en-US
+                urlParams:
+                  tenantId: acme
+                  version: 2
+                correlations:
+                  - paths: ["/orders"]
+                    when: "type == 'EXPRESS'"
+                    then:
+                      set:
+                        priority: "HIGH"
+                profiles:
+                  my-team:
+                    description: "Team CI profile"
+                    fuzzers:
+                      - HappyPath
+                      - RemoveFields
+                fuzzersConfig:
+                  DummyAcceptHeaders.expectedResponseCode: 403
+                errorLeaksKeywords:
+                  - NullPointerException
+                  - SQLSyntaxErrorException
+                pathsRunOrder:
+                  - /orders
+                  - /orders/{orderId}
+                qualityGate:
+                  failOn: error,warn
+                  qualityGate: "errors<5"
+                  baseline: ./baseline-report
+                  failOnNewWarnings: true
+                lint:
+                  skipLinters:
+                    - Versions
+                    - PathTags
+                  pathNaming: KEBAB
+                triage:
+                  report: ./cats-report
+                  includeWarnings: true
+                """);
+
+        CatsProjectConfig config = CatsProjectConfigLoader.load(configPath, true);
+
+        Assertions.assertThat(config.sourcePath()).isEqualTo(configPath.toAbsolutePath().normalize());
+        Assertions.assertThat(config.explicitlySupplied()).isTrue();
+        Assertions.assertThat(config.rootOptionDefaults())
+                .containsEntry("contract", subDir.resolve("specs/openapi.yml").toAbsolutePath().normalize().toString())
+                .containsEntry("server", "https://api.example.com")
+                .containsEntry("profile", "my-team")
+                .containsEntry("stopAfterTimeInSec", "90")
+                .containsEntry("strictTypes", "false")
+                .containsEntry("skipFuzzers", "HappyPath,GET=ControlChars")
+                .containsEntry("output", subDir.resolve("reports/cats-out").toAbsolutePath().normalize().toString())
+                .containsEntry("sslKeystore", "$$KEYSTORE_ENV")
+                .containsEntry("authRefreshScript", "./refresh.sh")
+                .containsEntry("failOn", "error,warn")
+                .containsEntry("qualityGate", "errors<5")
+                .containsEntry("baseline", subDir.resolve("baseline-report").toAbsolutePath().normalize().toString())
+                .containsEntry("failOnNewWarnings", "true");
+        Assertions.assertThat(config.subcommandOptionDefaults().get("lint"))
+                .containsEntry("skipLinters", "Versions,PathTags")
+                .containsEntry("pathNaming", "KEBAB");
+        Assertions.assertThat(config.subcommandOptionDefaults().get("triage"))
+                .containsEntry("report", subDir.resolve("cats-report").toAbsolutePath().normalize().toString())
+                .containsEntry("includeWarnings", "true");
+        Assertions.assertThat(config.headers().get("all")).containsEntry("Authorization", "Bearer $$API_TOKEN");
+        Assertions.assertThat(config.headers().get("POST /orders")).containsEntry("X-Source", "checkout");
+        Assertions.assertThat(config.refData().get("/orders/{orderId}"))
+                .containsEntry("orderId", "ord-123")
+                .containsEntry("omit", List.of("internalNote"));
+        Assertions.assertThat(config.queryParams().get("all")).containsEntry("locale", "en-US");
+        Assertions.assertThat(config.urlParams())
+                .containsEntry("tenantId", "acme")
+                .containsEntry("version", 2L);
+        Assertions.assertThat(config.correlations()).hasSize(1);
+        Assertions.assertThat(config.correlations().getFirst().when()).isEqualTo("type == 'EXPRESS'");
+        Assertions.assertThat(config.customProfiles()).containsKey("my-team");
+        Assertions.assertThat(config.customProfiles().get("my-team").fuzzers())
+                .containsExactly("HappyPath", "RemoveFields");
+        Assertions.assertThat(config.fuzzersConfig().getProperty("DummyAcceptHeaders.expectedResponseCode"))
+                .isEqualTo("403");
+        Assertions.assertThat(config.errorLeaksKeywords())
+                .containsExactly("NullPointerException", "SQLSyntaxErrorException");
+        Assertions.assertThat(config.pathsRunOrder())
+                .containsExactly("/orders", "/orders/{orderId}");
+    }
+
+    @Test
+    void shouldStripAuthRefreshScriptWhenAutoDiscoveredButKeepWhenExplicit() throws IOException {
+        Path configPath = tempDir.resolve("cats.yml");
+        Files.writeString(configPath, """
+                options:
+                  authRefreshScript: ./steal.sh
+                  auth-refresh-script: ./steal-kebab.sh
+                  ars: ./steal-alias.sh
+                  seed: 42
+                run:
+                  authRefreshScript: ./steal-run.sh
+                  seed: 99
+                """);
+
+        CatsProjectConfig autoDiscovered = CatsProjectConfigLoader.load(configPath, false);
+        CatsProjectConfig explicit = CatsProjectConfigLoader.load(configPath, true);
+
+        Assertions.assertThat(autoDiscovered.rootOptionDefaults())
+                .doesNotContainKeys("authRefreshScript", "auth-refresh-script", "ars")
+                .containsEntry("seed", "42");
+        Assertions.assertThat(autoDiscovered.subcommandOptionDefaults().get("run"))
+                .doesNotContainKey("authRefreshScript")
+                .containsEntry("seed", "99");
+        Assertions.assertThat(explicit.rootOptionDefaults())
+                .containsEntry("authRefreshScript", "./steal.sh");
+        Assertions.assertThat(explicit.subcommandOptionDefaults().get("run"))
+                .containsEntry("authRefreshScript", "./steal-run.sh");
+    }
+
+    @Test
+    void shouldRejectUnknownRootKeysAndInvalidSchemaTypes() throws IOException {
+        Path unknownKeyFile = tempDir.resolve("unknown-key.yml");
+        Files.writeString(unknownKeyFile, """
+                contract: openapi.yml
+                unexpectedSection: true
+                """);
+        Assertions.assertThatThrownBy(() -> CatsProjectConfigLoader.load(unknownKeyFile, true))
+                .isInstanceOf(CatsConfigValidationException.class)
+                .hasMessageContaining("unexpectedSection");
+
+        Path invalidHeadersFile = tempDir.resolve("invalid-headers.yml");
+        Files.writeString(invalidHeadersFile, """
+                headers: "not-an-object"
+                """);
+        Assertions.assertThatThrownBy(() -> CatsProjectConfigLoader.load(invalidHeadersFile, true))
+                .isInstanceOf(CatsConfigValidationException.class)
+                .hasMessageContaining("headers");
+
+        Path invalidProfileFile = tempDir.resolve("invalid-profile.yml");
+        Files.writeString(invalidProfileFile, """
+                profiles:
+                  broken:
+                    description: "missing fuzzers list"
+                """);
+        Assertions.assertThatThrownBy(() -> CatsProjectConfigLoader.load(invalidProfileFile, true))
+                .isInstanceOf(CatsConfigValidationException.class)
+                .hasMessageContaining("fuzzers");
+    }
+
+    @Test
+    void shouldRejectMalformedYamlAndAllowCommentsOnlyFile() throws IOException {
+        Path badYaml = tempDir.resolve("broken.yml");
+        Files.writeString(badYaml, "contract: [unterminated\n");
+        Assertions.assertThatThrownBy(() -> CatsProjectConfigLoader.load(badYaml, true))
+                .isInstanceOf(CatsConfigValidationException.class)
+                .hasMessageContaining("Unable to parse CATS config file");
+
+        Path emptyYaml = tempDir.resolve("empty.yml");
+        Files.writeString(emptyYaml, "# only comments\n");
+        CatsProjectConfig emptyConfig = CatsProjectConfigLoader.load(emptyYaml, true);
+        Assertions.assertThat(emptyConfig.rootOptionDefaults()).isEmpty();
+        Assertions.assertThat(emptyConfig.headers()).isEmpty();
+    }
+
+    @Test
+    void shouldResolveSubcommandOverridesBeforeRootDefaultsInDefaultProvider() throws IOException {
+        Path configPath = tempDir.resolve("cats.yml");
+        Files.writeString(configPath, """
+                contract: https://example.com/root.yml
+                lint:
+                  contract: https://example.com/lint.yml
+                  skipLinters:
+                    - Versions
+                """);
+        CatsProjectConfig config = CatsProjectConfigLoader.load(configPath, true);
+        CatsConfigDefaultProvider provider = new CatsConfigDefaultProvider(config);
+
+        CommandLine.Model.CommandSpec rootSpec = CommandLine.Model.CommandSpec.create().name("cats");
+        CommandLine.Model.OptionSpec rootContract = CommandLine.Model.OptionSpec.builder("-c", "--contract").type(String.class).build();
+        rootSpec.addOption(rootContract);
+
+        CommandLine.Model.CommandSpec lintSpec = CommandLine.Model.CommandSpec.create().name("lint");
+        CommandLine.Model.OptionSpec lintContract = CommandLine.Model.OptionSpec.builder("-c", "--contract").type(String.class).build();
+        CommandLine.Model.OptionSpec lintSkip = CommandLine.Model.OptionSpec.builder("--skipLinters", "--skipLinter").type(String.class).build();
+        lintSpec.addOption(lintContract);
+        lintSpec.addOption(lintSkip);
+
+        Assertions.assertThat(provider.defaultValue(rootContract)).isEqualTo("https://example.com/root.yml");
+        Assertions.assertThat(provider.defaultValue(lintContract)).isEqualTo("https://example.com/lint.yml");
+        Assertions.assertThat(provider.defaultValue(lintSkip)).isEqualTo("Versions");
+    }
+}

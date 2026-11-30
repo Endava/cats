@@ -12,6 +12,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -300,6 +302,22 @@ class ProfileLoaderTest {
             } finally {
                 Files.deleteIfExists(tempFile);
             }
+        }
+
+        @Test
+        @DisplayName("Should load inline profile map and reset cleanly to built-in profiles")
+        void shouldLoadProfileMapAndResetToBuiltIn() {
+            profileLoader.loadProfiles(Map.of(
+                    "team-ci", new ProfileLoader.Profile("team-ci", "Inline team profile", List.of("HappyPath"))));
+
+            Assertions.assertThat(profileLoader.getProfile("team-ci")).isPresent();
+            Assertions.assertThat(profileLoader.getProfile("team-ci").orElseThrow().fuzzers())
+                    .containsExactly("HappyPath");
+
+            profileLoader.resetToBuiltInProfiles();
+
+            Assertions.assertThat(profileLoader.getProfile("team-ci")).isEmpty();
+            Assertions.assertThat(profileLoader.getProfile("ci")).isPresent();
         }
     }
 }

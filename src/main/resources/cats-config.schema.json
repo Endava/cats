@@ -1,0 +1,187 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://endava.github.io/cats/schemas/cats-config.schema.json",
+  "title": "CATS Project Configuration",
+  "description": "Unified configuration schema for cats.yml / cats.yaml",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "contract": {
+      "type": "string",
+      "description": "Path or URL to the OpenAPI specification."
+    },
+    "server": {
+      "type": "string",
+      "description": "Base URL of the API server under test."
+    },
+    "profile": {
+      "type": "string",
+      "description": "Fuzzer profile name (built-in or defined under profiles)."
+    },
+    "options": {
+      "$ref": "#/$defs/optionMap",
+      "description": "Default camelCase CATS CLI options applied to the root command and inherited by subcommands."
+    },
+    "headers": {
+      "$ref": "#/$defs/scopedMap",
+      "description": "Custom HTTP headers scoped by 'all', contract path, or 'METHOD /path'."
+    },
+    "refData": {
+      "$ref": "#/$defs/scopedMap",
+      "description": "Pinned reference data values scoped by 'all', contract path, or 'METHOD /path'."
+    },
+    "queryParams": {
+      "$ref": "#/$defs/scopedMap",
+      "description": "Additional query parameters scoped by 'all', contract path, or 'METHOD /path'."
+    },
+    "urlParams": {
+      "type": "object",
+      "description": "URL path parameter substitutions (paramName -> value).",
+      "additionalProperties": {
+        "$ref": "#/$defs/scalar"
+      }
+    },
+    "correlations": {
+      "description": "Cross-field correlation rules (array of rules, single rule object, or path-keyed map).",
+      "oneOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        {
+          "type": "object"
+        }
+      ]
+    },
+    "profiles": {
+      "type": "object",
+      "description": "Custom fuzzer profiles.",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["fuzzers"],
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "fuzzers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "fuzzersConfig": {
+      "type": "object",
+      "description": "Custom per-fuzzer configuration overrides (e.g. expected HTTP response codes).",
+      "additionalProperties": {
+        "type": ["string", "number"]
+      }
+    },
+    "errorLeaksKeywords": {
+      "type": "array",
+      "description": "Keywords that indicate potential error leaks in API responses.",
+      "items": {
+        "type": "string"
+      }
+    },
+    "pathsRunOrder": {
+      "type": "array",
+      "description": "Explicit execution order of OpenAPI paths.",
+      "items": {
+        "type": "string"
+      }
+    },
+    "qualityGate": {
+      "type": "object",
+      "description": "Quality gate and baseline comparison defaults.",
+      "additionalProperties": false,
+      "properties": {
+        "failOn": {
+          "type": "string"
+        },
+        "qualityGate": {
+          "type": "string"
+        },
+        "baseline": {
+          "type": "string"
+        },
+        "failOnNewWarnings": {
+          "type": "boolean"
+        }
+      }
+    },
+    "lint": {
+      "$ref": "#/$defs/optionMap",
+      "description": "Default CLI options for 'cats lint'."
+    },
+    "triage": {
+      "$ref": "#/$defs/optionMap",
+      "description": "Default CLI options for 'cats triage'."
+    },
+    "compare": {
+      "$ref": "#/$defs/optionMap",
+      "description": "Default CLI options for 'cats compare'."
+    },
+    "replay": {
+      "$ref": "#/$defs/optionMap",
+      "description": "Default CLI options for 'cats replay'."
+    },
+    "smoke": {
+      "$ref": "#/$defs/optionMap",
+      "description": "Default CLI options for 'cats smoke'."
+    },
+    "run": {
+      "$ref": "#/$defs/optionMap",
+      "description": "Default CLI options for 'cats run'."
+    },
+    "random": {
+      "$ref": "#/$defs/optionMap",
+      "description": "Default CLI options for 'cats random'."
+    },
+    "template": {
+      "$ref": "#/$defs/optionMap",
+      "description": "Default CLI options for 'cats template'."
+    }
+  },
+  "$defs": {
+    "scalar": {
+      "type": ["string", "number", "boolean"]
+    },
+    "optionValue": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/scalar"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/scalar"
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/scalar"
+          }
+        }
+      ]
+    },
+    "optionMap": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/optionValue"
+      }
+    },
+    "scopedMap": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object"
+      }
+    }
+  }
+}

@@ -4,7 +4,11 @@ import com.endava.cats.args.ReportingArguments;
 import com.endava.cats.command.CatsCommand;
 import com.endava.cats.command.CatsExitCode;
 import com.endava.cats.command.model.ConfigOptions;
-import com.endava.cats.exception.CatsException;
+import com.endava.cats.config.CatsConfigDefaultProvider;
+import com.endava.cats.config.CatsConfigDiscovery;
+import com.endava.cats.config.CatsConfigValidationException;
+import com.endava.cats.config.CatsProjectConfig;
+import com.endava.cats.config.CatsProjectConfigLoader;
 import com.endava.cats.util.CatsParamExceptionHandler;
 import com.endava.cats.util.TerminalColorPolicy;
 import com.endava.cats.logging.PrettyLogger;
@@ -16,20 +20,13 @@ import org.fusesource.jansi.Ansi;
 import picocli.CommandLine;
 
 import java.io.File;
-import java.io.InputStream;
-import java.nio.file.Files;
-import java.nio.file.InvalidPathException;
-import java.nio.file.Path;
-import java.util.List;
-import java.util.Locale;
-import java.util.Properties;
+import java.util.Optional;
 
 /**
  * Main application entry point.
  */
 @QuarkusMain
 public class CatsMain implements QuarkusApplication {
-    private static final List<String> DEFAULT_CONFIG_FILE_NAMES = List.of(".cats.properties");
 
     @Inject
     CatsCommand catsCommand;
@@ -69,48 +66,34 @@ public class CatsMain implements QuarkusApplication {
 
         String[] normalizedArgs = KebabCaseOptionNormalizer.normalize(commandLine, args);
         applyColorPolicy(commandLine, normalizedArgs);
-        loadConfigIfSupplied(commandLine, normalizedArgs);
+        try {
+            loadConfigIfSupplied(commandLine, normalizedArgs);
+        } catch (CatsConfigValidationException e) {
+            logger.fatal("{}", e.getMessage());
+            return CatsExitCode.USAGE;
+        }
         return commandLine.execute(normalizedArgs);
     }
 
     private void loadConfigIfSupplied(CommandLine commandLine, String... args) {
+        resetConfigOptions();
+        Optional<CatsConfigDiscovery.DiscoveredConfig> discovered = CatsConfigDiscovery.discover(args);
+        if (discovered.isEmpty()) {
+            return;
+        }
+        CatsConfigDiscovery.DiscoveredConfig found = discovered.get();
+        CatsProjectConfig projectConfig = CatsProjectConfigLoader.load(found.path(), found.explicit());
+        if (configOptions != null) {
+            configOptions.setResolvedConfigFile(projectConfig.sourcePath());
+            configOptions.setProjectConfig(projectConfig);
+        }
+        commandLine.setDefaultValueProvider(new CatsConfigDefaultProvider(projectConfig));
+    }
+
+    private void resetConfigOptions() {
         if (configOptions != null) {
             configOptions.setResolvedConfigFile(null);
-        }
-        File configFile = findConfigFile(args);
-        if (configFile != null && configFile.exists()) {
-            if (configOptions != null) {
-                configOptions.setResolvedConfigFile(configFile.toPath().toAbsolutePath().normalize());
-            }
-            Properties props = new Properties();
-            try (InputStream in = Files.newInputStream(configFile.toPath())) {
-                props.load(in);
-                addCatsPrefixedAliases(props);
-                if (extractOptionValue(args, "--configFile") == null) {
-                    removeAuthRefreshScriptKeys(props);
-                }
-                CommandLine.IDefaultValueProvider provider = new CommandLine.PropertiesDefaultProvider(props);
-                commandLine.setDefaultValueProvider(provider);
-            } catch (Exception e) {
-                throw new CatsException(e);
-            }
-        }
-    }
-
-    private static void addCatsPrefixedAliases(Properties props) {
-        for (String key : List.copyOf(props.stringPropertyNames())) {
-            if (key.contains(".") && !key.startsWith("cats.")) {
-                props.putIfAbsent("cats." + key, props.getProperty(key));
-            }
-        }
-    }
-
-    private static void removeAuthRefreshScriptKeys(Properties props) {
-        for (String key : List.copyOf(props.stringPropertyNames())) {
-            String lower = key.toLowerCase(Locale.ROOT);
-            if ("authrefreshscript".equals(lower) || lower.endsWith(".authrefreshscript")) {
-                props.remove(key);
-            }
+            configOptions.setProjectConfig(null);
         }
     }
 
@@ -146,52 +129,8 @@ public class CatsMain implements QuarkusApplication {
     }
 
     File findConfigFile(String[] args) {
-        String explicitConfig = extractOptionValue(args, "--configFile", "--config-file");
-        if (explicitConfig != null) {
-            return new File(explicitConfig);
-        }
-
-        String contractArg = extractOptionValue(args, "-c", "--contract");
-        if (contractArg != null && !contractArg.startsWith("http://") && !contractArg.startsWith("https://")) {
-            try {
-                Path contractParent = Path.of(contractArg).toAbsolutePath().getParent();
-                File fromContractDir = findDefaultPropertiesInDirectory(contractParent);
-                if (fromContractDir != null) {
-                    return fromContractDir;
-                }
-            } catch (InvalidPathException _) {
-                // ignore malformed contract path and fall back to working/home directory
-            }
-        }
-
-        return findDefaultPropertiesInDirectory(Path.of(System.getProperty("user.dir", ".")));
-    }
-
-    private static String extractOptionValue(String[] args, String... optionNames) {
-        for (int i = 0; i < args.length; i++) {
-            String arg = args[i];
-            for (String opt : optionNames) {
-                if (opt.equals(arg) && i + 1 < args.length) {
-                    return args[i + 1];
-                }
-                if (arg.startsWith(opt + "=")) {
-                    return arg.substring(opt.length() + 1);
-                }
-            }
-        }
-        return null;
-    }
-
-    private static File findDefaultPropertiesInDirectory(Path directory) {
-        if (directory == null || !Files.isDirectory(directory)) {
-            return null;
-        }
-        for (String fileName : DEFAULT_CONFIG_FILE_NAMES) {
-            Path candidate = directory.resolve(fileName);
-            if (Files.isRegularFile(candidate)) {
-                return candidate.toFile();
-            }
-        }
-        return null;
+        return CatsConfigDiscovery.discover(args)
+                .map(found -> found.path().toFile())
+                .orElse(null);
     }
 }

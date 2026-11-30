@@ -14,7 +14,7 @@ Before running thousands of mutations, you can inspect your contract's dependenc
 # 1. Inspect the contract's 0-100 Fuzzability Score and resource dependency tree (offline, only needs -c)
 cats analyze -c openapi.yml
 
-# 2. (Optional) Generate starter headers.yml, refData.yml (for orphan path params), and functionalTests.yml
+# 2. (Optional) Generate a unified starter cats.yml (headers, refData for orphan path params, options) and functionalTests.yml
 cats init -c openapi.yml
 
 # 3. Probe one happy-path request per endpoint to verify --server and authentication

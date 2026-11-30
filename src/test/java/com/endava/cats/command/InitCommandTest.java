@@ -1,5 +1,7 @@
 package com.endava.cats.command;
 
+import com.endava.cats.config.CatsProjectConfig;
+import com.endava.cats.config.CatsProjectConfigLoader;
 import io.quarkus.test.junit.QuarkusTest;
 import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.OpenAPI;
@@ -19,7 +21,7 @@ import java.util.Map;
 class InitCommandTest {
 
     @Test
-    void shouldGenerateStarterConfigFilesAndPreserveExistingUnlessForceSet(@TempDir Path tempDir) throws Exception {
+    void shouldGenerateUnifiedCatsConfigAndPreserveExistingUnlessForceSet(@TempDir Path tempDir) throws Exception {
         InitCommand initCommand = new InitCommand();
         initCommand.contract = "src/test/resources/petstore.yml";
         initCommand.outputDir = tempDir.toFile();
@@ -27,27 +29,41 @@ class InitCommandTest {
         initCommand.run();
 
         Assertions.assertThat(initCommand.getExitCode()).isEqualTo(CommandLine.ExitCode.OK);
-        Assertions.assertThat(tempDir.resolve("headers.yml")).exists();
-        Assertions.assertThat(tempDir.resolve("refData.yml")).exists();
+        Path catsYml = tempDir.resolve("cats.yml");
+        Assertions.assertThat(catsYml).exists();
         Assertions.assertThat(tempDir.resolve("functionalTests.yml")).exists();
+        Assertions.assertThat(tempDir.resolve("headers.yml")).doesNotExist();
+        Assertions.assertThat(tempDir.resolve("refData.yml")).doesNotExist();
         Assertions.assertThat(initCommand.getLastResult().writtenFiles())
-                .containsExactly("headers.yml", "refData.yml", "functionalTests.yml");
-        Assertions.assertThat(Files.readString(tempDir.resolve("headers.yml"))).contains("all:");
-        Assertions.assertThat(Files.readString(tempDir.resolve("refData.yml"))).contains("hook_id");
+                .containsExactly("cats.yml", "functionalTests.yml");
+        Assertions.assertThat(initCommand.getLastResult().suggestedCommand())
+                .isEqualTo("cats --configFile " + catsYml);
+        String catsYmlContent = Files.readString(catsYml);
+        Assertions.assertThat(catsYmlContent)
+                .contains("yaml-language-server")
+                .contains("profile: ci")
+                .contains("headers:")
+                .contains("hook_id");
         Assertions.assertThat(Files.readString(tempDir.resolve("functionalTests.yml"))).contains("steps:");
+
+        // Generated cats.yml must pass strict JSON Schema validation
+        CatsProjectConfig parsed = CatsProjectConfigLoader.load(catsYml, true);
+        Assertions.assertThat(parsed.rootOptionDefaults()).containsEntry("profile", "ci");
+        Assertions.assertThat(parsed.headers()).containsKey("all");
+        Assertions.assertThat(parsed.refData()).isNotEmpty();
 
         // Second run without --force should skip existing files
         initCommand.json = true;
         initCommand.run();
         Assertions.assertThat(initCommand.getLastResult().writtenFiles()).isEmpty();
         Assertions.assertThat(initCommand.getLastResult().skippedFiles())
-                .containsExactly("headers.yml", "refData.yml", "functionalTests.yml");
+                .containsExactly("cats.yml", "functionalTests.yml");
 
         // Run with --force overwrites existing files
         initCommand.force = true;
         initCommand.run();
         Assertions.assertThat(initCommand.getLastResult().writtenFiles())
-                .containsExactly("headers.yml", "refData.yml", "functionalTests.yml");
+                .containsExactly("cats.yml", "functionalTests.yml");
     }
 
     @Test
@@ -187,9 +203,27 @@ class InitCommandTest {
         cmd.outputDir = tempDir.toFile();
         cmd.run();
         Assertions.assertThat(cmd.getExitCode()).isEqualTo(CommandLine.ExitCode.OK);
-        Assertions.assertThat(Files.readString(tempDir.resolve("refData.yml")))
+        Path catsYml = tempDir.resolve("cats.yml");
+        Assertions.assertThat(Files.readString(catsYml))
                 .contains("All path parameters have matching POST producers");
+        CatsProjectConfig parsed = CatsProjectConfigLoader.load(catsYml, true);
+        Assertions.assertThat(parsed.refData()).isEmpty();
         Assertions.assertThat(Files.readString(tempDir.resolve("functionalTests.yml")))
                 .contains("POST: \"/orders\"");
+    }
+
+    @Test
+    void shouldRelativizeContractPathWhenScaffoldingIntoSubdirectory(@TempDir Path tempDir) throws Exception {
+        Path subDir = tempDir.resolve("config");
+        InitCommand cmd = new InitCommand();
+        cmd.contract = "src/test/resources/petstore.yml";
+        cmd.outputDir = subDir.toFile();
+
+        cmd.run();
+
+        Assertions.assertThat(cmd.getExitCode()).isEqualTo(CommandLine.ExitCode.OK);
+        CatsProjectConfig parsed = CatsProjectConfigLoader.load(subDir.resolve("cats.yml"), true);
+        Assertions.assertThat(Path.of(parsed.rootOptionDefaults().get("contract")))
+                .isEqualTo(Path.of("src/test/resources/petstore.yml").toAbsolutePath().normalize());
     }
 }

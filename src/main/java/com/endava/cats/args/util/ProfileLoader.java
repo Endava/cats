@@ -21,6 +21,7 @@ public class ProfileLoader {
     private final PrettyLogger logger = PrettyLoggerFactory.getLogger(ProfileLoader.class);
     private static final String BUILT_IN_PROFILES = "fuzzer-profiles.yml";
 
+    private Map<String, Profile> builtInProfiles;
     private Map<String, Profile> profiles;
 
     public ProfileLoader() {
@@ -35,7 +36,7 @@ public class ProfileLoader {
             Map<String, Object> data = yaml.load(is);
             Map<String, Object> profilesData = (Map<String, Object>) data.get("profiles");
 
-            profiles = new HashMap<>();
+            Map<String, Profile> loaded = new HashMap<>();
             for (Map.Entry<String, Object> entry : profilesData.entrySet()) {
                 String profileName = entry.getKey();
                 Map<String, Object> profileData = (Map<String, Object>) entry.getValue();
@@ -45,14 +46,34 @@ public class ProfileLoader {
                         (String) profileData.get("description"),
                         (List<String>) profileData.getOrDefault("fuzzers", Collections.emptyList())
                 );
-                profiles.put(profileName, profile);
+                loaded.put(profileName, profile);
             }
 
+            builtInProfiles = Map.copyOf(loaded);
+            profiles = new HashMap<>(builtInProfiles);
             logger.debug("Loaded {} built-in profiles", profiles.size());
         } catch (Exception e) {
             logger.error("Failed to load built-in profiles", e);
+            builtInProfiles = Map.of();
             profiles = new HashMap<>();
         }
+    }
+
+    public void resetToBuiltInProfiles() {
+        profiles = new HashMap<>(builtInProfiles);
+    }
+
+    public void loadProfiles(Map<String, Profile> customProfiles) {
+        if (customProfiles == null || customProfiles.isEmpty()) {
+            return;
+        }
+        customProfiles.forEach((profileName, profile) -> {
+            if (profiles.containsKey(profileName)) {
+                logger.info("Overriding built-in profile: {}", profileName);
+            }
+            profiles.put(profileName, profile);
+        });
+        logger.debug("Loaded {} custom profiles from configuration", customProfiles.size());
     }
 
     @SuppressWarnings("unchecked")

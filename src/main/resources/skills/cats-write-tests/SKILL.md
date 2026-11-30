@@ -35,7 +35,7 @@ cats generate -c <spec> -p /orders -X POST --seed 42 --pretty
 cats generate -c <spec> -p /orders -X POST --limit 5 --pretty
 ```
 
-To scaffold starter `headers.yml`, `refData.yml`, and a starter functional flow file from the contract:
+To scaffold a unified `cats.yml` (with detected `headers:`, unresolved path parameters in `refData:`, and `profile: ci`) and a starter `functionalTests.yml` from the contract:
 ```bash
 cats init -c <spec> -o .
 ```

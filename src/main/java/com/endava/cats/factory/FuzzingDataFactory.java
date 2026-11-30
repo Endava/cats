@@ -6,7 +6,6 @@ import com.endava.cats.args.ProcessingArguments;
 import com.endava.cats.context.CatsGlobalContext;
 import com.endava.cats.fuzzer.special.FieldCorrelationEvaluator;
 import com.endava.cats.fuzzer.special.FunctionalFlowDocument.FieldCorrelationRule;
-import com.endava.cats.fuzzer.special.FunctionalFlowParser;
 import com.endava.cats.generator.format.api.ValidDataFormat;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.io.ServiceCaller;
@@ -487,15 +486,10 @@ public class FuzzingDataFactory {
     }
 
     private List<FieldCorrelationRule> loadConfiguredCorrelationRules() {
-        if (filesArguments == null || filesArguments.getCorrelationsFile() == null) {
+        if (filesArguments == null) {
             return List.of();
         }
-        try {
-            return FunctionalFlowParser.parseCorrelationFile(filesArguments.getCorrelationsFile());
-        } catch (Exception e) {
-            logger.debug("Unable to parse correlations file", e);
-            return List.of();
-        }
+        return filesArguments.getConfiguredCorrelations();
     }
 
     List<String> mergeCorrelationRequiredFields(String path, HttpMethod method, String payload,

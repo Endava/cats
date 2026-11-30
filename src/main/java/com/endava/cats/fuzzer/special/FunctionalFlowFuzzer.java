@@ -948,12 +948,8 @@ public class FunctionalFlowFuzzer implements Fuzzer {
     private List<FieldCorrelationRule> loadExternalAndFlowCorrelationRules(FunctionalFlowDocument document,
                                                                            FunctionalFlowStep step) {
         List<FieldCorrelationRule> allRules = new ArrayList<>();
-        if (filesArguments != null && filesArguments.getCorrelationsFile() != null) {
-            try {
-                allRules.addAll(FunctionalFlowParser.parseCorrelationFile(filesArguments.getCorrelationsFile()));
-            } catch (IOException e) {
-                logger.debug("Unable to parse correlations file in FunctionalFlowFuzzer", e);
-            }
+        if (filesArguments != null) {
+            allRules.addAll(filesArguments.getConfiguredCorrelations());
         }
         allRules.addAll(document.correlate());
         allRules.addAll(step.correlate());

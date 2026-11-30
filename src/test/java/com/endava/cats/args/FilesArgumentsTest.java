@@ -1,18 +1,25 @@
 package com.endava.cats.args;
 
+import com.endava.cats.command.model.ConfigOptions;
+import com.endava.cats.config.CatsProjectConfig;
 import com.endava.cats.exception.CatsException;
+import com.endava.cats.fuzzer.special.FunctionalFlowDocument;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.io.ServiceCaller;
 import io.quarkus.test.junit.QuarkusTest;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import java.util.Set;
 
 @QuarkusTest
@@ -348,5 +355,79 @@ class FilesArgumentsTest {
         Assertions.assertThat(FilesArguments.isRefDataField(target, "/orders/create", HttpMethod.GET, "shippingAddress#country")).isFalse();
         Assertions.assertThat(FilesArguments.isRefDataField(target, "/orders", HttpMethod.GET, "customer.id")).isTrue();
         Assertions.assertThat(FilesArguments.isRefDataField(null, "/orders", HttpMethod.GET, "customer.id")).isFalse();
+    }
+
+    @Test
+    void shouldSeedFromProjectConfigAndHonorCliOverridePrecedence(@TempDir Path tempDir) throws Exception {
+        Properties configFuzzProps = new Properties();
+        configFuzzProps.setProperty("FuzzerA.expectedResponseCode", "403");
+        configFuzzProps.setProperty("FuzzerB.expectedResponseCode", "404");
+
+        FunctionalFlowDocument.FieldCorrelationRule configRule = new FunctionalFlowDocument.FieldCorrelationRule(
+                List.of("/orders"), "type == 'A'", Map.of("priority", "LOW"), List.of());
+
+        CatsProjectConfig projectConfig = new CatsProjectConfig(
+                tempDir.resolve("cats.yml"),
+                true,
+                Map.of(),
+                Map.of(),
+                Map.of("ALL", Map.of("Authorization", "Bearer config", "X-Keep", "yes")),
+                Map.of("ALL", Map.of("currency", "EUR", "region", "EU")),
+                Map.of("ALL", Map.of("limit", "10", "sort", "asc")),
+                Map.of("tenantId", "from-config", "version", "v1"),
+                List.of(configRule),
+                Map.of(),
+                configFuzzProps,
+                Set.of("ConfigLeak"),
+                List.of("/first", "/second"));
+
+        ConfigOptions configOptions = new ConfigOptions();
+        configOptions.setProjectConfig(projectConfig);
+
+        Path cliHeadersFile = tempDir.resolve("headers.yml");
+        Files.writeString(cliHeadersFile, "all:\n  Authorization: \"Bearer file\"\n");
+        Path cliFuzzProps = tempDir.resolve("fuzz.properties");
+        Files.writeString(cliFuzzProps, "FuzzerA.expectedResponseCode=422\n");
+        Path cliCorrelations = tempDir.resolve("correlations.yml");
+        Files.writeString(cliCorrelations, """
+                - paths: ["/orders"]
+                  when: "type == 'B'"
+                  then:
+                    set:
+                      priority: "HIGH"
+                """);
+
+        FilesArguments filesArguments = new FilesArguments();
+        ReflectionTestUtils.setField(filesArguments, "configOptions", configOptions);
+        filesArguments.setHeadersFile(cliHeadersFile.toFile());
+        filesArguments.setHeadersMap(Map.of("Authorization", "Bearer cli"));
+        filesArguments.setRefDataArguments(Map.of("currency", "USD"));
+        filesArguments.setQueryParamsArguments(Map.of("limit", "50"));
+        filesArguments.setUrlParamsArguments(Map.of("tenantId", "from-cli"));
+        filesArguments.setFuzzersConfig(cliFuzzProps.toFile());
+        filesArguments.setCorrelationsFile(cliCorrelations.toFile());
+
+        filesArguments.loadConfig();
+
+        Assertions.assertThat(filesArguments.getHeaders("/orders"))
+                .containsEntry("Authorization", "Bearer cli")
+                .containsEntry("X-Keep", "yes");
+        Assertions.assertThat(filesArguments.getRefData("/orders"))
+                .containsEntry("currency", "USD")
+                .containsEntry("region", "EU");
+        Assertions.assertThat(filesArguments.getAdditionalQueryParamsForPath("/orders"))
+                .containsEntry("limit", "50")
+                .containsEntry("sort", "asc");
+        Assertions.assertThat(filesArguments.getUrlParam("tenantId")).isEqualTo("from-cli");
+        Assertions.assertThat(filesArguments.getUrlParam("version")).isEqualTo("v1");
+        Assertions.assertThat(filesArguments.getFuzzConfigProperties().getProperty("FuzzerA.expectedResponseCode"))
+                .isEqualTo("422");
+        Assertions.assertThat(filesArguments.getFuzzConfigProperties().getProperty("FuzzerB.expectedResponseCode"))
+                .isEqualTo("404");
+        Assertions.assertThat(filesArguments.getErrorLeaksKeywordsList()).containsExactly("ConfigLeak");
+        Assertions.assertThat(filesArguments.getPathsOrder()).containsExactly("/first", "/second");
+        Assertions.assertThat(filesArguments.getConfiguredCorrelations())
+                .extracting(FunctionalFlowDocument.FieldCorrelationRule::when)
+                .containsExactly("type == 'A'", "type == 'B'");
     }
 }

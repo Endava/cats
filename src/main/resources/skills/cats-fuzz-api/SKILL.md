@@ -32,7 +32,7 @@ Inspect `verdict` in the JSON output:
 - **`NO_OPERATIONS_EXECUTED`** — Nothing was probed. Check `-p` / `-X` / tag filters and that the contract has operations.
 - **`UNREACHABLE_SERVER`** — All requests failed with I/O errors. Verify the server process and port.
 - **`AUTH_FAILURE_ALL_ENDPOINTS`** — Every endpoint returned `401`/`403`. Supply credentials (Step 2) and re-run `cats smoke`.
-- **`NEEDS_SEED_OR_AUTH_CONFIG`** — Endpoints returned `404`/`4XX`. Check `unresolvedParameters` in the smoke JSON output and seed them via `cats init -c <spec>`, `--urlParams`, or `--refData`.
+- **`NEEDS_SEED_OR_AUTH_CONFIG`** — Endpoints returned `404`/`4XX`. Check `unresolvedParameters` in the smoke JSON output and seed them via `cats init -c <spec>` (unified `cats.yml`), `--urlParams`, or `--refData`.
 - **`SERVER_CRASHES_DETECTED`** — Even happy-path requests triggered `5XX` responses. Inspect `operations` in the smoke output immediately.
 
 ---
@@ -44,13 +44,15 @@ Inspect `verdict` in the JSON output:
 export API_TOKEN='eyJ...'
 ```
 - **Inline header**: `-H 'Authorization=Bearer $$API_TOKEN'` (resolved from the environment or `--envFile` / auto-detected `./.env`, and masked in reports).
-- **Headers YAML file (`--headers headers.yml`)**:
+- **Unified `cats.yml` (auto-discovered, schema-validated)** or standalone **`--headers headers.yml`**:
   ```yaml
-  all:
-    Authorization: "Bearer $$API_TOKEN"
-  "/admin/users":
-    X-Admin-Role: "SUPERUSER"
+  headers:
+    all:
+      Authorization: "Bearer $$API_TOKEN"
+    "/admin/users":
+      X-Admin-Role: "SUPERUSER"
   ```
+  *(In a standalone `--headers headers.yml`, omit the outer `headers:` key. `cats.yml` also unifies `contract`, `server`, `profile`, `options`, `refData`, `queryParams`, `urlParams`, `correlations`, `profiles`, `fuzzersConfig`, `errorLeaksKeywords`, `pathsRunOrder`, `qualityGate`, and per-subcommand sections like `lint:` / `triage:` — explicit CLI flags always override `cats.yml`.)*
 - **Login / token flows (`--wfcAuth auth.yml [--wfcAuthName <name>]`)** — Web Fuzzing Commons auth file: `auth: [{name, fixedHeaders: [{name, value}]}]` or `auth: [{name, loginEndpointAuth: {endpoint | externalEndpointURL, verb, payloadRaw | payloadUserPwd, token: {extractFrom, extractSelector, sendIn, sendName}, expectCookies}}]`. Without `--wfcAuthName`, CATS starts with the first entry and switches on `401`/`403`.
 - **Basic auth**: `--basicAuth user:pass`.
 - **Refreshing tokens**: `--authRefreshScript ./get-token.sh [--authRefreshInterval 300]` replaces header values set to `auth_script`.

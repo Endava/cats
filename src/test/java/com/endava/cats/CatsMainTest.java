@@ -1,10 +1,14 @@
 package com.endava.cats;
 
 import com.endava.cats.args.ApiArguments;
+import com.endava.cats.args.FilesArguments;
 import com.endava.cats.args.FilterArguments;
+import com.endava.cats.args.NamingArguments;
 import com.endava.cats.args.ReportingArguments;
+import com.endava.cats.args.util.ProfileLoader;
 import com.endava.cats.command.CatsExitCode;
 import com.endava.cats.command.model.ConfigOptions;
+import com.endava.cats.http.HttpMethod;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import io.quarkus.test.junit.QuarkusTest;
@@ -41,6 +45,15 @@ class CatsMainTest {
     ApiArguments apiArguments;
 
     @Inject
+    FilesArguments filesArguments;
+
+    @Inject
+    NamingArguments namingArguments;
+
+    @Inject
+    ProfileLoader profileLoader;
+
+    @Inject
     ReportingArguments reportingArguments;
 
     @TempDir
@@ -50,10 +63,10 @@ class CatsMainTest {
     void shouldPreferExplicitConfigFileOverContractDirectory() throws IOException {
         Path contractFile = tempDir.resolve("openapi.yaml");
         Files.writeString(contractFile, "openapi: 3.0.3");
-        Files.writeString(tempDir.resolve(".cats.properties"), "skipLinters=Versions");
+        Files.writeString(tempDir.resolve("cats.yml"), "lint:\n  skipLinters: [Versions]\n");
 
-        Path explicitFile = tempDir.resolve("custom.properties");
-        Files.writeString(explicitFile, "skipLinters=PathPlurals");
+        Path explicitFile = tempDir.resolve("custom-cats.yml");
+        Files.writeString(explicitFile, "lint:\n  skipLinters: [PathPlurals]\n");
 
         File resolved = catsMain.findConfigFile(new String[]{
                 "lint", "-c", contractFile.toString(), "--configFile=" + explicitFile
@@ -63,23 +76,23 @@ class CatsMainTest {
     }
 
     @Test
-    void shouldDiscoverDotCatsPropertiesInContractDirectory() throws IOException {
+    void shouldDiscoverCatsYmlInContractDirectory() throws IOException {
         Path contractFile = tempDir.resolve("openapi.yaml");
         Files.writeString(contractFile, "openapi: 3.0.3");
-        Path dotProps = tempDir.resolve(".cats.properties");
-        Files.writeString(dotProps, "skipLinters=Versions");
-        Files.writeString(tempDir.resolve("cats.properties"), "skipLinters=Other");
+        Path catsYml = tempDir.resolve("cats.yml");
+        Files.writeString(catsYml, "lint:\n  skipLinters: [Versions]\n");
+        Files.writeString(tempDir.resolve(".cats.properties"), "skipLinters=Other\n");
 
         File resolved = catsMain.findConfigFile(new String[]{"lint", "-c", contractFile.toString()});
 
-        Assertions.assertThat(resolved).isEqualTo(dotProps.toFile());
+        Assertions.assertThat(resolved).isEqualTo(catsYml.toFile());
     }
 
     @Test
-    void shouldIgnoreNonDotCatsPropertiesAndUrlContractsWhenDotFileAbsent() throws IOException {
+    void shouldIgnoreLegacyPropertiesAndUrlContractsWhenCatsYmlAbsent() throws IOException {
         Path contractFile = tempDir.resolve("openapi.yaml");
         Files.writeString(contractFile, "openapi: 3.0.3");
-        Files.writeString(tempDir.resolve("cats.properties"), "skipLinters=Versions");
+        Files.writeString(tempDir.resolve(".cats.properties"), "skipLinters=Versions");
 
         File resolved = catsMain.findConfigFile(new String[]{"lint", "--contract=" + contractFile});
         File resolvedUrl = catsMain.findConfigFile(new String[]{"lint", "--contract=http://localhost:8080/v3/api-docs"});
@@ -89,43 +102,114 @@ class CatsMainTest {
     }
 
     @Test
-    void shouldApplySubcommandPropertiesFromContractDirectoryToLintCommand() throws IOException {
+    void shouldApplyUnifiedCatsYmlSectionsAndSubcommandDefaultsToLintCommand() throws IOException {
         Path contractFile = tempDir.resolve("petstore.yml");
         Path outputDir = tempDir.resolve("cats-report");
-        Path dotProps = tempDir.resolve(".cats.properties");
+        Path catsYml = tempDir.resolve("cats.yml");
         Files.copy(Path.of("src/test/resources/petstore-empty.yml"), contractFile);
-        Files.writeString(dotProps, "lint.skipLinters=Versions,PathTags\n");
+        Files.writeString(catsYml, """
+                headers:
+                  all:
+                    X-Api-Client: from-config
+                refData:
+                  "/pets":
+                    status: available
+                queryParams:
+                  all:
+                    limit: 25
+                urlParams:
+                  petId: "99"
+                correlations:
+                  - paths: ["/pets"]
+                    when: "category == 'DOG'"
+                    then:
+                      set:
+                        barks: true
+                profiles:
+                  custom-team:
+                    description: "Team profile"
+                    fuzzers:
+                      - HappyPath
+                fuzzersConfig:
+                  DummyAcceptHeaders.expectedResponseCode: 403
+                errorLeaksKeywords:
+                  - StackOverflowError
+                pathsRunOrder:
+                  - /pets
+                lint:
+                  skipLinters:
+                    - Versions
+                    - PathTags
+                  pathNaming: KEBAB
+                """);
 
         try {
             int exitCode = catsMain.run("lint", "-c", contractFile.toString(), "-o", outputDir.toString());
 
             Assertions.assertThat(exitCode).isGreaterThanOrEqualTo(0);
             Assertions.assertThat(filterArguments.getSkipFuzzers()).contains("Versions", "PathTags");
+            Assertions.assertThat(namingArguments.getPathNaming()).isEqualTo(NamingArguments.Naming.KEBAB);
             Assertions.assertThat(configOptions.getResolvedConfigFile())
-                    .isEqualTo(dotProps.toAbsolutePath().normalize());
+                    .isEqualTo(catsYml.toAbsolutePath().normalize());
+            Assertions.assertThat(filesArguments.getHeaders("/pets", HttpMethod.GET))
+                    .containsEntry("X-Api-Client", "from-config");
+            Assertions.assertThat(filesArguments.getRefData("/pets"))
+                    .containsEntry("status", "available");
+            Assertions.assertThat(filesArguments.getAdditionalQueryParamsForPath("/pets"))
+                    .containsEntry("limit", 25L);
+            Assertions.assertThat(filesArguments.getUrlParam("petId")).isEqualTo("99");
+            Assertions.assertThat(filesArguments.getConfiguredCorrelations()).hasSize(1);
+            Assertions.assertThat(profileLoader.getProfile("custom-team")).isPresent();
+            Assertions.assertThat(filesArguments.getFuzzConfigProperties().getProperty("DummyAcceptHeaders.expectedResponseCode"))
+                    .isEqualTo("403");
+            Assertions.assertThat(filesArguments.getErrorLeaksKeywordsList()).contains("StackOverflowError");
+            Assertions.assertThat(filesArguments.getPathsOrder()).containsExactly("/pets");
         } finally {
             resetSharedSingletons();
         }
     }
 
     @Test
-    void shouldAcceptKebabCaseFlagsInCatsMainRun() throws IOException {
+    void shouldAcceptKebabCaseFlagsAndOverrideCatsYmlValues() throws IOException {
         Path contractFile = tempDir.resolve("petstore.yml");
         Path outputDir = tempDir.resolve("cats-report-kebab");
-        Path customProps = tempDir.resolve("custom.properties");
+        Path customConfig = tempDir.resolve("custom-cats.yml");
         Files.copy(Path.of("src/test/resources/petstore-empty.yml"), contractFile);
-        Files.writeString(customProps, "lint.skipLinters=Versions\n");
+        Files.writeString(customConfig, """
+                lint:
+                  skipLinters:
+                    - Versions
+                """);
 
         try {
             int exitCode = catsMain.run("lint", "-c", contractFile.toString(),
-                    "--config-file", customProps.toString(),
+                    "--config-file", customConfig.toString(),
                     "--skip-linters", "PathTags",
                     "-o", outputDir.toString());
 
             Assertions.assertThat(exitCode).isGreaterThanOrEqualTo(0);
-            Assertions.assertThat(filterArguments.getSkipFuzzers()).contains("PathTags");
+            Assertions.assertThat(filterArguments.getSkipFuzzers()).contains("PathTags").doesNotContain("Versions");
             Assertions.assertThat(configOptions.getResolvedConfigFile())
-                    .isEqualTo(customProps.toAbsolutePath().normalize());
+                    .isEqualTo(customConfig.toAbsolutePath().normalize());
+        } finally {
+            resetSharedSingletons();
+        }
+    }
+
+    @Test
+    void shouldReturnUsageExitCodeOnInvalidOrLegacyConfigFile() throws IOException {
+        Path invalidConfig = tempDir.resolve("invalid-cats.yml");
+        Files.writeString(invalidConfig, "unknownRootKey: true\n");
+        Path legacyConfig = tempDir.resolve("legacy.properties");
+        Files.writeString(legacyConfig, "skipLinters=Versions\n");
+
+        try {
+            Assertions.assertThat(catsMain.run("lint", "--configFile", invalidConfig.toString()))
+                    .isEqualTo(CatsExitCode.USAGE);
+            Assertions.assertThat(catsMain.run("lint", "--configFile", legacyConfig.toString()))
+                    .isEqualTo(CatsExitCode.USAGE);
+            Assertions.assertThat(catsMain.run("lint", "--configFile", tempDir.resolve("missing.yml").toString()))
+                    .isEqualTo(CatsExitCode.USAGE);
         } finally {
             resetSharedSingletons();
         }
@@ -240,6 +324,9 @@ class CatsMainTest {
         apiArguments.setServer(null);
         filterArguments.setSkipFuzzers(Collections.emptyList());
         configOptions.setResolvedConfigFile(null);
+        configOptions.setProjectConfig(null);
+        profileLoader.resetToBuiltInProfiles();
+        ReflectionTestUtils.setField(namingArguments, "pathNaming", NamingArguments.Naming.KEBAB);
         ReflectionTestUtils.setField(reportingArguments, "jsonOutput", false);
         ReflectionTestUtils.setField(reportingArguments, "quiet", false);
         ReflectionTestUtils.setField(reportingArguments, "tui", false);

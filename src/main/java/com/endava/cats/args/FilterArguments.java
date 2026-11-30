@@ -10,6 +10,7 @@ import com.endava.cats.annotations.SecondPhaseFuzzer;
 import com.endava.cats.annotations.SpecialFuzzer;
 import com.endava.cats.annotations.WhitespaceFuzzer;
 import com.endava.cats.args.util.ProfileLoader;
+import com.endava.cats.command.model.ConfigOptions;
 import com.endava.cats.fuzzer.api.Fuzzer;
 import com.endava.cats.fuzzer.fields.UserDictionaryFieldsFuzzer;
 import com.endava.cats.fuzzer.headers.UserDictionaryHeadersFuzzer;
@@ -87,6 +88,8 @@ public class FilterArguments {
     @Inject
     @Getter
     ProfileLoader profileLoader;
+    @Inject
+    ConfigOptions configOptions;
 
     enum FieldType {
         STRING, NUMBER, INTEGER, BOOLEAN
@@ -754,6 +757,10 @@ public class FilterArguments {
      * @param spec the PicoCli command spec for error reporting
      */
     public void applyProfile(CommandLine.Model.CommandSpec spec) {
+        profileLoader.resetToBuiltInProfiles();
+        if (configOptions != null && configOptions.getProjectConfig() != null) {
+            profileLoader.loadProfiles(configOptions.getProjectConfig().customProfiles());
+        }
         if (customProfileFile != null && Files.exists(customProfileFile)) {
             profileLoader.loadCustomProfiles(customProfileFile);
         }

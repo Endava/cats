@@ -101,7 +101,6 @@ import java.util.concurrent.TimeUnit;
         usageHelpAutoWidth = true,
         versionProvider = VersionProvider.class,
         commandListHeading = "%n@|bold,underline Commands:|@%n",
-        defaultValueProvider = CommandLine.PropertiesDefaultProvider.class,
         resourceBundle = "version",
         abbreviateSynopsis = true,
         synopsisHeading = "@|bold,underline Usage:|@%n",
@@ -603,6 +602,9 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
         if (filesArguments.getCorrelationsFile() != null) {
             logger.config(AnsiUtils.bold("Correlations file: {}"),
                     AnsiUtils.blue(filesArguments.getCorrelationsFile().getCanonicalPath()));
+        } else if (!filesArguments.getConfiguredCorrelations().isEmpty()) {
+            logger.config(AnsiUtils.bold("Correlations from config: {} rule(s)"),
+                    AnsiUtils.blue(filesArguments.getConfiguredCorrelations().size()));
         }
         filesArguments.loadConfig();
         filterArguments.applyProfile(spec);

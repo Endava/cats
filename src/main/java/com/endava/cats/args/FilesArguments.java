@@ -1,5 +1,7 @@
 package com.endava.cats.args;
 
+import com.endava.cats.command.model.ConfigOptions;
+import com.endava.cats.config.CatsProjectConfig;
 import com.endava.cats.exception.CatsException;
 import com.endava.cats.fuzzer.special.FieldCorrelationEvaluator;
 import com.endava.cats.fuzzer.special.FunctionalFlowDocument;
@@ -14,6 +16,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
+import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import lombok.Getter;
 import lombok.Setter;
@@ -53,6 +56,11 @@ public class FilesArguments {
     private Map<String, Map<String, Object>> refData;
     private List<String> urlParams;
     private List<String> pathsOrder;
+    private File cachedCorrelationsFile;
+    private List<FunctionalFlowDocument.FieldCorrelationRule> cachedFileCorrelationRules = List.of();
+
+    @Inject
+    ConfigOptions configOptions;
 
     @Getter
     private Set<String> errorLeaksKeywordsList;
@@ -206,6 +214,8 @@ public class FilesArguments {
      * @throws IOException if something happens during file processing
      */
     public void loadConfig() throws IOException {
+        cachedCorrelationsFile = null;
+        cachedFileCorrelationRules = List.of();
         loadSecurityFuzzerFile();
         loadRefData();
         loadURLParams();
@@ -218,14 +228,21 @@ public class FilesArguments {
     }
 
     public void loadPathsOrder() throws IOException {
-        if (pathsOrderFile == null) {
-            log.debug("No paths order file provided");
+        if (pathsOrderFile != null) {
+            pathsOrder = Files.readAllLines(pathsOrderFile.toPath());
+            log.config(AnsiUtils.bold("Paths order file: {}"),
+                    AnsiUtils.blue(pathsOrderFile.getCanonicalPath()));
             return;
         }
-        pathsOrder = Files.readAllLines(pathsOrderFile.toPath());
-
-        log.config(AnsiUtils.bold("Paths order file: {}"),
-                AnsiUtils.blue(pathsOrderFile.getCanonicalPath()));
+        CatsProjectConfig projectConfig = getProjectConfig();
+        if (projectConfig != null && !projectConfig.pathsRunOrder().isEmpty()) {
+            pathsOrder = new ArrayList<>(projectConfig.pathsRunOrder());
+            log.config(AnsiUtils.bold("Paths order from config: {} path(s)"),
+                    AnsiUtils.blue(pathsOrder.size()));
+            return;
+        }
+        pathsOrder = Collections.emptyList();
+        log.debug("No paths order file provided");
     }
 
     public void loadMutators() throws IOException {
@@ -265,11 +282,11 @@ public class FilesArguments {
      * @throws IOException if something happens while reading the file
      */
     public void loadRefData() throws IOException {
-        this.refData = this.loadFileAsMapOfMapsOfStrings(refDataFile, "Reference Data");
-        this.refData.merge(ALL, Optional.ofNullable(refDataArguments).orElse(Collections.emptyMap()), (existingValue, newValue) -> {
-            existingValue.putAll(newValue);
-            return existingValue;
-        });
+        CatsProjectConfig projectConfig = getProjectConfig();
+        Map<String, Map<String, Object>> fromConfig = projectConfig != null ? projectConfig.refData() : Map.of();
+        Map<String, Map<String, Object>> fromFile = this.loadFileAsMapOfMapsOfStrings(refDataFile, "Reference Data");
+        this.refData = mergeScopedMaps(fromConfig, fromFile);
+        mergeAllEntries(this.refData, refDataArguments);
     }
 
     /**
@@ -278,20 +295,28 @@ public class FilesArguments {
      * @throws IOException if something happens while reading the file
      */
     public void loadQueryParams() throws IOException {
-        this.queryParams = this.loadFileAsMapOfMapsOfStrings(queryFile, "Query Params");
-        this.queryParams.merge(ALL, Optional.ofNullable(queryParamsArguments).orElse(Collections.emptyMap()), (existingValue, newValue) -> {
-            existingValue.putAll(newValue);
-            return existingValue;
-        });
+        CatsProjectConfig projectConfig = getProjectConfig();
+        Map<String, Map<String, Object>> fromConfig = projectConfig != null ? projectConfig.queryParams() : Map.of();
+        Map<String, Map<String, Object>> fromFile = this.loadFileAsMapOfMapsOfStrings(queryFile, "Query Params");
+        this.queryParams = mergeScopedMaps(fromConfig, fromFile);
+        mergeAllEntries(this.queryParams, queryParamsArguments);
     }
 
     /**
      * Loads the supplied url params into a Map.
      */
     public void loadURLParams() {
-        urlParams = new ArrayList<>(Optional.ofNullable(this.params).orElse(new ArrayList<>()));
-        urlParams.addAll(Optional.ofNullable(urlParamsArguments).orElse(Collections.emptyMap()).entrySet()
-                .stream()
+        Map<String, String> merged = new LinkedHashMap<>();
+        CatsProjectConfig projectConfig = getProjectConfig();
+        if (projectConfig != null) {
+            projectConfig.urlParams().forEach((k, v) -> merged.put(k, String.valueOf(v)));
+        }
+        Optional.ofNullable(this.params).orElse(List.of())
+                .forEach(param -> merged.put(getUrlParamName(param), getUrlParamValue(param)));
+        Optional.ofNullable(urlParamsArguments).orElse(Collections.emptyMap())
+                .forEach((k, v) -> merged.put(k, String.valueOf(v)));
+
+        urlParams = new ArrayList<>(merged.entrySet().stream()
                 .map(entry -> entry.getKey() + ":" + entry.getValue())
                 .toList());
 
@@ -308,16 +333,11 @@ public class FilesArguments {
      * @throws IOException if something happens while reading the file
      */
     public void loadHeaders() throws IOException {
-        this.headers = this.loadFileAsMapOfMapsOfStrings(headersFile, "Headers");
-
-        /*Merge headers from file with the ones supplied using the -H argument*/
-        if (headersMap != null) {
-            headers.merge(ALL, headersMap, (stringStringMap, stringStringMap2) -> {
-                Map<String, Object> mergedMap = new HashMap<>(stringStringMap);
-                mergedMap.putAll(stringStringMap2);
-                return mergedMap;
-            });
-        }
+        CatsProjectConfig projectConfig = getProjectConfig();
+        Map<String, Map<String, Object>> fromConfig = projectConfig != null ? projectConfig.headers() : Map.of();
+        Map<String, Map<String, Object>> fromFile = this.loadFileAsMapOfMapsOfStrings(headersFile, "Headers");
+        this.headers = mergeScopedMaps(fromConfig, fromFile);
+        mergeAllEntries(this.headers, headersMap);
     }
 
     /**
@@ -530,8 +550,16 @@ public class FilesArguments {
      */
     public void loadFuzzConfigProperties() throws IOException {
         fuzzConfigProperties = new Properties();
+        CatsProjectConfig projectConfig = getProjectConfig();
+        if (projectConfig != null && !projectConfig.fuzzersConfig().isEmpty()) {
+            fuzzConfigProperties.putAll(projectConfig.fuzzersConfig());
+            log.config(AnsiUtils.bold("Fuzzers custom configuration from config: {} entries"),
+                    AnsiUtils.blue(projectConfig.fuzzersConfig().size()));
+        }
         if (fuzzersConfig == null) {
-            log.debug("No Fuzzer custom configuration provided!");
+            if (fuzzConfigProperties.isEmpty()) {
+                log.debug("No Fuzzer custom configuration provided!");
+            }
             return;
         }
 
@@ -549,15 +577,87 @@ public class FilesArguments {
      */
     public void loadErrorLeaksKeywords() throws IOException {
         errorLeaksKeywordsList = new HashSet<>();
+        CatsProjectConfig projectConfig = getProjectConfig();
+        if (projectConfig != null && !projectConfig.errorLeaksKeywords().isEmpty()) {
+            errorLeaksKeywordsList.addAll(projectConfig.errorLeaksKeywords());
+            log.config(AnsiUtils.bold("Error leaks keywords from config: {} keyword(s)"),
+                    AnsiUtils.blue(projectConfig.errorLeaksKeywords().size()));
+        }
         if (errorLeaksKeywords == null) {
-            log.debug("No error leaks keywords file provided!");
+            if (errorLeaksKeywordsList.isEmpty()) {
+                log.debug("No error leaks keywords file provided!");
+            }
             return;
         }
 
-        errorLeaksKeywordsList = new HashSet<>(Files.readAllLines(errorLeaksKeywords.toPath()));
+        errorLeaksKeywordsList.addAll(Files.readAllLines(errorLeaksKeywords.toPath()));
 
         log.config(AnsiUtils.bold("Error leaks keywords file: {}"),
                 AnsiUtils.blue(errorLeaksKeywords.getCanonicalPath()));
+    }
+
+    /**
+     * Returns all configured cross-field correlation rules, combining inline {@code cats.yml}
+     * {@code correlations:} rules with any explicit {@code --correlations} file (which takes precedence).
+     *
+     * @return immutable list of configured correlation rules
+     */
+    public List<FunctionalFlowDocument.FieldCorrelationRule> getConfiguredCorrelations() {
+        List<FunctionalFlowDocument.FieldCorrelationRule> rules = new ArrayList<>();
+        CatsProjectConfig projectConfig = getProjectConfig();
+        if (projectConfig != null && !projectConfig.correlations().isEmpty()) {
+            rules.addAll(projectConfig.correlations());
+        }
+        if (correlationsFile != null) {
+            rules.addAll(loadCorrelationRulesFromFile(correlationsFile));
+        }
+        return List.copyOf(rules);
+    }
+
+    private List<FunctionalFlowDocument.FieldCorrelationRule> loadCorrelationRulesFromFile(File file) {
+        if (file.equals(cachedCorrelationsFile)) {
+            return cachedFileCorrelationRules;
+        }
+        try {
+            cachedFileCorrelationRules = FunctionalFlowParser.parseCorrelationFile(file);
+            cachedCorrelationsFile = file;
+            return cachedFileCorrelationRules;
+        } catch (IOException e) {
+            log.debug("Unable to parse correlations file {}", file, e);
+            return List.of();
+        }
+    }
+
+    private CatsProjectConfig getProjectConfig() {
+        return configOptions != null ? configOptions.getProjectConfig() : null;
+    }
+
+    private static Map<String, Map<String, Object>> mergeScopedMaps(
+            Map<String, Map<String, Object>> base, Map<String, Map<String, Object>> overlay) {
+        Map<String, Map<String, Object>> merged = new LinkedHashMap<>();
+        putAllScopedEntries(merged, base);
+        putAllScopedEntries(merged, overlay);
+        return merged;
+    }
+
+    private static void putAllScopedEntries(Map<String, Map<String, Object>> target,
+                                            Map<String, Map<String, Object>> source) {
+        if (source == null || source.isEmpty()) {
+            return;
+        }
+        source.forEach((scope, values) -> {
+            if (scope != null && values != null) {
+                String canonicalScope = ALL.equalsIgnoreCase(scope.trim()) ? ALL : scope;
+                target.computeIfAbsent(canonicalScope, _ -> new LinkedHashMap<>()).putAll(values);
+            }
+        });
+    }
+
+    private static void mergeAllEntries(Map<String, Map<String, Object>> target, Map<String, Object> inlineOverrides) {
+        if (inlineOverrides == null || inlineOverrides.isEmpty()) {
+            return;
+        }
+        target.computeIfAbsent(ALL, _ -> new LinkedHashMap<>()).putAll(inlineOverrides);
     }
 
     Map<String, Object> mergePathAndAll(Map<String, Map<String, Object>> collection, String path, HttpMethod method) {

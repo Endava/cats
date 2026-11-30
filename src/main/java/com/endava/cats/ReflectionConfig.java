@@ -20,6 +20,8 @@ import com.endava.cats.command.model.MutatorEntry;
 import com.endava.cats.command.model.PathDetailsEntry;
 import com.endava.cats.command.model.PathListEntry;
 import com.endava.cats.command.model.ValidContractEntry;
+import com.endava.cats.config.CatsConfigDiscovery;
+import com.endava.cats.config.CatsProjectConfig;
 import com.endava.cats.fuzzer.special.mutators.api.CustomMutatorConfig;
 import com.endava.cats.model.CatsRequest;
 import com.endava.cats.model.CatsResponse;
@@ -297,6 +299,7 @@ import java.util.UUID;
         SmokeCommand.SmokeReport.class, SmokeCommand.OperationProbe.class,
         CatsRunJsonOutput.class,
         InitCommand.InitResult.class, InitCommand.AgentPlatform.class,
+        CatsProjectConfig.class, CatsConfigDiscovery.DiscoveredConfig.class,
         ComparisonResult.class, OccurrenceKey.class, OccurrenceDelta.class, OccurrenceDelta.State.class, OccurrenceDelta.MatchedBy.class,
         TestCaseExporter.ProblemBannerEntry.class,
         TestCaseExporter.ProblemIndexEntry.class,

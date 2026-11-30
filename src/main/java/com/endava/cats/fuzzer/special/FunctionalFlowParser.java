@@ -546,6 +546,10 @@ public final class FunctionalFlowParser {
                 bodyContains, bodyNotContains, that, matchesSchema, maxTimeMs);
     }
 
+    public static List<FieldCorrelationRule> parseCorrelationsNode(JsonNode correlateNode) {
+        return parseCorrelations(correlateNode);
+    }
+
     private static List<FieldCorrelationRule> parseCorrelations(JsonNode correlateNode) {
         if (correlateNode == null) {
             return List.of();

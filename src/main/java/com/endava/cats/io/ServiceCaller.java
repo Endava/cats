@@ -15,7 +15,6 @@ import com.endava.cats.dsl.impl.EnvVariableParser;
 import com.endava.cats.exception.CatsExecutionCancelledException;
 import com.endava.cats.fuzzer.special.FieldCorrelationEvaluator;
 import com.endava.cats.fuzzer.special.FunctionalFlowDocument.FieldCorrelationRule;
-import com.endava.cats.fuzzer.special.FunctionalFlowParser;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.http.ResponseCodeFamily;
 import com.endava.cats.io.util.FormEncoder;
@@ -422,15 +421,12 @@ public class ServiceCaller {
         }
     }
 
-    private File cachedCorrelationsFile;
-    private List<FieldCorrelationRule> cachedCorrelationRules = List.of();
-
     private String applyConfiguredFieldCorrelations(ServiceData data, String payload) {
-        if (!data.isReplaceRefData() || filesArguments.getCorrelationsFile() == null) {
+        if (!data.isReplaceRefData()) {
             return payload;
         }
         try {
-            List<FieldCorrelationRule> rules = getLoadedCorrelationRules(filesArguments.getCorrelationsFile());
+            List<FieldCorrelationRule> rules = filesArguments.getConfiguredCorrelations();
             if (rules.isEmpty()) {
                 return payload;
             }
@@ -445,14 +441,6 @@ public class ServiceCaller {
             logger.debug("Unable to apply field correlation rules", e);
             return payload;
         }
-    }
-
-    private List<FieldCorrelationRule> getLoadedCorrelationRules(File file) throws IOException {
-        if (!file.equals(cachedCorrelationsFile)) {
-            cachedCorrelationsFile = file;
-            cachedCorrelationRules = FunctionalFlowParser.parseCorrelationFile(file);
-        }
-        return cachedCorrelationRules;
     }
 
     private void recordEffectiveRuntimeCorrelations(List<ResourceCorrelation> correlations,

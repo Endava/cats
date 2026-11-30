@@ -34,22 +34,23 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * Inspects an OpenAPI contract and scaffolds starter CATS configuration files ({@code headers.yml},
- * {@code refData.yml} pre-populated with unresolved path parameters, and {@code functionalTests.yml}),
- * and/or installs bundled AI agent skills ({@code --skills}) for Devin, Codex, Claude Code, OpenCode, and Cursor.
+ * Inspects an OpenAPI contract and scaffolds a unified {@code cats.yml} project configuration
+ * (pre-populated with detected security headers and unresolved path parameters) alongside a starter
+ * {@code functionalTests.yml} flow, and/or installs bundled AI agent skills ({@code --skills})
+ * for Devin, Codex, Claude Code, OpenCode, and Cursor.
  */
 @CommandLine.Command(
         name = "init",
         mixinStandardHelpOptions = true,
         usageHelpAutoWidth = true,
-        description = "Scaffold starter CATS configuration files from an OpenAPI contract and/or install CATS AI agent skills (--skills) for Devin, Codex, Claude Code, OpenCode, and Cursor.",
+        description = "Scaffold a unified cats.yml project configuration and starter functionalTests.yml from an OpenAPI contract and/or install CATS AI agent skills (--skills).",
         abbreviateSynopsis = true,
         exitCodeListHeading = "%n@|bold,underline Exit Codes:|@%n",
         exitCodeList = {"@|bold 0|@:Starter files or AI agent skills generated successfully",
                 "@|bold 2|@:Usage error: user input for the command was incorrect",
                 "@|bold 3|@:Runtime error: contract could not be parsed or files could not be written"},
         footerHeading = "%n@|bold,underline Examples:|@%n",
-        footer = {"  Generate starter configuration files in the current directory:",
+        footer = {"  Generate starter cats.yml and functionalTests.yml in the current directory:",
                 "    cats init -c openapi.yml",
                 "", "  Install CATS AI agent skills for all supported coding agents in the current project:",
                 "    cats init --skills",
@@ -183,11 +184,11 @@ public class InitCommand implements Runnable, CommandLine.IExitCodeGenerator {
                 Map<String, Set<String>> unresolvedByPath = findUnresolvedPathParameters(openAPI);
                 String samplePath = firstDocumentedPath(openAPI);
                 String sampleMethod = firstDocumentedMethod(openAPI, samplePath);
+                String suggestedServer = extractSuggestedServer(openAPI);
 
-                writeIfAllowed(targetDir.resolve("headers.yml"), "headers.yml",
-                        renderHeadersYaml(securityHeaders), writtenFiles, skippedFiles);
-                writeIfAllowed(targetDir.resolve("refData.yml"), "refData.yml",
-                        renderRefDataYaml(unresolvedByPath), writtenFiles, skippedFiles);
+                writeIfAllowed(targetDir.resolve("cats.yml"), "cats.yml",
+                        renderCatsConfigYaml(relativizeContractForConfig(contract, targetDir), suggestedServer, securityHeaders, unresolvedByPath),
+                        writtenFiles, skippedFiles);
                 writeIfAllowed(targetDir.resolve("functionalTests.yml"), "functionalTests.yml",
                         renderFunctionalTestsYaml(samplePath, sampleMethod), writtenFiles, skippedFiles);
 
@@ -196,11 +197,7 @@ public class InitCommand implements Runnable, CommandLine.IExitCodeGenerator {
                 unresolvedByPath.values().forEach(allUnresolved::addAll);
                 unresolvedParams.addAll(allUnresolved);
 
-                String suggestedServer = extractSuggestedServer(openAPI);
-                suggestedCommand = "cats -c %s -s %s --headers %s --refData %s".formatted(
-                        contract, suggestedServer,
-                        targetDir.resolve("headers.yml"),
-                        targetDir.resolve("refData.yml"));
+                suggestedCommand = buildSuggestedCommand(targetDir);
             }
 
             if (installSkills) {
@@ -308,32 +305,101 @@ public class InitCommand implements Runnable, CommandLine.IExitCodeGenerator {
         return OperationDependencyOrder.analyzePathDependencies(openAPI).unresolvedByPath();
     }
 
-    private static String renderHeadersYaml(Map<String, String> securityHeaders) {
-        StringBuilder sb = new StringBuilder("# Starter CATS authentication & custom headers configuration\n");
-        sb.append("# Secret values prefixed with $$ are read from environment variables and masked in reports.\n");
-        sb.append("all:\n");
-        securityHeaders.forEach((k, v) -> sb.append("  ").append(k).append(": \"").append(v).append("\"\n"));
+    private static String relativizeContractForConfig(String contractPath, Path targetDir) {
+        if (contractPath == null || contractPath.startsWith("http://") || contractPath.startsWith("https://")) {
+            return contractPath;
+        }
+        Path parsed = Paths.get(contractPath);
+        if (parsed.isAbsolute()) {
+            return contractPath;
+        }
+        try {
+            Path configDir = targetDir.toAbsolutePath().normalize();
+            Path absoluteContract = parsed.toAbsolutePath().normalize();
+            return configDir.relativize(absoluteContract).toString().replace('\\', '/');
+        } catch (IllegalArgumentException _) {
+            return contractPath;
+        }
+    }
+
+    private static String buildSuggestedCommand(Path targetDir) {
+        if (".".equals(targetDir.toString())) {
+            return "cats";
+        }
+        return "cats --configFile " + targetDir.resolve("cats.yml");
+    }
+
+    private static String renderCatsConfigYaml(String contractPath, String serverUrl,
+                                               Map<String, String> securityHeaders,
+                                               Map<String, Set<String>> unresolvedByPath) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("# yaml-language-server: $schema=https://endava.github.io/cats/schemas/cats-config.schema.json\n");
+        sb.append("# Unified CATS project configuration (auto-discovered as cats.yml / cats.yaml).\n");
+        sb.append("# CLI flags always override values configured here.\n\n");
+        sb.append("contract: \"").append(escapeYaml(contractPath)).append("\"\n");
+        sb.append("server: \"").append(escapeYaml(serverUrl)).append("\"\n");
+        sb.append("profile: ci\n\n");
+        appendHeadersSection(sb, securityHeaders);
+        appendRefDataSection(sb, unresolvedByPath);
+        appendExampleSections(sb);
         return sb.toString();
     }
 
-    private static String renderRefDataYaml(Map<String, Set<String>> unresolvedByPath) {
-        StringBuilder sb = new StringBuilder("# Starter CATS reference data for path/body parameters without a POST producer in the spec\n");
+    private static void appendHeadersSection(StringBuilder sb, Map<String, String> securityHeaders) {
+        sb.append("# Secret values prefixed with $$ are read from environment variables and masked in reports.\n");
+        sb.append("headers:\n");
+        sb.append("  all:\n");
+        securityHeaders.forEach((k, v) ->
+                sb.append("    ").append(k).append(": \"").append(escapeYaml(v)).append("\"\n"));
+        sb.append("\n");
+    }
+
+    private static void appendRefDataSection(StringBuilder sb, Map<String, Set<String>> unresolvedByPath) {
         if (unresolvedByPath.isEmpty()) {
             sb.append("# All path parameters have matching POST producers in the contract.\n");
-            sb.append("all:\n");
-            sb.append("  # exampleField: \"example-value\"\n");
-            return sb.toString();
+            sb.append("# refData:\n");
+            sb.append("#   all:\n");
+            sb.append("#     exampleField: \"example-value\"\n\n");
+            return;
         }
+        sb.append("# Pinned reference data for path parameters without a POST producer in the spec\n");
+        sb.append("refData:\n");
         unresolvedByPath.forEach((path, params) -> {
-            sb.append("\"").append(path).append("\":\n");
-            params.forEach(param -> sb.append("  ").append(param).append(": \"<replace-with-valid-").append(param).append(">\"\n"));
+            sb.append("  \"").append(escapeYaml(path)).append("\":\n");
+            params.forEach(param -> sb.append("    ").append(param)
+                    .append(": \"<replace-with-valid-").append(param).append(">\"\n"));
         });
-        return sb.toString();
+        sb.append("\n");
+    }
+
+    private static void appendExampleSections(StringBuilder sb) {
+        sb.append("""
+                # options:
+                #   stopAfterTimeInSec: 120
+                #   skipFuzzers:
+                #     - HappyPath
+                #
+                # correlations:
+                #   - paths: ["/orders"]
+                #     when: "type == 'EXPRESS'"
+                #     then:
+                #       set:
+                #         priority: "HIGH"
+                #
+                # lint:
+                #   pathNaming: KEBAB
+                #   skipLinters:
+                #     - Versions
+                """);
+    }
+
+    private static String escapeYaml(String value) {
+        return value.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 
     private static String renderFunctionalTestsYaml(String samplePath, String sampleMethod) {
         return """
-                # Starter CATS stateful functional flow (run with: cats run -c <spec> -s <url> functionalTests.yml)
+                # Starter CATS stateful functional flow (run with: cats run functionalTests.yml)
                 steps:
                   - name: "happyPathCheck"
                     description: "Verify happy-path %s on %s"

@@ -67,6 +67,10 @@ cats -c openapi.yml -s http://localhost:8080 -b -k -H "Authorization=Bearer $$TO
 # Enforce a 60-second budget (continuing with random mutations if deterministic fuzzers finish early) and a CI gate
 cats -c openapi.yml -s http://localhost:8080 --stopAfterTimeInSec 60 --fillTimeBudget --qualityGate "errors<1"
 
+# Scaffold a unified cats.yml project config (auto-discovered by all commands) and starter functionalTests.yml
+cats init -c openapi.yml
+cats
+
 # Lint the OpenAPI contract without calling a target server
 cats lint -c openapi.yml
 
@@ -95,7 +99,7 @@ cats replay Test12 --curl
 | `cats template` | Fuzz raw HTTP request templates without an OpenAPI specification |
 | `cats list` / `cats explain` | List and inspect fuzzers, linters, profiles, mutators, formats, paths, and error reasons |
 | `cats stats` / `cats validate` | Show OpenAPI contract metrics or validate specification syntax |
-| `cats init` | Scaffold project configuration files or install AI agent skills (`--skills`) |
+| `cats init` | Scaffold a unified `cats.yml` project configuration + starter `functionalTests.yml` or install AI agent skills (`--skills`) |
 
 ## HTML Report
 
