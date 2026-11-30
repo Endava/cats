@@ -78,9 +78,13 @@ cats lint -c openapi.yml
 cats triage -r cats-report
 cats compare --baseline baseline-report --target cats-report
 
-# Replay a recorded test case or print its standalone curl command
+# Replay a recorded test case, print its standalone curl command, or export to HAR 1.2
 cats replay Test12
 cats replay Test12 --curl
+cats replay Test12 --exportHar reproducer.har
+
+# Generate standards-aligned reports (HTML_JS, JUNIT, SARIF 2.1.0, HAR 1.2, WFC_REPORT) in one run
+cats -c openapi.yml -s http://localhost:8080 --reportFormat HTML_JS,JUNIT,SARIF,HAR
 ```
 
 ## CLI Commands
@@ -91,9 +95,9 @@ cats replay Test12 --curl
 | `cats smoke` | Run a fast baseline reachability check across contract operations |
 | `cats analyze` | Inspect contract readiness, unresolved parameters, and runtime hints before fuzzing |
 | `cats lint` | Lint an OpenAPI contract for structural, schema, and security-definition issues |
-| `cats triage` | Cluster report failures into root-cause problems and export `curl` reproducers |
+| `cats triage` | Cluster report failures into root-cause problems, export `curl` reproducers, and generate OpenAPI Overlay 1.0.0 drift patches |
 | `cats compare` | Compare two reports (`NEW`, `FIXED`, `UNCHANGED`) and fail CI on regressions |
-| `cats replay` | Re-execute saved `Test*.json` cases (`--stateful` for fresh IDs) or output `--curl` commands |
+| `cats replay` | Re-execute saved `Test*.json` cases (`--stateful` for fresh IDs), print `--curl`, or export `--exportHar` / `--exportFlow` |
 | `cats random` | Run continuous mutation-based fuzzing for a time budget or request count |
 | `cats run` | Execute declarative YAML functional tests and multi-step API flows |
 | `cats template` | Fuzz raw HTTP request templates without an OpenAPI specification |

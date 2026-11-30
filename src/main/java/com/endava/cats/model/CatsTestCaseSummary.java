@@ -235,6 +235,15 @@ public class CatsTestCaseSummary implements Comparable<CatsTestCaseSummary> {
     }
 
     /**
+     * Checks whether the response code is in the 5xx server-error range.
+     *
+     * @return {@code true} if the response code is between 500 and 599
+     */
+    public boolean is5xxResponse() {
+        return this.httpResponseCode >= 500 && this.httpResponseCode < 600;
+    }
+
+    /**
      * Checks of the current response is a 9xx response.
      * 9xx responses are used to signal that the test case was not executed due to technical issues.
      *
@@ -242,5 +251,40 @@ public class CatsTestCaseSummary implements Comparable<CatsTestCaseSummary> {
      */
     public boolean is9xxResponse() {
         return this.httpResponseCode >= 900 && this.httpResponseCode < 1000;
+    }
+
+    /**
+     * Checks whether this summary represents an offline contract-linter test with no live HTTP exchange.
+     *
+     * @return {@code true} when no HTTP request was executed
+     */
+    public boolean isOfflineLinterTest() {
+        boolean placeholderMethod = this.httpMethod == null || this.httpMethod.isBlank()
+                || "####".equals(this.httpMethod) || "n/a".equalsIgnoreCase(this.httpMethod);
+        boolean linterName = this.fuzzer != null && this.fuzzer.endsWith("Linter");
+        return this.httpResponseCode == 999 && (placeholderMethod || linterName);
+    }
+
+    /**
+     * Classifies an error test case as a JUnit {@code <error>} (5XX server crash or transport/I/O error).
+     * Mutually exclusive with {@link #isJunitFailure()}.
+     *
+     * @return {@code true} when this test should be emitted as a JUnit {@code <error>}
+     */
+    public boolean isJunitError() {
+        if (!getError() || isOfflineLinterTest()) {
+            return false;
+        }
+        return is5xxResponse() || is9xxResponse() || this.httpResponseCode <= 0;
+    }
+
+    /**
+     * Classifies an error test case as a JUnit {@code <failure>} (contract/validation/assertion/linter failure).
+     * Mutually exclusive with {@link #isJunitError()}.
+     *
+     * @return {@code true} when this test should be emitted as a JUnit {@code <failure>}
+     */
+    public boolean isJunitFailure() {
+        return getError() && !isJunitError();
     }
 }

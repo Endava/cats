@@ -69,7 +69,7 @@ Security signals use `SECURITY_REVIEW` unless the detector already recorded `CON
   - `when:` uses a trigger whose value is mentioned in the error message, or a discriminator-named field (`*type`, `*mode`, `*status`…) holding an enum-like value (declared as an enum in the contract, when supplied). Rules without a trustworthy trigger are emitted **unconditionally** (no `when:`); unconditional rules never mark fields as required. Confirm every trigger exists in the generated payload (see `/cats-write-tests` Section 3).
   - Pass `-c <spec>` so field names guessed from free text are validated against the contract; without it, multi-word guesses (`tax number` → `taxNumber`) are emitted as-is.
 - **`refData.yml`**: values come only from `2XX` exchanges that were expected to succeed. Values sent by path-mutating fuzzers and identifiers later removed by a successful `DELETE` are excluded. Created IDs from `POST` responses are filed under the real item path template (`/orders` + `id` → `"/orders/{orderId}": orderId: …`) when the contract or report contains it. Pinned path params disable runtime resource reuse for that param.
-- **`contract-patch.yml`**: only adds undocumented status codes. It never fixes a test whose fuzzer expected a different code family.
+- **`contract-patch.yml`**: emitted as a spec-compliant **OpenAPI Overlay 1.0.0** document (`overlay: 1.0.0`, `actions[].target` JSONPath + `update`) that only adds undocumented status codes. It never fixes a test whose fuzzer expected a different code family.
 - **`reproducers.sh`**: masked values are expanded from the environment (`"${Authorization}"`), and the script aborts with a hint when a required variable is unset.
 
 ### Occurrence Categories
@@ -190,6 +190,9 @@ cats replay Test42 -r cats-report -s <server_url> --stateful
 
 # Export Test 42 + its upstream producer chain as a reusable --functionalFlow YAML regression test
 cats replay Test42 -r cats-report --exportFlow reproducer-flow.yml
+
+# Export selected test case(s) to a standard HAR 1.2 archive without executing HTTP calls
+cats replay Test42 -r cats-report --exportHar reproducer.har
 ```
 
 ---

@@ -52,8 +52,8 @@ import java.util.function.UnaryOperator;
                 "    cats triage -r cats-report --verify -s http://localhost:8080",
                 "", "  Mine a ready-to-use --refData file from 2XX exchanges and synthesize --correlations rules:",
                 "    cats triage -r cats-report -c openapi.yml --exportRefData refData.yml --exportCorrelations correlations.yml",
-                "", "  Generate an OpenAPI contract patch for undocumented status codes observed during the run:",
-                "    cats triage -r cats-report -c openapi.yml --exportContractPatch contract-patch.yml"},
+                "", "  Generate an OpenAPI Overlay 1.0.0 document for undocumented status codes observed during the run:",
+                "    cats triage -r cats-report -c openapi.yml --exportContractPatch contract-overlay.yml"},
         synopsisHeading = "%nUsage: ",
         versionProvider = VersionProvider.class)
 @Unremovable
@@ -100,7 +100,7 @@ public class TriageCommand implements Runnable, CommandLine.IExitCodeGenerator {
     String exportRefDataFile;
 
     @CommandLine.Option(names = {"--exportContractPatch"},
-            description = "Write an OpenAPI paths overlay YAML containing undocumented status codes observed during the run.")
+            description = "Write an OpenAPI Overlay 1.0.0 YAML document containing undocumented status codes observed during the run.")
     String exportContractPatchFile;
 
     @CommandLine.Option(names = {"--exportReproducers"},

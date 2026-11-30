@@ -55,14 +55,15 @@ For an initial high-signal view, `-b` retains 5XX except 501 and high-severity s
    cats -c <spec> -s <server_url> --profile ci --preseedCollectionGets -o cats-report
    ```
    Keep successful results for this configuration-mining workflow: `--srs` removes the `2XX` exchanges needed by `triage --exportRefData` and successful setup steps in `replay --stateful`; `--srw` additionally removes warnings. Ordinary triage still works on retained findings. `-b -k` also filters results, and filtered reports can leave comparison coverage unavailable.
-2. Triage the report and auto-extract configuration fixes:
+2. Triage the report and auto-extract configuration fixes (`--exportContractPatch` emits an OpenAPI Overlay 1.0.0 document):
    ```bash
    cats triage -r cats-report -c <spec> -j \
      --exportRefData refData.yml \
      --exportCorrelations correlations.yml \
-     --exportContractPatch contract-patch.yml \
+     --exportContractPatch contract-overlay.yml \
      --exportReproducers reproducers.sh
    ```
+   *(For CI/security tooling, pass `--reportFormat HTML_JS,JUNIT,SARIF,HAR` during fuzzing to also emit `junit.xml`, OASIS SARIF 2.1.0 `cats-report.sarif`, and HAR 1.2 `cats-report.har`, or export selected tests offline via `cats replay TestN --exportHar reproducer.har`.)*
 3. Open `cats-report/index.html`: the **Problems** tab lists the distinct problems ranked (crashes first), each with its operations × mutated fields; **All tests** keeps the full table with a Problem column. Then walk the per-occurrence decision tree in `/cats-triage-results` to choose between a backend fix, `--refData`, `--correlations`, a contract fix, or a CLI flag. Never pass exported files back unreviewed: synthesized correlation rules carry placeholder values (typed from the contract when `-c` is passed) and heuristic `when:` triggers, and mined refData pins disable runtime resource reuse for those parameters.
 4. For **`SERVER_CRASH_5XX`** occurrences (`SERVER_ERROR` problems): inspect the representative `Test*.json` and `curlReproducer`, fix the backend bug, and verify:
    ```bash

@@ -35,6 +35,9 @@ public final class SummaryReportContext {
     private final String errors;
     private final String errorsJunit;
     private final String failuresJunit;
+    private final String warningsJunit;
+    private final String testsJunit;
+    private final String versionJunit;
     private final String testsReported;
     private final String reportedResults;
     private final String totalTestsExecuted;
@@ -130,8 +133,11 @@ public final class SummaryReportContext {
                 .warnings(formatLargeNumber(report.getWarnings()))
                 .success(formatLargeNumber(report.getSuccess()))
                 .errors(formatLargeNumber(report.getErrors()))
-                .errorsJunit(formatLargeNumber(report.getErrorsJunit()))
-                .failuresJunit(formatLargeNumber(report.getFailuresJunit()))
+                .errorsJunit(String.valueOf(report.getErrorsJunit()))
+                .failuresJunit(String.valueOf(report.getFailuresJunit()))
+                .warningsJunit(String.valueOf(report.getWarningsJunit()))
+                .testsJunit(String.valueOf(report.getTestsJunit()))
+                .versionJunit(CatsTestReport.sanitizeXml10(report.getCatsVersion()))
                 .testsReported(formatLargeNumber(report.getReportedResults()))
                 .reportedResults(formatLargeNumber(report.getReportedResults()))
                 .totalTestsExecuted(formatLargeNumber(

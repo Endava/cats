@@ -70,7 +70,7 @@ export API_TOKEN='eyJ...'
 - `-R "field=value"` / `--refData refData.yml` — pins existing resource IDs or domain-validated values (see `/cats-write-tests` Section 5 for key-notation rules).
 - `--correlations correlations.yml` — applies cross-field `when` $\rightarrow$ `set` / `omit` rules to every built-in fuzzer request (see `/cats-write-tests` Section 3).
 
-**Choose reporting filters for the intended follow-up:** `--srs` (`--skipReportingForSuccess`) reduces report size while
+**Choose reporting formats and filters for the intended follow-up:** `--reportFormat` accepts a comma-separated list of `HTML_JS` (default), `HTML_ONLY`, `JUNIT` (`junit.xml`), `SARIF` (OASIS SARIF 2.1.0 `cats-report.sarif` for GitHub Code Scanning), `HAR` (HAR 1.2 `cats-report.har`), and `WFC_REPORT` (`report.json`). `--srs` (`--skipReportingForSuccess`) reduces report size while
 retaining errors and warnings for ordinary triage. Keep successful `2XX` exchanges for `cats triage --exportRefData` and
 successful setup steps in `cats replay --stateful`. `--srw` (`--skipReportingForWarning`) additionally removes warnings;
 `-b -k` filters findings too. Comparison coverage is inferred from saved tests, so filtering can make an occurrence

@@ -212,7 +212,7 @@ class TriageCommandTest {
                 .contains("No 2XX path parameters or resource IDs mined")
                 .doesNotContain("grp_1");
         Assertions.assertThat(Files.readString(exportedPatch))
-                .contains("/customer-groups/{groupId}:", "delete:", "'204':");
+                .contains("overlay: \"1.0.0\"", "$.paths['/customer-groups/{groupId}'].delete.responses", "'204':");
         Assertions.assertThat(Files.readString(exportedSh))
                 .contains("#!/usr/bin/env bash", "curl -i -X POST", "'http://localhost:8080/billing-plans'");
     }

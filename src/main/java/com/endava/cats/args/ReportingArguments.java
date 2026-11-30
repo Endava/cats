@@ -56,7 +56,7 @@ public class ReportingArguments {
     private boolean timestampReports;
 
     @CommandLine.Option(names = {"--reportFormat"},
-            description = "A comma-separated list of formats for the CATS report (supports multiple formats in the same run, e.g. @|bold HTML_JS,WFC_REPORT|@). Default: @|bold,underline ${DEFAULT-VALUE}|@. Available formats: @|bold HTML_JS|@, @|bold HTML_ONLY|@, @|bold JUNIT|@, @|bold WFC_REPORT|@. Both HTML formats include the problems view.", split = ",")
+            description = "A comma-separated list of formats for the CATS report (supports multiple formats in the same run, e.g. @|bold HTML_JS,SARIF|@). Default: @|bold,underline ${DEFAULT-VALUE}|@. Available formats: @|bold HTML_JS|@, @|bold HTML_ONLY|@, @|bold JUNIT|@, @|bold WFC_REPORT|@, @|bold SARIF|@, @|bold HAR|@. Both HTML formats include the problems view.", split = ",")
     private List<ReportFormat> reportFormat = List.of(ReportFormat.HTML_JS);
 
     @CommandLine.Option(names = {"-o", "--output"},
@@ -117,9 +117,15 @@ public class ReportingArguments {
             description = "Disable automatic masking of sensitive headers, query parameters, and reference data fields")
     private boolean showSecrets;
 
+    private static final int MIN_RUNTIME_SECRET_LENGTH = 6;
+    private static final int MAX_RUNTIME_SECRET_LENGTH = 512;
+    private static final int MAX_RUNTIME_SECRET_VALUES = 256;
+    private static final Set<String> TRIVIAL_NON_SECRETS = Set.of("true", "false", "null", "undefined", "error");
+
     private final Set<String> runtimeSensitiveHeaders = new HashSet<>();
     private final Set<String> runtimeSensitiveQueryParams = new HashSet<>();
     private final Map<SensitiveFieldKey, RuntimeSensitiveField> runtimeSensitiveFields = new LinkedHashMap<>();
+    private final Set<String> runtimeSensitiveValues = new java.util.LinkedHashSet<>();
     private final Set<String> replayEnvironmentVariables = new HashSet<>();
 
     private record SensitiveFieldKey(String fieldPath, String rawTemplate) {
@@ -317,8 +323,45 @@ public class ReportingArguments {
         runtimeSensitiveHeaders.addAll(Optional.ofNullable(headers).orElseGet(Set::of));
     }
 
+    public Set<String> getRuntimeSensitiveHeaders() {
+        return Set.copyOf(runtimeSensitiveHeaders);
+    }
+
     public void registerSensitiveQueryParams(Set<String> queryParams) {
         runtimeSensitiveQueryParams.addAll(Optional.ofNullable(queryParams).orElseGet(Set::of));
+    }
+
+    public Set<String> getRuntimeSensitiveQueryParams() {
+        return Set.copyOf(runtimeSensitiveQueryParams);
+    }
+
+    public void registerSensitiveValue(String secretValue) {
+        if (runtimeSensitiveValues.size() >= MAX_RUNTIME_SECRET_VALUES || !isTrackableSecretValue(secretValue)) {
+            return;
+        }
+        runtimeSensitiveValues.add(secretValue);
+    }
+
+    private static boolean isTrackableSecretValue(String value) {
+        if (value == null || value.isBlank()) {
+            return false;
+        }
+        int len = value.length();
+        if (len < MIN_RUNTIME_SECRET_LENGTH || len > MAX_RUNTIME_SECRET_LENGTH) {
+            return false;
+        }
+        if (SensitiveDataPolicy.REDACTED.equals(value) || SensitiveDataPolicy.ENV_VAR_PATTERN.matcher(value).find()) {
+            return false;
+        }
+        String trimmedLower = value.trim().toLowerCase(java.util.Locale.ROOT);
+        if (TRIVIAL_NON_SECRETS.contains(trimmedLower)) {
+            return false;
+        }
+        return value.chars().distinct().count() > 1;
+    }
+
+    public Set<String> getRuntimeSensitiveValues() {
+        return Set.copyOf(runtimeSensitiveValues);
     }
 
     public void registerSensitiveField(String fieldPath, String variableName, String secretValue) {
@@ -356,6 +399,7 @@ public class ReportingArguments {
         runtimeSensitiveHeaders.clear();
         runtimeSensitiveQueryParams.clear();
         runtimeSensitiveFields.clear();
+        runtimeSensitiveValues.clear();
         replayEnvironmentVariables.clear();
     }
 
@@ -388,7 +432,15 @@ public class ReportingArguments {
         /**
          * Generates a standardized Web Fuzzing Commons (WFC) JSON report ({@code report.json}) with WFC Faults classification.
          */
-        WFC_REPORT
+        WFC_REPORT,
+        /**
+         * Generates an OASIS SARIF 2.1.0 report ({@code cats-report.sarif}) suitable for GitHub Code Scanning and CI pipelines.
+         */
+        SARIF,
+        /**
+         * Generates an HTTP Archive (HAR 1.2) file ({@code cats-report.har}) recording executed HTTP exchanges.
+         */
+        HAR
     }
 
     /**

@@ -5,10 +5,13 @@ import lombok.Builder;
 import lombok.Getter;
 
 import java.text.DecimalFormat;
-import java.util.ArrayList;
+import java.text.DecimalFormatSymbols;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
-import java.util.function.Predicate;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 /**
@@ -58,68 +61,163 @@ public class CatsTestReport {
     private final List<Problem> problems;
 
     public List<JunitTestSuite> getTestSuites() {
-        DecimalFormat decimalFormat = new DecimalFormat("#.###");
+        List<CatsTestCaseSummary> safeCases = safeTestCases();
+        Map<String, List<CatsTestCaseSummary>> groupedByFuzzer = safeCases.stream()
+                .collect(Collectors.groupingBy(
+                        tc -> Optional.ofNullable(tc.getFuzzer()).orElse(""),
+                        LinkedHashMap::new,
+                        Collectors.toList()));
 
-        Map<String, List<CatsTestCaseSummary>> groupedByFuzzer = testCases.stream()
-                .collect(Collectors.groupingBy(CatsTestCaseSummary::getFuzzer));
+        return groupedByFuzzer.entrySet().stream()
+                .map(entry -> buildJunitSuite(entry.getKey(), entry.getValue()))
+                .toList();
+    }
 
-        List<JunitTestSuite> junitTestSuites = new ArrayList<>();
+    private static JunitTestSuite buildJunitSuite(String fuzzer, List<CatsTestCaseSummary> cases) {
+        int failuresPerFuzzer = (int) cases.stream().filter(CatsTestCaseSummary::isJunitFailure).count();
+        int errorsPerFuzzer = (int) cases.stream().filter(CatsTestCaseSummary::isJunitError).count();
+        int warningsPerFuzzer = (int) cases.stream().filter(CatsTestCaseSummary::getWarning).count();
+        double totalTime = cases.stream().mapToDouble(CatsTestCaseSummary::getTimeToExecuteInSec).sum();
+        List<JunitTestCase> junitCases = cases.stream().map(JunitTestCase::from).toList();
 
-        for (Map.Entry<String, List<CatsTestCaseSummary>> entry : groupedByFuzzer.entrySet()) {
-            String fuzzer = entry.getKey();
-            List<CatsTestCaseSummary> testCasesPerFuzzer = entry.getValue();
-
-            // Compute testsuite-level details
-            int totalTestsPerFuzzer = testCasesPerFuzzer.size();
-            int failuresPerFuzzer = (int) testCasesPerFuzzer.parallelStream()
-                    .filter(CatsTestCaseSummary::getError)
-                    .filter(Predicate.not(CatsTestCaseSummary::is9xxResponse))
-                    .count();
-            int errorsPerFuzzer = (int) testCasesPerFuzzer.parallelStream()
-                    .filter(CatsTestCaseSummary::getError)
-                    .filter(CatsTestCaseSummary::is9xxResponse)
-                    .count();
-            int warningsPerFuzzer = (int) testCasesPerFuzzer.parallelStream().filter(CatsTestCaseSummary::getWarning).count();
-            double totalTime = testCasesPerFuzzer.parallelStream().mapToDouble(CatsTestCaseSummary::getTimeToExecuteInSec).sum();
-
-            // Create the testsuite object
-            JunitTestSuite junitTestSuite = new JunitTestSuite();
-            junitTestSuite.fuzzer = fuzzer;
-            junitTestSuite.totalTests = totalTestsPerFuzzer;
-            junitTestSuite.failures = failuresPerFuzzer;
-            junitTestSuite.warnings = warningsPerFuzzer;
-            junitTestSuite.errors = errorsPerFuzzer;
-            junitTestSuite.time = decimalFormat.format(totalTime);
-            junitTestSuite.testCases = testCasesPerFuzzer;
-
-            junitTestSuites.add(junitTestSuite);
-        }
-
-        return junitTestSuites;
+        JunitTestSuite junitTestSuite = new JunitTestSuite();
+        junitTestSuite.fuzzer = sanitizeXml10(fuzzer);
+        junitTestSuite.totalTests = cases.size();
+        junitTestSuite.failures = failuresPerFuzzer;
+        junitTestSuite.warnings = warningsPerFuzzer;
+        junitTestSuite.errors = errorsPerFuzzer;
+        junitTestSuite.time = formatJunitTime(totalTime);
+        junitTestSuite.testCases = junitCases;
+        return junitTestSuite;
     }
 
     /**
-     * Retrieves the number of failed tests. Failed tests are those that have an error and are not 9xx responses.
+     * Retrieves the number of JUnit {@code <failure>} test cases (contract/validation/assertion/linter failures).
      *
      * @return The number of failed tests.
      */
     public int getFailuresJunit() {
-        return (int) testCases.parallelStream()
-                .filter(CatsTestCaseSummary::getError)
-                .filter(Predicate.not(CatsTestCaseSummary::is9xxResponse))
+        return (int) safeTestCases().stream()
+                .filter(CatsTestCaseSummary::isJunitFailure)
                 .count();
     }
 
     /**
-     * Retrieves the number of errors. Errors are those that have an error and are 9xx responses.
+     * Retrieves the number of JUnit {@code <error>} test cases (5XX server crashes and transport/I/O errors).
      *
-     * @return The number of failed tests.
+     * @return The number of error tests.
      */
     public int getErrorsJunit() {
-        return (int) testCases.parallelStream()
-                .filter(CatsTestCaseSummary::getError)
-                .filter(CatsTestCaseSummary::is9xxResponse)
+        return (int) safeTestCases().stream()
+                .filter(CatsTestCaseSummary::isJunitError)
                 .count();
+    }
+
+    /**
+     * Retrieves the number of JUnit {@code <skipped>} test cases (warnings).
+     *
+     * @return The number of skipped tests.
+     */
+    public int getWarningsJunit() {
+        return (int) safeTestCases().stream()
+                .filter(CatsTestCaseSummary::getWarning)
+                .count();
+    }
+
+    /**
+     * Retrieves the exact number of JUnit {@code <testcase>} elements emitted.
+     *
+     * @return The total number of test cases included in the JUnit report.
+     */
+    public int getTestsJunit() {
+        return safeTestCases().size();
+    }
+
+    private List<CatsTestCaseSummary> safeTestCases() {
+        return Optional.ofNullable(testCases).orElse(List.of()).stream()
+                .filter(Objects::nonNull)
+                .toList();
+    }
+
+    /**
+     * Formats an execution duration in seconds using locale-independent dot decimal notation.
+     *
+     * @param seconds duration in seconds
+     * @return formatted decimal string valid in JUnit XML
+     */
+    public static String formatJunitTime(double seconds) {
+        DecimalFormat decimalFormat = new DecimalFormat("0.###", DecimalFormatSymbols.getInstance(Locale.ROOT));
+        return decimalFormat.format(Math.max(0d, seconds));
+    }
+
+    /**
+     * Strips characters that are illegal in XML 1.0 (control characters except TAB/LF/CR, unpaired UTF-16 surrogates,
+     * and non-characters U+FFFE/U+FFFF).
+     *
+     * @param input raw string (may be {@code null})
+     * @return XML 1.0 safe string (never {@code null})
+     */
+    public static String sanitizeXml10(String input) {
+        if (input == null || input.isEmpty()) {
+            return "";
+        }
+        StringBuilder out = new StringBuilder(input.length());
+        int len = input.length();
+        for (int i = 0; i < len; i++) {
+            char c = input.charAt(i);
+            if (Character.isHighSurrogate(c)) {
+                if (i + 1 < len && Character.isLowSurrogate(input.charAt(i + 1))) {
+                    out.append(c).append(input.charAt(i + 1));
+                    i++;
+                }
+            } else if (!Character.isLowSurrogate(c) && isValidXml10BmpChar(c)) {
+                out.append(c);
+            }
+        }
+        return out.toString();
+    }
+
+    private static boolean isValidXml10BmpChar(char c) {
+        return c == 0x9 || c == 0xA || c == 0xD
+                || (c >= 0x20 && c <= 0xD7FF)
+                || (c >= 0xE000 && c <= 0xFFFD);
+    }
+
+    /**
+     * XML-1.0-sanitized view of a {@link CatsTestCaseSummary} rendered in {@code junit.xml}.
+     */
+    public record JunitTestCase(String key, String path, String fuzzer, String timeToExecuteInSec,
+                                String result, String resultReason, String resultDetails,
+                                String detailMessage, String skippedMessage,
+                                boolean warning, boolean junitError, boolean junitFailure) {
+        static JunitTestCase from(CatsTestCaseSummary summary) {
+            String reason = sanitizeXml10(summary.getResultReason());
+            String details = sanitizeXml10(summary.getResultDetails());
+            String detailMessage = joinNonBlank(reason, details);
+            String skippedMessage = detailMessage.isEmpty() ? "WARN" : "WARN - " + detailMessage;
+            return new JunitTestCase(
+                    sanitizeXml10(summary.getKey()),
+                    sanitizeXml10(summary.getPath()),
+                    sanitizeXml10(summary.getFuzzer()),
+                    formatJunitTime(summary.getTimeToExecuteInSec()),
+                    sanitizeXml10(summary.getResult()),
+                    reason,
+                    details,
+                    detailMessage,
+                    skippedMessage,
+                    summary.getWarning(),
+                    summary.isJunitError(),
+                    summary.isJunitFailure());
+        }
+
+        private static String joinNonBlank(String reason, String details) {
+            boolean hasReason = !reason.isBlank();
+            boolean hasDetails = !details.isBlank();
+            if (hasReason && hasDetails) {
+                return reason + " - " + details;
+            }
+            return hasReason ? reason : details;
+        }
     }
 
     public static class JunitTestSuite {
@@ -129,6 +227,6 @@ public class CatsTestReport {
         int errors;
         int warnings;
         String time;
-        List<CatsTestCaseSummary> testCases;
+        List<JunitTestCase> testCases;
     }
 }

@@ -2,6 +2,7 @@ package com.endava.cats.command;
 
 import com.endava.cats.args.ApiArguments;
 import com.endava.cats.args.AuthArguments;
+import com.endava.cats.args.ReportingArguments;
 import com.endava.cats.command.model.ConfigOptions;
 import com.endava.cats.dsl.DynamicValueResolver;
 import com.endava.cats.dsl.impl.EnvVariableParser;
@@ -16,6 +17,8 @@ import com.endava.cats.model.CatsResultFactory;
 import com.endava.cats.model.CatsTestCase;
 import com.endava.cats.model.ResourceCorrelation;
 import com.endava.cats.report.TestCaseListener;
+import com.endava.cats.report.har.HarArchiveBuilder;
+import com.endava.cats.report.har.HarModels.HarArchive;
 import com.endava.cats.util.CatsUtil;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.KeyValuePair;
@@ -27,6 +30,7 @@ import io.quarkus.arc.Unremovable;
 import io.quarkus.runtime.annotations.RegisterForReflection;
 import jakarta.inject.Inject;
 import org.apache.commons.lang3.StringUtils;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
 import picocli.CommandLine;
 
 import java.io.File;
@@ -71,6 +75,8 @@ import java.util.stream.Stream;
                 "    cats replay Test42 --stateful",
                 "", "  Export Test 42 and its upstream producer chain as a reusable --functionalFlow YAML file:",
                 "    cats replay Test42 --exportFlow reproducer-flow.yml",
+                "", "  Export Test 1 and Test 2 to a standard HAR 1.2 archive without executing HTTP calls:",
+                "    cats replay Test1,Test2 --exportHar reproducer.har",
                 "", "  Retry all failed (error) tests from the default cats-report folder:",
                 "    cats replay --errors"},
         versionProvider = VersionProvider.class)
@@ -100,6 +106,9 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
     @Inject
     @CommandLine.ArgGroup(heading = "%n@|bold,underline Authentication Options:|@%n", exclusive = false)
     AuthArguments authArguments;
+
+    @Inject
+    ReportingArguments reportingArguments;
 
     @CommandLine.Option(names = {"-D", "--debug"},
             description = "Set CATS log level to ALL. Useful for diagnosing when raising bugs")
@@ -158,6 +167,13 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
     @CommandLine.Option(names = {"--exportFlow"},
             description = "Export the selected test(s) and their upstream producer chain as a runnable --functionalFlow YAML file without executing HTTP calls")
     File exportFlowFile;
+
+    @CommandLine.Option(names = {"--exportHar"},
+            description = "Export the selected test case(s) to a standard HAR 1.2 file without executing HTTP calls")
+    File exportHarFile;
+
+    @ConfigProperty(name = "quarkus.application.version", defaultValue = "1.0.0")
+    String appVersion = "1.0.0";
 
     record ProducerLink(CatsTestCase producerTest, String sourceSelector, String oldValue, String variableName) {
     }
@@ -739,8 +755,13 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
         if (testCases.isEmpty()) {
             return;
         }
-        if (exportFlowFile != null) {
-            exportSelectedTestsAsFlow(testCases);
+        if (exportFlowFile != null || exportHarFile != null) {
+            if (exportFlowFile != null) {
+                exportSelectedTestsAsFlow(testCases);
+            }
+            if (exportHarFile != null) {
+                exportSelectedTestsAsHar(testCases);
+            }
             return;
         }
         if (!this.initReportingPath()) {
@@ -755,6 +776,28 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
 
         if (stats != null && !curl) {
             printSummary(stats, testCases.size());
+        }
+    }
+
+    private void exportSelectedTestsAsHar(List<String> testCaseFiles) {
+        try {
+            List<CatsTestCase> loaded = new ArrayList<>(testCaseFiles.size());
+            for (String fileName : testCaseFiles) {
+                CatsTestCase testCase = loadTestCaseFile(fileName);
+                applyCurlOverrides(testCase);
+                loaded.add(testCase);
+            }
+            ReportingArguments effectiveReporting = reportingArguments != null ? reportingArguments : new ReportingArguments();
+            HarArchive archive = HarArchiveBuilder.build(loaded, appVersion, effectiveReporting);
+            Path outPath = exportHarFile.toPath();
+            if (outPath.getParent() != null) {
+                Files.createDirectories(outPath.getParent());
+            }
+            Files.writeString(outPath, HarArchiveBuilder.toJson(archive), StandardCharsets.UTF_8);
+            logger.complete("Exported {} test case(s) to HAR 1.2 archive {}", archive.log().entries().size(), outPath.toAbsolutePath());
+        } catch (IOException e) {
+            exitCode = CatsExitCode.RUNTIME_ERROR;
+            logger.error("Failed to export HAR file {}: {}", exportHarFile, e.getMessage());
         }
     }
 

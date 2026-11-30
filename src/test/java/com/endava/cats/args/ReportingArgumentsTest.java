@@ -127,7 +127,7 @@ class ReportingArgumentsTest {
 
         Assertions.assertThatThrownBy(() -> commandLine.parseArgs("--reportFormat", "PDF"))
                 .isInstanceOf(CommandLine.ParameterException.class)
-                .hasMessageContaining("expected one of [HTML_ONLY, HTML_JS, JUNIT, WFC_REPORT]");
+                .hasMessageContaining("expected one of [HTML_ONLY, HTML_JS, JUNIT, WFC_REPORT, SARIF, HAR]");
     }
 
     @Test

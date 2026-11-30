@@ -123,12 +123,13 @@ A good CI pipeline can gate server errors and high-severity security findings fi
 ### Stage 1 — Gate Every PR on High-Severity Errors or New Regressions
 ```shell
 # Option A: Fail on server errors (except 501) and retained high-severity security findings
+# Combine report formats in one run: JUNIT (CI test summary), SARIF (GitHub Code Scanning), HAR (HTTP archive)
 cats -c openapi.yml -s https://ci-env.example.com \
   -H "Authorization=Bearer $$API_TOKEN" \
   --profile ci \
   -b -k \
   --stopAfterTimeInSec 120 \
-  --reportFormat JUNIT \
+  --reportFormat JUNIT,SARIF,HAR \
   --qualityGate "errors<1"
 
 # Option B: Compare apples-to-apples against a baseline report and fail ONLY on new regressions

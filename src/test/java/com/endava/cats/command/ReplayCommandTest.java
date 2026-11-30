@@ -707,6 +707,96 @@ class ReplayCommandTest {
                 .endsWith(" --data-binary @- 'http://localhost/upload'");
     }
 
+    @Test
+    void shouldExportSelectedTestsAsHar12WithOverridesWithoutExecutingHttpCalls(@TempDir Path dir) throws Exception {
+        CatsTestCase tc = new CatsTestCase();
+        tc.setTestId("Test 7");
+        tc.setFuzzer("HappyPath");
+        tc.setResult("error");
+        tc.setResultReason("Unexpected response code: 500");
+        tc.setServer("http://localhost:8080");
+        tc.setFullRequestPath("http://localhost:8080/pets?filter=dogs");
+        tc.setRequest(CatsRequest.builder()
+                .httpMethod("POST")
+                .url("http://localhost:8080/pets?filter=dogs")
+                .headers(List.of(
+                        new KeyValuePair<>("Content-Type", "application/json"),
+                        new KeyValuePair<>("Authorization", "Bearer raw-secret-token")))
+                .payload("{\"name\":\"Rex\",\"password\":\"initial-pass\",\"auth\":{\"clientSecret\":\"initial-secret\"}}")
+                .sendBody(true)
+                .build());
+        tc.setResponse(CatsResponse.builder()
+                .responseCode(500)
+                .responseTimeInMs(88)
+                .jsonBody(com.google.gson.JsonParser.parseString("{\"error\":\"boom\",\"clientSecret\":\"resp-secret\"}"))
+                .build());
+        Path testFile = dir.resolve("Test7.json");
+        Files.writeString(testFile, JsonUtils.GSON.toJson(tc));
+
+        Path harOutput = dir.resolve("out/reproducer.har");
+        replayCommand.tests = new String[]{testFile.toString()};
+        replayCommand.exportHarFile = harOutput.toFile();
+        replayCommand.headersMap = new HashMap<>(Map.of("X-Replay", "true"));
+        replayCommand.refDataMap = new HashMap<>(Map.of("name", "Max", "password", "override-secret-pass"));
+        ReflectionTestUtils.setField(replayCommand, "server", "https://staging.example.com");
+
+        replayCommand.run();
+
+        Mockito.verifyNoInteractions(serviceCaller);
+        Assertions.assertThat(replayCommand.getExitCode()).isEqualTo(CommandLine.ExitCode.OK);
+        Assertions.assertThat(harOutput).exists();
+
+        String content = Files.readString(harOutput);
+        Assertions.assertThat(content)
+                .doesNotContain("raw-secret-token", "initial-pass", "override-secret-pass", "initial-secret", "resp-secret");
+        com.google.gson.JsonObject root = com.google.gson.JsonParser.parseString(content).getAsJsonObject();
+        com.google.gson.JsonObject log = root.getAsJsonObject("log");
+        Assertions.assertThat(log.get("version").getAsString()).isEqualTo("1.2");
+        Assertions.assertThat(log.getAsJsonArray("entries")).hasSize(1);
+        com.google.gson.JsonObject entry = log.getAsJsonArray("entries").get(0).getAsJsonObject();
+        com.google.gson.JsonObject req = entry.getAsJsonObject("request");
+        Assertions.assertThat(req.get("url").getAsString()).isEqualTo("https://staging.example.com/pets?filter=dogs");
+        Assertions.assertThat(req.getAsJsonObject("postData").get("text").getAsString())
+                .contains("\"name\":\"Max\"", "$$password", "$$auth_clientSecret");
+        Assertions.assertThat(req.getAsJsonArray("headers").toString()).contains("X-Replay", "$$Authorization");
+        Assertions.assertThat(entry.getAsJsonObject("response").get("status").getAsInt()).isEqualTo(500);
+        Assertions.assertThat(entry.getAsJsonObject("response").getAsJsonObject("content").get("text").getAsString())
+                .contains("[REDACTED]");
+        Assertions.assertThat(entry.getAsJsonObject("_cats").get("testId").getAsString()).isEqualTo("Test 7");
+    }
+
+    @Test
+    void shouldExportBothFlowAndHarWhenCombinedWithoutExecutingHttpCalls(@TempDir Path dir) throws Exception {
+        CatsTestCase tc = new CatsTestCase();
+        tc.setTestId("Test 9");
+        tc.setFuzzer("HappyPath");
+        tc.setResult("error");
+        tc.setContractPath("/pets");
+        tc.setPath("/pets");
+        tc.setRequest(CatsRequest.builder()
+                .httpMethod("GET")
+                .url("http://localhost:8080/pets")
+                .build());
+        tc.setResponse(CatsResponse.builder().responseCode(500).body("{}").build());
+        Path testFile = dir.resolve("Test9.json");
+        Files.writeString(testFile, JsonUtils.GSON.toJson(tc));
+
+        Path flowOut = dir.resolve("combined-flow.yml");
+        Path harOut = dir.resolve("combined.har");
+        replayCommand.tests = new String[]{testFile.toString()};
+        replayCommand.exportFlowFile = flowOut.toFile();
+        replayCommand.exportHarFile = harOut.toFile();
+
+        replayCommand.run();
+
+        Mockito.verifyNoInteractions(serviceCaller);
+        Assertions.assertThat(replayCommand.getExitCode()).isEqualTo(CommandLine.ExitCode.OK);
+        Assertions.assertThat(flowOut).exists();
+        Assertions.assertThat(harOut).exists();
+        Assertions.assertThat(Files.readString(flowOut)).contains("steps:");
+        Assertions.assertThat(Files.readString(harOut)).contains("\"version\": \"1.2\"");
+    }
+
     private static MultipartEncoder.Result binaryMultipartBody() {
         return MultipartEncoder.encode("{\"file\":\"cats_file:src/test/resources/multipart/all-bytes.bin\"}", true,
                 Map.of(), _ -> false);

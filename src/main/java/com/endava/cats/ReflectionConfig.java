@@ -46,6 +46,8 @@ import com.endava.cats.model.TimeExecution;
 import com.endava.cats.model.TimeExecutionDetails;
 import com.endava.cats.command.model.ComparisonResult;
 import com.endava.cats.report.TestCaseExporter;
+import com.endava.cats.report.har.HarModels;
+import com.endava.cats.report.sarif.SarifModels;
 import com.endava.cats.report.wfc.CatsWfcFaultCategory;
 import com.endava.cats.report.ProblemCard;
 import com.endava.cats.report.ProblemMessage;
@@ -306,6 +308,15 @@ import java.util.UUID;
         ExpectedResponse.class, ExpectedResponse.Outcome.class,
         ProfileLoader.Profile.class,
         CatsTestReport.JunitTestSuite.class,
+        CatsTestReport.JunitTestCase.class,
+        SarifModels.SarifLog.class, SarifModels.SarifRun.class, SarifModels.SarifTool.class,
+        SarifModels.SarifDriver.class, SarifModels.SarifRule.class, SarifModels.SarifResult.class,
+        SarifModels.SarifMessage.class, SarifModels.SarifLocation.class, SarifModels.SarifPhysicalLocation.class,
+        SarifModels.SarifArtifactLocation.class, SarifModels.SarifRegion.class, SarifModels.SarifLogicalLocation.class,
+        HarModels.HarArchive.class, HarModels.HarLog.class, HarModels.HarCreator.class,
+        HarModels.HarEntry.class, HarModels.HarRequest.class, HarModels.HarPostData.class,
+        HarModels.HarResponse.class, HarModels.HarContent.class, HarModels.HarNameValue.class,
+        HarModels.HarTimings.class, HarModels.HarCatsMetadata.class,
         Locale.class, BigDecimal.class, BigInteger.class,
         LocalDate.class, LocalDateTime.class, OffsetDateTime.class, OffsetTime.class, ZonedDateTime.class,
         Instant.class, Duration.class, Period.class, ZoneOffset.class, DateTimeFormatter.class, LocalTime.class, ZoneId.class, ChronoUnit.class,

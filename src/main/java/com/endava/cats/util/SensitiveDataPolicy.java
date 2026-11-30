@@ -180,6 +180,9 @@ public final class SensitiveDataPolicy {
             if (headers.shouldMaskRequest(testCase, header)) {
                 String variable = headerEnvironmentVariable(header.getKey());
                 reportingArguments.registerSensitiveHeaders(Set.of(header.getKey()));
+                if (header.getValue() != null) {
+                    reportingArguments.registerSensitiveValue(String.valueOf(header.getValue()));
+                }
                 reportingArguments.registerReplayEnvironmentVariable(variable);
                 header.setValue(placeholder(variable));
             }
@@ -190,6 +193,7 @@ public final class SensitiveDataPolicy {
         for (KeyValuePair<String, String> header : Optional.ofNullable(response.getHeaders()).orElseGet(List::of)) {
             if (reportingArguments.shouldMaskHeader(header.getKey())) {
                 reportingArguments.registerSensitiveHeaders(Set.of(header.getKey()));
+                reportingArguments.registerSensitiveValue(header.getValue());
                 header.setValue(REDACTED);
             }
         }
@@ -804,6 +808,7 @@ public final class SensitiveDataPolicy {
                     String variable = queryEnvironmentVariable(queryName);
                     if (registerReplayVars) {
                         reportingArguments.registerReplayEnvironmentVariable(variable);
+                        parsed.queryParameterValues(queryName).forEach(reportingArguments::registerSensitiveValue);
                     }
                     int valueCount = parsed.queryParameterValues(queryName).size();
                     builder.removeAllQueryParameters(queryName);
