@@ -46,14 +46,16 @@ class TriageEngineTest {
     void shouldDistinguishMissingRoutesBodyReferencesAndUnresolvedPathParameters(@TempDir Path dir) throws IOException {
         write(dir, 1, test("HappyPath", "Should return [2XX]", "GET", "/reports", 404, "", "{}", null));
         write(dir, 2, test("HappyPath", "Should return [2XX]", "POST", "/orders", 404,
-                "{\\\"customerId\\\":\\\"c-404\\\",\\\"note\\\":\\\"x\\\"}", "{\\\"message\\\":\\\"Customer not found\\\"}", null));
+                "{\\\"customerId\\\":\\\"c-404\\\",\\\"customer\\\":{\\\"id\\\":\\\"c-1\\\"},\\\"note\\\":\\\"x\\\"}", "{\\\"message\\\":\\\"Customer not found\\\"}", null));
         write(dir, 3, test("HappyPath", "Should return [2XX]", "GET", "/stores/{storeId}/orders/{orderId}", 404, "", "{}", null));
 
         TriageReport report = triage(dir);
 
         Assertions.assertThat(occurrences(report)).extracting(TriageOccurrence::category)
                 .containsExactlyInAnyOrder("ROUTE_NOT_FOUND_404", "UNRESOLVED_BODY_REFERENCE_404", "UNRESOLVED_PATH_PARAM_404");
-        Assertions.assertThat(occurrence(report, "UNRESOLVED_BODY_REFERENCE_404").remediation()).contains("customerId");
+        Assertions.assertThat(occurrence(report, "UNRESOLVED_BODY_REFERENCE_404").remediation())
+                .contains("customerId", "customer.id")
+                .doesNotContain("customer#id");
         Assertions.assertThat(occurrence(report, "UNRESOLVED_PATH_PARAM_404").remediation()).contains("POST /stores/{storeId}/orders", "orderId");
     }
 

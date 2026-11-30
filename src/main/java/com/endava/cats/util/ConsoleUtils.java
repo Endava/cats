@@ -14,7 +14,7 @@ import java.util.regex.Pattern;
  */
 public abstract class ConsoleUtils {
     private static final String QUARKUS_PROXY_SUFFIX = "_Subclass";
-    private static final String REGEX_TO_REMOVE_FROM_FUZZER_NAMES = "TrimValidate|ValidateTrim|SanitizeValidate|ValidateSanitize|Fuzzer";
+    private static final String REGEX_TO_REMOVE_FROM_FUZZER_NAMES = "Fuzzer";
 
     private static final Pattern ANSI_REMOVE_PATTERN = Pattern.compile("\u001B\\[[;\\d]*m");
     public static final String SEPARATOR = "  ";

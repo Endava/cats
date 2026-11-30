@@ -24,14 +24,14 @@ class DynamicValueResolverTest {
     @Test
     void shouldResolveVariablesBeforeEvaluatingDsl() {
         Assertions.assertThat(DynamicValueResolver.resolve(
-                        "T(java.lang.String).valueOf(${number})", Map.of("number", "42")))
-                .isEqualTo("42");
+                        "#(upper(${label}))", Map.of("label", "cats")))
+                .isEqualTo("CATS");
     }
 
     @Test
-    void shouldApplyExistingParserBehaviorToUnknownVariables() {
+    void shouldLeaveUnknownVariablesUnchanged() {
         Assertions.assertThat(DynamicValueResolver.resolve("Bearer ${missing}", Map.of()))
-                .isEqualTo("Bearer missing");
+                .isEqualTo("Bearer ${missing}");
     }
 
     @Test
@@ -63,8 +63,10 @@ class DynamicValueResolverTest {
                 .isEqualTo(5L);
         Assertions.assertThat(DynamicValueResolver.resolveAsTypedValue("#(bool)", Map.of()))
                 .isInstanceOf(Boolean.class);
-        Assertions.assertThat(DynamicValueResolver.coerceScalarIfOriginalWasTyped("T(Double).valueOf(1.5)", "1.5"))
+        Assertions.assertThat(DynamicValueResolver.coerceScalarIfOriginalWasTyped("#(float(1.5))", "1.5"))
                 .isEqualTo(1.5d);
+        Assertions.assertThat(DynamicValueResolver.coerceScalarIfOriginalWasTyped("T(Double).valueOf(1.5)", "1.5"))
+                .isEqualTo("1.5");
         Assertions.assertThat(DynamicValueResolver.coerceScalarIfOriginalWasTyped(null, null)).isNull();
     }
 

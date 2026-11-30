@@ -20,7 +20,6 @@ import com.endava.cats.command.model.MutatorEntry;
 import com.endava.cats.command.model.PathDetailsEntry;
 import com.endava.cats.command.model.PathListEntry;
 import com.endava.cats.command.model.ValidContractEntry;
-import com.endava.cats.dsl.CatsDSLParser;
 import com.endava.cats.fuzzer.special.mutators.api.CustomMutatorConfig;
 import com.endava.cats.model.CatsRequest;
 import com.endava.cats.model.CatsResponse;
@@ -50,7 +49,6 @@ import com.endava.cats.report.ProblemCard;
 import com.endava.cats.report.ProblemMessage;
 import com.endava.cats.report.ProblemPage;
 import com.endava.cats.report.SummaryReportContext;
-import com.endava.cats.util.CatsRandom;
 import com.endava.cats.util.KeyValuePair;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.jayway.jsonpath.internal.function.PassthruPathFunction;
@@ -236,8 +234,6 @@ import io.swagger.v3.parser.reference.OpenAPI31Traverser;
 import io.swagger.v3.parser.reference.OpenAPIDereferencer;
 import net.minidev.asm.ConvertDate;
 import net.minidev.asm.DefaultConverter;
-import org.apache.commons.lang3.RandomStringUtils;
-import org.apache.commons.lang3.StringUtils;
 import tools.jackson.databind.DeserializationConfig;
 import tools.jackson.databind.JavaType;
 import tools.jackson.databind.SerializationConfig;
@@ -260,7 +256,6 @@ import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
-import java.util.Base64;
 import java.util.Locale;
 import java.util.UUID;
 
@@ -308,9 +303,7 @@ import java.util.UUID;
         ExpectedResponse.class, ExpectedResponse.Outcome.class,
         ProfileLoader.Profile.class,
         CatsTestReport.JunitTestSuite.class,
-        CatsDSLParser.class, CatsRandom.class,
-        Base64.Encoder.class, Base64.Decoder.class, Base64.class, Locale.class, BigDecimal.class, BigInteger.class,
-        StringUtils.class, RandomStringUtils.class,
+        Locale.class, BigDecimal.class, BigInteger.class,
         LocalDate.class, LocalDateTime.class, OffsetDateTime.class, OffsetTime.class, ZonedDateTime.class,
         Instant.class, Duration.class, Period.class, ZoneOffset.class, DateTimeFormatter.class, LocalTime.class, ZoneId.class, ChronoUnit.class,
         String.class, UUID.class, ConvertDate.class, DefaultConverter.class,

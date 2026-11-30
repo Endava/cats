@@ -6,12 +6,8 @@ import com.endava.cats.annotations.FieldFuzzer;
 import com.endava.cats.annotations.HeaderFuzzer;
 import com.endava.cats.annotations.HttpFuzzer;
 import com.endava.cats.annotations.Linter;
-import com.endava.cats.annotations.SanitizeAndValidate;
 import com.endava.cats.annotations.SecondPhaseFuzzer;
 import com.endava.cats.annotations.SpecialFuzzer;
-import com.endava.cats.annotations.TrimAndValidate;
-import com.endava.cats.annotations.ValidateAndSanitize;
-import com.endava.cats.annotations.ValidateAndTrim;
 import com.endava.cats.annotations.WhitespaceFuzzer;
 import com.endava.cats.args.util.ProfileLoader;
 import com.endava.cats.fuzzer.api.Fuzzer;
@@ -155,7 +151,7 @@ public class FilterArguments {
 
     @CommandLine.Option(names = {"--skipFields", "--skipField"},
             description = "A comma separated list of fields (and their nested subfields) that will be skipped by all Fuzzers. " +
-                    "Supports both dot (@|bold address.city|@) and @|bold #|@ (@|bold address#city|@) paths", split = ",")
+                    "Use dot notation for nested paths (e.g. @|bold address.city|@)", split = ",")
     private List<String> skipFields;
 
     @CommandLine.Option(names = {"--skipHeaders", "--skipHeader"},
@@ -618,8 +614,6 @@ public class FilterArguments {
                 List<String> allowedFuzzers = processSuppliedFuzzers();
                 allowedFuzzers = this.removeSkippedFuzzersGlobally(allowedFuzzers);
                 allowedFuzzers = this.removeSpecialFuzzers(allowedFuzzers);
-                allowedFuzzers = this.removeBasedOnTrimStrategy(allowedFuzzers);
-                allowedFuzzers = this.removeBasedOnSanitizationStrategy(allowedFuzzers);
                 List<String> secondPhaseNames = this.getSecondPhaseFuzzers().stream().map(Object::toString).toList();
                 allowedFuzzers = allowedFuzzers.stream().filter(f -> !secondPhaseNames.contains(f)).toList();
                 fuzzersToBeRun.addAll(allowedFuzzers);
@@ -676,31 +670,12 @@ public class FilterArguments {
      */
     public List<Fuzzer> getAllRegisteredFuzzers() {
         if (allCatsFuzzers.isEmpty()) {
-            List<String> interimFuzzersList = fuzzers.stream().map(Object::toString).toList();
-            interimFuzzersList = this.removeBasedOnTrimStrategy(interimFuzzersList);
-
-            List<String> finalFuzzersList = this.removeBasedOnSanitizationStrategy(interimFuzzersList);
-
-            allCatsFuzzers.addAll(fuzzers.stream().filter(fuzzer -> finalFuzzersList.contains(fuzzer.toString()))
-                    .sorted(Comparator.comparing(fuzzer -> fuzzer.getClass().getSimpleName())).toList());
+            allCatsFuzzers.addAll(fuzzers.stream()
+                    .sorted(Comparator.comparing(fuzzer -> fuzzer.getClass().getSimpleName()))
+                    .toList());
         }
 
         return allCatsFuzzers;
-    }
-
-    List<String> removeBasedOnSanitizationStrategy(List<String> currentFuzzers) {
-        Class<? extends Annotation> filterAnnotation = processingArguments.isSanitizeFirst() ? ValidateAndSanitize.class : SanitizeAndValidate.class;
-        List<String> trimFuzzers = this.filterFuzzersByAnnotationWhenCheckArgumentSupplied(true, filterAnnotation);
-
-        return currentFuzzers.stream().filter(fuzzer -> !trimFuzzers.contains(fuzzer)).toList();
-    }
-
-    List<String> removeBasedOnTrimStrategy(List<String> currentFuzzers) {
-        Class<? extends Annotation> filterAnnotation = processingArguments.getEdgeSpacesStrategy() == ProcessingArguments.TrimmingStrategy.TRIM_AND_VALIDATE
-                ? ValidateAndTrim.class : TrimAndValidate.class;
-        List<String> trimFuzzers = this.filterFuzzersByAnnotationWhenCheckArgumentSupplied(true, filterAnnotation);
-
-        return currentFuzzers.stream().filter(fuzzer -> !trimFuzzers.contains(fuzzer)).toList();
     }
 
     private List<String> processSuppliedFuzzers() {
@@ -958,14 +933,12 @@ public class FilterArguments {
 
     /**
      * Returns the total number of fuzzers that will be run, excluding those that are annotated with
-     * {@link TrimAndValidate}, {@link SanitizeAndValidate}, {@link SpecialFuzzer} and {@link Linter}.
+     * {@link SpecialFuzzer} and {@link Linter}.
      *
      * @return the total number of fuzzers to be run
      */
     public long getTotalFuzzers() {
         return fuzzers.stream()
-                .filter(fuzzer -> !AnnotationUtils.isAnnotationDeclaredLocally(TrimAndValidate.class, fuzzer.getClass()))
-                .filter(fuzzer -> !AnnotationUtils.isAnnotationDeclaredLocally(SanitizeAndValidate.class, fuzzer.getClass()))
                 .filter(fuzzer -> AnnotationUtils.findAnnotation(fuzzer.getClass(), SpecialFuzzer.class) == null)
                 .filter(fuzzer -> AnnotationUtils.findAnnotation(fuzzer.getClass(), Linter.class) == null)
                 .filter(fuzzer -> checkArguments.isIncludeControlChars() || AnnotationUtils.findAnnotation(fuzzer.getClass(), ControlCharFuzzer.class) == null)

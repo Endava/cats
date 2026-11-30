@@ -278,7 +278,7 @@ class FunctionalFlowFuzzerTest {
                     body:
                       name: "Plan-A"
                       count: "#(randomInt(1,5))"
-                      enabled: "T(java.lang.Boolean).TRUE"
+                      enabled: "#(bool(true))"
                       tags: ["tag1", "tag2"]
                       nested:
                         tier: "GOLD"
@@ -370,8 +370,8 @@ class FunctionalFlowFuzzerTest {
                         - "size($) == 5"
                         - "request.extraMeta.region == 'EMEA'"
                         - "request.extraMeta.tier == 'GOLD'"
-                        - "T(java.time.LocalDate).now().isAfter(T(java.time.LocalDate).parse(expiry.toString()))"
-                        - "!T(java.time.LocalDate).now().isBefore(T(java.time.LocalDate).parse(expiry.toString()))"
+                        - "expiry < '#(today)'"
+                        - "expiry matches '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'"
                   - name: getCreatedPlan
                     description: Verify cross-step $steps and $prev references
                     GET: /billing-plans/${steps.createPlan.response.id}

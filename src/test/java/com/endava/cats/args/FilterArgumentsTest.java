@@ -70,8 +70,8 @@ class FilterArgumentsTest {
     @CsvSource({"checkHeaders,CheckSecurityHeadersFuzzer,RemoveFieldsFuzzer",
             "checkFields,RemoveFieldsFuzzer,CheckSecurityHeadersFuzzer",
             "checkHttp,HappyPathFuzzer,CheckSecurityHeadersFuzzer", "includeControlChars,LeadingControlCharsInHeadersFuzzer,LeadingWhitespacesInHeadersFuzzer",
-            "includeEmojis,LeadingMultiCodePointEmojisInFieldsTrimValidateFuzzer,LeadingControlCharsInHeadersFuzzer",
-            "includeWhitespaces,LeadingWhitespacesInFieldsTrimValidateFuzzer,LeadingControlCharsInHeadersFuzzer",
+            "includeEmojis,LeadingMultiCodePointEmojisInFieldsFuzzer,LeadingControlCharsInHeadersFuzzer",
+            "includeWhitespaces,LeadingWhitespacesInFieldsFuzzer,LeadingControlCharsInHeadersFuzzer",
             "includeContract,TopLevelElementsLinter,LeadingWhitespacesInHeadersFuzzer"})
     void shouldReturnCheckHeadersFuzzers(String argument, String matching, String notMatching) {
         ReflectionTestUtils.setField(checkArguments, argument, true);
@@ -88,7 +88,7 @@ class FilterArgumentsTest {
         ReflectionTestUtils.setField(checkArguments, "includeContract", true);
         List<String> fuzzers = filterArguments.getFirstPhaseFuzzersForPath();
 
-        Assertions.assertThat(fuzzers).contains("LeadingControlCharsInHeadersFuzzer", "LeadingWhitespacesInHeadersFuzzer", "LeadingMultiCodePointEmojisInFieldsTrimValidateFuzzer"
+        Assertions.assertThat(fuzzers).contains("LeadingControlCharsInHeadersFuzzer", "LeadingWhitespacesInHeadersFuzzer", "LeadingMultiCodePointEmojisInFieldsFuzzer"
                 , "RemoveFieldsFuzzer", "CheckSecurityHeadersFuzzer", "SingleElementArrayToScalarFieldsFuzzer",
                         "DuplicateItemsInUniqueArraysFieldsFuzzer", "FreeFormObjectFieldsFuzzer",
                         "FreeFormArrayItemsFieldsFuzzer", "Base64DecoderBoundaryFieldsFuzzer", "EncodedAuthenticationHeadersFuzzer",
@@ -218,34 +218,6 @@ class FilterArgumentsTest {
         ReflectionTestUtils.setField(filterArguments, "fuzzersToBeRunComputed", true);
 
         Assertions.assertThat(filterArguments.getFirstPhaseFuzzersForPath()).containsOnly("HappyPathFuzzer");
-    }
-
-    @Test
-    void shouldRemoveValidateAndSanitizeFuzzers() {
-        ReflectionTestUtils.setField(processingArguments, "sanitizationStrategy", ProcessingArguments.SanitizationStrategy.SANITIZE_AND_VALIDATE);
-        Assertions.assertThat(filterArguments.removeBasedOnSanitizationStrategy(List.of("AbugidasInStringFieldsSanitizeValidateFuzzer", "AbugidasInStringFieldsValidateSanitizeFuzzer")))
-                .containsOnly("AbugidasInStringFieldsSanitizeValidateFuzzer");
-    }
-
-    @Test
-    void shouldRemoveSanitizeAndValidateFuzzers() {
-        ReflectionTestUtils.setField(processingArguments, "sanitizationStrategy", ProcessingArguments.SanitizationStrategy.VALIDATE_AND_SANITIZE);
-        Assertions.assertThat(filterArguments.removeBasedOnSanitizationStrategy(List.of("AbugidasInStringFieldsSanitizeValidateFuzzer", "AbugidasInStringFieldsValidateSanitizeFuzzer")))
-                .containsOnly("AbugidasInStringFieldsValidateSanitizeFuzzer");
-    }
-
-    @Test
-    void shouldRemoveValidateAndTrimFuzzers() {
-        ReflectionTestUtils.setField(processingArguments, "edgeSpacesStrategy", ProcessingArguments.TrimmingStrategy.TRIM_AND_VALIDATE);
-        Assertions.assertThat(filterArguments.removeBasedOnTrimStrategy(List.of("LeadingControlCharsInFieldsTrimValidateFuzzer", "LeadingControlCharsInFieldsValidateTrimFuzzer")))
-                .containsOnly("LeadingControlCharsInFieldsTrimValidateFuzzer");
-    }
-
-    @Test
-    void shouldRemoveTrimAndValidateFuzzers() {
-        ReflectionTestUtils.setField(processingArguments, "edgeSpacesStrategy", ProcessingArguments.TrimmingStrategy.VALIDATE_AND_TRIM);
-        Assertions.assertThat(filterArguments.removeBasedOnTrimStrategy(List.of("LeadingControlCharsInFieldsTrimValidateFuzzer", "LeadingControlCharsInFieldsValidateTrimFuzzer")))
-                .containsOnly("LeadingControlCharsInFieldsValidateTrimFuzzer");
     }
 
     @Test

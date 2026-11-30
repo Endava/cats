@@ -52,7 +52,9 @@ class RemediationsTest {
         var context = new ClassificationContext(Set.of(), Map.of(), Map.of(), Map.of(), Set.of(), null, null);
         var message = new ErrorMessage("invalid", "invalid", false);
         assertThat(Remediations.crossField(test("Fuzzer", "2XX", 400), message, context).remediation()).contains("--refData", "--correlations");
-        assertThat(Remediations.fieldDomain(test("Fuzzer", "2XX", 400), "parent.child", message).remediation()).contains("parent#child", "--refData");
+        assertThat(Remediations.fieldDomain(test("Fuzzer", "2XX", 400), "parent.child", message).remediation())
+                .contains("\"parent.child\"", "--refData")
+                .doesNotContain("parent#child", "use #");
     }
 
     private TriageTestCase test(String fuzzer, String expected, int status) {

@@ -4,8 +4,6 @@ import com.endava.cats.annotations.FieldFuzzer;
 import com.endava.cats.annotations.HeaderFuzzer;
 import com.endava.cats.annotations.HttpFuzzer;
 import com.endava.cats.annotations.Linter;
-import com.endava.cats.annotations.ValidateAndSanitize;
-import com.endava.cats.annotations.ValidateAndTrim;
 import com.endava.cats.args.util.ProfileLoader;
 import com.endava.cats.command.model.ConfigOptions;
 import com.endava.cats.command.model.FuzzerListEntry;
@@ -94,16 +92,13 @@ public class ListCommand implements Runnable, CommandLine.IExitCodeGenerator {
     /**
      * Constructs a new instance of the {@code ListCommand} class.
      *
-     * @param fuzzersList   an instance containing a list of fuzzers, excluding those annotated with {@code ValidateAndTrim} or {@code ValidateAndSanitize}
+     * @param fuzzersList   an instance containing all registered fuzzers
      * @param formats       an instance containing a list of OpenAPI formats, including their matching formats
      * @param mutators      an instance containing a list of mutators
      * @param profileLoader an instance of the {@code ProfileLoader} class
      */
     public ListCommand(ProfileLoader profileLoader, @Any Instance<Fuzzer> fuzzersList, @Any Instance<OpenAPIFormat> formats, @Any Instance<Mutator> mutators) {
-        this.fuzzersList = fuzzersList.stream()
-                .filter(fuzzer -> AnnotationUtils.findAnnotation(fuzzer.getClass(), ValidateAndTrim.class) == null)
-                .filter(fuzzer -> AnnotationUtils.findAnnotation(fuzzer.getClass(), ValidateAndSanitize.class) == null)
-                .toList();
+        this.fuzzersList = fuzzersList.stream().toList();
         this.formats = formats.stream().flatMap(format -> format.matchingFormats().stream()).sorted().toList();
         this.mutators = mutators.stream().map(m -> new MutatorEntry(m.getClass().getSimpleName(), m.description())).sorted().toList();
         this.profileLoader = profileLoader;

@@ -963,9 +963,9 @@ class FuzzingDataFactoryTest {
         FuzzingData get = dataList.stream().filter(data -> data.getMethod() == HttpMethod.GET).findFirst().orElseThrow();
         FuzzingData post = dataList.stream().filter(data -> data.getMethod() == HttpMethod.POST).findFirst().orElseThrow();
         Assertions.assertThat(get.getSkippedFuzzersForPath()).containsExactly("Jumbo", "ControlChars");
-        Assertions.assertThat(get.shouldSkipFuzzerForPath("LeadingControlCharsInFieldsTrimValidateFuzzer")).isTrue();
+        Assertions.assertThat(get.shouldSkipFuzzerForPath("LeadingControlCharsInFieldsFuzzer")).isTrue();
         Assertions.assertThat(post.getSkippedFuzzersForPath()).containsExactly("Jumbo");
-        Assertions.assertThat(post.shouldSkipFuzzerForPath("LeadingControlCharsInFieldsTrimValidateFuzzer")).isFalse();
+        Assertions.assertThat(post.shouldSkipFuzzerForPath("LeadingControlCharsInFieldsFuzzer")).isFalse();
     }
 
     @Test

@@ -474,17 +474,6 @@ public final class FieldCorrelationEvaluator {
                 return compareOperands(leftVal, rightVal, op.trim());
             }
         }
-        if (atom.startsWith("T(")) {
-            Map<String, String> ctx = new LinkedHashMap<>(Optional.ofNullable(variables).orElse(Map.of()));
-            if (requestJson != null) {
-                ctx.put("request", requestJson);
-            }
-            if (responseJson != null) {
-                ctx.put("response", responseJson);
-            }
-            String evaluated = DynamicValueResolver.resolve(atom, ctx);
-            return Boolean.parseBoolean(evaluated);
-        }
         Object truthy = resolveOperand(atom, requestJson, responseJson, response, variables);
         return Boolean.parseBoolean(String.valueOf(truthy));
     }

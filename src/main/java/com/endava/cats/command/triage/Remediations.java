@@ -42,13 +42,12 @@ final class Remediations {
     }
 
     static ClusterClassification.Explanation fieldDomain(TriageTestCase testCase, String field, ErrorMessage message) {
-        String hashField = field.replace('.', '#');
         return new ClusterClassification.Explanation(
                 "Server rejected the value that %s sent in fuzzed field [%s] (%s)".formatted(testCase.fuzzer(), field, message.signature()),
                 ("Compare the rejected value with the server's constraint and the contract for %s. If this is an intentional domain constraint, "
-                        + "pin \"%s\" to a known-valid value in --refData under the path-only key \"%s\" (use # for nesting); this makes %s and other "
+                        + "pin \"%s\" to a known-valid value in --refData under the path-only key \"%s\"; this makes %s and other "
                         + "boundary fuzzers skip it and reduces coverage. --correlations cannot override a field the fuzzer is mutating.")
-                        .formatted(field, hashField, testCase.path(), testCase.fuzzer()));
+                        .formatted(field, field, testCase.path(), testCase.fuzzer()));
     }
 
     static ClusterClassification.Explanation crossField(TriageTestCase testCase, ErrorMessage message, ClassificationContext context) {

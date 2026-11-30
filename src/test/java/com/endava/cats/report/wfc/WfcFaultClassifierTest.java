@@ -471,7 +471,7 @@ class WfcFaultClassifierTest {
     @ParameterizedTest
     @CsvSource({
             "POST, 200, AlternativeDateTimeFormatsFieldsFuzzer",
-            "POST, 201, LeadingWhitespacesInFieldsTrimValidateFuzzer",
+            "POST, 201, LeadingWhitespacesInFieldsFuzzer",
             "GET, 200, AcceptLanguageHeadersFuzzer",
             "POST, 400, RemoveFieldsFuzzer",
             "GET, 406, HappyPathFuzzer",

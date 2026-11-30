@@ -1,2 +1,2 @@
 all:
-  X-XE-CorrelationId: "T(java.util.UUID).randomUUID().toString()"
+  X-XE-CorrelationId: "#(uuid)"

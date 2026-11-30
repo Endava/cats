@@ -345,7 +345,7 @@ class FieldCorrelationEvaluatorTest {
         Assertions.assertThat(FieldCorrelationEvaluator.evaluateBooleanExpression(
                 "size($) == 2", "{}", "[10,20]", resp, stepVars)).isTrue();
         Assertions.assertThat(FieldCorrelationEvaluator.evaluateBooleanExpression(
-                "T(org.apache.commons.lang3.StringUtils).isNotBlank('x')", "{}", resp.getBody(), resp, stepVars)).isTrue();
+                "T(org.apache.commons.lang3.StringUtils).isNotBlank('x')", "{}", resp.getBody(), resp, stepVars)).isFalse();
         Assertions.assertThat(FieldCorrelationEvaluator.evaluateBooleanExpression(
                 "true == true & false == false & 'a=b' == 'a=b' & \"x|y\" == \"x|y\" & 5 <= 5",
                 "{}", resp.getBody(), resp, stepVars)).isTrue();

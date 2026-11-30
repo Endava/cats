@@ -99,7 +99,7 @@ public class ReportingArguments {
 
     @CommandLine.Option(names = {"--mask"},
             description = "A list of headers, query parameters, or request/response body fields to mask when logging into console or in report files. " +
-                    "Supports leaf names (@|bold password|@) and nested dot/@|bold #|@ paths (@|bold credentials.clientSecret|@). " +
+                    "Supports leaf names (@|bold password|@) and nested dot paths (@|bold credentials.clientSecret|@). " +
                     "Request values are replaced with @|underline $$name|@ so test cases can be replayed with environment variables; response values are replaced with @|underline [REDACTED]|@", split = ",")
     private Set<String> mask;
 
@@ -109,7 +109,7 @@ public class ReportingArguments {
 
     @CommandLine.Option(names = {"--maskFields"},
             description = "A list of request/response body fields to mask when logging into console or in report files (does not mask HTTP headers). " +
-                    "Supports leaf names (@|bold password|@) and nested dot/@|bold #|@ paths (@|bold credentials.clientSecret|@). " +
+                    "Supports leaf names (@|bold password|@) and nested dot paths (@|bold credentials.clientSecret|@). " +
                     "Request values are replaced with @|underline $$name|@ so test cases can be replayed with environment variables; response values are replaced with @|underline [REDACTED]|@", split = ",")
     private Set<String> maskFields;
 

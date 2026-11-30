@@ -98,7 +98,7 @@ final class NotFoundClassifier {
                 .map(PayloadFields::primitiveFields)
                 .orElse(List.of()).stream()
                 .filter(field -> RefDataMiner.isIdKey(field.key()))
-                .map(field -> field.path().replace('.', '#'))
+                .map(PayloadFields.PrimitiveField::path)
                 .toList();
         return idFields.isEmpty() ? "the referenced body fields" : String.join(", ", idFields);
     }

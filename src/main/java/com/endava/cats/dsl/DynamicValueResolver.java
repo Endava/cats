@@ -53,7 +53,7 @@ public final class DynamicValueResolver {
 
     /**
      * Resolves a dynamic value and preserves scalar boolean/numeric types when the original expression
-     * is a standalone {@code #(...)} or {@code T(...)} call.
+     * is a standalone {@code #(...)} call.
      *
      * @param rawExpr the raw expression string
      * @param context variables available to the resolver
@@ -69,7 +69,7 @@ public final class DynamicValueResolver {
             return resolved;
         }
         String trimmed = rawExpr.trim();
-        if ((!trimmed.startsWith("#(") && !trimmed.startsWith("T(")) || EXPLICIT_STRING_CAST.matcher(trimmed).matches()) {
+        if (!trimmed.startsWith("#(") || EXPLICIT_STRING_CAST.matcher(trimmed).matches()) {
             return resolved;
         }
         if ("true".equalsIgnoreCase(resolved) || "false".equalsIgnoreCase(resolved)) {

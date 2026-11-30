@@ -2,7 +2,7 @@ steps:
   - name: First upload
     POST: /cases/case-1/evidence/uploads
     headers:
-      X-XE-IdempotencyKey: "T(java.util.UUID).randomUUID().toString()"
+      X-XE-IdempotencyKey: "#(uuid)"
     body:
       file: "cats_file:src/test/resources/multipart/all-bytes.bin"
       evidenceType: OTHER
@@ -11,7 +11,7 @@ steps:
   - name: Second upload
     POST: /cases/case-1/evidence/uploads
     headers:
-      X-XE-IdempotencyKey: "T(java.util.UUID).randomUUID().toString()"
+      X-XE-IdempotencyKey: "#(uuid)"
     body:
       file: "cats_file:src/test/resources/multipart/all-bytes.bin"
       evidenceType: OTHER

@@ -289,7 +289,7 @@ all:
    - **`!=` is `false` when the field is absent** (use `is null` to test absence).
    - **Always quote string literals** (`'RECURRING'`). An unquoted right-hand token that matches a field name is read as that field. An unquoted token containing `.` or `#` (e.g. `a@b.com`, `1.2.3`) never matches.
    - `|` and `&` split expressions even as single characters outside quotes, so quote regexes: `code matches '^(A|B)$'`.
-5. **Typed `set:` values**: Standalone `#(...)` and `T(...)` calls preserve numeric/boolean JSON types when they evaluate to a number or boolean (`#(randomInt(1,100))`, `#(bool)`). YAML literals (`unitPrice: 15`, `active: true`), lists, and objects are also inserted with their native types.
+5. **Typed `set:` values**: Standalone `#(...)` calls preserve numeric/boolean JSON types when they evaluate to a number or boolean (`#(randomInt(1,100))`, `#(bool)`). YAML literals (`unitPrice: 15`, `active: true`), lists, and objects are also inserted with their native types.
 6. **Silent no-ops**:
    - A nested `set:` (`billing.schedule`) whose parent object is missing from the payload (e.g. removed by `OnlyRequiredFields`) does nothing. Only top-level fields and existing parents are created.
    - Only the first `[*]` array in a rule is expanded. If that array is missing or empty, the whole rule is skipped, including its non-wildcard keys.
@@ -313,7 +313,6 @@ all:
   - `response.<fieldPath>` — reads from the received JSON response body
   - `status` / `responseTimeMs` — HTTP status code integer and response latency in ms
   - `size($)` / `size(<fieldPath>)` — number of properties or elements on the root JSON object/array or a nested array
-  - `T(...)` — full SpEL boolean expression evaluated against `request` and `response` (e.g., `T(java.time.LocalDate).now().isAfter(T(java.time.LocalDate).parse(expiry.toString()))`)
   - `$steps.<stepName>.response.<fieldPath>` / `$steps.<stepName>.request.<fieldPath>` / `$steps.<stepName>.status` — cross-step & cross-endpoint reference to any earlier step
   - `$prev.response.<fieldPath>` / `$prev.request.<fieldPath>` / `$prev.status` — reference to the immediately preceding step
   - `${varName}` — variable extracted by an earlier step's `save:` block
@@ -324,7 +323,7 @@ all:
 
 Anywhere in `flows.yml`, `correlations.yml`, `refData.yml`, or `headers.yml`, you can use the placeholders below.
 
-Types: standalone `#(...)` and `T(...)` expressions are automatically converted to a JSON number/boolean when they evaluate to one. Use YAML literals (`unitPrice: 15`, `active: true`) for static numeric/boolean fields.
+Types: standalone `#(...)` expressions are automatically converted to a JSON number/boolean when they evaluate to one. Use YAML literals (`unitPrice: 15`, `active: true`) for static numeric/boolean fields.
 
 - **`${varName}`** — value extracted by a prior step (`save:`) or defined in `variables:`
 - **`$$ENV_VAR`** — environment variable read from the process environment (or `--envFile` / `./.env`) and masked in reports. Works both standalone (`"$$API_AUTH"`) and embedded (`"Bearer $$API_TOKEN"`). Single-quote it in shells, because bash expands `$$` inside double quotes.
@@ -347,15 +346,15 @@ Types: standalone `#(...)` and `T(...)` expressions are automatically converted 
 
 ### When to Use `--refData` (`-R`) vs. `--correlations` vs. `--headers` (`-H`)
 - **`--headers` (`headers.yml`) / `-H`**: For HTTP headers (`-H` for global headers; `headers.yml` when scoping headers by path or HTTP method like `"POST /orders"`).
-- **`--refData` (`refData.yml`) / `-R`**: For **pinned reference or domain-validated values** (such as pre-existing resource IDs or fields with business checksums like Luhn card numbers `payload#number: "4111111111111111"`). Pinned fields are not overwritten by runtime resource reuse, and are skipped by `MinLengthExactValues` / `MaxLengthExactValues` / `AllFieldsAtMaxBoundary` / numeric boundary fuzzers.
+- **`--refData` (`refData.yml`) / `-R`**: For **pinned reference or domain-validated values** (such as pre-existing resource IDs or fields with business checksums like Luhn card numbers `payload.number: "4111111111111111"`). Pinned fields are not overwritten by runtime resource reuse, and are skipped by `MinLengthExactValues` / `MaxLengthExactValues` / `AllFieldsAtMaxBoundary` / numeric boundary fuzzers.
 - **`--correlations` (`correlations.yml`)**: For **conditional cross-field rules** (`when` $\rightarrow$ `set` / `omit`) that keep interdependent fields consistent while still allowing all boundary and field fuzzers to test those fields.
 
 Both `refData.yml` and `headers.yml` support:
 - **`all`** — applied to all paths
 - **Exact contract path templates (`"/customers/{customerId}/orders"`) and wildcard prefixes (`"/orders*"`)**
 - **HTTP method scoping (`"POST /orders"`, `"PUT /orders*"`)** — applied only to the specified HTTP method. Precedence: exact method+path > exact path > method+wildcard > wildcard > `all`.
-- **Nested fields**: `#`-notation (`shippingAddress#country`) or dot-notation (`shippingAddress.country`), normalized identically across all fuzzers and runtime resource reuse
-- **Dynamic expressions (`#(...)`, `T(...)`, `$$ENV_VAR`)** and **`omit: [...]`** to remove fields from payloads and skip fuzzing them
+- **Nested fields**: standard dot notation (`shippingAddress.country`), normalized identically across all fuzzers and runtime resource reuse
+- **Dynamic expressions (`#(...)`, `$$ENV_VAR`)** and **`omit: [...]`** to remove fields from payloads and skip fuzzing them
 
 **refData notes:**
 - Pinning a path parameter disables runtime resource reuse for it on the matched scope, so non-`DELETE` tests hit that pinned ID.

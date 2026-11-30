@@ -1,5 +1,5 @@
 variables:
-  idemKey: "T(java.util.UUID).randomUUID().toString()"
+  idemKey: "#(uuid)"
 steps:
   - name: First upload
     POST: /cases/case-1/evidence/uploads
