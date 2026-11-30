@@ -69,17 +69,6 @@ public class FilesArguments {
     @Getter
     private FunctionalFlowDocument securityFlowDocument;
 
-
-    @CommandLine.Option(names = {"-K", "--errorLeaksKeywords"},
-            description = "A properties file with error leaks keywords that will be used when processing responses to detect potential error leaks. If one of these keyword is found, the test case will be marked as error")
-    @Setter
-    private File errorLeaksKeywords;
-
-    @CommandLine.Option(names = {"--fuzzersConfig"},
-            description = "A properties file with Fuzzer configuration that changes default Fuzzer's expected HTTP response codes. Configuration keys are prefixed with the Fuzzer name")
-    @Setter
-    private File fuzzersConfig;
-
     @CommandLine.Option(names = {"--urlParams"},
             description = "A comma separated list of @|bold name:value|@ or @|bold name=value|@ pairs of parameters to be replaced inside the URLs", split = ",")
     @Setter
@@ -104,11 +93,6 @@ public class FilesArguments {
             description = "A YAML file with additional query parameters that will be passed along with the request. This can be used to pass non-documented query params")
     @Setter
     private File queryFile;
-
-    @CommandLine.Option(names = {"--pathsRunOrder"},
-            description = "A file with the order in which the paths will be executed. The paths are on each line. The order from file will drive the execution order")
-    @Setter
-    private File pathsOrderFile;
 
     @CommandLine.Option(names = {"-Q", "--queryParam"},
             description = "Specifies additional query parameters (@|bold name=value|@) that will be passed along with the request. This can be used to pass non-documented query params. When supplied it will be applied to ALL paths. " +
@@ -186,14 +170,11 @@ public class FilesArguments {
         if (other == null || other == this) {
             return;
         }
-        this.errorLeaksKeywords = other.errorLeaksKeywords;
-        this.fuzzersConfig = other.fuzzersConfig;
         this.params = other.params;
         this.urlParamsArguments = other.urlParamsArguments;
         this.headersFile = other.headersFile;
         this.headersMap = other.headersMap;
         this.queryFile = other.queryFile;
-        this.pathsOrderFile = other.pathsOrderFile;
         this.queryParamsArguments = other.queryParamsArguments;
         this.refDataFile = other.refDataFile;
         this.refDataArguments = other.refDataArguments;
@@ -227,13 +208,7 @@ public class FilesArguments {
         loadPathsOrder();
     }
 
-    public void loadPathsOrder() throws IOException {
-        if (pathsOrderFile != null) {
-            pathsOrder = Files.readAllLines(pathsOrderFile.toPath());
-            log.config(AnsiUtils.bold("Paths order file: {}"),
-                    AnsiUtils.blue(pathsOrderFile.getCanonicalPath()));
-            return;
-        }
+    public void loadPathsOrder() {
         CatsProjectConfig projectConfig = getProjectConfig();
         if (projectConfig != null && !projectConfig.pathsRunOrder().isEmpty()) {
             pathsOrder = new ArrayList<>(projectConfig.pathsRunOrder());
@@ -242,7 +217,7 @@ public class FilesArguments {
             return;
         }
         pathsOrder = Collections.emptyList();
-        log.debug("No paths order file provided");
+        log.debug("No paths order configured");
     }
 
     public void loadMutators() throws IOException {
@@ -544,56 +519,33 @@ public class FilesArguments {
     }
 
     /**
-     * Loads the content of the file provided as argument in the {@code --fuzzersConfig} argument.
-     *
-     * @throws IOException if something goes wrong
+     * Loads per-fuzzer custom configuration from the {@code fuzzersConfig:} section of {@code cats.yml}.
      */
-    public void loadFuzzConfigProperties() throws IOException {
+    public void loadFuzzConfigProperties() {
         fuzzConfigProperties = new Properties();
         CatsProjectConfig projectConfig = getProjectConfig();
         if (projectConfig != null && !projectConfig.fuzzersConfig().isEmpty()) {
             fuzzConfigProperties.putAll(projectConfig.fuzzersConfig());
             log.config(AnsiUtils.bold("Fuzzers custom configuration from config: {} entries"),
                     AnsiUtils.blue(projectConfig.fuzzersConfig().size()));
-        }
-        if (fuzzersConfig == null) {
-            if (fuzzConfigProperties.isEmpty()) {
-                log.debug("No Fuzzer custom configuration provided!");
-            }
             return;
         }
-
-        log.config(AnsiUtils.bold("Fuzzers custom configuration: {}"),
-                AnsiUtils.blue(fuzzersConfig));
-        try (InputStream stream = new FileInputStream(fuzzersConfig)) {
-            fuzzConfigProperties.load(stream);
-        }
+        log.debug("No Fuzzer custom configuration provided!");
     }
 
     /**
-     * Loads the content of the file provided as argument in the {@code --errorLeaksKeywords} argument.
-     *
-     * @throws IOException if something goes wrong
+     * Loads custom error-leak keywords from the {@code errorLeaksKeywords:} section of {@code cats.yml}.
      */
-    public void loadErrorLeaksKeywords() throws IOException {
+    public void loadErrorLeaksKeywords() {
         errorLeaksKeywordsList = new HashSet<>();
         CatsProjectConfig projectConfig = getProjectConfig();
         if (projectConfig != null && !projectConfig.errorLeaksKeywords().isEmpty()) {
             errorLeaksKeywordsList.addAll(projectConfig.errorLeaksKeywords());
             log.config(AnsiUtils.bold("Error leaks keywords from config: {} keyword(s)"),
                     AnsiUtils.blue(projectConfig.errorLeaksKeywords().size()));
-        }
-        if (errorLeaksKeywords == null) {
-            if (errorLeaksKeywordsList.isEmpty()) {
-                log.debug("No error leaks keywords file provided!");
-            }
             return;
         }
-
-        errorLeaksKeywordsList.addAll(Files.readAllLines(errorLeaksKeywords.toPath()));
-
-        log.config(AnsiUtils.bold("Error leaks keywords file: {}"),
-                AnsiUtils.blue(errorLeaksKeywords.getCanonicalPath()));
+        log.debug("No error leaks keywords configured!");
     }
 
     /**

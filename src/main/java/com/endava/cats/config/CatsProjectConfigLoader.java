@@ -48,8 +48,7 @@ public final class CatsProjectConfigLoader {
     private static final Set<String> PATH_VALUED_OPTIONS = Set.of(
             "contract", "headers", "refData", "queryParams", "correlations", "correlate", "wfcAuth",
             "baseline", "target", "envFile", "profileFile", "functionalFlow", "securityFlow",
-            "sslKeystore", "mutators", "operationPrefixMapFile", "fuzzersConfig",
-            "errorLeaksKeywords", "pathsRunOrder", "output", "report", "words");
+            "sslKeystore", "mutators", "operationPrefixMapFile", "output", "report", "words");
 
     private static final Set<String> SCRIPT_PATH_OPTIONS = Set.of("authRefreshScript", "ars");
 

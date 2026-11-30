@@ -26,9 +26,11 @@ import java.util.Set;
 class FilesArgumentsTest {
 
     @Test
-    void shouldLoadFuzzConfig() throws IOException {
-        FilesArguments filesArguments = new FilesArguments();
-        ReflectionTestUtils.setField(filesArguments, "fuzzersConfig", new File("src/test/resources/fuzzConfig.properties"));
+    void shouldLoadFuzzConfig() {
+        Properties props = new Properties();
+        props.setProperty("DummyAcceptHeaders.expectedResponseCode", "403");
+        FilesArguments filesArguments = filesArgumentsWithProjectConfig(props, Set.of(), List.of());
+
         filesArguments.loadFuzzConfigProperties();
         String existingProperty = filesArguments.getFuzzConfigProperties().getProperty("DummyAcceptHeaders.expectedResponseCode");
         String nonExistingProperty = filesArguments.getFuzzConfigProperties().getProperty("DummyAcceptHeaders.expectedScenario");
@@ -38,14 +40,28 @@ class FilesArgumentsTest {
     }
 
     @Test
-    void shouldLoadErrorLeaksFile() throws IOException {
-        FilesArguments filesArguments = new FilesArguments();
-        ReflectionTestUtils.setField(filesArguments, "errorLeaksKeywords", new File("src/test/resources/error_leaks.txt"));
+    void shouldLoadErrorLeaksKeywordsFromProjectConfig() {
+        FilesArguments filesArguments = filesArgumentsWithProjectConfig(
+                new Properties(), Set.of("this is an error leak", "which is very bad"), List.of());
+
         filesArguments.loadErrorLeaksKeywords();
 
         Set<String> errorLeaksKeywords = filesArguments.getErrorLeaksKeywordsList();
         Assertions.assertThat(errorLeaksKeywords).hasSize(2)
                 .containsOnly("this is an error leak", "which is very bad");
+    }
+
+    private static FilesArguments filesArgumentsWithProjectConfig(Properties fuzzersConfig,
+                                                                  Set<String> errorLeaksKeywords,
+                                                                  List<String> pathsRunOrder) {
+        CatsProjectConfig projectConfig = new CatsProjectConfig(
+                Path.of("cats.yml"), true, Map.of(), Map.of(), Map.of(), Map.of(), Map.of(),
+                Map.of(), List.of(), Map.of(), fuzzersConfig, errorLeaksKeywords, pathsRunOrder);
+        ConfigOptions configOptions = new ConfigOptions();
+        configOptions.setProjectConfig(projectConfig);
+        FilesArguments filesArguments = new FilesArguments();
+        ReflectionTestUtils.setField(filesArguments, "configOptions", configOptions);
+        return filesArguments;
     }
 
     @Test
@@ -275,9 +291,9 @@ class FilesArgumentsTest {
     }
 
     @Test
-    void shouldLoadPathsOrder() throws Exception {
-        FilesArguments filesArguments = new FilesArguments();
-        filesArguments.setPathsOrderFile(new File("src/test/resources/paths.order"));
+    void shouldLoadPathsOrder() {
+        FilesArguments filesArguments = filesArgumentsWithProjectConfig(
+                new Properties(), Set.of(), List.of("/path1", "/path2"));
         filesArguments.loadPathsOrder();
         Assertions.assertThat(filesArguments.getPathsOrder()).hasSize(2).containsExactly("/path1", "/path2");
     }
@@ -386,8 +402,6 @@ class FilesArgumentsTest {
 
         Path cliHeadersFile = tempDir.resolve("headers.yml");
         Files.writeString(cliHeadersFile, "all:\n  Authorization: \"Bearer file\"\n");
-        Path cliFuzzProps = tempDir.resolve("fuzz.properties");
-        Files.writeString(cliFuzzProps, "FuzzerA.expectedResponseCode=422\n");
         Path cliCorrelations = tempDir.resolve("correlations.yml");
         Files.writeString(cliCorrelations, """
                 - paths: ["/orders"]
@@ -404,7 +418,6 @@ class FilesArgumentsTest {
         filesArguments.setRefDataArguments(Map.of("currency", "USD"));
         filesArguments.setQueryParamsArguments(Map.of("limit", "50"));
         filesArguments.setUrlParamsArguments(Map.of("tenantId", "from-cli"));
-        filesArguments.setFuzzersConfig(cliFuzzProps.toFile());
         filesArguments.setCorrelationsFile(cliCorrelations.toFile());
 
         filesArguments.loadConfig();
@@ -421,7 +434,7 @@ class FilesArgumentsTest {
         Assertions.assertThat(filesArguments.getUrlParam("tenantId")).isEqualTo("from-cli");
         Assertions.assertThat(filesArguments.getUrlParam("version")).isEqualTo("v1");
         Assertions.assertThat(filesArguments.getFuzzConfigProperties().getProperty("FuzzerA.expectedResponseCode"))
-                .isEqualTo("422");
+                .isEqualTo("403");
         Assertions.assertThat(filesArguments.getFuzzConfigProperties().getProperty("FuzzerB.expectedResponseCode"))
                 .isEqualTo("404");
         Assertions.assertThat(filesArguments.getErrorLeaksKeywordsList()).containsExactly("ConfigLeak");
