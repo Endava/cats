@@ -382,26 +382,34 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
             exitCodeDueToErrors = CatsExitCode.RUNTIME_ERROR;
             throw e;
         } finally {
-            executionStopController.finishSession();
-            ExecutionSummary executionSummary = testCaseListener.endSession();
-            if (fuzzingCompleted && !reportingArguments.isConsoleOutputSuppressed()) {
-                this.printSuggestions();
-                this.printUnresolvedParameters();
-            }
-            if (testCaseListener.isBaselineUsageError()) {
-                exitCodeDueToErrors = CatsExitCode.USAGE;
-            } else if (!parameterError && executionSummary != null && executionSummary.outcome().status() == RunOutcome.Status.FAILED) {
-                exitCodeDueToErrors = CatsExitCode.RUNTIME_ERROR;
-            }
-            if (!parameterError) {
-                emitJsonSummaryIfRequested(executionSummary);
-            }
-            if (reportingArguments.isQuiet() || reportingArguments.isJsonOutput()) {
-                reportingArguments.restoreLogDataAfterSuppression();
-            }
-            if (executionSummary != null && executionEventPublisher.hasSubscribers()) {
-                executionEventPublisher.publish(new CatsExecutionEvent.SessionEnded(Instant.now(), executionSummary));
-            }
+            finishSession(fuzzingCompleted, parameterError);
+        }
+    }
+
+    private void finishSession(boolean fuzzingCompleted, boolean parameterError) {
+        executionStopController.finishSession();
+        ExecutionSummary executionSummary = testCaseListener.endSession();
+        if (fuzzingCompleted && !reportingArguments.isConsoleOutputSuppressed()) {
+            this.printSuggestions();
+            this.printUnresolvedParameters();
+        }
+        updateFinalExitCode(executionSummary, parameterError);
+        if (!parameterError) {
+            emitJsonSummaryIfRequested(executionSummary);
+        }
+        if (reportingArguments.isQuiet() || reportingArguments.isJsonOutput()) {
+            reportingArguments.restoreLogDataAfterSuppression();
+        }
+        if (executionSummary != null && executionEventPublisher.hasSubscribers()) {
+            executionEventPublisher.publish(new CatsExecutionEvent.SessionEnded(Instant.now(), executionSummary));
+        }
+    }
+
+    private void updateFinalExitCode(ExecutionSummary executionSummary, boolean parameterError) {
+        if (testCaseListener.isBaselineUsageError()) {
+            exitCodeDueToErrors = CatsExitCode.USAGE;
+        } else if (!parameterError && executionSummary != null && executionSummary.outcome().status() == RunOutcome.Status.FAILED) {
+            exitCodeDueToErrors = CatsExitCode.RUNTIME_ERROR;
         }
     }
 

@@ -44,6 +44,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Stream;
 
 /**
@@ -96,10 +97,7 @@ public final class HarArchiveBuilder {
             writer.name("entries");
             writer.beginArray();
             for (CatsTestCase tc : (Iterable<CatsTestCase>) testCases::iterator) {
-                Optional<HarEntry> entry = toEntry(tc, reportingArguments);
-                if (entry.isPresent()) {
-                    HAR_GSON.toJson(entry.get(), HarEntry.class, writer);
-                }
+                toEntry(tc, reportingArguments).ifPresent(entry -> HAR_GSON.toJson(entry, HarEntry.class, writer));
             }
             writer.endArray();
             writer.endObject();
@@ -228,7 +226,7 @@ public final class HarArchiveBuilder {
         String masked = requestSide
                 ? SensitiveDataPolicy.maskPayloadForDisplay(body, reportingArguments)
                 : SensitiveDataPolicy.maskResponseBodyForDisplay(body, reportingArguments);
-        java.util.Set<String> explicitMasks = reportingArguments.getExplicitFieldMasks();
+        Set<String> explicitMasks = reportingArguments.getExplicitFieldMasks();
         String trimmed = masked.trim();
         if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
             return maskSensitiveJsonBody(masked, explicitMasks, requestSide);
@@ -239,7 +237,7 @@ public final class HarArchiveBuilder {
         return masked;
     }
 
-    private static String maskSensitiveJsonBody(String json, java.util.Set<String> explicitMasks, boolean requestSide) {
+    private static String maskSensitiveJsonBody(String json, Set<String> explicitMasks, boolean requestSide) {
         try {
             JsonElement parsed = JsonParser.parseString(json);
             if (maskSensitiveJsonElement(parsed, "", explicitMasks, requestSide)) {
@@ -252,7 +250,7 @@ public final class HarArchiveBuilder {
     }
 
     private static boolean maskSensitiveJsonElement(JsonElement element, String parentPath,
-                                                    java.util.Set<String> explicitMasks, boolean requestSide) {
+                                                    Set<String> explicitMasks, boolean requestSide) {
         if (element instanceof JsonObject obj) {
             return maskSensitiveJsonObject(obj, parentPath, explicitMasks, requestSide);
         }
@@ -263,7 +261,7 @@ public final class HarArchiveBuilder {
     }
 
     private static boolean maskSensitiveJsonObject(JsonObject obj, String parentPath,
-                                                   java.util.Set<String> explicitMasks, boolean requestSide) {
+                                                   Set<String> explicitMasks, boolean requestSide) {
         boolean modified = false;
         for (String key : new ArrayList<>(obj.keySet())) {
             String fieldPath = parentPath.isEmpty() ? key : parentPath + "#" + key;
@@ -282,7 +280,7 @@ public final class HarArchiveBuilder {
     }
 
     private static boolean maskSensitiveJsonArray(JsonArray arr, String parentPath, boolean sensitiveKey,
-                                                  java.util.Set<String> explicitMasks, boolean requestSide) {
+                                                  Set<String> explicitMasks, boolean requestSide) {
         boolean modified = false;
         for (int i = 0; i < arr.size(); i++) {
             JsonElement item = arr.get(i);
@@ -310,7 +308,7 @@ public final class HarArchiveBuilder {
                 : SensitiveDataPolicy.REDACTED;
     }
 
-    private static String maskSensitiveFormBody(String formBody, java.util.Set<String> explicitMasks) {
+    private static String maskSensitiveFormBody(String formBody, Set<String> explicitMasks) {
         String[] pairs = formBody.split("&", -1);
         List<String> out = new ArrayList<>(pairs.length);
         boolean modified = false;
@@ -334,18 +332,19 @@ public final class HarArchiveBuilder {
         return modified ? String.join("&", out) : formBody;
     }
 
-    private static boolean isSensitiveField(String key, String fieldPath, java.util.Set<String> explicitMasks) {
-        if (SensitiveDataPolicy.isSensitiveHeader(key, java.util.Set.of(), false)) {
+    private static boolean isSensitiveField(String key, String fieldPath, Set<String> explicitMasks) {
+        if (SensitiveDataPolicy.isSensitiveHeader(key, Set.of(), false)) {
             return true;
         }
         return explicitMasks.stream().anyMatch(mask -> SensitiveDataPolicy.matchesFieldMask(fieldPath, mask));
     }
 
     private static String resolveResponseMimeType(CatsResponse response, List<HarNameValue> headers) {
-        Optional<String> fromHeader = findHeaderValue(headers, "Content-Type");
-        if (fromHeader.isPresent()) {
-            return fromHeader.get();
-        }
+        return findHeaderValue(headers, "Content-Type")
+                .orElseGet(() -> fallbackResponseMimeType(response));
+    }
+
+    private static String fallbackResponseMimeType(CatsResponse response) {
         String contentType = response.getResponseContentType();
         if (StringUtils.isNotBlank(contentType) && !CatsResponse.unknownContentType().equalsIgnoreCase(contentType)) {
             return contentType;

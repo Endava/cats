@@ -65,27 +65,44 @@ public final class DynamicValueResolver {
     }
 
     public static Object coerceScalarIfOriginalWasTyped(String rawExpr, String resolved) {
-        if (rawExpr == null || resolved == null) {
+        if (resolved == null || !isCoercibleShorthand(rawExpr)) {
             return resolved;
         }
-        String trimmed = rawExpr.trim();
-        if (!trimmed.startsWith("#(") || EXPLICIT_STRING_CAST.matcher(trimmed).matches()) {
-            return resolved;
-        }
-        if ("true".equalsIgnoreCase(resolved) || "false".equalsIgnoreCase(resolved)) {
+        if (isBooleanLiteral(resolved)) {
             return Boolean.valueOf(resolved);
         }
         if (resolved.matches("-?\\d+")) {
-            try {
-                return Long.parseLong(resolved);
-            } catch (NumberFormatException _) {
-                return resolved;
-            }
+            return coerceLong(resolved);
         }
-        if (resolved.matches("-?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?") && (resolved.contains(".") || resolved.contains("e") || resolved.contains("E"))) {
+        if (isFloatingPointLiteral(resolved)) {
             return coerceFiniteDouble(resolved);
         }
         return resolved;
+    }
+
+    private static boolean isCoercibleShorthand(String rawExpr) {
+        if (rawExpr == null) {
+            return false;
+        }
+        String trimmed = rawExpr.trim();
+        return trimmed.startsWith("#(") && !EXPLICIT_STRING_CAST.matcher(trimmed).matches();
+    }
+
+    private static boolean isBooleanLiteral(String value) {
+        return "true".equalsIgnoreCase(value) || "false".equalsIgnoreCase(value);
+    }
+
+    private static boolean isFloatingPointLiteral(String value) {
+        return value.matches("-?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?")
+                && (value.contains(".") || value.contains("e") || value.contains("E"));
+    }
+
+    private static Object coerceLong(String resolved) {
+        try {
+            return Long.parseLong(resolved);
+        } catch (NumberFormatException _) {
+            return resolved;
+        }
     }
 
     private static Object coerceFiniteDouble(String resolved) {

@@ -1,5 +1,6 @@
 package com.endava.cats.dsl.impl;
 
+import com.endava.cats.dsl.api.Parser;
 import com.endava.cats.util.CatsRandom;
 import io.quarkus.test.junit.QuarkusTest;
 import org.junit.jupiter.api.BeforeEach;
@@ -149,9 +150,9 @@ class ShorthandFunctionParserTest {
         @DisplayName("Should resolve request, response, and path JSON expressions inside helper functions")
         void shouldResolveJsonContextExpressionsInsideHelpers() {
             Map<String, String> context = Map.of(
-                    com.endava.cats.dsl.api.Parser.REQUEST, "{\"name\":\"alice\",\"email\":\"ALICE@CATS.IO\",\"count\":7,\"uuid\":\"req-uuid\"}",
-                    com.endava.cats.dsl.api.Parser.RESPONSE, "{\"code\":\"  ab-12  \"}",
-                    com.endava.cats.dsl.api.Parser.PATH, "{\"slug\":\"pet-store\"}");
+                    Parser.REQUEST, "{\"name\":\"alice\",\"email\":\"ALICE@CATS.IO\",\"count\":7,\"uuid\":\"req-uuid\"}",
+                    Parser.RESPONSE, "{\"code\":\"  ab-12  \"}",
+                    Parser.PATH, "{\"slug\":\"pet-store\"}");
 
             assertThat(parser.parse("#(upper(${request.name}))", context)).isEqualTo("ALICE");
             assertThat(parser.parse("#(lower($request.email))", context)).isEqualTo("alice@cats.io");
@@ -169,7 +170,7 @@ class ShorthandFunctionParserTest {
         @DisplayName("Should support substring and replace with literals, context values, and nested shorthands")
         void shouldSupportSubstringAndReplace() {
             Map<String, String> context = Map.of(
-                    com.endava.cats.dsl.api.Parser.REQUEST, "{\"id\":\"ord-12345\",\"phone\":\"+40-712-345\"}");
+                    Parser.REQUEST, "{\"id\":\"ord-12345\",\"phone\":\"+40-712-345\"}");
 
             assertThat(parser.parse("#(substring(abcdef, 1, 4))", Map.of())).isEqualTo("bcd");
             assertThat(parser.parse("#(substr(abcdef, 2))", Map.of())).isEqualTo("cdef");

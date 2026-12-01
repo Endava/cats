@@ -46,7 +46,7 @@ public final class CatsConfigDiscovery {
 
         Optional<String> explicitArg = extractOptionValue(safeArgs, "--configFile", "--config-file");
         if (explicitArg.isPresent()) {
-            return Optional.of(resolveExplicitConfig(explicitArg.get(), baseDir));
+            return explicitArg.map(path -> resolveExplicitConfig(path, baseDir));
         }
 
         List<Path> legacyCandidates = new ArrayList<>();
@@ -87,12 +87,15 @@ public final class CatsConfigDiscovery {
 
     private static Optional<DiscoveredConfig> findInContractDirectory(String[] args, Path baseDir,
                                                                       List<Path> legacyCandidates) {
-        Optional<String> contractArg = extractOptionValue(args, "-c", "--contract");
-        if (contractArg.isEmpty() || contractArg.get().isBlank() || isRemoteUrl(contractArg.get())) {
-            return Optional.empty();
-        }
+        return extractOptionValue(args, "-c", "--contract")
+                .filter(contract -> !contract.isBlank() && !isRemoteUrl(contract))
+                .flatMap(contract -> findConfigNearContract(contract, baseDir, legacyCandidates));
+    }
+
+    private static Optional<DiscoveredConfig> findConfigNearContract(String contract, Path baseDir,
+                                                                     List<Path> legacyCandidates) {
         try {
-            Path contractPath = Path.of(contractArg.get());
+            Path contractPath = Path.of(contract);
             Path resolved = (contractPath.isAbsolute() ? contractPath : baseDir.resolve(contractPath))
                     .toAbsolutePath().normalize();
             return findInDirectory(resolved.getParent(), legacyCandidates).map(path -> new DiscoveredConfig(path, false));

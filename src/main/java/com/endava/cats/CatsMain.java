@@ -19,7 +19,6 @@ import jakarta.inject.Inject;
 import org.fusesource.jansi.Ansi;
 import picocli.CommandLine;
 
-import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -108,11 +107,11 @@ public class CatsMain implements QuarkusApplication {
 
     private void loadConfigIfSupplied(CommandLine commandLine, String... args) {
         resetConfigOptions();
-        Optional<CatsConfigDiscovery.DiscoveredConfig> discovered = CatsConfigDiscovery.discover(args);
-        if (discovered.isEmpty()) {
-            return;
-        }
-        CatsConfigDiscovery.DiscoveredConfig found = discovered.get();
+        CatsConfigDiscovery.discover(args)
+                .ifPresent(found -> applyDiscoveredConfig(commandLine, found));
+    }
+
+    private void applyDiscoveredConfig(CommandLine commandLine, CatsConfigDiscovery.DiscoveredConfig found) {
         CatsProjectConfig projectConfig = CatsProjectConfigLoader.load(found.path(), found.explicit());
         CatsConfigDefaultProvider.validateOptionKeys(commandLine, projectConfig);
         if (configOptions != null) {

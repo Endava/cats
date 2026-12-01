@@ -8,13 +8,16 @@ import com.endava.cats.logging.PrettyLevel;
 import jakarta.inject.Singleton;
 import lombok.Getter;
 import lombok.Setter;
+import org.fusesource.jansi.Ansi;
 import picocli.CommandLine;
 
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -125,7 +128,7 @@ public class ReportingArguments {
     private final Set<String> runtimeSensitiveHeaders = new HashSet<>();
     private final Set<String> runtimeSensitiveQueryParams = new HashSet<>();
     private final Map<SensitiveFieldKey, RuntimeSensitiveField> runtimeSensitiveFields = new LinkedHashMap<>();
-    private final Set<String> runtimeSensitiveValues = new java.util.LinkedHashSet<>();
+    private final Set<String> runtimeSensitiveValues = new LinkedHashSet<>();
     private final Set<String> replayEnvironmentVariables = new HashSet<>();
 
     private record SensitiveFieldKey(String fieldPath, String rawTemplate) {
@@ -203,10 +206,10 @@ public class ReportingArguments {
     private void applyConfiguredColor() {
         if (color) {
             PrettyLogger.enableColors();
-            org.fusesource.jansi.Ansi.setEnabled(true);
+            Ansi.setEnabled(true);
         } else {
             PrettyLogger.disableColors();
-            org.fusesource.jansi.Ansi.setEnabled(false);
+            Ansi.setEnabled(false);
         }
     }
 
@@ -353,7 +356,7 @@ public class ReportingArguments {
         if (SensitiveDataPolicy.REDACTED.equals(value) || SensitiveDataPolicy.ENV_VAR_PATTERN.matcher(value).find()) {
             return false;
         }
-        String trimmedLower = value.trim().toLowerCase(java.util.Locale.ROOT);
+        String trimmedLower = value.trim().toLowerCase(Locale.ROOT);
         if (TRIVIAL_NON_SECRETS.contains(trimmedLower)) {
             return false;
         }

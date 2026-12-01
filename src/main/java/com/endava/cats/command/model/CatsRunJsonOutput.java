@@ -42,19 +42,24 @@ public record CatsRunJsonOutput(
     }
 
     public static CatsRunJsonOutput from(int exitCode, ExecutionSummary summary, String reportPath, List<Problem> problems) {
-        String status = summary != null && summary.outcome() != null && summary.outcome().status() != null
+        List<Problem> safeProblems = problems == null ? List.of() : List.copyOf(problems);
+        if (summary == null) {
+            return new CatsRunJsonOutput(exitCode, fallbackStatus(exitCode), reportPath,
+                    0L, 0L, 0L, 0L, 0L, 0L, false, "", safeProblems);
+        }
+        return new CatsRunJsonOutput(exitCode, resolveStatus(exitCode, summary), reportPath,
+                summary.requestsAttempted(), summary.reportedResults(), summary.success(),
+                summary.warnings(), summary.errors(), summary.skippedFromReporting(),
+                summary.qualityGatePassed() && exitCode == 0, summary.qualityGateDescription(), safeProblems);
+    }
+
+    private static String resolveStatus(int exitCode, ExecutionSummary summary) {
+        return summary.outcome() != null && summary.outcome().status() != null
                 ? summary.outcome().status().name()
-                : (exitCode == 0 ? "COMPLETED" : "FAILED");
-        long requestsAttempted = summary != null ? summary.requestsAttempted() : 0L;
-        long reportedResults = summary != null ? summary.reportedResults() : 0L;
-        long success = summary != null ? summary.success() : 0L;
-        long warnings = summary != null ? summary.warnings() : 0L;
-        long errors = summary != null ? summary.errors() : 0L;
-        long skipped = summary != null ? summary.skippedFromReporting() : 0L;
-        boolean gatePassed = summary != null && summary.qualityGatePassed() && exitCode == 0;
-        String gateDesc = summary != null ? summary.qualityGateDescription() : "";
-        return new CatsRunJsonOutput(exitCode, status, reportPath, requestsAttempted, reportedResults,
-                success, warnings, errors, skipped, gatePassed, gateDesc,
-                problems == null ? List.of() : List.copyOf(problems));
+                : fallbackStatus(exitCode);
+    }
+
+    private static String fallbackStatus(int exitCode) {
+        return exitCode == 0 ? "COMPLETED" : "FAILED";
     }
 }

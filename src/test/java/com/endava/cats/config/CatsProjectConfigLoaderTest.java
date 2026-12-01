@@ -1,5 +1,6 @@
 package com.endava.cats.config;
 
+import com.endava.cats.args.ProcessingArguments;
 import io.quarkus.test.junit.QuarkusTest;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -359,7 +360,7 @@ class CatsProjectConfigLoaderTest {
                     role: Admin
                 """);
         CatsProjectConfig config = CatsProjectConfigLoader.load(configPath, true);
-        com.endava.cats.args.ProcessingArguments processingArguments = new com.endava.cats.args.ProcessingArguments();
+        ProcessingArguments processingArguments = new ProcessingArguments();
         CommandLine cmd = new CommandLine(processingArguments)
                 .setDefaultValueProvider(new CatsConfigDefaultProvider(config));
 

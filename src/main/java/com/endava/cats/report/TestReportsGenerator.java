@@ -12,6 +12,7 @@ import jakarta.enterprise.inject.Instance;
 import jakarta.inject.Singleton;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -157,7 +158,7 @@ public class TestReportsGenerator {
         resolvePrimaryExporter().writeTopFuzzers(testCaseSummaries);
     }
 
-    public java.nio.file.Path getReportingPath() {
+    public Path getReportingPath() {
         return resolvePrimaryExporter().getReportingPath();
     }
 }

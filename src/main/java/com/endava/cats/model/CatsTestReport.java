@@ -228,10 +228,12 @@ public class CatsTestReport {
             if (summary.isOfflineLinterTest()) {
                 return "CONTRACT_LINT";
             }
-            Optional<SecurityFindingType> securityType = SecurityFindingType.fromReason(summary.getResultReason());
-            if (securityType.isPresent()) {
-                return securityType.get().name();
-            }
+            return SecurityFindingType.fromReason(summary.getResultReason())
+                    .map(Enum::name)
+                    .orElseGet(() -> classifyNonSecurityFailureType(summary));
+        }
+
+        private static String classifyNonSecurityFailureType(CatsTestCaseSummary summary) {
             if (summary.is5xxResponse()) {
                 return "SERVER_ERROR_5XX";
             }

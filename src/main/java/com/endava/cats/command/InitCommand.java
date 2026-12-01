@@ -170,55 +170,65 @@ public class InitCommand implements Runnable, CommandLine.IExitCodeGenerator {
             return;
         }
         try {
-            Path targetDir = outputDir.toPath();
-            Files.createDirectories(targetDir);
-            List<String> writtenFiles = new ArrayList<>();
-            List<String> skippedFiles = new ArrayList<>();
-            List<String> securityHeaderNames = new ArrayList<>();
-            List<String> unresolvedParams = new ArrayList<>();
-            String suggestedCommand = "Invoke /cats, /cats-analyze-api, /cats-write-tests, /cats-fuzz-api, or /cats-triage-results in your AI coding agent";
-
-            if (hasContract) {
-                OpenAPI openAPI = OpenApiUtils.readOpenApi(contract);
-                Map<String, String> securityHeaders = extractSecurityHeaders(openAPI);
-                Map<String, Set<String>> unresolvedByPath = findUnresolvedPathParameters(openAPI);
-                String samplePath = firstDocumentedPath(openAPI);
-                String sampleMethod = firstDocumentedMethod(openAPI, samplePath);
-                String suggestedServer = extractSuggestedServer(openAPI);
-
-                writeIfAllowed(targetDir.resolve("cats.yml"), "cats.yml",
-                        renderCatsConfigYaml(relativizeContractForConfig(contract, targetDir), suggestedServer, securityHeaders, unresolvedByPath),
-                        writtenFiles, skippedFiles);
-                writeIfAllowed(targetDir.resolve("functionalTests.yml"), "functionalTests.yml",
-                        renderFunctionalTestsYaml(samplePath, sampleMethod), writtenFiles, skippedFiles);
-
-                securityHeaderNames.addAll(securityHeaders.keySet());
-                Set<String> allUnresolved = new LinkedHashSet<>();
-                unresolvedByPath.values().forEach(allUnresolved::addAll);
-                unresolvedParams.addAll(allUnresolved);
-
-                suggestedCommand = buildSuggestedCommand(targetDir);
-            }
-
-            if (installSkills) {
-                Set<AgentPlatform> platforms = AgentPlatform.parsePlatforms(skillPlatforms);
-                installAgentSkills(platforms, targetDir, writtenFiles, skippedFiles);
-            }
-
-            Path effectiveRoot = (installSkills && !hasContract && globalSkills) ? userHomeDir : targetDir;
-            lastResult = new InitResult(
-                    hasContract ? contract : "skills:" + String.join(",", skillPlatforms),
-                    effectiveRoot.toAbsolutePath().toString(),
-                    List.copyOf(securityHeaderNames),
-                    List.copyOf(unresolvedParams),
-                    List.copyOf(writtenFiles),
-                    List.copyOf(skippedFiles),
-                    suggestedCommand);
-            renderOutput(lastResult, hasContract, installSkills);
+            executeInit(hasContract, installSkills);
             exitCode = CatsExitCode.OK;
         } catch (IOException | RuntimeException e) {
             logger.error("Failed to initialize CATS configuration: {}", e.getMessage());
             exitCode = CatsExitCode.RUNTIME_ERROR;
+        }
+    }
+
+    private void executeInit(boolean hasContract, boolean installSkills) throws IOException {
+        Path targetDir = outputDir.toPath();
+        Files.createDirectories(targetDir);
+        List<String> writtenFiles = new ArrayList<>();
+        List<String> skippedFiles = new ArrayList<>();
+        ContractScaffold scaffold = hasContract
+                ? scaffoldContractFiles(targetDir, writtenFiles, skippedFiles)
+                : ContractScaffold.defaultForSkills();
+
+        if (installSkills) {
+            installAgentSkills(AgentPlatform.parsePlatforms(skillPlatforms), targetDir, writtenFiles, skippedFiles);
+        }
+
+        Path effectiveRoot = (installSkills && !hasContract && globalSkills) ? userHomeDir : targetDir;
+        lastResult = new InitResult(
+                hasContract ? contract : "skills:" + String.join(",", skillPlatforms),
+                effectiveRoot.toAbsolutePath().toString(),
+                scaffold.securityHeaderNames(),
+                scaffold.unresolvedParams(),
+                List.copyOf(writtenFiles),
+                List.copyOf(skippedFiles),
+                scaffold.suggestedCommand());
+        renderOutput(lastResult, hasContract, installSkills);
+    }
+
+    private ContractScaffold scaffoldContractFiles(Path targetDir, List<String> writtenFiles,
+                                                   List<String> skippedFiles) throws IOException {
+        OpenAPI openAPI = OpenApiUtils.readOpenApi(contract);
+        Map<String, String> securityHeaders = extractSecurityHeaders(openAPI);
+        Map<String, Set<String>> unresolvedByPath = findUnresolvedPathParameters(openAPI);
+        String samplePath = firstDocumentedPath(openAPI);
+        String sampleMethod = firstDocumentedMethod(openAPI, samplePath);
+        String suggestedServer = extractSuggestedServer(openAPI);
+
+        writeIfAllowed(targetDir.resolve("cats.yml"), "cats.yml",
+                renderCatsConfigYaml(relativizeContractForConfig(contract, targetDir), suggestedServer, securityHeaders, unresolvedByPath),
+                writtenFiles, skippedFiles);
+        writeIfAllowed(targetDir.resolve("functionalTests.yml"), "functionalTests.yml",
+                renderFunctionalTestsYaml(samplePath, sampleMethod), writtenFiles, skippedFiles);
+
+        Set<String> allUnresolved = new LinkedHashSet<>();
+        unresolvedByPath.values().forEach(allUnresolved::addAll);
+        return new ContractScaffold(List.copyOf(securityHeaders.keySet()), List.copyOf(allUnresolved), buildSuggestedCommand(targetDir));
+    }
+
+    private record ContractScaffold(List<String> securityHeaderNames, List<String> unresolvedParams, String suggestedCommand) {
+        private static final String SKILLS_SUGGESTION =
+                "Invoke /cats, /cats-analyze-api, /cats-write-tests, /cats-fuzz-api, or /cats-triage-results in your AI coding agent";
+
+        static ContractScaffold defaultForSkills() {
+            return new ContractScaffold(List.of(), List.of(), SKILLS_SUGGESTION);
         }
     }
 

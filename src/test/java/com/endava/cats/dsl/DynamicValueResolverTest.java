@@ -1,5 +1,6 @@
 package com.endava.cats.dsl;
 
+import com.endava.cats.dsl.api.Parser;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 import io.quarkus.test.junit.QuarkusTest;
@@ -85,8 +86,8 @@ class DynamicValueResolverTest {
     @Test
     void shouldResolveRequestAndResponseContextExpressionsInsideShorthands() {
         Map<String, String> ctx = Map.of(
-                com.endava.cats.dsl.api.Parser.REQUEST, "{\"name\":\"alice\",\"count\":42}",
-                com.endava.cats.dsl.api.Parser.RESPONSE, "{\"code\":\"  ok  \"}");
+                Parser.REQUEST, "{\"name\":\"alice\",\"count\":42}",
+                Parser.RESPONSE, "{\"code\":\"  ok  \"}");
 
         Assertions.assertThat(DynamicValueResolver.resolve("#(upper(${request.name}))", ctx)).isEqualTo("ALICE");
         Assertions.assertThat(DynamicValueResolver.resolve("#(trim(${response.code}))", ctx)).isEqualTo("ok");

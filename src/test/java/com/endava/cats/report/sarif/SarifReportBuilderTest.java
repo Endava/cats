@@ -18,6 +18,7 @@ import com.endava.cats.util.KeyValuePair;
 import com.endava.cats.util.SensitiveDataPolicy;
 import io.quarkus.test.junit.QuarkusTest;
 import org.assertj.core.api.Assertions;
+import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.Test;
 
 import java.net.URI;
@@ -66,13 +67,13 @@ class SarifReportBuilderTest {
         SarifRule bypassRule = driver.rules().get(0);
         Assertions.assertThat(bypassRule.properties().get("security-severity")).isEqualTo("9.0");
         Assertions.assertThat(bypassRule.properties().get("tags"))
-                .asInstanceOf(org.assertj.core.api.InstanceOfAssertFactories.list(String.class))
+                .asInstanceOf(InstanceOfAssertFactories.list(String.class))
                 .contains("api-testing", "security", "owasp");
 
         SarifRule linterRule = driver.rules().get(1);
         Assertions.assertThat(linterRule.properties().get("security-severity")).isEqualTo("5.0");
         Assertions.assertThat(linterRule.properties().get("tags"))
-                .asInstanceOf(org.assertj.core.api.InstanceOfAssertFactories.list(String.class))
+                .asInstanceOf(InstanceOfAssertFactories.list(String.class))
                 .contains("api-testing", "contract-lint");
 
         SarifRule warnRule = driver.rules().get(2);

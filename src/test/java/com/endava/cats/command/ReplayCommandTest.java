@@ -16,6 +16,8 @@ import com.endava.cats.report.TestReportsGenerator;
 import com.endava.cats.util.KeyValuePair;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.logging.PrettyLogger;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import io.quarkus.test.InjectMock;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.mockito.InjectSpy;
@@ -728,7 +730,7 @@ class ReplayCommandTest {
         tc.setResponse(CatsResponse.builder()
                 .responseCode(500)
                 .responseTimeInMs(88)
-                .jsonBody(com.google.gson.JsonParser.parseString("{\"error\":\"boom\",\"clientSecret\":\"resp-secret\"}"))
+                .jsonBody(JsonParser.parseString("{\"error\":\"boom\",\"clientSecret\":\"resp-secret\"}"))
                 .build());
         Path testFile = dir.resolve("Test7.json");
         Files.writeString(testFile, JsonUtils.GSON.toJson(tc));
@@ -749,12 +751,12 @@ class ReplayCommandTest {
         String content = Files.readString(harOutput);
         Assertions.assertThat(content)
                 .doesNotContain("raw-secret-token", "initial-pass", "override-secret-pass", "initial-secret", "resp-secret");
-        com.google.gson.JsonObject root = com.google.gson.JsonParser.parseString(content).getAsJsonObject();
-        com.google.gson.JsonObject log = root.getAsJsonObject("log");
+        JsonObject root = JsonParser.parseString(content).getAsJsonObject();
+        JsonObject log = root.getAsJsonObject("log");
         Assertions.assertThat(log.get("version").getAsString()).isEqualTo("1.2");
         Assertions.assertThat(log.getAsJsonArray("entries")).hasSize(1);
-        com.google.gson.JsonObject entry = log.getAsJsonArray("entries").get(0).getAsJsonObject();
-        com.google.gson.JsonObject req = entry.getAsJsonObject("request");
+        JsonObject entry = log.getAsJsonArray("entries").get(0).getAsJsonObject();
+        JsonObject req = entry.getAsJsonObject("request");
         Assertions.assertThat(req.get("url").getAsString()).isEqualTo("https://staging.example.com/pets?filter=dogs");
         Assertions.assertThat(req.getAsJsonObject("postData").get("text").getAsString())
                 .contains("\"name\":\"Max\"", "$$password", "$$auth_clientSecret");

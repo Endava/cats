@@ -12,6 +12,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 
 @QuarkusTest
 class StringGeneratorTest {
@@ -439,7 +440,7 @@ class StringGeneratorTest {
             "cats, [0-9], false"
     })
     void shouldCheckSubstringMatchWithContainsPattern(String value, String regex, boolean expected) {
-        Assertions.assertThat(StringGenerator.containsPattern(value, java.util.regex.Pattern.compile(regex)))
+        Assertions.assertThat(StringGenerator.containsPattern(value, Pattern.compile(regex)))
                 .isEqualTo(expected);
     }
 }

@@ -65,6 +65,7 @@ import org.slf4j.MDC;
 import org.slf4j.event.Level;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -874,7 +875,7 @@ public class TestCaseListener {
     private List<Problem> lastProblems = List.of();
 
     public String getReportingPath() {
-        java.nio.file.Path path = testReportsGenerator != null ? testReportsGenerator.getReportingPath() : null;
+        Path path = testReportsGenerator != null ? testReportsGenerator.getReportingPath() : null;
         return path != null ? path.toString() : reportingArguments.getOutputReportFolder();
     }
 

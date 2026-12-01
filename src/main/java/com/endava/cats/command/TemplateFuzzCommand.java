@@ -201,16 +201,7 @@ public class TemplateFuzzCommand implements Runnable, CommandLine.IExitCodeGener
                 executionStopController.startSession();
             }
             this.init();
-            String payload = this.loadPayload();
-            logger.debug("Resolved payload: {}", payload);
-            Set<String> fieldsToFuzz = getFieldsToFuzz(payload, url);
-            FuzzingData fuzzingData = FuzzingData.builder().path(url)
-                    .contractPath(url)
-                    .processedPayload(payload)
-                    .method(httpMethod)
-                    .headers(this.getHeaders())
-                    .targetFields(fieldsToFuzz)
-                    .build();
+            FuzzingData fuzzingData = buildFuzzingData();
             templateFuzzer.setRandom(random);
             fuzzingPath = fuzzingData.getContractPath();
             beforeFuzz(fuzzingPath, fuzzingData.getMethod().name());
@@ -236,15 +227,31 @@ public class TemplateFuzzCommand implements Runnable, CommandLine.IExitCodeGener
             exitCode = CatsExitCode.RUNTIME_ERROR;
             throw e;
         } finally {
-            if (executionStopController != null) {
-                executionStopController.finishSession();
-            }
-            if (sessionStarted) {
-                completeLifecycle(fuzzingPath, fuzzerStarted, parameterError);
-            }
-            if (reportingArguments.isQuiet() || reportingArguments.isJsonOutput()) {
-                reportingArguments.restoreLogDataAfterSuppression();
-            }
+            finishTemplateSession(sessionStarted, fuzzingPath, fuzzerStarted, parameterError);
+        }
+    }
+
+    private FuzzingData buildFuzzingData() throws IOException {
+        String payload = this.loadPayload();
+        logger.debug("Resolved payload: {}", payload);
+        return FuzzingData.builder().path(url)
+                .contractPath(url)
+                .processedPayload(payload)
+                .method(httpMethod)
+                .headers(this.getHeaders())
+                .targetFields(getFieldsToFuzz(payload, url))
+                .build();
+    }
+
+    private void finishTemplateSession(boolean sessionStarted, String fuzzingPath, boolean fuzzerStarted, boolean parameterError) {
+        if (executionStopController != null) {
+            executionStopController.finishSession();
+        }
+        if (sessionStarted) {
+            completeLifecycle(fuzzingPath, fuzzerStarted, parameterError);
+        }
+        if (reportingArguments.isQuiet() || reportingArguments.isJsonOutput()) {
+            reportingArguments.restoreLogDataAfterSuppression();
         }
     }
 

@@ -135,20 +135,20 @@ public final class SarifReportBuilder {
 
     private static Map<String, String> indexProblemIds(List<Problem> problems) {
         Map<String, String> byTestId = new HashMap<>();
-        for (Problem problem : Optional.ofNullable(problems).orElse(List.of())) {
-            if (problem == null || StringUtils.isBlank(problem.id())) {
-                continue;
-            }
-            for (Problem.Occurrence occurrence : Optional.ofNullable(problem.occurrences()).orElse(List.of())) {
-                for (String testId : Optional.ofNullable(occurrence.testIds()).orElse(List.of())) {
-                    if (StringUtils.isNotBlank(testId)) {
-                        byTestId.putIfAbsent(testId, problem.id());
-                        byTestId.putIfAbsent(testId.replace(" ", ""), problem.id());
-                    }
-                }
-            }
-        }
+        Optional.ofNullable(problems).orElse(List.of()).stream()
+                .filter(problem -> problem != null && StringUtils.isNotBlank(problem.id()))
+                .forEach(problem -> indexProblem(problem, byTestId));
         return Map.copyOf(byTestId);
+    }
+
+    private static void indexProblem(Problem problem, Map<String, String> byTestId) {
+        Optional.ofNullable(problem.occurrences()).orElse(List.of()).stream()
+                .flatMap(occurrence -> Optional.ofNullable(occurrence.testIds()).orElse(List.of()).stream())
+                .filter(StringUtils::isNotBlank)
+                .forEach(testId -> {
+                    byTestId.putIfAbsent(testId, problem.id());
+                    byTestId.putIfAbsent(testId.replace(" ", ""), problem.id());
+                });
     }
 
     private static SarifResult toSarifResult(CatsTestCaseSummary summary, BuildState state) {
@@ -446,14 +446,20 @@ public final class SarifReportBuilder {
 
     private static double computeSeverity(CatsTestCaseSummary summary, Set<FaultCategoryId> wfcFaults) {
         FindingEvidence evidence = FindingEvidence.from(summary);
-        Optional<SecurityFindingType> securityType = SecurityFindingType.fromReason(evidence.reason())
-                .or(() -> SecurityFindingClassifier.fromFuzzer(evidence));
-        if (securityType.isPresent()) {
-            boolean confirmedHigh = securityType.get().isHighSeverity()
-                    && summary.getError()
-                    && summary.getConfidence() != FindingConfidence.TENTATIVE;
-            return confirmedHigh ? SEVERITY_CRITICAL : SEVERITY_HIGH;
-        }
+        return SecurityFindingType.fromReason(evidence.reason())
+                .or(() -> SecurityFindingClassifier.fromFuzzer(evidence))
+                .map(type -> severityForSecurityFinding(type, summary))
+                .orElseGet(() -> severityForNonSecurityFinding(summary, wfcFaults));
+    }
+
+    private static double severityForSecurityFinding(SecurityFindingType securityType, CatsTestCaseSummary summary) {
+        boolean confirmedHigh = securityType.isHighSeverity()
+                && summary.getError()
+                && summary.getConfidence() != FindingConfidence.TENTATIVE;
+        return confirmedHigh ? SEVERITY_CRITICAL : SEVERITY_HIGH;
+    }
+
+    private static double severityForNonSecurityFinding(CatsTestCaseSummary summary, Set<FaultCategoryId> wfcFaults) {
         if (summary.is5xxResponse() || hasSecurityWfcCode(wfcFaults)) {
             return SEVERITY_HIGH;
         }

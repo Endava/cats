@@ -11,6 +11,7 @@ import com.endava.cats.logging.PrettyLoggerFactory;
 import io.quarkus.arc.Unremovable;
 import picocli.CommandLine;
 
+import java.io.IOException;
 import java.util.List;
 
 /**
@@ -64,7 +65,7 @@ public class ValidateCommand implements Runnable, CommandLine.IExitCodeGenerator
                 isValid = false;
                 reasons = parseResult.getSwaggerParseResult().getMessages();
             }
-        } catch (java.io.IOException e) {
+        } catch (IOException e) {
             isValid = false;
             ioError = true;
             reasons = List.of(e.toString());

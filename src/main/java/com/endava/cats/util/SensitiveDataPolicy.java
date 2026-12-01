@@ -802,25 +802,32 @@ public final class SensitiveDataPolicy {
         try {
             HttpUrl parsed = HttpUrl.get(url);
             HttpUrl.Builder builder = parsed.newBuilder();
-            for (String queryName : new LinkedHashSet<>(parsed.queryParameterNames())) {
-                if (!mutatedQueryParams.contains(queryName.toLowerCase(Locale.ROOT))
-                        && reportingArguments.shouldMaskQueryParam(queryName)) {
-                    String variable = queryEnvironmentVariable(queryName);
-                    if (registerReplayVars) {
-                        reportingArguments.registerReplayEnvironmentVariable(variable);
-                        parsed.queryParameterValues(queryName).forEach(reportingArguments::registerSensitiveValue);
-                    }
-                    int valueCount = parsed.queryParameterValues(queryName).size();
-                    builder.removeAllQueryParameters(queryName);
-                    for (int i = 0; i < valueCount; i++) {
-                        builder.addQueryParameter(queryName, placeholder(variable));
-                    }
-                }
-            }
+            new LinkedHashSet<>(parsed.queryParameterNames()).stream()
+                    .filter(name -> shouldMaskQueryParam(name, mutatedQueryParams, reportingArguments))
+                    .forEach(name -> maskQueryParam(parsed, builder, name, reportingArguments, registerReplayVars));
             return builder.build().toString().replace("%24%24", "$$");
         } catch (IllegalArgumentException _) {
             return url;
         }
+    }
+
+    private static boolean shouldMaskQueryParam(String queryName, Set<String> mutatedQueryParams,
+                                                ReportingArguments reportingArguments) {
+        return !mutatedQueryParams.contains(queryName.toLowerCase(Locale.ROOT))
+                && reportingArguments.shouldMaskQueryParam(queryName);
+    }
+
+    private static void maskQueryParam(HttpUrl parsed, HttpUrl.Builder builder, String queryName,
+                                       ReportingArguments reportingArguments, boolean registerReplayVars) {
+        String variable = queryEnvironmentVariable(queryName);
+        List<String> values = parsed.queryParameterValues(queryName);
+        if (registerReplayVars) {
+            reportingArguments.registerReplayEnvironmentVariable(variable);
+            values.forEach(reportingArguments::registerSensitiveValue);
+        }
+        builder.removeAllQueryParameters(queryName);
+        String maskedPlaceholder = placeholder(variable);
+        values.forEach(_ -> builder.addQueryParameter(queryName, maskedPlaceholder));
     }
 
     private static String normalize(String value) {

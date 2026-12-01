@@ -735,6 +735,21 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
     @Override
     public void run() {
         exitCode = CatsExitCode.OK;
+        configureRuntimeEnvironment();
+        if (hasNoReplaySelection()) {
+            logger.warning("No tests to replay. Provide test names as arguments or use --errors/--warnings");
+            exitCode = CatsExitCode.USAGE;
+            return;
+        }
+        ReplayStats stats = errors || warnings ? new ReplayStats() : null;
+        List<String> testCases = parseTestCases(stats);
+        if (testCases.isEmpty() || exportSelectedTestsIfRequested(testCases) || !this.initReportingPath()) {
+            return;
+        }
+        executeReplayTests(testCases, stats);
+    }
+
+    private void configureRuntimeEnvironment() {
         if (debug) {
             CatsUtil.setCatsLogLevel("ALL");
             logger.fav("Setting CATS log level to ALL!");
@@ -744,36 +759,31 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
         apiArguments.validateResponseLimits(spec);
         authArguments.getEnvironmentVariables();
         logger.config("Environment file: {}", authArguments.getEnvironmentFileStatus());
+    }
 
-        if ((tests == null || tests.length == 0) && !errors && !warnings) {
-            logger.warning("No tests to replay. Provide test names as arguments or use --errors/--warnings");
-            exitCode = CatsExitCode.USAGE;
-            return;
-        }
-        ReplayStats stats = errors || warnings ? new ReplayStats() : null;
-        List<String> testCases = parseTestCases(stats);
-        if (testCases.isEmpty()) {
-            return;
-        }
-        if (exportFlowFile != null || exportHarFile != null) {
-            if (exportFlowFile != null) {
-                exportSelectedTestsAsFlow(testCases);
-            }
-            if (exportHarFile != null) {
-                exportSelectedTestsAsHar(testCases);
-            }
-            return;
-        }
-        if (!this.initReportingPath()) {
-            return;
-        }
+    private boolean hasNoReplaySelection() {
+        return (tests == null || tests.length == 0) && !errors && !warnings;
+    }
 
+    private boolean exportSelectedTestsIfRequested(List<String> testCases) {
+        if (exportFlowFile == null && exportHarFile == null) {
+            return false;
+        }
+        if (exportFlowFile != null) {
+            exportSelectedTestsAsFlow(testCases);
+        }
+        if (exportHarFile != null) {
+            exportSelectedTestsAsHar(testCases);
+        }
+        return true;
+    }
+
+    private void executeReplayTests(List<String> testCases, ReplayStats stats) {
         for (String testCaseFileName : testCases) {
             if (!executeSingleReplayTest(testCaseFileName, stats)) {
                 return;
             }
         }
-
         if (stats != null && !curl) {
             printSummary(stats, testCases.size());
         }

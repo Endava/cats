@@ -386,19 +386,14 @@ public class ShorthandFunctionParser implements Parser {
     private static List<String> splitTopLevelCommas(String argsStr) {
         List<String> parts = new ArrayList<>();
         int depth = 0;
-        char quote = 0;
         int start = 0;
         for (int i = 0; i < argsStr.length(); i++) {
             char c = argsStr.charAt(i);
-            if (quote != 0) {
-                if (c == quote) {
-                    quote = 0;
-                }
+            if (isQuoteChar(c) && isAtArgumentStart(argsStr, start, i)) {
+                i = indexOfClosingQuote(argsStr, i);
                 continue;
             }
-            if ((c == '\'' || c == '"') && isAtArgumentStart(argsStr, start, i)) {
-                quote = c;
-            } else if (c == '(') {
+            if (c == '(') {
                 depth++;
             } else if (c == ')') {
                 depth = Math.max(0, depth - 1);
@@ -411,13 +406,17 @@ public class ShorthandFunctionParser implements Parser {
         return parts;
     }
 
+    private static boolean isQuoteChar(char c) {
+        return c == '\'' || c == '"';
+    }
+
+    private static int indexOfClosingQuote(String text, int openIndex) {
+        int closing = text.indexOf(text.charAt(openIndex), openIndex + 1);
+        return closing >= 0 ? closing : text.length() - 1;
+    }
+
     private static boolean isAtArgumentStart(String text, int argStart, int quoteIndex) {
-        for (int i = argStart; i < quoteIndex; i++) {
-            if (!Character.isWhitespace(text.charAt(i))) {
-                return false;
-            }
-        }
-        return true;
+        return text.substring(argStart, quoteIndex).isBlank();
     }
 
     private String evaluateNumericFunction(String funcName, String argsStr, String originalExpression) {

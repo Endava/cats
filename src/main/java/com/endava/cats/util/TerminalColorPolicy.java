@@ -28,10 +28,11 @@ public final class TerminalColorPolicy {
     }
 
     static boolean shouldEnableColor(String[] args, Map<String, String> env, boolean interactiveTerminal) {
-        Optional<Boolean> explicitFlag = parseExplicitColorFlag(args);
-        if (explicitFlag.isPresent()) {
-            return explicitFlag.get();
-        }
+        return parseExplicitColorFlag(args)
+                .orElseGet(() -> resolveColorFromEnvironment(env, interactiveTerminal));
+    }
+
+    private static boolean resolveColorFromEnvironment(Map<String, String> env, boolean interactiveTerminal) {
         if (isNonEmpty(env, "NO_COLOR")) {
             return false;
         }

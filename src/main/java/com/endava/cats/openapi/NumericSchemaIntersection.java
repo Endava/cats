@@ -21,9 +21,9 @@ final class NumericSchemaIntersection {
             return null;
         }
         boolean integer = constraints.stream().anyMatch(CatsModelUtils::isIntegerSchema);
-        Optional<List<?>> allowedValues = firstAllowedValues(constraints);
-        if (allowedValues.isPresent()) {
-            return firstMatching(allowedValues.get().stream(), integer, constraints);
+        List<?> allowedValues = firstAllowedValues(constraints).orElse(null);
+        if (allowedValues != null) {
+            return firstMatching(allowedValues.stream(), integer, constraints);
         }
         BigDecimal validDefault = useDefaults
                 ? firstMatching(constraints.stream().map(Schema::getDefault), integer, constraints) : null;
@@ -136,14 +136,25 @@ final class NumericSchemaIntersection {
     }
 
     private static boolean matches(BigDecimal value, Schema<?> schema) {
-        BigDecimal step = schema.getMultipleOf();
         return !Boolean.FALSE.equals(schema.getBooleanSchemaValue())
-                && (step == null || (step.signum() > 0 && value.remainder(step).signum() == 0))
-                && withinBound(value, schema.getMinimum(), schema.getExclusiveMinimum())
+                && matchesMultipleOf(value, schema.getMultipleOf())
+                && matchesBounds(value, schema)
+                && matchesAllowedValues(value, schema);
+    }
+
+    private static boolean matchesMultipleOf(BigDecimal value, BigDecimal step) {
+        return step == null || (step.signum() > 0 && value.remainder(step).signum() == 0);
+    }
+
+    private static boolean matchesBounds(BigDecimal value, Schema<?> schema) {
+        return withinBound(value, schema.getMinimum(), schema.getExclusiveMinimum())
                 && withinBound(value, schema.getExclusiveMinimumValue(), true)
                 && withinBound(value.negate(), negate(schema.getMaximum()), schema.getExclusiveMaximum())
-                && withinBound(value.negate(), negate(schema.getExclusiveMaximumValue()), true)
-                && (schema.getConst() == null || equalNumber(value, schema.getConst()))
+                && withinBound(value.negate(), negate(schema.getExclusiveMaximumValue()), true);
+    }
+
+    private static boolean matchesAllowedValues(BigDecimal value, Schema<?> schema) {
+        return (schema.getConst() == null || equalNumber(value, schema.getConst()))
                 && (schema.getEnum() == null || schema.getEnum().stream().anyMatch(candidate -> equalNumber(value, candidate)));
     }
 
