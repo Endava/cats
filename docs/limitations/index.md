@@ -1,28 +1,18 @@
 # Limitations
 
-## Native Binaries
-When using the native binaries (not affecting the uberjar) there might be issues when using dynamic values in the configuration files.
-This is due to the fact that GraalVM only bundles whatever can discover at compile time.
-The following classes are currently supported:
-
-```java
-  java.util.Base64.Encoder.class, java.util.Base64.Decoder.class, java.util.Base64.class,
-  org.apache.commons.lang3.RandomUtils.class, org.apache.commons.lang3.RandomStringUtils.class, 
-  org.apache.commons.lang3.DateFormatUtils.class, org.apache.commons.lang3.DateUtils.class, 
-  org.apache.commons.lang3.DurationUtils.class, java.time.LocalDate.class, 
-  java.time.LocalDateTime.class,java.time.OffsetDateTime.class
-```
+## Native Binaries and Dynamic Expressions
+Starting with CATS 16.0.0, all dynamic values (`#(...)` shorthand functions, `${...}` / `request.*` / `path.*` / `response.*` context expressions, and `$$ENV_VAR` placeholders) are evaluated with zero reflection, so GraalVM native binaries and the uber-JAR behave identically. Legacy reflective `T(...)` SpEL expressions were removed in 16.0.0 (see [Dynamic Values](../advanced-topics/dynamic-values.md)).
 
 ## API specs
-At this moment, CATS only works with OpenAPI specs and has limited functionality using template payloads through the `cats fuzz ...` subcommand.
+CATS primarily targets OpenAPI 3.0 and 3.1 specifications (as well as Swagger 2.0 via Swagger Parser). For endpoints without an OpenAPI specification, CATS provides request-template fuzzing through the `cats template` subcommand.
 
 ## Media types and HTTP methods
 The Fuzzers have the following support for media types and HTTP methods:
-- JSON, `application/x-www-form-urlencoded`, XML, `text/plain`, NDJSON and `multipart/form-data` request bodies (see [Content Negotiation](../advanced-topics/content-negociation.md))
-- HTTP methods: `POST`, `PUT`, `PATCH`, `GET` and `DELETE`
+- JSON (`application/json`, `*+json`), `application/x-www-form-urlencoded`, XML (`application/xml`, `text/xml`, `*+xml`), `text/plain`, NDJSON (`application/x-ndjson`, `application/ndjson`), and `multipart/form-data` request bodies (see [Content Negotiation](../advanced-topics/content-negociation.md))
+- HTTP methods: `POST`, `PUT`, `PATCH`, `GET`, `DELETE`, `HEAD` (and `TRACE` when explicitly enabled via `--httpMethods`)
 
 ## Additional Parameters
-If a response contains a free Map specified using the `additionalParameters` tag CATS will flag results as `warn` as it won't be able to validate that the response matches the schema.
+If a response contains a free-form map declared with `additionalProperties`, CATS may flag response schema validation as `warn` when concrete property schemas cannot be verified.
 
-## Regexes within 'pattern'
-CATS uses a mix of regex and data/format driven generators in order to generate Strings based on `patern` and `format`. This has certain limitations mostly with complex patterns.
+## Regexes within `pattern`
+CATS uses a mix of regex and data/format-driven generators in order to generate strings based on `pattern` and `format` (including intersecting multiple `allOf` patterns). Extremely complex or backreference-heavy regular expressions may still have limitations.

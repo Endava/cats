@@ -1,22 +1,89 @@
 ---
 sidebar_position: 14
-description: Exit Codes
+description: Semantic exit codes, stdout/stderr streams, --quiet, --json, and terminal color policy
 ---
 
-# Exit Codes
-CATS has the following exit codes:
+# Exit Codes, Streams, and Terminal Output
 
-- `0` when execution completes successfully and the configured quality gate passes
-- `1` when an internal execution error occurs or the configured `--failOn`/`--qualityGate` condition fails
-- `2` when command-line input is invalid
-- `130` when an interactive TUI run is cancelled
+CATS 16.0.0 follows a consistent CLI contract across all commands so CI jobs, shell pipelines, and AI agents can reliably distinguish API findings from configuration or infrastructure failures.
 
-:::info
-The number of errors and warnings is still recorded in
-`cats-report/cats-summary-report.json`, even when a quality gate changes the
-process exit status:
+## Semantic exit codes
+
+| Exit code | Name | Meaning |
+| --- | --- | --- |
+| `0` | `OK` | Execution completed and passed (quality gate, validation, comparison, or smoke check passed). |
+| `1` | `FINDINGS` | Execution completed cleanly, but API/spec findings, baseline regressions, `cats smoke` `5XX`/auth failures, `cats triage --verify` unresolved `5XX` occurrences, or `cats validate` spec errors failed the check or quality gate. |
+| `2` | `USAGE` | CLI usage error, invalid `cats.yml` schema or unknown option key, missing required argument, or incompatible/incomplete report input. |
+| `3` | `RUNTIME_ERROR` | Runtime, infrastructure, I/O, unreadable contract/flow/report file, unreachable server (`cats smoke`), or unexpected internal execution error. |
+| `130` | `CANCELLED` | Execution cancelled by the user (`SIGINT` / `Ctrl+C` or pressing `q` in `--tui`). |
+
+A fuzzing run (`cats`, `cats run`, `cats random`, `cats template`) against a server that refuses connections still completes: every failed request is recorded as an error, so the run exits with `1` unless the quality gate tolerates those errors. Use `cats smoke` to get exit code `3` for an unreachable server before starting a long run.
+
+:::warning Breaking change from CATS 15.x
+In CATS 15.x, runtime and I/O errors returned exit code `1` alongside quality-gate failures. Starting in CATS 16.0.0, runtime/infrastructure errors return **`3`** while findings/quality-gate failures return **`1`**.
+:::
+
+## `stdout` vs `stderr` separation
+
+- **`stderr`**: Receives human-oriented progress bars, banners, configuration summaries, and diagnostic logs.
+- **`stdout`**: Reserved exclusively for structured machine-readable output (`-j` / `--json` on every command, `cats generate`, and `cats replay --curl`).
+
+This lets you pipe CATS output directly into `jq` or scripts without stripping log lines:
+
+```bash
+# Run fuzzing and inspect the structured JSON result directly from stdout
+cats -c openapi.yml -s http://localhost:8080 --profile ci -j | jq '{exitCode, errors, warnings, qualityGatePassed}'
+
+# Export curl commands cleanly from stdout
+cats replay --errors --curl > reproducers.sh
+```
+
+If you want to capture human progress logs into a file, redirect `stderr` as well:
+
+```bash
+cats -c openapi.yml -s http://localhost:8080 > run.log 2>&1
+```
+
+## Quiet mode (`-q` / `--quiet`) and root JSON output (`-j` / `--json`)
+
+- **`-q` / `--quiet`**: Suppresses non-essential console progress, banners, configuration output, and summaries while still writing reports to `-o` / `--output` and returning the exact semantic exit code.
+- **`-j` / `--json`**: Supported on **every** command, including root `cats`, `cats lint`, `cats run`, `cats random`, and `cats template` (in addition to `smoke`, `triage`, `compare`, `analyze`, `validate`, `stats`, `list`, `info`, and `init`). On fuzzing/lint/flow runs, `-j` suppresses human progress output and emits a JSON object on `stdout`:
+
+```json
+{
+  "exitCode": 1,
+  "status": "COMPLETED",
+  "reportPath": "cats-report",
+  "requestsAttempted": 420,
+  "reportedResults": 420,
+  "success": 412,
+  "warnings": 5,
+  "errors": 3,
+  "skippedFromReporting": 0,
+  "qualityGatePassed": false,
+  "qualityGateDescription": "failOn=error",
+  "problems": [ ... ]
+}
+```
+
+All counters are emitted as JSON numbers, so they can be compared directly (for example `jq '.errors > 0'`).
+
+Neither `--quiet` nor `--json` can be combined with `--tui` (returns exit code `2`).
+
+:::info Report summary file
+Counts and quality-gate status are always persisted in `cats-report/cats-summary-report.json` regardless of console verbosity:
 
 ```bash
 jq '{errors, warnings, qualityGatePassed}' cats-report/cats-summary-report.json
 ```
 :::
+
+## Terminal color policy
+
+CATS evaluates ANSI color output in the following precedence order:
+
+1. Explicit CLI flag: `--color` / `--no-color` (accepted on every command; last flag wins).
+2. `NO_COLOR` environment variable (when non-empty, disables colors).
+3. `FORCE_COLOR` environment variable (when non-empty, enables colors).
+4. `TERM=dumb` (disables colors).
+5. Interactive TTY detection (colors enabled on interactive terminals, disabled automatically when redirected or piped in CI).

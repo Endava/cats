@@ -5,7 +5,7 @@ description: Masking Sensitive Headers, Query Parameters, and Body Fields
 
 # Masking Sensitive Headers, Parameters, and Fields
 
-To prevent accidental exposure of credentials in shared logs or report files (`.html` and `.json`), CATS automatically masks sensitive values by default:
+To prevent accidental exposure of credentials in shared logs or report files (HTML, JSON, SARIF, and HAR), CATS automatically masks sensitive values by default:
 
 - **Request headers** whose names match common credential patterns (`Authorization`, `Cookie`, `token`, `jwt`, `apiKey`, `secret`, `password`, `credential`, `appKey`, `appId`, or headers declared in `--wfcAuth`) are replaced with `$$HeaderName`.
 - **Response headers** matching sensitive header names are replaced with `[REDACTED]`.

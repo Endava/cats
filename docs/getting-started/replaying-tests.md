@@ -53,10 +53,14 @@ When a test case depends on resource IDs created earlier in the run (via runtime
   ```bash
   cats replay Test42 --stateful
   ```
-- Pass `--export-flow=FILE` to export the selected test(s) and their upstream producer chain as a standalone, runnable `steps:` functional flow YAML file without executing HTTP calls:
+- Pass `--exportFlow=FILE` to export the selected test(s) and their upstream producer chain as a standalone, runnable `steps:` functional flow YAML file without executing HTTP calls:
   ```bash
-  cats replay Test42 --export-flow reproducer-flow.yml
+  cats replay Test42 --exportFlow reproducer-flow.yml
   cats run reproducer-flow.yml -c openapi.yml -s http://localhost:8080
+  ```
+- Pass `--exportHar=FILE` to export the selected test case(s) to a standard **HAR 1.2** archive without executing HTTP calls (with sensitive headers, cookies, URLs, and JSON/form body fields masked automatically; can be combined with `--exportFlow` in one command):
+  ```bash
+  cats replay Test1,Test2 --exportHar reproducer.har
   ```
 
 ## Reporting and service overrides
@@ -74,11 +78,11 @@ Please note that you only need to provide the base URL of the service in the `--
 # Replaying Errors
 
 You can replay failed tests using the `--errors` argument. This will replay all failed tests that were flagged as `error` from the last run. 
-You can supply the path to the reporting folder using the `--reportFolder` argument.
+You can supply the path to the reporting folder using the `-r` / `--report` argument.
 
 # Replaying Warnings
 
 You can replay tests that were flagged as `warn` using the `--warnings` argument. This will replay all tests that were flagged as `warn` from the last run. 
-You can supply the path to the reporting folder using the `--reportFolder` argument.
+You can supply the path to the reporting folder using the `-r` / `--report` argument.
 
 

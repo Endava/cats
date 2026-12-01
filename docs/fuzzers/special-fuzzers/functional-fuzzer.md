@@ -29,8 +29,8 @@ Because CATS automatically generates schema-valid request payloads and OpenAPI-d
 :::info `cats run` Scope & Flags
 - `cats run` applies external `--headers` (`-H`), `--correlations`, and `--refData` (`-R`) files as lower-precedence defaults before flow-level and step-level `headers:`, `correlate:`, `body:`, `omit:`, `path:`, and `query:` overrides. More specific values always win (`OpenAPI defaults < --headers/-H < flow headers: < step headers: < step omit:`).
 - Use `--stepTags` / `--skipStepTags` (or flow-level `stepTags:` / `skipStepTags:`) to run a tagged subset of steps without colliding with OpenAPI operation `--tags`.
-- To export a `--refData` file populated with variables captured by `save:`, pass `--export-refdata=FILE` (alias `--exportRefData=FILE`).
-- Supported auth/config flags on `cats run`: `-H`, `--headers`, `--queryParams`, `-Q`, `--refData`, `-R`, `--correlations`, `--export-refdata`, `--stepTags`, `--skipStepTags`, `--wfcAuth`, `--basicAuth`, `--oneOfSelection`, `--seed`, `-o`, `--failOn`, `--qualityGate`, `--baseline`, `--failOnNewWarnings`.
+- To export a `--refData` file populated with variables captured by `save:`, pass `--exportRefData=FILE`.
+- Supported auth/config flags on `cats run`: `--configFile`, `-H`, `--headers`, `--queryParams`, `-Q`, `--refData`, `-R`, `--correlations`, `--exportRefData`, `--stepTags`, `--skipStepTags`, `--wfcAuth`, `--basicAuth`, `--oneOfSelection`, `--seed`, `-o`, `-j`, `-q`, `--failOn`, `--qualityGate`, `--baseline`, `--failOnNewWarnings`.
 :::
 
 ---
@@ -217,7 +217,7 @@ You can pass values from earlier steps to later steps in two ways:
 save:
   - id                             # saves response.id -> ${id}
   - homeId: "home.id"              # saves response.home.id -> ${homeId}
-  - accessToken: "header#X-Token"  # saves response header X-Token -> ${accessToken}
+  - accessToken: "header.X-Token"  # saves response header X-Token -> ${accessToken}
   - rawScalar: "$body"             # saves root scalar response body -> ${rawScalar}
   - sentName: "$request.name"      # saves sent request field -> ${sentName}
 ```
@@ -225,7 +225,7 @@ save:
 Supported selectors in `save:`:
 - `field.path` or `$response.field.path`: Extracts a JSON property from the response body (if the root response is a JSON array, CATS automatically unwraps the first element when resolving field paths).
 - `$`, `$body`, or `$response.body`: Captures a root scalar response body.
-- `header#Header-Name` or `header.Header-Name`: Captures a response header.
+- `header.Header-Name` (or `header#Header-Name`): Captures a response header.
 - `$request.field.path` or `$path.paramName`: Captures a value from the sent request body or path parameters.
 
 Saved variables can be referenced as `${variableName}` in subsequent step paths, `body:`, `query:`, `headers:`, `expect:`, or in external `--headers`, `--queryParams`, and `--refData` files.
@@ -271,7 +271,7 @@ expect:
     - "response.home.country == request.home.country"
     - "response.priority >= 10 && response.status != 'ARCHIVED'"
     - "size(response.items) > 0 && response.deletedAt is null"
-    - "T(java.time.LocalDate).now().isBefore(T(java.time.LocalDate).parse(expiry.toString()))"
+    - "response.expiry > '#(today)'"
 ```
 
 ### Supported expressions in `expect.that:`
@@ -285,7 +285,7 @@ expect:
   - `status` — HTTP status code integer
   - `responseTimeMs` (or `time`) — response time in milliseconds
   - `size($)` or `size(<fieldPath>)` — number of elements/properties in the root or nested array/object
-  - `T(...)` — [SpEL boolean expression](/docs/advanced-topics/dynamic-values) evaluated against the request and response
+  - Quoted `#(...)` [shorthand functions](/docs/advanced-topics/dynamic-values) (for example `'#(today)'` or `'#(todayPlus(7))'`) — resolved before comparison *(note: legacy `T(...)` SpEL expressions were removed in CATS 16.0.0)*
 
 ---
 
@@ -352,10 +352,10 @@ correlations:
 
 - **`paths`** (or `path`): Exact paths, wildcard prefixes ending with `*` (such as `"/orders*"` or `"*"`), or HTTP method-scoped paths (`"POST /orders"`, `"PUT /orders*"`). Rules also apply automatically to every element of a **root JSON array** request body.
 - **`when`** (or `if`): Boolean condition evaluated against the outgoing JSON request payload (supports quoted string literals `'RECURRING'`, numbers, booleans, field-to-field comparisons like `format.start < format.length`, and per-element array wildcards `[*]`). Always quote string literals (`'RECURRING'`) so tokens containing `.` or `#` or matching a field name are not misinterpreted. Note that `!=` evaluates to `false` when the field is absent (use `is null` to test absence).
-- **`set`** (or `then.set`): Field paths and values (supporting `${variables}`, `#(...)` shorthands, and `T(...)` expressions) to set or insert when the condition holds. Standalone `#(...)` and `T(...)` calls preserve numeric and boolean JSON types automatically.
+- **`set`** (or `then.set`): Field paths and values (supporting `${variables}` and `#(...)` shorthands) to set or insert when the condition holds. Standalone `#(...)` calls preserve numeric and boolean JSON types automatically.
 - **`omit`** (or `then.omit`): Field paths to remove from the payload when the condition holds.
 
-Pass `--correlations` to apply these rules to the root `cats` command, `cats run`, and `cats template`:
+Pass `--correlations` (or configure `correlations:` in [`cats.yml`](../../getting-started/project-config.md)) to apply these rules to the root `cats` command, `cats run`, and `cats template`:
 
 ```shell
 cats -c openapi.yml -s http://localhost:8080 --correlations correlations.yml
@@ -369,7 +369,7 @@ cats -c openapi.yml -s http://localhost:8080 --correlations correlations.yml
   - To force a specific discriminator/enum branch and mark its dependent fields as required, either pin the trigger in `--refData` or guard on the trigger's presence (`when: "planType is not null"`) and set both the trigger and its dependent field in `set:`.
   - A self-presence guard (`when: "name is not null"` with `set: { name: "Plan-#(alphanumeric(6))" }`) never marks `name` itself as required, making it safe for unique value generators.
 - **Mutation protection**: During fuzzing, CATS automatically protects the field being actively mutated by a fuzzer (`mutationTargets`) so correlation rules never overwrite the fuzzer's negative test value. To stop boundary fuzzers (`MinLengthExactValues`, `MaxLengthExactValues`, `AllFieldsAtMaxBoundary`) from mutating a closed-domain or checksum field, pin that field in `--refData` instead.
-- **Auto-synthesis**: You can synthesize `correlations.yml` automatically from `400`/`409`/`422` findings using `cats triage -r cats-report -c openapi.yml --export-correlations correlations.yml`.
+- **Auto-synthesis**: You can synthesize `correlations.yml` automatically from `400`/`409`/`422` findings using `cats triage -r cats-report -c openapi.yml --exportCorrelations correlations.yml`.
 
 ---
 
@@ -381,7 +381,7 @@ Top-level `variables:` are resolved once per flow, so a generated value can be s
 
 ```yaml
 variables:
-  idempotencyKey: "T(java.util.UUID).randomUUID().toString()"
+  idempotencyKey: "#(uuid)"
 
 steps:
   - name: "firstUpload"
@@ -407,7 +407,7 @@ steps:
       outcome: "REPEATED"
 ```
 
-A `#(...)` or `T(...)` value written directly in a flow-level or step-level header (without a variable) is evaluated for each step, so every step gets a fresh value. Flow-level and step-level `headers:` (and step `omit:` / `null` header removals) always take precedence over external `--headers` (`headers.yml`) and `-H` defaults, so headers explicitly configured in the flow are never overwritten by `--headers`.
+A `#(...)` shorthand written directly in a flow-level or step-level header (without a variable) is evaluated for each step, so every step gets a fresh value. Flow-level and step-level `headers:` (and step `omit:` / `null` header removals) always take precedence over external `--headers` (`headers.yml`) and `-H` defaults, so headers explicitly configured in the flow are never overwritten by `--headers`.
 
 ---
 
@@ -469,7 +469,7 @@ steps:
       pet.id: "[0-9]+"
       that:
         - "response.pet.name == request.name"
-        - "T(java.time.LocalDate).now().isBefore(T(java.time.LocalDate).parse(expiry.toString()))"
+        - "response.expiry > '#(today)'"
 
   - name: "getPet"
     description: "Get a Pet"

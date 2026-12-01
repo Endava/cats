@@ -5,7 +5,7 @@ description: Supplying context to CATS
 
 # Reference Data File
 Most of the time some fields need to contain relevant data in order for a request to succeed. CATS considers this type of data `reference data`. 
-You can provide such values using the `--refData` argument. 
+You can provide such values inline under `refData:` in [`cats.yml`](./project-config.md) or via a standalone YAML file using the `--refData` argument (with CLI `--refData` / `-R` overriding `cats.yml`).
 The reference data file is a YAML file that specifies fixed values for different request paths. The file structure is as follows:
 
 ```yaml
@@ -40,7 +40,7 @@ and the following reference data file:
 
 ```yaml
 /path/0.1/auth:
-    address#street: "My Street"
+    address.street: "My Street"
     name: "John"
 ```
 
@@ -63,7 +63,7 @@ Although reference data values takes precedence over fuzzed values, CATS will tr
 This means that even if fields will get replaced with their reference data value, they will still get properly fuzzed, thus letting CATS do its magic as expected.
 :::
 
-The file uses [Json path](https://github.com/json-path/JsonPath) syntax for properties names; you can supply fully qualified properties using `#` as separator (instead of `.`).
+Use **dot notation** (`address.street`) for nested property paths (`#` notation such as `address#street` is also accepted for backward compatibility).
 
 You can use environment (system) variables in a ref data file using: `$$VARIABLE_NAME`. Fields populated from `$$VARIABLE_NAME` are automatically masked in console logs and report files (keeping `$$VARIABLE_NAME` in requests for replay and replacing echoed secret values in responses with `[REDACTED]`, unless `--showSecrets` is passed).
 
@@ -77,7 +77,7 @@ you can supply them via the `--refData` file using the `additionalProperties` el
 
 ```yaml
 /path/0.1/auth:
-    address#street: "My Street"
+    address.street: "My Street"
     name: "John"
     additionalProperties:
       topElement: metadata
@@ -109,7 +109,7 @@ You can have multiple `additionalProperties` entries that can be suffixed. For e
 
 ```yaml
 /path/0.1/auth:
-    address#street: "My Street"
+    address.street: "My Street"
     name: "John"
     additionalProperties_1:
       topElement: metadata
@@ -167,15 +167,15 @@ You can also have the ability to send the same reference data for ALL paths (jus
 
 ```yaml
 all:
-  address#zip: 123
+  address.zip: 123
 ```
-This will try to replace `address#zip` in **all** requests (if the field is present).
+This will try to replace `address.zip` in **all** requests (if the field is present).
 
 ## Wildcard Paths and HTTP Method Scoping
 In addition to exact contract paths and `all`, `--refData` (and `--headers`) keys support:
 - **Wildcard path prefixes** ending with `*` (for example `"/customers*"`), which apply to all matching sub-paths.
 - **HTTP method scoping** by prefixing the path or wildcard with the HTTP verb (for example `"POST /customers"` or `"PUT /customers*"`).
-- **Dot-notation** (`address.street`) as well as `#`-notation (`address#street`) for nested properties, and dynamic expressions (`#(...)`, `T(...)`, `$$ENV_VAR`).
+- **Dot notation** (`address.street`, preferred; `#`-notation `address#street` is also accepted) for nested properties, and dynamic expressions (`#(...)` shorthands and `$$ENV_VAR`).
 
 Precedence order (most specific to least specific):
 1. Exact `"METHOD /path"`
@@ -185,7 +185,7 @@ Precedence order (most specific to least specific):
 5. `all`
 
 ### Pinning & Value Replacement
-Every key scope (`all`, `"/path*"`, `"/path"`, `"METHOD /path*"`, `"METHOD /path"`) and field notation (`#` or `.`) replaces values in outgoing requests and protects the pinned field from boundary fuzzers (`MinLengthExactValuesInStringFields`, `MaxLengthExactValuesInStringFields`, `AllFieldsAtMaxBoundary`, and numeric boundary fuzzers) as well as `RuntimeResourcePool` correlation on the matched scope. Standalone `#(...)` and `T(...)` expressions preserve numeric and boolean JSON types automatically.
+Every key scope (`all`, `"/path*"`, `"/path"`, `"METHOD /path*"`, `"METHOD /path"`) and field notation (`.` or `#`) replaces values in outgoing requests and protects the pinned field from boundary fuzzers (`MinLengthExactValuesInStringFields`, `MaxLengthExactValuesInStringFields`, `AllFieldsAtMaxBoundary`, and numeric boundary fuzzers) as well as `RuntimeResourcePool` correlation on the matched scope. Standalone `#(...)` expressions preserve numeric and boolean JSON types automatically.
 
 ## Removing Fields (`omit` and `cats_remove_field`)
 There are cases when some fields may not make sense together (for example, if you send `firstName` and `lastName`, you are not allowed to also send `name`).

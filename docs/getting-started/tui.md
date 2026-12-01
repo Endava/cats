@@ -33,7 +33,7 @@ Useful keys include:
 - `q` quit (or cancel an active run)
 
 The TUI requires an interactive terminal at least 80 columns by 24 rows and
-cannot be combined with `--dryRun`. It is available for OpenAPI-backed
+cannot be combined with `--dryRun`, `--json`, or `--quiet`. It is available for OpenAPI-backed
 fuzzing; standalone `cats template` uses normal CLI output. The interface
 retains the most recent 10,000 test details by default. Change this with
 `--tuiMaxResults`; aggregate statistics still cover the complete run.

@@ -13,9 +13,9 @@ Run CATS only against local, staging, or dedicated test environments. Because CA
 
 ---
 
-:::info Upcoming CATS 16.0.0
-This documentation covers the upcoming release. If you are upgrading from
-15.x, review the [16.0.0 migration guide](./upgrading-to-16.md) before reusing
+:::info CATS 16.0.0
+This documentation covers CATS 16.0.0. If you are upgrading from 15.x, review
+the [16.0.0 migration guide](./upgrading-to-16.md) before reusing config files,
 report jobs, triage scripts, or CI baselines.
 :::
 
@@ -71,9 +71,9 @@ Review grouped problems from the report, auto-generate remediation files (`refDa
 
 ```bash
 cats triage -r cats-report -c openapi.yml \
-  --export-refdata refData.yml \
-  --export-correlations correlations.yml \
-  --export-reproducers reproducers.sh
+  --exportRefData refData.yml \
+  --exportCorrelations correlations.yml \
+  --exportReproducers reproducers.sh
 
 # Replay one representative request per problem occurrence
 cats triage -r cats-report --verify -s https://api.example.com -H 'Authorization=$$API_AUTH'
@@ -99,7 +99,7 @@ cats triage -r cats-report --verify -s https://api.example.com -H 'Authorization
 | Goal | Command |
 |:--|:--|
 | Score contract readiness & view producer-consumer resource chains | `cats analyze -c openapi.yml --mermaid` |
-| Scaffold starter `headers.yml`, `refData.yml`, and `functionalTests.yml` | `cats init -c openapi.yml` |
+| Scaffold unified `cats.yml` project config and starter `functionalTests.yml` | `cats init -c openapi.yml` |
 | Install CATS skills for Devin, Claude Code, Codex, OpenCode, or Cursor | `cats init --skills` |
 | Verify server reachability and auth (1 request per endpoint) | `cats smoke -c openapi.yml -s http://localhost:8080` |
 | Run fast PR/CI fuzzing suite | `cats -c openapi.yml -s http://localhost:8080 --profile ci` |
@@ -107,7 +107,7 @@ cats triage -r cats-report --verify -s https://api.example.com -H 'Authorization
 | Execute stateful YAML functional or security flows | `cats run -c openapi.yml -s http://localhost:8080 flow.yml` |
 | Triage report problems & verify fixes live | `cats triage -r cats-report --verify -s http://localhost:8080` |
 | Replay a test with its upstream `2XX` producer chain | `cats replay Test42 --stateful` |
-| Export a failing test + producer chain as a runnable `steps:` flow | `cats replay Test42 --export-flow reproducer.yml` |
-| Gate CI against a previous baseline report | `cats compare -b ./baseline-report -t ./cats-report` |
+| Export a failing test + producer chain as a runnable `steps:` flow | `cats replay Test42 --exportFlow reproducer.yml` |
+| Gate CI against a previous baseline report | `cats compare --baseline ./baseline-report --target ./cats-report` |
 | Lint OpenAPI contract offline | `cats lint -c openapi.yml --strict` |
 | Explain any fuzzer, linter, profile, mutator, or error reason | `cats explain --type fuzzer ReadOnlyFieldsMassAssignment` |

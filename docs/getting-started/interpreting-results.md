@@ -95,7 +95,7 @@ The following examples show the request, response, and result sections of an ind
 ![test details](img/test_details_1.png)
 ![test details](img/test_details_2.png)
 
-You can generate multiple report formats in a single run by passing a comma-separated list to `--reportFormat` (for example `--reportFormat HTML_JS,JUNIT,WFC_REPORT`).
+You can generate multiple report formats in a single run by passing a comma-separated list to `--reportFormat` (for example `--reportFormat HTML_JS,JUNIT,SARIF,HAR,WFC_REPORT`).
 
 ## HTML_ONLY
 
@@ -103,14 +103,19 @@ You can generate multiple report formats in a single run by passing a comma-sepa
 JavaScript filtering or sorting.
 
 ## JUNIT
-CATS also supports [JUNIT](https://llg.cubic.org/docs/junit/) output. The output will contain one `testsuite` per fuzzer. Each test run by that fuzzer will be recorded as a `testcase`.
-As the JUNIT format does not have the concept of `warning` the following mapping is used:
+CATS supports [JUnit XML](https://llg.cubic.org/docs/junit/) output (`junit.xml` in the report folder, UTF-8 encoded with XML 1.0 character sanitization and locale-independent dot-decimal durations). The output contains one `<testsuite>` per fuzzer, and each executed test is recorded as `<testcase name="TestN - METHOD /path">` (omitting the HTTP method for offline contract linters):
 
-- CATS `error` with valid HTTP codes are mapped as JUNIT `failure`
-- CATS `error` with code 9XX are mapped as JUNIT `error`
-- CATS `warn` is reported as JUNIT `skipped` and message starting with `WARN - `
+- CATS `error` results with `5XX` server crashes or `9XX` transport/I/O errors (and non-positive status codes) are mapped as JUnit `<error type="SERVER_ERROR_5XX|TRANSPORT_ERROR" ...>`
+- All other CATS `error` results (contract, validation, security, performance, assertion, and offline linter failures) are mapped as JUnit `<failure type="..." ...>` with semantic types (`CONTRACT_LINT`, security finding types such as `SQL_INJECTION` / `XSS` / `SSRF`, `SCHEMA_VALIDATION_FAILURE`, `UNEXPECTED_RESPONSE_CODE`, `UNEXPECTED_BEHAVIOUR`, `PERFORMANCE_THRESHOLD_EXCEEDED`, `ASSERTION_FAILURE`)
+- CATS `warn` results are mapped as JUnit `<skipped type="warning" message="WARN - <reason>">` so CI JUnit viewers show warning reasons in collapsed views
 
-The JUNIT report is written as `junit.xml` in the `cats-report` folder. Individual tests, both as `.html` and `.json` will also be created.
+Individual `Test*.json` files are also written alongside `junit.xml`.
+
+## SARIF
+`SARIF` generates an OASIS **SARIF 2.1.0** file (`cats-report.sarif`) containing error and warning findings with deduplicated rules, WFC/OWASP tags, `security-severity` scores, `ProblemKey`-backed `partialFingerprints` (`primaryLocationLineHash`) and `properties.problemId`, OpenAPI specification line/column locations (with RFC 3986 artifact URIs), and secret redaction across messages (including runtime-captured sensitive header/query/body values). Upload `cats-report.sarif` directly to GitHub Code Scanning or any SARIF-compatible security/CI platform.
+
+## HAR
+`HAR` streams a spec-compliant **HTTP Archive 1.2** file (`cats-report.har`) in constant memory from the `Test*.json` exchanges (skipping offline contract-linter tests with no live HTTP call), masking sensitive headers, cookies, URLs, JSON bodies, and form bodies while preserving non-string JSON types. You can also export selected saved tests offline into a HAR archive using `cats replay Test12 --exportHar reproducer.har` (combinable with `--exportFlow` in a single invocation).
 
 ## WFC_REPORT
 `WFC_REPORT` generates a standardized Web Fuzzing Commons `report.json` file in the report directory, mapping CATS findings to official WFC `DefinedFaultCategory` constants and `CatsWfcFaultCategory` sub-categories, suitable for cross-fuzzer benchmarking and WFC-compatible tooling. When an OpenAPI contract is available, WFC endpoint IDs and coverage use its declared operations. Eligible faults from synthetic methods can be attributed to a declared operation on the same path. See the [16.0.0 migration guide](../upgrading-to-16.md#wfc-exports) for changed category IDs.
@@ -125,15 +130,18 @@ If you want to have history for CATS runs you can use the `--timestampReports` a
 
 ## Triaging Reports & Verifying Fixes (`cats triage`)
 
-Run `cats triage` (aliases `diagnose`, `doctor`) to review persisted problems, export remediation artifacts, or verify fixes. Triage includes errors and warnings by default. Use `--errors-only` for errors alone.
+Run `cats triage` (aliases `diagnose`, `doctor`) to review persisted problems, export remediation artifacts, or verify fixes. Triage focuses on **error** problems by default; pass `--includeWarnings` to include warnings as well.
 
 ```bash
-# Review problems and export remediation artifacts
+# Review error problems and export remediation artifacts (`--exportContractPatch` writes OpenAPI Overlay 1.0.0)
 cats triage -r cats-report -c openapi.yml \
-  --export-refdata refData.yml \
-  --export-correlations correlations.yml \
-  --export-contract-patch contract-patch.yml \
-  --export-reproducers reproducers.sh
+  --exportRefData refData.yml \
+  --exportCorrelations correlations.yml \
+  --exportContractPatch contract-overlay.yml \
+  --exportReproducers reproducers.sh
+
+# Include warnings as well, or output JSON to stdout
+cats triage -r cats-report --includeWarnings -j
 
 # Replay one representative request per occurrence against the live server
 export Authorization='Bearer eyJ...'
@@ -143,14 +151,15 @@ cats triage -r cats-report --verify -s http://localhost:8080
 Triage presents observations and the next check based on recorded evidence.
 Live verification reports `FIXED`, `STILL_FAILING`, or `INCONCLUSIVE`.
 With `--verify`, an unresolved server-error occurrence produces exit code `1`.
-Use `--show-reproducers` to print full curl commands in the console. JSON
-(`-j`) and `--export-reproducers` include those commands by default.
+Use `--showReproducers` to print full `curl` commands in the console. JSON
+(`-j`) and `--exportReproducers` include those commands by default.
 
 Keep the summary and referenced `Test*.json` files together. Triage rejects
-incompatible or incomplete reports with exit code `2`.
+incompatible or incomplete reports with exit code `2` and returns exit code `3`
+on I/O or internal execution errors.
 
 :::tip Keep successful exchanges and warnings when collecting evidence
-Retain `2XX` producer exchanges for `--export-refdata` and stateful replay.
+Retain `2XX` producer exchanges for `--exportRefData` and stateful replay.
 Run in ordinary reporting mode and omit `--srs`, `--srw`, and `-k` when you
 need the full evidence for triage.
 :::

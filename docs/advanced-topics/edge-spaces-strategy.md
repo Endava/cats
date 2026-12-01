@@ -22,5 +22,9 @@ You can control how CATS should expect such cases to be handled using the `--san
 - `VALIDATE_AND_SANITIZE` means that the service will first run the validation and after will sanitize the data
 
 :::caution
-These are **global setting** i.e. configured when CATS starts and all Fuzzer expect a **consistent** behaviour from all API endpoints.
+These are **global settings** configured when CATS starts; all affected fuzzers expect consistent behaviour across API endpoints.
+:::
+
+:::info Unified strategy-aware fuzzers in CATS 16.0.0
+Starting in CATS 16.0.0, each trim or sanitization fuzzer has a single canonical name (for example `LeadingWhitespacesInFieldsFuzzer`, `AbugidasInStringFieldsFuzzer`) whose expected HTTP status adapts dynamically to `--edgeSpacesStrategy` or `--sanitizationStrategy`. The legacy duplicated `*TrimValidate*`, `*ValidateTrim*`, `*SanitizeValidate*`, and `*ValidateSanitize*` fuzzer classes were removed in 16.0.0—see the [16.0.0 migration guide](../upgrading-to-16.md#collapsed-trim-and-sanitize-field-fuzzers).
 :::

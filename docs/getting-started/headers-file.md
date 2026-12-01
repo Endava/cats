@@ -4,7 +4,7 @@ description: Supplying custom headers to CATS
 ---
 
 # Headers File
-The headers file can be used to send fixed-value headers. The most common use case is authentication headers. 
+The headers file can be used to send fixed-value headers (or configured inline under `headers:` in [`cats.yml`](./project-config.md)). The most common use case is authentication headers. 
 Headers can be path-specific or applicable to all paths using the `all` element. Specific paths will take precedence over the `all` element.
 
 Sample headers file:

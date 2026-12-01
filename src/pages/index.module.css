@@ -1,6 +1,6 @@
 .hero {
   position: relative;
-  padding: 5.5rem 0 3.5rem;
+  padding: 5.25rem 0 3.5rem;
   overflow: hidden;
   border-bottom: 1px solid var(--cats-border);
 }
@@ -43,16 +43,32 @@
   display: inline-flex;
   align-items: center;
   gap: 0.5rem;
-  padding: 0.28rem 0.78rem;
+  padding: 0.3rem 0.85rem;
   border-radius: 999px;
   border: 1px solid var(--cats-border);
   background: var(--cats-surface);
-  color: var(--ifm-font-color-secondary);
+  color: var(--ifm-font-color-secondary) !important;
   font-size: 0.8rem;
   font-weight: 500;
   letter-spacing: -0.01em;
+  text-decoration: none !important;
   margin-bottom: 1.5rem;
   box-shadow: var(--cats-shadow-sm);
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+
+.badge:hover {
+  border-color: var(--ifm-color-primary);
+  transform: translateY(-1px);
+}
+
+.badgeSep {
+  opacity: 0.45;
+}
+
+.badgeLink {
+  color: var(--ifm-color-primary);
+  font-weight: 560;
 }
 
 .badgeDot {
@@ -101,7 +117,7 @@
   justify-content: center;
   gap: 0.85rem;
   flex-wrap: wrap;
-  margin-bottom: 3rem;
+  margin-bottom: 2.75rem;
 }
 
 .primaryButton {
@@ -191,13 +207,22 @@
   color: #8b92a2;
 }
 
-.terminalTag {
+.copyButton {
   font-family: var(--ifm-font-family-monospace);
   font-size: 0.72rem;
-  color: #6b7280;
-  padding: 0.1rem 0.45rem;
-  border-radius: 4px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #9ca3af;
+  background: rgba(255, 255, 255, 0.04);
+  padding: 0.18rem 0.55rem;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+}
+
+.copyButton:hover {
+  color: #e5e7eb;
+  border-color: #34d399;
+  background: rgba(52, 211, 153, 0.1);
 }
 
 .terminalBody {

@@ -34,17 +34,13 @@ Head to the releases page to download the latest version: [https://github.com/En
 
 ## Autocomplete
 
-You can also get autocomplete in `bash` or `zsh` by downloading the [cats_autocomplete](https://github.com/Endava/cats/blob/master/cats_autocomplete) script and do:
+Enable shell autocomplete in `bash` or `zsh` directly from the installed binary:
 
 ```bash
-source cats_autocomplete
+source <(cats generate-completion)
 ```
 
-To get persistent autocomplete, add the above line in `.zshrc` or `.bashrc`, but make sure you put the fully qualified path.
-
-:::tip
-You can also check the [cats_autocomplete](https://github.com/Endava/cats/blob/master/cats_autocomplete) source for alternative setup.
-:::
+Alternatively, you can download the static [cats_autocomplete](https://github.com/Endava/cats/blob/master/cats_autocomplete) script and run `source cats_autocomplete`. To make autocomplete persistent, add the command to your `.zshrc` or `.bashrc`.
 
 ## Build from sources
 
@@ -61,7 +57,7 @@ These `-CATS` versions are local build artifacts and are intentionally kept sepa
 
 You can use the following Maven command to build the project as an uberjar:
 
-`./mvnw package -Dquarkus.package.type=uber-jar`
+`./mvnw package -Dquarkus.package.jar.type=uber-jar`
 
 
 You will end up with a `cats-runner.jar` in the `target` folder. You can run it wih `java -jar cats-runner.jar ...`.

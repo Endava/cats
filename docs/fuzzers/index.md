@@ -38,14 +38,14 @@ Clarifications on the wording from the `Description` column:
 - `happy path` means CATS expects a `2XX` HTTP response code
 - `rejects request as invalid` means CATS expects a `4XX` HTTP response code
 - `response code is documented` means the HTTP response code is documented in the OpenAPI specs
-- `resopnse code is expected` means CATS expects to receive this HTTP response code for the current Fuzzer (taking into consideration the above 3 `Expected result when...` conditions)
+- `response code is expected` means CATS expects to receive this HTTP response code for the current Fuzzer (taking into consideration the above 3 `Expected result when...` conditions)
 - `unexpected exception` means anything that happens outside the rest of the conditions (Connection Timeout for example)
-- `not matches response schema` means the structure of the HTTP response body does not match the schema defined in the OpenAPI specs
-- `response code is expected, but not documented` means that the received HTTP response code matches Fuzzer's expectations, but the HTTP response code is not documented in the OpenAPI specs as a potential response code
-- `TRIM_AND_VALIDATE` means that CATS expects the API endpoints to first trim the values, removing whitespaces, emojis and control characters, and them perform the validation
-- `VALIDATE_AND_TRIM` means that CATS expects the API endpoints to perform the validation without trimming the values
-- `SANITIZE_AND_VALIDATE` means that CATS expects the API endpoints to first sanitize the values, removing zalgo text and abugidas, and then perform the validation
-- `VALIDATE_AND_SANITIZE` means that CATS expects the API endpoints to perform the validation without sanitizing the values
+- `not matches response schema` means the structure of the HTTP response body does not match the schema defined in the contract
+- `response code is expected, but not documented` means that the received HTTP response code matches Fuzzer's expectations, but the HTTP response code is not documented in the contract as a potential response code
+- `TRIM_AND_VALIDATE` (`--edgeSpacesStrategy`, default) means that CATS expects the API endpoints to first trim leading/trailing whitespaces, emojis, or control characters and then validate
+- `VALIDATE_AND_TRIM` (`--edgeSpacesStrategy`) means that CATS expects the API endpoints to validate without trimming and reject with `4XX`
+- `SANITIZE_AND_VALIDATE` (`--sanitizationStrategy`, default) means that CATS expects the API endpoints to first sanitize special/invisible Unicode characters and then validate
+- `VALIDATE_AND_SANITIZE` (`--sanitizationStrategy`) means that CATS expects the API endpoints to validate without sanitizing and reject with `4XX`
 
 ```mdx-code-block
 import DocCardList from '@theme/DocCardList';

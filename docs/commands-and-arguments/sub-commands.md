@@ -11,59 +11,61 @@ To list all available commands, run:
 cats -h
 ```
 
+Every subcommand supports `--configFile` (and automatic `cats.yml` discovery), `-j` / `--json` where applicable (writing structured JSON to `stdout` while diagnostic logs write to `stderr`), and transparent kebab-case long option normalization alongside canonical camelCase.
+
 All available subcommands are listed below:
 
-- `cats help` or `cats -h` will list all available arguments and sub-commands
+- `cats help` or `cats -h` lists all available arguments and subcommands
 
-- `cats list --fuzzers` will list all the existing fuzzers, grouped by categories
+- `cats list --fuzzers` (`-f`) lists all registered fuzzers, grouped by category
 
-- `cats list --profiles` will list the built-in fuzzer profiles and the fuzzers selected by each profile
+- `cats list --linters` lists all registered OpenAPI contract linters
 
-- `cats list --mutators` will list the mutators available to `cats random`
+- `cats list --profiles` lists built-in fuzzer profiles and any custom profiles defined in `cats.yml`
 
-- `cats list --fieldsFuzzerStrategies` will list the field-fuzzing strategies
+- `cats list --mutators` (`-m`) lists the mutators available to `cats random`
 
-- `cats list --customMutatorTypes` will list the supported custom mutator types
+- `cats list --fieldsFuzzingStrategies` lists the field-fuzzing strategies *(replaces `--fieldsFuzzerStrategies` from 15.x)*
 
-- `cats list --paths --contract=CONTRACT` will list all the paths available within the contract
+- `cats list --customMutatorTypes` (`--cmt`) lists the supported custom mutator types
 
-- `cats list --paths --contract=CONTRACT --executionOrder` (or `--dependencyOrder`) will list the contract paths and operations in the producer-to-consumer execution order computed by CATS
+- `cats list --paths -c CONTRACT` (`-p`) lists all paths available within the contract (optionally filtered with `-t` / `--tag` or inspected with `--path /my-path`)
 
-- `cats list --paths --contract=CONTRACT --path /my-path` will list some details about the given `/my-path`
+- `cats list --paths -c CONTRACT --executionOrder` (or `--dependencyOrder`) lists contract paths and operations in the producer-to-consumer execution order computed by CATS
 
-- `cats list --formats` will list all supported formats for fields
+- `cats list --formats` lists all supported OpenAPI field formats
 
-- `cats replay "test1,test2"` will replay the given tests `test1` and `test2` (use `--curl` to print equivalent `curl` commands, `--stateful` to replay upstream `2XX` producer steps first and substitute fresh IDs, or `--export-flow FILE` to export the test and its upstream producer chain as a runnable `steps:` flow YAML file)
+- `cats replay "Test1,Test2"` replays the given tests `Test1` and `Test2` (use `--curl` to print equivalent `curl` commands on `stdout`, `--stateful` to replay upstream `2XX` producer steps first and substitute fresh IDs, `-r` / `--report` to select the report folder, `--exportFlow FILE` to export the test and its upstream producer chain as a runnable `steps:` flow YAML file, or `--exportHar FILE` to export selected tests to a HAR 1.2 archive)
 
-- `cats template` will fuzz based on a given request template, rather than an OpenAPI contract
+- `cats template` fuzzes based on a given request template (`--data`, `--targetFields`, `-X`, `-H`) rather than an OpenAPI contract *(the legacy `cats fuzz` alias was removed in 16.0.0)*
 
-- `cats run` will run functional and targeted security tests written in the CATS YAML format
+- `cats run` runs functional and targeted security flows written in the CATS `steps:` YAML format (supports `-j` / `--json` and `-q` / `--quiet`)
 
-- `cats lint` will run OpenAPI contract linters, also called `Linter` Fuzzers
+- `cats lint` runs OpenAPI contract linters, also called `Linter` Fuzzers (supports `-j` / `--json` and `-q` / `--quiet`)
 
-- `cats info` will print debug information that are useful when submitting bug reports
+- `cats info` prints environment and build debug information useful when submitting bug reports
 
-- `cats stats` will display basic statistics about a given OpenAPI contract like number of paths, operations, versioning, etc.
+- `cats stats` displays OpenAPI contract statistics such as number of paths, operations, versioning, and components (use `--detailed` and `--skip`)
 
-- `cats validate` checks if an OpenAPI spec is valid and version used
+- `cats validate` checks if an OpenAPI specification is valid and prints the version used (exits with `0` if valid, `1` if invalid, `3` if unreadable; use `--detailed` for errors)
 
-- `cats random` does continuous fuzzing based on mutators until a certain stop condition is hit
+- `cats random` runs continuous mutation-based fuzzing until a stop condition is hit (supports `-j` / `--json` and `-q` / `--quiet`)
 
 - `cats analyze` (alias `blueprint`) inspects an OpenAPI contract offline and prints its resource dependency graph, producer-consumer chains, orphan path parameters, and a `0-100` Fuzzability Readiness Score (use `--mermaid` to include a Mermaid.js flowchart)
 
-- `cats init` inspects an OpenAPI contract and scaffolds starter `headers.yml`, `refData.yml` (pre-populated with unresolved path parameters), and `functionalTests.yml` files, or installs bundled AI coding agent skills (`--skills [devin,codex,claude,opencode,cursor,all]` and `--global`)
+- `cats init` inspects an OpenAPI contract and scaffolds a unified `cats.yml` project configuration (pre-populated with detected security headers and unresolved path parameters) plus a starter `functionalTests.yml`, and/or installs bundled AI coding agent skills (`--skills [devin,codex,claude,opencode,cursor,all]` and `--global`)
 
-- `cats smoke` (alias `probe`) runs a fast 1-request-per-operation health, route, and authentication check against a live server using `HappyPathFuzzer` (skips `DELETE` by default unless `--includeDelete` is passed)
+- `cats smoke` (alias `probe`) runs a fast 1-request-per-operation health, route, and authentication check against a live server using `HappyPathFuzzer` (skips `DELETE` by default unless `--includeDelete` is passed; exits with `0` OK, `1` for `5XX`/auth failures, `3` for unreachable server/I/O errors)
 
-- `cats triage` (aliases `diagnose`, `doctor`) reviews persisted report problems and their occurrences, verifies fixes live against a server (`--verify`), mines working `--refData` from `2XX` exchanges (`--export-refdata`), synthesizes `--correlations` rules (`--export-correlations`), exports OpenAPI contract patches (`--export-contract-patch`), and writes minimal `curl` reproducer scripts (`--export-reproducers`)
+- `cats triage` (aliases `diagnose`, `doctor`) reviews persisted report error problems (add `--includeWarnings` for warnings), verifies fixes live against a server (`--verify`), prints full curl commands (`--showReproducers`), mines working `--refData` from `2XX` exchanges (`--exportRefData`), synthesizes `--correlations` rules (`--exportCorrelations`), exports OpenAPI Overlay 1.0.0 drift patches (`--exportContractPatch`), and writes minimal `curl` reproducer scripts (`--exportReproducers`)
 
-- `cats compare` (alias `diff`) compares two `cats-report` folders or `cats-summary-report.json` files using persisted problem occurrences to identify new, fixed, unchanged, and non-comparable findings
+- `cats compare` (alias `diff`) compares two `cats-report` folders or `cats-summary-report.json` files (`--baseline`, `--target`) using persisted problem occurrences to identify `NEW`, `FIXED`, `UNCHANGED`, and `NOT_COMPARABLE` findings
 
-- `cats explain` will explain a given fuzzer, linter, profile, mutator, response code, or error reason
+- `cats explain` explains a given fuzzer, linter, profile (including custom `cats.yml` profiles), mutator, response code, or error reason
 
-- `cats generate` will generate a request based on a given OpenAPI contract
+- `cats generate` generates sample request payloads based on a given OpenAPI contract (`-c`, `-p`, `-X`, `--limit`, `--pretty`, `-L` default `2`, `--seed`)
 
-- `cats generate-completion` will generate a bash/zsh completion script for `cats`. Enable it in the current shell with `source <(cats generate-completion)`.
+- `cats generate-completion` generates a bash/zsh completion script for `cats`. Enable it in the current shell with `source <(cats generate-completion)`.
 
 The `cats explain --type TYPE INFO` command provides detailed information about a
 fuzzer, linter, profile, mutator, response code, or error reason. For example:
@@ -76,5 +78,5 @@ cats explain --type linter PathCase
 ```
 
 :::tip
-Each sub-command has its own help. You can run `cats sub-command -h` to check all available arguments: `cats template -h`.
+Each subcommand has its own help. Run `cats <subcommand> -h` to check all available arguments, for example `cats template -h`.
 :::

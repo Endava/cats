@@ -14,16 +14,16 @@ Use `--mask` (headers, query parameters, and body fields), `--maskHeaders` (head
 ## Environment variables and `.env` files
 You can reference environment variables in headers, query parameters, and reference data using `$$VARIABLE_NAME`. CATS checks the process environment first and automatically loads fallback variables from `./.env` when present.
 
-Use `--envFile=FILE` to load variables from a custom dotenv file, or `--noEnvFile` (`--no-env-file`) to disable automatic `./.env` loading.
+Use `--envFile=FILE` to load variables from a custom dotenv file, or `--noEnvFile` to disable automatic `./.env` loading.
 
 ## HTTP header(s) based authentication
-CATS supports any form of HTTP header(s) based authentication (basic auth, oauth, custom JWT, apiKey, etc) using the [headers](headers-file) mechanism or using `-H header=value` arguments.
+CATS supports any form of HTTP header(s) based authentication (basic auth, oauth, custom JWT, apiKey, etc) using the [headers](headers-file) mechanism (or `headers:` in [`cats.yml`](./project-config.md)) or using `-H header=value` arguments.
 
 :::tip
 When using the `--headers` file make sure the specific authentication header is applied to `all` endpoints.
 :::
 
-Additionally, basic auth is also supported using the `--basicAuth=USR:PWD` (or `--basicauth`) argument.
+Additionally, basic auth is also supported using the `--basicAuth=USR:PWD` argument.
 
 ## Refreshing the access credentials
 If the authentication token needs periodical refresh, or if you want to provide it dynamically, you can encapsulate the provisioning of the authentication header in a script and use the following syntax:
@@ -36,6 +36,8 @@ This will use the `get_token.sh` script to get the value for the `Authorization`
 
 :::caution
 Please note that the output of the `get_token.sh` script will be copied as raw data in the header value so make sure you remove any formatting or include needed prefixes (like `Bearer` for example for JWTs).
+
+For security, `authRefreshScript` (`ars`) is ignored when loaded from an **auto-discovered** `cats.yml`. Pass `--authRefreshScript` on the command line or pass `--configFile cats.yml` explicitly to allow script execution from config.
 :::
 
 ## TLS Verification and Mutual TLS

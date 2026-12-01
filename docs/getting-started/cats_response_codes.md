@@ -21,5 +21,5 @@ They are all in the `9XX` range. The current defined ones are as follows:
 If the entire communication is successful i.e. request was fully sent and response was fully consumed the HTTP response code will be used.
 
 :::tip
-You can use `cats explain -t RESPONSE_CODE 953` to get more details about a specific response code.
+You can use `cats explain --type response_code 953` to get more details about a specific response code.
 :::

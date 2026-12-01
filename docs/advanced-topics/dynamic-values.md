@@ -5,7 +5,7 @@ description: How to supply dynamic values in CATS configuration
 
 # Dynamic Values
 
-You can supply dynamic values in [`FunctionalFlowFuzzer`](../fuzzers/special-fuzzers/functional-fuzzer) files, [`SecurityFuzzer`](../fuzzers/special-fuzzers/security-fuzzer) files, `--correlations` files, `--refData` files, and `--headers` files using either **shorthand generators (`#(...)`)** or **SpEL-style expressions (`T(...)`)**.
+You can supply dynamic values in [`cats.yml`](../getting-started/project-config.md), [`FunctionalFlowFuzzer`](../fuzzers/special-fuzzers/functional-fuzzer) files, [`SecurityFuzzer`](../fuzzers/special-fuzzers/security-fuzzer) files, `--correlations` files, `--refData` files, and `--headers` files using **zero-reflection shorthand generators (`#(...)`)**, **context expressions (`${...}`, `request.*`, `path.*`, `response.*`)**, and **environment variables (`$$ENV_VAR`)**.
 
 ## Shorthand generators (`#(...)`)
 
@@ -76,11 +76,9 @@ Explicit type conversion helpers are useful when coercing string `$$ENV_VAR` val
 ### Environment Variables (`$$ENV_VAR`)
 - `$$ENV_VAR` — reads `ENV_VAR` from the process environment (or `--envFile` / `./.env`) and automatically masks its value in console output and HTML/JSON reports. `$$ENV_VAR` resolves both as a standalone value (`"$$API_AUTH"`) and embedded inside larger strings (`"Bearer $$API_TOKEN"`). Always single-quote `$$ENV_VAR` in shell commands (`-H 'Authorization=Bearer $$API_TOKEN'`) so bash does not expand `$$` to its process ID.
 
-## SpEL expressions (`T(...)`)
+## Context Expressions (`${var}`, `request.*`, `path.*`, `response.*`)
 
-For custom date arithmetic or string manipulation, CATS supports `T(...)` expressions for `java.time.*` and `org.apache.commons.lang3.*`.
-
-For example, to set a field to 10 days from now (`T(java.time.OffsetDateTime).now().plusDays(10)`) and assert in `expect.that:` that a returned `expiry` date is after today:
+CATS resolves context lookups and embedded `${...}` placeholders using a zero-reflection `ContextExpressionParser`, supporting saved variables (`${subName}`), request fields (`${request.plan}` / `request.plan`), path parameters (`${path.id}` / `path.id`), and response fields (`${response.id}` / `response.id`).
 
 ```yaml
 steps:
@@ -89,13 +87,19 @@ steps:
     POST: "/subscriptions"
     body:
       plan: "PRO"
-      billing.expiresAt: "T(java.time.OffsetDateTime).now().plusDays(10)"
+      billing.expiresAt: "#(nowPlusDays(10))"
     save:
       - subName: "name"
     expect:
       status: 201
       that:
-        - "T(java.time.LocalDate).now().isBefore(T(java.time.LocalDate).parse(expiry.toString()))"
+        - "response.expiry > '#(today)'"
 ```
 
-Dynamic expressions can also reference variables saved in earlier steps (`${subName}`), request fields (`${request.plan}` / `request.plan`), and response fields.
+## Legacy `T(...)` SpEL Expressions (Removed in 16.0.0)
+
+:::warning Removed in CATS 16.0.0
+Legacy reflective `T(java.time....)` and `T(org.apache.commons.lang3....)` SpEL expressions (`MiniDslParser`) were **removed in CATS 16.0.0** and are no longer evaluated. Migrate them to zero-reflection `#(...)` shorthand functions and native `expect.that:` expressions. See the [16.0.0 migration table](../upgrading-to-16.md#retirement-of-legacy-t-spel-reflection--dot-notation-standardization).
+:::
+
+Method calls on context values (for example `${name}.toUpperCase()` or `$request.id.substring(0, 3)`) were evaluated by the same reflective parser and are no longer invoked either; use shorthand functions such as `#(upper(...))` instead. When `headers`, `queryParams`, or `refData` still contain `T(...)` expressions, CATS sends them as literal values and lists them in a notice at the end of the run.

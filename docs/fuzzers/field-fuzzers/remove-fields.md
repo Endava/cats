@@ -46,7 +46,7 @@ For example given the request:
 
 ```
 
-All the fields, including subfields will look like this: `{name, address#phone, address#postcode, address#street}`. Using the `POWERSET` strategy there are 16 possible subsets. 
+All the fields, including subfields will look like this: `{name, address.phone, address.postcode, address.street}`. Using the `POWERSET` strategy there are 16 possible subsets. 
 The Fuzzer will iterate through each set and remove those fields (and subfields) from the request. All the other headers and request fields will remain unchanged.
 
 #### ONEBYONE
@@ -55,7 +55,7 @@ The Fuzzer will iterate though the resulting sets and remove those fields (and s
 
 If we take the example above again, the resulting sets produced by this strategy will be as follows:
 
-`{address#phone}, {address#postcode}, {address#street}, {name}`
+`{address.phone}, {address.postcode}, {address.street}, {name}`
 
 #### PAIRWISE
 
@@ -72,5 +72,5 @@ This means that will generate subsets of fields (and subfields) having size `n -
 If `--maxFieldsToRemove` for the example above is `2`, the resulting sets produced by this strategy will be as follows:
 
 ```json lines
-{address#phone, address#postcode, address#street}, {name, address#postcode, address#street}, {name, address#phone, address#street}, {name, address#phone, address#postcode}, {name, address#street}, {name, address#postalcode}, {name, address#phone}, {address#phone, address#postalcode}, {address#phone, address#street}, {address#postalcode, address#street}
+{address.phone, address.postcode, address.street}, {name, address.postcode, address.street}, {name, address.phone, address.street}, {name, address.phone, address.postcode}, {name, address.street}, {name, address.postalcode}, {name, address.phone}, {address.phone, address.postalcode}, {address.phone, address.street}, {address.postalcode, address.street}
 ```

@@ -43,83 +43,321 @@
   margin: 0;
 }
 
-.workflowGrid {
+.workflowStage {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1.25rem;
-  max-width: 1040px;
+  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.18fr);
+  gap: 1.5rem;
+  align-items: start;
+  max-width: 1080px;
   width: 100%;
   margin: 0 auto;
 }
 
-.workflowCard {
+.stepRail {
   display: flex;
   flex-direction: column;
-  min-width: 0;
-  padding: 1.6rem;
-  border-radius: 12px;
-  border: 1px solid var(--cats-border);
+  gap: 0.45rem;
+}
+
+.railItem {
+  position: relative;
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 0.95rem 1.15rem;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  font-family: var(--ifm-font-family-base);
+  transition: background-color 0.16s ease, border-color 0.16s ease;
+}
+
+.railItem:hover {
+  background-color: var(--cats-surface-hover);
+  border-color: var(--cats-border);
+}
+
+.railItemActive {
   background-color: var(--cats-surface);
+  border-color: var(--cats-border-strong);
   box-shadow: var(--cats-shadow-sm);
 }
 
-.workflowTop {
+.railHeader {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  margin-bottom: 0.85rem;
+  gap: 0.65rem;
+  margin-bottom: 0.35rem;
 }
 
 .stepNumber {
   font-family: var(--ifm-font-family-monospace);
-  font-size: 0.78rem;
+  font-size: 0.74rem;
   font-weight: 600;
-  padding: 0.18rem 0.52rem;
-  border-radius: 6px;
+  padding: 0.14rem 0.45rem;
+  border-radius: 5px;
   border: 1px solid var(--cats-border);
   background-color: var(--cats-surface-subtle);
-  color: var(--ifm-color-primary);
-}
-
-.cardLink {
-  font-size: 0.84rem;
-  font-weight: 550;
   color: var(--ifm-font-color-secondary);
-  text-decoration: none !important;
-  transition: color 0.15s ease;
+  transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
 }
 
-.cardLink:hover {
+.stepNumberActive {
   color: var(--ifm-color-primary);
+  border-color: rgba(22, 163, 74, 0.35);
+  background-color: rgba(22, 163, 74, 0.08);
 }
 
-.cardTitle {
-  font-size: 1.15rem;
-  font-weight: 630;
-  letter-spacing: -0.02em;
+[data-theme='dark'] .stepNumberActive {
+  border-color: rgba(52, 211, 153, 0.35);
+  background-color: rgba(52, 211, 153, 0.1);
+}
+
+.railTitle {
+  font-size: 1rem;
+  font-weight: 620;
+  letter-spacing: -0.016em;
   color: var(--ifm-heading-color);
-  margin: 0 0 0.5rem;
 }
 
-.cardDescription {
-  font-size: 0.93rem;
-  line-height: 1.6;
+.railSummary {
+  font-size: 0.88rem;
+  line-height: 1.56;
   color: var(--ifm-font-color-secondary);
-  margin: 0 0 1.15rem;
-  flex: 1;
+  margin: 0;
 }
 
-.cardCode {
-  margin: 0;
-  padding: 0.85rem 1rem;
-  max-width: 100%;
-  border-radius: 8px;
-  border: 1px solid var(--cats-border);
-  background-color: var(--cats-surface-subtle) !important;
+.railDocLink {
+  display: inline-block;
+  margin-top: 0.65rem;
+  font-size: 0.82rem;
+  font-weight: 560;
+  color: var(--ifm-color-primary);
+  text-decoration: none !important;
+}
+
+.railDocLink:hover {
+  text-decoration: underline !important;
+}
+
+.stagePanel {
+  position: sticky;
+  top: calc(var(--ifm-navbar-height) + 1.5rem);
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background-color: #0d0f14;
+  color: #e5e7eb;
+  box-shadow: var(--cats-shadow-md);
+  overflow: hidden;
+  min-width: 0;
+}
+
+[data-theme='light'] .stagePanel {
+  border-color: var(--cats-border-strong);
+}
+
+.stageHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.7rem 0.9rem 0.7rem 1.1rem;
+  background-color: rgba(255, 255, 255, 0.025);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.stageTitleGroup {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-width: 0;
+}
+
+.stageStepPill {
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #34d399;
+  background: rgba(52, 211, 153, 0.12);
+  border: 1px solid rgba(52, 211, 153, 0.22);
+  padding: 0.12rem 0.48rem;
+  border-radius: 5px;
+  white-space: nowrap;
+}
+
+.stageLabel {
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.76rem;
+  color: #8b92a2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stageNav {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-shrink: 0;
+}
+
+.stageCounter {
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.72rem;
+  color: #6b7280;
+  min-width: 2.4rem;
+  text-align: center;
+}
+
+.stageNavBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.03);
+  color: #d1d5db;
+  font-size: 0.78rem;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.stageNavBtn:hover:not(:disabled) {
+  border-color: #34d399;
+  color: #ffffff;
+  background: rgba(52, 211, 153, 0.12);
+}
+
+.stageNavBtn:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.stageCommands {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background-color: rgba(255, 255, 255, 0.015);
+}
+
+.cmdRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.62rem 0.75rem 0.62rem 1.1rem;
+}
+
+.cmdRow + .cmdRow {
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.cmdText {
+  display: block;
+  min-width: 0;
+  flex: 1;
+  background: transparent;
+  border: none;
+  padding: 0;
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.8rem;
+  line-height: 1.45;
+  white-space: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.cmdText::-webkit-scrollbar {
+  display: none;
+}
+
+.cmdPrompt {
+  color: #34d399;
+  user-select: none;
+  margin-right: 0.5rem;
+}
+
+.cmdBin {
+  color: #f9fafb;
+  font-weight: 560;
+}
+
+.cmdArgs {
+  color: #9ca3af;
+}
+
+.cmdCopy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #6b7280;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.cmdCopy:hover {
+  color: #e5e7eb;
+  background-color: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.cmdCopyDone {
+  color: #34d399;
+}
+
+.stageOutput {
+  padding: 1.15rem 1.15rem 1.25rem;
   font-family: var(--ifm-font-family-monospace);
   font-size: 0.78rem;
-  line-height: 1.55;
+  line-height: 1.72;
+  min-height: 215px;
   overflow-x: auto;
+}
+
+.outSpacer {
+  height: 0.65rem;
+}
+
+.outHeading {
+  color: #f3f4f6;
+  font-weight: 600;
+  margin-bottom: 0.2rem;
+  white-space: nowrap;
+}
+
+.outCode {
+  color: #a7f3d0;
+  white-space: pre;
+}
+
+.outLine {
+  white-space: pre;
+}
+
+.outLabel {
+  color: #8b92a2;
+}
+
+.outOk {
+  color: #34d399;
+  font-weight: 560;
+}
+
+.outErr {
+  color: #f87171;
+  font-weight: 560;
+}
+
+.outMuted {
+  color: #d1d5db;
 }
 
 .bentoGrid {
@@ -162,9 +400,23 @@
   margin: 0;
 }
 
+.inlineCode {
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.84em;
+  padding: 0.1rem 0.34rem;
+  border-radius: 5px;
+  border: 1px solid var(--cats-border);
+  background-color: var(--cats-surface-subtle);
+  color: var(--ifm-font-color-base);
+}
+
 @media screen and (max-width: 996px) {
-  .workflowGrid {
+  .workflowStage {
     grid-template-columns: 1fr;
+  }
+
+  .stagePanel {
+    position: static;
   }
 
   .bentoGrid {

@@ -44,14 +44,32 @@ This is explicitly mentioned in the mapping table.
 | `uri-reference`             | N/A                                                                        | `/fuzzing/`                            |
 | `uri-template`              | N/A                                                                        | `/fuzzing/{path}`                      |
 | `uuid`                      | N/A                                                                        | `c58919de-3210-4549-87fa-c196324d0594` |
+| `ulid`                      | N/A                                                                        | `01ARZ3NDEKTSV4RRFFQ69G5FAV`           |
+| `base64url`                 | N/A                                                                        | URL-safe Base64 string                 |
+| `char`                      | N/A                                                                        | Single character                       |
+| `commonmark` or `markdown`  | N/A                                                                        | Markdown text                          |
+| `html`                      | N/A                                                                        | Valid HTML snippet                     |
+| `http-date`                 | N/A                                                                        | IMF-fixdate (RFC 9110)                 |
+| `date-time-local` / `time-local` | N/A                                                                   | Local ISO-8601 date-time / time        |
+| `decimal` or `decimal128`   | N/A                                                                        | Decimal string (e.g. `123.45`)         |
+| `ipv6-cidr`                 | N/A                                                                        | `2001:db8::/32`                        |
+| `jwt` or `jws`              | N/A                                                                        | Compact JWS/JWT token                  |
+| `sha256`                    | N/A                                                                        | 64-char hex SHA-256 digest             |
+| `arn` / `aws-arn`           | N/A                                                                        | AWS ARN                                |
+| `doi` / `orcid`             | N/A                                                                        | Valid DOI / ORCID identifier           |
+| `imei`                      | N/A                                                                        | Luhn-valid 15-digit IMEI               |
+| `isin` / `lei` / `mcc`      | N/A                                                                        | Valid ISO 6166 / 17442 / 18245 code    |
+| `aba` / `routingNumber`     | N/A                                                                        | Checksum-valid ABA routing number      |
+| `sf-binary`, `sf-boolean`, `sf-string`, `sf-token` | N/A                                                         | RFC 8941 Structured Field values       |
 
 
 :::info
 Whenever you see a `camelCase` naming, CATS also checks for `snake_case` and `kebab-case`. For example, for `countryCode` CATS will also match properties ending in `country-code` and `country_code`. 
 :::
 
-In addition to `format` and property-name matching, CATS also:
+In addition to `format` and property-name matching (over **100** built-in format generators, with active ISO 4217 currency codes and matching invalid-data generators for negative format fuzzing), CATS also:
 - supports `x-extensible-enum` values when `enum` is not declared;
+- intersects scalar `allOf` numeric bounds and regex patterns, and resolves inline string `oneOf`/`anyOf` choices;
 - normalizes paired numeric properties (such as `min*`/`max*` or `start*`/`end*`) so generated lower bounds do not exceed upper bounds; and
 - verifies that values produced by a format generator also satisfy any `pattern` regex declared on the same schema, falling back to pattern-driven string generation when they conflict.
 

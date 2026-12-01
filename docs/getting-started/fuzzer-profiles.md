@@ -66,8 +66,7 @@ cats smoke -c openapi.yml -s http://localhost:8080
 cats -c openapi.yml -s http://localhost:8080 --profile health-check
 ```
 
-You can provide additional profiles in a YAML file with `--profileFile`. The
-format is:
+You can provide additional profiles either inline under `profiles:` in [`cats.yml`](./project-config.md) or in a standalone YAML file with `--profileFile`. Custom profiles defined in `cats.yml` are also displayed by `cats list --profiles` and `cats explain --type profile <name>`. The format is:
 
 ```yaml
 profiles:

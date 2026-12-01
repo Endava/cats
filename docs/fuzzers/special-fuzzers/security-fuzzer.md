@@ -10,7 +10,7 @@ description: Fuzz specific fields, field types, headers, or bodies with custom p
 | **Full Fuzzer Name** | `SecurityFuzzer` |
 | **Log Key** | N/A; step names and descriptions from the flow file identify executions. |
 | **Description** | Injects custom security payloads (inline lists or external dictionary files) into explicitly targeted fields, field types, HTTP headers, or request bodies using the sequential `steps:` + `fuzz:` syntax. |
-| **Enabled by default?** | No. Enable it with `cats run -c <contract> -s <server> <security-flow.yml>`. |
+| **Enabled by default?** | No. Enable it with `cats run -c <contract> -s <server> <security-flow.yml>` or `--securityFlow <security-flow.yml>` *(replaces `--securityFuzzerFile` from 15.x)*. |
 | **Target fields** | `fuzz.fields`, `fuzz.fieldTypes` (`string`, `email`, `http_headers`/`headers`, `http_body`/`body`), either one field at a time (`mode: single`) or simultaneously across all matching fields (`mode: cross`). |
 | **Expected result** | The `status` and `expect` assertions configured on each step (typically `4XX` or a sanitized `2XX`, with `bodyNotContains` checks against error/reflection leaks). |
 | **Fuzzing logic** | For each step with a `fuzz:` block, injects the configured `payloads` / `payloadsFile` into the selected targets while preserving schema-valid generated values (and any `body`/`correlate` overrides) for other fields, and can chain with follow-up steps in the same flow. |

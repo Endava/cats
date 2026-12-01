@@ -8,7 +8,7 @@ const darkCodeTheme = require('prism-react-renderer/themes/dracula');
 /** @type {import('@docusaurus/types').Config} */
 const config = {
   title: 'CATS',
-  tagline: 'REST API fuzzer and negative testing tool',
+  tagline: 'OpenAPI fuzzer, contract linter, and stateful API security tool',
   url: 'https://endava.github.io',
   baseUrl: '/cats/',
   onBrokenLinks: 'throw',

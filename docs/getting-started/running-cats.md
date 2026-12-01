@@ -13,7 +13,7 @@ Before running the full fuzzing suite against an API for the first time, you can
 # 1. Inspect the contract's 0-100 Fuzzability Readiness Score, producer-consumer chains, and orphan path params (offline)
 cats analyze -c openapi.yaml
 
-# 2. (Optional) Scaffold starter headers.yml, refData.yml, and functionalTests.yml
+# 2. (Optional) Scaffold unified cats.yml project config and starter functionalTests.yml
 cats init -c openapi.yaml
 
 # 3. (Optional) Install bundled CATS AI coding agent skills for Devin, Codex, Claude Code, OpenCode, and Cursor
@@ -25,14 +25,16 @@ export API_AUTH='Bearer eyJ...'
 cats smoke -c openapi.yaml -s http://localhost:8080 -H 'Authorization=$$API_AUTH'
 ```
 
+Once a [`cats.yml`](./project-config.md) project configuration file is present, CATS discovers it automatically so you can run `cats`, `cats smoke`, `cats lint`, or `cats run` without repeating common flags.
+
 After a fuzzing run finishes, use `cats triage` to review grouped problems, auto-mine `--refData` from `2XX` responses, synthesize `--correlations` rules, and verify fixes live against the server (`--verify`):
 
 ```bash
 cats triage -r cats-report -c openapi.yaml \
-  --export-refdata refData.yml \
-  --export-correlations correlations.yml \
-  --export-contract-patch contract-patch.yml \
-  --export-reproducers reproducers.sh
+  --exportRefData refData.yml \
+  --exportCorrelations correlations.yml \
+  --exportContractPatch contract-overlay.yml \
+  --exportReproducers reproducers.sh
 
 # Verify fixes by replaying one representative request per problem occurrence
 cats triage -r cats-report --verify -s http://localhost:8080

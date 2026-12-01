@@ -40,8 +40,8 @@ the current run; the pool is cleared before a new run starts.
 
 ## Producer-first ordering and breadth-first execution waves
 
-When `--reuseSuccessfulResources` is enabled and no `--pathsRunOrder` file is
-supplied, CATS automatically orders root collection `POST` producer paths before
+When `--reuseSuccessfulResources` is enabled and no `pathsRunOrder:` is
+configured in [`cats.yml`](../getting-started/project-config.md), CATS automatically orders root collection `POST` producer paths before
 paths whose parameters or request bodies reference those identifiers. You can
 inspect this computed execution order with:
 

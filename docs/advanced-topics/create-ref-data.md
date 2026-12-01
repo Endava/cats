@@ -5,14 +5,18 @@ description: How CATS can help to automatically create reference data
 
 # Creating Ref Data Files Dynamically
 
-You can use a [`FunctionalFlowFuzzer`](../fuzzers/special-fuzzers/functional-fuzzer) (`steps:`) workflow—or `cats triage --export-refdata`—to generate `--refData` files dynamically instead of hardcoding resource identifiers.
+You can use a [`FunctionalFlowFuzzer`](../fuzzers/special-fuzzers/functional-fuzzer) (`steps:`) workflow—or `cats triage --exportRefData`—to generate `--refData` files dynamically instead of hardcoding resource identifiers.
 
-## Option 1: Export `--refData` from a functional flow (`--export-refdata`)
+:::note `--createRefData` removed in 16.0.0
+The legacy `--createRefData` flag (`refData_custom.yml`) was removed in CATS 16.0.0. Use `--exportRefData <file>` with `cats run` or `cats triage` instead.
+:::
 
-Capture identifiers in a `steps:` flow's `save:` block, reference them in downstream steps, and pass `--export-refdata` when running `cats run`:
+## Option 1: Export `--refData` from a functional flow (`--exportRefData`)
+
+Capture identifiers in a `steps:` flow's `save:` block, reference them in downstream steps, and pass `--exportRefData` when running `cats run`:
 
 ```bash
-cats run functionalFlow.yml -c contract.yml -s http://localhost:8080 --export-refdata refData.yml
+cats run functionalFlow.yml -c contract.yml -s http://localhost:8080 --exportRefData refData.yml
 ```
 
 The `functionalFlow.yml` file:
@@ -49,5 +53,5 @@ After `cats run` finishes, CATS writes `refData.yml` with the resolved runtime v
 If you have already run CATS and want to extract working path parameters and resource IDs observed in `2XX` responses across the report:
 
 ```bash
-cats triage -r cats-report --export-refdata refData.yml
+cats triage -r cats-report --exportRefData refData.yml
 ```

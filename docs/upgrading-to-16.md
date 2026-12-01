@@ -5,176 +5,310 @@ description: Breaking changes and migration steps for CATS 16.0.0
 
 # Upgrading to CATS 16.0.0
 
-CATS 16.0.0 changes how HTML reports group findings, how triage and CI compare
-them, which findings blackbox mode retains, and removes deprecated 15.x legacy
-formats and flags while modernizing CLI defaults. Update report jobs and
-regenerate your baselines when you upgrade from CATS 15.x.
+CATS 16.0.0 is a major release that unifies project configuration in schema-validated `cats.yml`, standardizes CLI flags and semantic exit codes, collapses duplicated trim/sanitize fuzzers, retires reflective `T(...)` SpEL expressions, updates how HTML reports group findings and how triage and CI compare them, tightens blackbox mode, and removes deprecated 15.x formats and flags.
 
-## HTML reports and summary files
+Review each section below and update your configuration files, CI jobs, scripts, and baselines when upgrading from CATS 15.x.
 
-- Replace `--reportFormat HTML_JS_CLUSTERS` with `--reportFormat HTML_JS`, or use
-  `HTML_ONLY` for a static report. Both formats include a **Problems** view
-  alongside **All tests**. If your format list already contains `HTML_JS`, remove
-  the `HTML_JS_CLUSTERS` entry.
-- Update report integrations that load `error-templates.js`. HTML_JS test pages
-  now share problem metadata through `problems.js`. Use
-  `cats-summary-report.json` for automation. HTML_JS renders the test table
-  progressively.
-- Summaries persist `problems`, the `problemId` on associated test records, and
-  `problemKeyVersion: 1`. Regenerate old reports with 16.0.0 before triage or
-  baseline comparison. CATS uses the identities stored in the reports, so
-  regenerate both sides when comparing builds that used older problem
-  normalization, including development builds that grouped echoed root JSON
-  strings differently.
+---
+
+## Project configuration (`cats.yml`) replacing `.cats.properties` and non-YAML file flags
+
+### What will no longer work in 16.0.0
+
+- **`.cats.properties` and `--configFile <file>.properties` are removed.** Auto-discovery ignores `.cats.properties` with a warning, and passing any `.properties` file to `--configFile` exits immediately with exit code `2` and migration guidance.
+- **Standalone non-YAML file flags `-K` / `--errorLeaksKeywords`, `--fuzzersConfig`, and `--pathsRunOrder` are removed.** All non-YAML configuration now lives in `cats.yml`.
+
+### Migration path
+
+1. Generate a starter `cats.yml` (and `functionalTests.yml`) from your contract:
+   ```bash
+   cats init -c openapi.yml
+   ```
+   *(In 16.0.0, `cats init -c <contract>` scaffolds unified `cats.yml` + `functionalTests.yml` instead of separate `headers.yml` and `refData.yml` files.)*
+2. Move settings from `.cats.properties`, `--fuzzersConfig`, `--errorLeaksKeywords` (`-K`), and `--pathsRunOrder` into `cats.yml`:
+
+**Before (CATS 15.x):**
+```properties
+# .cats.properties
+contract=openapi.yml
+server=http://localhost:8080
+profile=ci
+stopAfterTimeInSec=120
+```
+```bash
+cats --fuzzersConfig fuzzConfig.properties \
+     --errorLeaksKeywords error_leaks.txt \
+     --pathsRunOrder paths.order
+```
+
+**After (CATS 16.0.0 `cats.yml`):**
+```yaml
+# yaml-language-server: $schema=https://endava.github.io/cats/schemas/cats-config.schema.json
+contract: openapi.yml
+server: http://localhost:8080
+profile: ci
+
+options:
+  stopAfterTimeInSec: 120
+
+fuzzersConfig:
+  DummyAcceptHeaders.expectedResponseCode: 403
+  MultipartOversizedFile.sizeBytes: 52428801
+
+errorLeaksKeywords:
+  - "InternalDatabaseException"
+  - "ORA-00942"
+
+pathsRunOrder:
+  - "/orders"
+  - "/orders/{orderId}"
+```
+```bash
+cats
+```
+
+- **Auto-discovery & security**: CATS discovers `cats.yml` / `cats.yaml` from the contract directory or walking upward from the working directory to `.git` (only the working directory itself outside a Git repository), validates it against Draft 2020-12 JSON Schema and registered CLI options, and resolves relative paths against `cats.yml`. For security, `authRefreshScript` (`ars`) is ignored when `cats.yml` is auto-discovered—pass `--configFile cats.yml` explicitly to enable script execution from config.
+- **YAML CLI overlays preserved**: Standalone `--headers`, `--refData`, `--queryParams`, `--correlations`, and `--profileFile` remain supported and override matching entries in `cats.yml`.
+
+See [Project Configuration (`cats.yml`)](./getting-started/project-config.md).
+
+---
+
+## CLI flag standardization, removed short flags, and kebab-case support
+
+All long CLI options across every command are now standardized to **camelCase**, global short-flag collisions have been eliminated, and `--configFile` is exposed uniformly on every subcommand.
+
+:::tip Transparent kebab-case long options
+You can still type kebab-case long options on the command line (such as `--skip-fuzzers`, `--export-refdata`, `--include-warnings`, or `--no-strict-types`). CATS transparently normalizes kebab-case long options to their canonical camelCase names on the active command. However, `cats.yml` option keys must use canonical camelCase names, and removed/renamed options and short flags below will fail with exit code `2`.
+:::
+
+### Renamed or removed long options and command aliases
+
+| CATS 15.x (no longer works) | CATS 16.0.0 replacement |
+| --- | --- |
+| `--securityFuzzerFile` | `--securityFlow` |
+| `--functionalFuzzerFile` | `--functionalFlow` |
+| `--skipReportingForIgnoredCodes` | `--skipReportingForIgnored` (`-k`, `--sri`) |
+| `--basicauth` | `--basicAuth` |
+| `--fuzzersConfig` | `fuzzersConfig:` in `cats.yml` |
+| `-K`, `--errorLeaksKeywords` | `errorLeaksKeywords:` in `cats.yml` |
+| `--pathsRunOrder` | `pathsRunOrder:` in `cats.yml` |
+| `--filterResponseCodes` (`--fc`), `--filterResponseSize` (`--fs`), `--filterResponseWords` (`--fw`), `--filterResponseLines` (`--fl`), `--filterResponseRegex` (`--fr`) | `--ignoreResponseCodes` (`-i`), `--ignoreResponseSize` (`--is`), `--ignoreResponseWords` (`--iw`), `--ignoreResponseLines` (`--il`), `--ignoreResponseRegex` (`--ir`) combined with `-k` (`--skipReportingForIgnored`) |
+| `--healthCheck` | `cats smoke` or `--profile health-check` |
+| `--createRefData` | `--exportRefData <file>` on `cats run` or `cats triage` |
+| `cats replay --reportFolder` | `cats replay -r` / `--report` |
+| `cats list --fieldsFuzzerStrategies` (`fieldsFuzzerStrategies`) | `cats list --fieldsFuzzingStrategies` (`fieldsFuzzingStrategies`) |
+| `cats fuzz ...` | `cats template ...` (`fuzz` alias removed) |
+
+### Removed colliding single-letter short flags
+
+Single-letter short flags that collided with root options were removed across subcommands:
+
+| Command | Removed short flag(s) | Use in CATS 16.0.0 |
+| --- | --- | --- |
+| `cats compare` | `-b`, `-t` | `--baseline`, `--target` |
+| `cats explain` | `-t` | `--type` |
+| `cats generate` | `-l` | `--limit` |
+| `cats list` | `-l`, `-s` | `--linters`, `--fieldsFuzzingStrategies` *(note: `-t` is now short for `--tag`)* |
+| `cats stats` | `-d`, `-s` | `--detailed`, `--skip` |
+| `cats validate` | `-d` | `--detailed` |
+| `cats template` | `-d`, `-t` | `--data`, `--targetFields` |
+| `cats triage` | `-w` | `--includeWarnings` |
+
+---
+
+## Semantic exit codes, `stdout`/`stderr` separation, `--quiet`, root `--json`, and color policy
+
+### Semantic exit codes (breaking change for runtime errors)
+
+CATS 16.0.0 establishes a uniform five-code exit contract across all commands:
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | Execution completed and passed (quality gate, validation, comparison, or smoke check passed). |
+| `1` | Execution completed cleanly, but API/spec findings, baseline regressions, smoke `5XX`/auth failures, or OpenAPI validation errors failed the check or quality gate. |
+| `2` | CLI usage, `cats.yml` validation, or invalid/incompatible input error. |
+| `3` | Runtime, infrastructure, I/O, unreadable contract, unreachable server (`cats smoke`), or unexpected internal execution error. **(Previously `1` in 15.x.)** |
+| `130` | Execution cancelled by the user (`SIGINT` or TUI `q`). |
+
+Update CI scripts that checked specifically for `exit code == 1` to detect crashes/I/O failures: check `!= 0` for any failure, `== 1` for API findings/gate failures, and `== 3` for runtime/infrastructure errors.
+
+### `stdout` vs `stderr`, `-q`/`--quiet`, and root `-j`/`--json`
+
+- **Stream separation**: Diagnostic logs, progress bars, banners, and human summaries now write to **`stderr`**. Machine-readable structured output (`-j`/`--json` on every command, `cats generate`, and `cats replay --curl`) writes cleanly to **`stdout`** so it can be piped directly to `jq`. If an existing script captures human logs with `cats ... > run.log`, switch to `cats ... > run.log 2>&1` or use `-j`.
+- **Root `-j` / `--json`**: Passing `-j` / `--json` to `cats`, `cats lint`, `cats run`, `cats random`, or `cats template` suppresses human progress output and emits a structured JSON summary (`exitCode`, `status`, `reportPath`, `requestsAttempted`, `reportedResults`, `success`, `warnings`, `errors`, `skippedFromReporting`, `qualityGatePassed`, `qualityGateDescription`, `problems`) to `stdout`. Counters are JSON numbers.
+- **`-q` / `--quiet`**: Suppresses non-essential console progress, configuration, and summary output. Neither `--quiet` nor `--json` may be combined with `--tui` (exits with code `2`).
+- **Terminal color policy**: ANSI colors are now disabled automatically when non-TTY, when `NO_COLOR` is non-empty, or when `TERM=dumb`. Set `FORCE_COLOR=1` or pass `--color` / `--no-color` (accepted on every command) to override.
+
+See [Exit Codes, Streams, and Terminal Output](./getting-started/exit-codes.md).
+
+---
+
+## Collapsed trim and sanitize field fuzzers
+
+In CATS 15.x, 21 field fuzzers were duplicated into 42 separate classes with `TrimValidate` / `ValidateTrim` or `SanitizeValidate` / `ValidateSanitize` suffixes. In CATS 16.0.0, each pair is collapsed into a **single strategy-aware canonical fuzzer** whose expectations adapt dynamically to `--edgeSpacesStrategy` or `--sanitizationStrategy`.
+
+:::warning Update `--fuzzers`, `--skipFuzzers`, custom `profiles:`, and `fuzzersConfig:`
+Any configuration referencing `*TrimValidateFuzzer`, `*ValidateTrimFuzzer`, `*SanitizeValidateFuzzer`, or `*ValidateSanitizeFuzzer` will **no longer match** in CATS 16.0.0. Replace those names with the canonical names below.
+:::
+
+### Sanitization strategy fuzzers (`--sanitizationStrategy`)
+
+| Removed 15.x fuzzer names | 16.0.0 canonical fuzzer name |
+| --- | --- |
+| `AbugidasInStringFieldsSanitizeValidateFuzzer` / `...ValidateSanitizeFuzzer` | `AbugidasInStringFieldsFuzzer` |
+| `ControlCharsInStringFieldsSanitizeValidateFuzzer` / `...ValidateSanitizeFuzzer` | `ControlCharsInStringFieldsFuzzer` |
+| `EmojisInStringFieldsSanitizeValidateFuzzer` / `...ValidateSanitizeFuzzer` | `EmojisInStringFieldsFuzzer` |
+| `HangulFillerFieldsSanitizeValidateFuzzer` / `...ValidateSanitizeFuzzer` | `HangulFillerFieldsFuzzer` |
+| `WithinControlCharsInStringFieldsSanitizeValidateFuzzer` / `...ValidateSanitizeFuzzer` | `WithinControlCharsInStringFieldsFuzzer` |
+| `WithinMultiCodePointEmojisInStringFieldsTrimValidateFuzzer` / `...ValidateTrimFuzzer` | `WithinMultiCodePointEmojisInStringFieldsFuzzer` *(now governed by `--sanitizationStrategy`)* |
+| `WithinSingleCodePointEmojisInStringFieldsTrimValidateFuzzer` / `...ValidateTrimFuzzer` | `WithinSingleCodePointEmojisInStringFieldsFuzzer` *(now governed by `--sanitizationStrategy`)* |
+| `ZalgoTextInFieldsSanitizeValidateFuzzer` / `...ValidateSanitizeFuzzer` | `ZalgoTextInFieldsFuzzer` |
+| `ZeroWidthCharsInValuesFieldsSanitizeValidateFuzzer` / `...ValidateSanitizeFuzzer` | `ZeroWidthCharsInValuesFieldsFuzzer` |
+
+### Edge-spaces strategy fuzzers (`--edgeSpacesStrategy`)
+
+| Removed 15.x fuzzer names | 16.0.0 canonical fuzzer name |
+| --- | --- |
+| `LeadingControlCharsInFieldsTrimValidateFuzzer` / `...ValidateTrimFuzzer` | `LeadingControlCharsInFieldsFuzzer` |
+| `LeadingMultiCodePointEmojisInFieldsTrimValidateFuzzer` / `...ValidateTrimFuzzer` | `LeadingMultiCodePointEmojisInFieldsFuzzer` |
+| `LeadingSingleCodePointEmojisInFieldsTrimValidateFuzzer` / `...ValidateTrimFuzzer` | `LeadingSingleCodePointEmojisInFieldsFuzzer` |
+| `LeadingWhitespacesInFieldsTrimValidateFuzzer` / `...ValidateTrimFuzzer` | `LeadingWhitespacesInFieldsFuzzer` |
+| `OnlyControlCharsInFieldsTrimValidateFuzzer` / `...ValidateTrimFuzzer` | `OnlyControlCharsInFieldsFuzzer` |
+| `OnlyMultiCodePointEmojisInFieldsTrimValidateFuzzer` / `...ValidateTrimFuzzer` | `OnlyMultiCodePointEmojisInFieldsFuzzer` |
+| `OnlySingleCodePointEmojisInFieldsTrimValidateFuzzer` / `...ValidateTrimFuzzer` | `OnlySingleCodePointEmojisInFieldsFuzzer` |
+| `OnlyWhitespacesInFieldsTrimValidateFuzzer` / `...ValidateTrimFuzzer` | `OnlyWhitespacesInFieldsFuzzer` |
+| `TrailingControlCharsInFieldsTrimValidateFuzzer` / `...ValidateTrimFuzzer` | `TrailingControlCharsInFieldsFuzzer` |
+| `TrailingMultiCodePointEmojisInFieldsTrimValidateFuzzer` / `...ValidateTrimFuzzer` | `TrailingMultiCodePointEmojisInFieldsFuzzer` |
+| `TrailingSingleCodePointEmojisInFieldsTrimValidateFuzzer` / `...ValidateTrimFuzzer` | `TrailingSingleCodePointEmojisInFieldsFuzzer` |
+| `TrailingWhitespacesInFieldsTrimValidateFuzzer` / `...ValidateTrimFuzzer` | `TrailingWhitespacesInFieldsFuzzer` |
+
+---
+
+## Retirement of legacy `T(...)` SpEL reflection & dot-notation standardization
+
+### `T(...)` reflective SpEL expressions removed
+
+Legacy reflective `T(java.time....)` and `T(org.apache.commons.lang3....)` SpEL expressions (`MiniDslParser`) have been **removed** in CATS 16.0.0 and will be treated as literal strings instead of being evaluated. Replace them with zero-reflection `#(...)` shorthand functions and native `expect.that:` expressions:
+
+| CATS 15.x `T(...)` expression (no longer evaluated) | CATS 16.0.0 replacement |
+| --- | --- |
+| `T(java.util.UUID).randomUUID().toString()` | `#(uuid)` |
+| `T(java.time.LocalDate).now()` | `#(today)` |
+| `T(java.time.LocalDate).now().plusDays(10)` | `#(todayPlus(10))` |
+| `T(java.time.LocalDate).now().minusDays(5)` | `#(todayMinus(5))` |
+| `T(java.time.OffsetDateTime).now()` | `#(now)` |
+| `T(java.time.OffsetDateTime).now().plusDays(10)` | `#(nowPlusDays(10))` |
+| `T(java.time.OffsetDateTime).now().plusHours(2)` | `#(nowPlusHours(2))` |
+| `T(org.apache.commons.lang3.RandomStringUtils).randomAlphanumeric(8)` | `#(alphanumeric(8))` |
+| `T(org.apache.commons.lang3.RandomStringUtils).randomAlphabetic(6).toUpperCase()` | `#(upper(alpha(6)))` |
+| `T(org.apache.commons.lang3.RandomUtils).nextInt(1, 10)` | `#(randomInt(1,10))` |
+| `T(java.util.Base64).getEncoder().encodeToString(...)` | `#(base64(...))` |
+| `T(java.time.LocalDate).now().isBefore(T(java.time.LocalDate).parse(expiry.toString()))` in `expect.that:` | `response.expiry > '#(today)'` |
+
+Context lookups (`${var}`, `request.<path>`, `path.<param>`, `response.<path>`) are handled by a zero-reflection `ContextExpressionParser`, eliminating GraalVM native-image reflection limitations for dynamic values. An unprefixed `${field}` that is not a saved variable is read from the response first and then from the request.
+
+Two related behaviours changed with the removal of reflection:
+
+- **Method calls on context values are no longer evaluated.** Expressions such as `${name}.toUpperCase()`, `$request.id.substring(0, 3)`, or `response.code.trim()` are no longer invoked; the placeholder is substituted and the rest is kept as literal text. Use `#(upper(...))` and the other [shorthand functions](./advanced-topics/dynamic-values.md) instead.
+- **Leftover `T(...)` expressions are reported at the end of a run.** When `headers`, `queryParams`, or `refData` (standalone files or `cats.yml` sections) still contain `T(...)` expressions, CATS sends them as literal values and prints a notice listing them once fuzzing completes.
+
+### Dot notation standardized
+
+User-facing CLI help, triage remediations, and documentation now standardize on **dot notation** (`shippingAddress.country`, `pet.id`) for nested field paths across `--skipFields`, `--mask`, `--maskFields`, `refData`, `correlations`, and functional flows. Existing YAML files using `#` notation (`shippingAddress#country`) continue to work for compatibility, but dot notation is preferred for all new configuration.
+
+See [Dynamic Values](./advanced-topics/dynamic-values.md).
+
+---
+
+## HTML reports, summary files, JUnit, SARIF, and HAR
+
+- Replace `--reportFormat HTML_JS_CLUSTERS` with `--reportFormat HTML_JS`, or use `HTML_ONLY` for a static report. Both formats include a **Problems** view alongside **All tests**. If your format list already contains `HTML_JS`, remove the `HTML_JS_CLUSTERS` entry.
+- Update report integrations that load `error-templates.js`. `HTML_JS` test pages now share problem metadata through `problems.js`. Use `cats-summary-report.json` for automation. `HTML_JS` renders the test table progressively.
+- Summaries persist `problems`, the `problemId` on associated test records, and `problemKeyVersion: 1`. Regenerate old reports with 16.0.0 before triage or baseline comparison. CATS uses the identities stored in the reports, so regenerate both sides when comparing builds that used older problem normalization, including development builds that grouped echoed root JSON strings differently.
+- **JUnit XML (`--reportFormat JUNIT`)**: `junit.xml` now emits UTF-8 encoding, sanitizes illegal XML 1.0 control characters/surrogates, uses `Locale.ROOT` dot-decimal durations, includes HTTP methods in `<testcase name="TestN - METHOD /path">`, emits semantic `type` attributes (`SERVER_ERROR_5XX`, `TRANSPORT_ERROR`, `CONTRACT_LINT`, `SecurityFindingType` names, `SCHEMA_VALIDATION_FAILURE`, `UNEXPECTED_RESPONSE_CODE`, `UNEXPECTED_BEHAVIOUR`, `PERFORMANCE_THRESHOLD_EXCEEDED`, `ASSERTION_FAILURE`) instead of generic `type="error"`, adds `type="warning"` and `message="WARN - <reason>"` on `<skipped>`, and classifies **`5XX` server crashes and `9XX` transport/I/O errors** as `<error>` (previously only `9XX` errors), while contract/validation/assertion/linter errors are `<failure>`. Update CI parsers if they relied on `5XX` crashes appearing under `<failure>` or on `type="error"`.
+- **New report formats (`SARIF`, `HAR`) & offline HAR export**: `--reportFormat` now also supports `SARIF` (OASIS SARIF 2.1.0 `cats-report.sarif` with deduplicated rules, WFC/OWASP tags, `security-severity`, `ProblemKey`-backed `partialFingerprints`, OpenAPI line/column locations, and secret redaction) and `HAR` (constant-memory streaming HTTP Archive 1.2 `cats-report.har` with full header/cookie/URL/body masking), combinable in a single run (e.g., `--reportFormat HTML_JS,JUNIT,SARIF,HAR`). You can also export selected saved tests offline with `cats replay Test12 --exportHar reproducer.har` (combinable with `--exportFlow`).
 
 See [Interpreting Results](./getting-started/interpreting-results.md).
 
+---
+
 ## Triage
 
-- Triage now focuses on **error** problems by default. Pass `-w` or
-  `--include-warnings` (`--includeWarnings`) to include warning problems too.
-- Migrate consumers of `cats triage -j` from `clusters` to
-  `problems[].occurrences[]`, and from `noiseReductionPercent` to
-  `groupingReductionPercent`. Live verification now replays one representative
-  request per occurrence. Keep the referenced `Test*.json` files with the summary.
-- Add `--show-reproducers` (`--showReproducers`) if your workflow expects full
-  curl commands in console output. JSON output and `--export-reproducers`
-  continue to include them.
-- Triage returns exit code `2` for an incompatible summary or missing
-  referenced test evidence.
+- Triage now focuses on **error** problems by default. Pass `--includeWarnings` to include warning problems too (`-w` was removed).
+- Migrate consumers of `cats triage -j` from `clusters` to `problems[].occurrences[]`, and from `noiseReductionPercent` to `groupingReductionPercent`. Live verification now replays one representative request per occurrence. Keep the referenced `Test*.json` files with the summary.
+- Add `--showReproducers` if your workflow expects full `curl` commands in console output. JSON output and `--exportReproducers` continue to include them.
+- **`--exportContractPatch` now emits OpenAPI Overlay 1.0.0**: Instead of a raw `paths:` YAML fragment, `cats triage --exportContractPatch contract-overlay.yml` writes a spec-compliant OpenAPI Overlay 1.0.0 document (`overlay: "1.0.0"`, `info`, `actions[].target` with RFC 9535 JSONPath escaping + `update`) for undocumented `2XX`–`4XX` status codes. Update tooling that merged the old raw `paths:` snippet directly.
+- Triage returns exit code `2` for an incompatible summary or missing referenced test evidence, and exit code `3` for I/O or internal execution errors.
+
+---
 
 ## Baseline gates and `cats compare`
 
-- Remove `--compareScope` and `--failOnNewErrors`. A new error occurrence always
-  fails comparison. Use `--failOnNewWarnings` to gate on new warnings as well.
-- Replace count and scope fields in `cats compare -j` consumers with
-  `newOccurrences`, `fixedOccurrences`, `unchangedOccurrences`, and
-  `notComparable`. The output also contains `baseline`, `target`,
-  `problemKeyVersion`, `regression`, and `matchedByPattern`.
-- Review the first comparison after regenerating the baseline. The gate uses
-  problem occurrences keyed by problem and operation, with separate occurrences
-  per mutated field for accepted requests. Changes in the number of tests alone
-  are informational. An incompatible baseline returns exit code `2`.
+- Remove `--compareScope` and `--failOnNewErrors`. A new error occurrence always fails comparison. Use `--failOnNewWarnings` to gate on new warnings as well.
+- `cats compare` returns exit code `2` for a missing, malformed, or incompatible report and `3` when an existing report cannot be read.
+- Replace `-b` and `-t` with `--baseline` and `--target`:
+  ```bash
+  cats compare --baseline baseline-report --target current-report
+  ```
+- Replace count and scope fields in `cats compare -j` consumers with `newOccurrences`, `fixedOccurrences`, `unchangedOccurrences`, and `notComparable`. The output also contains `baseline`, `target`, `problemKeyVersion`, `regression`, and `matchedByPattern`.
+- Review the first comparison after regenerating the baseline. The gate uses problem occurrences keyed by problem and operation, with separate occurrences per mutated field for accepted requests. Changes in the number of tests alone are informational. An incompatible baseline returns exit code `2`.
 
-See [Quality Gates and Stop Conditions](./getting-started/quality-gates.md#baseline-regression-gating---baseline-and-cats-compare)
-for comparison states and exit codes.
+See [Quality Gates and Stop Conditions](./getting-started/quality-gates.md#baseline-regression-gating---baseline-and-cats-compare) for comparison states and exit codes.
+
+---
 
 ## Functional flows and removal of legacy `FunctionalFuzzer` / `SecurityFuzzer` YAML
 
-- The deprecated path-grouped `FunctionalFuzzer` and `SecurityFuzzer` YAML
-  formats (`cats-global-vars`, top-level `/path:` or `all:` keys, `httpMethod`,
-  `expectedResponseCode`, `output`, `verify`, `checkBoolean`, `targetFields`,
-  `targetFieldTypes`, `stringsFile`) have been removed. Migrate functional and
-  custom security test files to the sequential `steps:` `FunctionalFlowFuzzer`
-  format (`cats run <flow.yml>`, `--functionalFlow <flow.yml>`, or
-  `--securityFuzzerFile <flow.yml>`).
-- `cats run` now applies `--headers` (`-H`), `--refData` (`-R`), and `--correlations`
-  as lower-precedence request defaults before flow-level and step-level `headers:`,
-  `body:`, `omit:`, `path:`, `query:`, and `correlate:` overrides (step and flow
-  headers now take precedence over `--headers` / `headers.yml`), and replaces
-  `--createRefData` (`refData_custom.yml`) and `*_replaced.yml` templates with
-  `--export-refdata <file>` (`--exportRefData <file>`) to export variables captured
-  by `save:`.
-- **Flow composition, step tags, typed variables, and load-time validation**:
-  Functional and security flows now support relative `imports:`, step `tags:` with
-  flow-level `stepTags:` / `skipStepTags:` and CLI `--stepTags` / `--skipStepTags`,
-  typed top-level `variables:` (including whole `body: "${var}"` and
-  `headers: "${var}"`), variable-expanded `omit:`, optional `${var?}` placeholders
-  (omitting fields/headers/query params when `null` or unset while `${var}` preserves
-  JSON `null`), explicit `#(int(...))` / `#(float(...))` / `#(bool(...))` / `#(str(...))`
-  type-cast shorthands, and load-time fail-fast validation before sending any HTTP
-  requests.
+- The deprecated path-grouped `FunctionalFuzzer` and `SecurityFuzzer` YAML formats (`cats-global-vars`, top-level `/path:` or `all:` keys, `httpMethod`, `expectedResponseCode`, `output`, `verify`, `checkBoolean`, `targetFields`, `targetFieldTypes`, `stringsFile`) have been removed. Migrate functional and custom security test files to the sequential `steps:` `FunctionalFlowFuzzer` format (`cats run <flow.yml>`, `--functionalFlow <flow.yml>`, or `--securityFlow <flow.yml>`).
+- `cats run` now applies `--headers` (`-H`), `--refData` (`-R`), and `--correlations` as lower-precedence request defaults before flow-level and step-level `headers:`, `body:`, `omit:`, `path:`, `query:`, and `correlate:` overrides (step and flow headers now take precedence over `--headers` / `headers.yml`), and replaces `--createRefData` (`refData_custom.yml`) and `*_replaced.yml` templates with `--exportRefData <file>` to export variables captured by `save:`.
+- **Flow composition, step tags, typed variables, and load-time validation**: Functional and security flows now support relative `imports:`, step `tags:` with flow-level `stepTags:` / `skipStepTags:` and CLI `--stepTags` / `--skipStepTags`, typed top-level `variables:` (including whole `body: "${var}"` and `headers: "${var}"`), variable-expanded `omit:`, optional `${var?}` placeholders (omitting fields/headers/query params when `null` or unset while `${var}` preserves JSON `null`), explicit `#(int(...))` / `#(float(...))` / `#(bool(...))` / `#(str(...))` type-cast shorthands, and load-time fail-fast validation before sending any HTTP requests.
 
-See [Functional Flow Fuzzer](./fuzzers/special-fuzzers/functional-fuzzer.md#migrating-from-the-legacy-functionalfuzzer-syntax-removed-in-1600)
-and [Security Fuzzer](./fuzzers/special-fuzzers/security-fuzzer.md#migrating-from-the-legacy-securityfuzzer-syntax-removed-in-1600).
+See [Functional Flow Fuzzer](./fuzzers/special-fuzzers/functional-fuzzer.md#migrating-from-the-legacy-functionalfuzzer-syntax-removed-in-1600) and [Security Fuzzer](./fuzzers/special-fuzzers/security-fuzzer.md#migrating-from-the-legacy-securityfuzzer-syntax-removed-in-1600).
 
-## CLI options and default value changes
+---
 
-- **Removed `--filterResponse*` flags**: Replace `--filterResponseCodes` (`--fc`),
-  `--filterResponseSize` (`--fs`), `--filterResponseWords` (`--fw`),
-  `--filterResponseLines` (`--fl`), and `--filterResponseRegex` (`--fr`) with the
-  corresponding `--ignoreResponse*` (`-i`, `--is`, `--iw`, `--il`, `--ir`) option
-  combined with `-k` (`--skipReportingForIgnoredCodes`).
-- **Removed `--healthCheck`**: Use `cats smoke` for a pre-flight endpoint probe
-  or `--profile health-check` to run only `HappyPathFuzzer`.
-- **`--allowDifferentCaseEnumValues` now defaults to `false`**:
-  `EnumCaseVariantFieldsFuzzer` expects `4XX` by default (matching OpenAPI case
-  sensitivity and `--strictTypes`). Pass `--allowDifferentCaseEnumValues` if
-  your API intentionally accepts case-insensitive enum values.
-- **`--useRequestBodyExamples` and `--useSchemaExamples` now default to `true`**:
-  All four OpenAPI example sources (request body, response body, schema, and
-  property examples) are enabled by default and can be disabled together with
-  `--no-useExamples` or individually with `--no-useRequestBodyExamples`,
-  `--no-useResponseBodyExamples`, `--no-useSchemaExamples`, and
-  `--no-usePropertyExamples`.
-- **`--checkUpdate` now defaults to `false`**: Pass `--checkUpdate` explicitly to
-  enable startup version checks.
-- **`cats generate` `--selfReferenceDepth` (`-L`) now defaults to `2`**: Matches
-  the fuzzing default so `cats generate` and `cats` produce identical payloads
-  for the same `--seed`.
-- **`--headers` vs. `-H` (`--header`)**: `-H` (`--header`) passes inline
-  `name=value` headers across all commands (including `cats template` and
-  `cats replay`), while `--headers=FILE` loads a YAML headers file. Inline
-  parameter flags also provide long aliases (`-Q` / `--queryParam`,
-  `-R` / `--refDataParam`, `-P` / `--urlParam`).
-- **`--skipFields` skips across all fuzzers by default**: `--skipFields` now
-  excludes the specified fields (and their nested subfields) across all fuzzers
-  without requiring a leading `!` prefix, and supports both dot
-  (`shippingAddress.country`) and `#` (`shippingAddress#country`) notation.
-- **Unanchored `--matchResponseRegex` (`--mr`) and `--ignoreResponseRegex` (`--ir`)**:
-  Response regex matching now searches anywhere in the response body (`.find()`)
-  instead of requiring a full-body match (`.matches()`). Use `^...$` when you
-  want to anchor to the entire response body.
-- **Unified `--mask`, scoped `--maskHeaders` / `--maskFields`, and body secret masking**:
-  `--mask` masks matching headers, query parameters, and request/response body
-  fields (`$$fieldName` in requests for replay, `[REDACTED]` in responses),
-  while `--maskHeaders` (headers only) and `--maskFields` (body fields only)
-  prevent header/field name clashes (such as `host`, `date`, or `content-type`).
-  `refData` and flow fields populated from `$$ENV_VAR` are masked automatically
-  (with value-checked response redaction to avoid over-masking unrelated
-  endpoints) while keeping fuzzer mutations on body fields and query parameters
-  visible. `cats replay` and `cats triage --verify` resolve masked body
-  placeholders with proper JSON/form escaping, and `cats replay` accepts `-R`
-  (`--refDataParam`) to override masked body fields.
+## Default value and behavior changes
 
-## Configuration, correlations, and dynamic values
+- **`--allowDifferentCaseEnumValues` now defaults to `false`**: `EnumCaseVariantFieldsFuzzer` expects `4XX` by default (matching OpenAPI case sensitivity and `--strictTypes`). Pass `--allowDifferentCaseEnumValues` if your API intentionally accepts case-insensitive enum values.
+- **`--useRequestBodyExamples` and `--useSchemaExamples` now default to `true`**: All four OpenAPI example sources (request body, response body, schema, and property examples) are enabled by default and can be disabled together with `--no-useExamples` or individually with `--no-useRequestBodyExamples`, `--no-useResponseBodyExamples`, `--no-useSchemaExamples`, and `--no-usePropertyExamples`.
+- **`--checkUpdate` now defaults to `false`**: Pass `--checkUpdate` explicitly to enable startup version checks.
+- **`cats generate` `--selfReferenceDepth` (`-L`) now defaults to `2`**: Matches the fuzzing default so `cats generate` and `cats` produce identical payloads for the same `--seed`.
+- **`--headers` vs. `-H` (`--header`)**: `-H` (`--header`) passes inline `name=value` headers across all commands (including `cats template` and `cats replay`), while `--headers=FILE` loads a YAML headers file. Inline parameter flags also provide long aliases (`-Q` / `--queryParam`, `-R` / `--refDataParam`, `-P` / `--urlParam`).
+- **`--skipFields` skips across all fuzzers by default**: `--skipFields` now excludes the specified fields (and their nested subfields) across all fuzzers without requiring a leading `!` prefix, using dot notation (`shippingAddress.country`; `#` notation remains supported).
+- **Unanchored `--matchResponseRegex` (`--mr`) and `--ignoreResponseRegex` (`--ir`)**: Response regex matching now searches anywhere in the response body (`.find()`) instead of requiring a full-body match (`.matches()`). Use `^...$` when you want to anchor to the entire response body.
+- **Unified `--mask`, scoped `--maskHeaders` / `--maskFields`, and body secret masking**: `--mask` masks matching headers, query parameters, and request/response body fields (`$$fieldName` in requests for replay, `[REDACTED]` in responses), while `--maskHeaders` (headers only) and `--maskFields` (body fields only) prevent header/field name clashes (such as `host`, `date`, or `content-type`). `refData` and flow fields populated from `$$ENV_VAR` are masked automatically (with value-checked response redaction to avoid over-masking unrelated endpoints) while keeping fuzzer mutations on body fields and query parameters visible. `cats replay` and `cats triage --verify` resolve masked body placeholders with proper JSON/form escaping, and `cats replay` accepts `-R` (`--refDataParam`) to override masked body fields.
+- **Fuzzer oracle refinements**:
+  - `DuplicateKeysFieldsFuzzer` now accepts both `2XX` and `4XX` responses (failing on `5XX` server errors).
+  - `IdempotencyKeyConflictFuzzer` now accepts `409` in addition to `400`/`422`.
+  - `EmptyStringsInFieldsFuzzer`, `DecimalNumbersInIntegerFieldsFuzzer`, and `ReplaceArraysWithPrimitivesFieldsFuzzer` now respect `--no-strictTypes`.
+  - `refData` overrides are applied consistently across field fuzzers without overwriting the actively mutated field.
 
-- **Unified `.` and `#` field paths and HTTP method scoping**: `refData.yml`,
-  `headers.yml`, and `correlations.yml` all support exact paths, wildcard
-  prefixes (`/orders*`), and HTTP method scoping (`"POST /orders"`,
-  `"PUT /orders*"`). Both dot-notation (`shippingAddress.country`) and
-  `#`-notation (`shippingAddress#country`) in `refData.yml` are normalized and
-  respected by boundary fuzzers and `RuntimeResourcePool`.
-- **Correlation evaluation order and `!=` on absent fields**: Required-field
-  analysis for `correlations.yml` now runs after static `--refData` overrides are
-  applied, and `!=` evaluates to `false` when the left-hand field is absent from
-  the payload (use `is null` to test absence).
-- **Embedded `$$ENV_VAR` and typed `#(...)` expressions**: `$$ENV_VAR` now
-  resolves both as a standalone value (`"$$API_AUTH"`) and embedded inside
-  strings (`"Bearer $$API_TOKEN"`). Standalone `#(...)` and `T(...)` expressions
-  automatically preserve boolean and numeric JSON types across `refData.yml`,
-  `correlations.yml`, and `flows.yml`.
+---
+
+## Configuration scoping, correlations, and dynamic values
+
+- **Unified `.` field paths and HTTP method scoping**: `refData`, `headers`, and `correlations` (inline in `cats.yml` or in standalone YAML overlays) all support exact paths, wildcard prefixes (`/orders*`), and HTTP method scoping (`"POST /orders"`, `"PUT /orders*"`). Dot-notation (`shippingAddress.country`) and `#`-notation are normalized and respected by boundary fuzzers and `RuntimeResourcePool`.
+- **Correlation evaluation order and `!=` on absent fields**: Required-field analysis for `correlations` now runs after static `refData` overrides are applied, and `!=` evaluates to `false` when the left-hand field is absent from the payload (use `is null` to test absence).
+- **Embedded `$$ENV_VAR` and typed `#(...)` expressions**: `$$ENV_VAR` resolves both as a standalone value (`"$$API_AUTH"`) and embedded inside strings (`"Bearer $$API_TOKEN"`). Standalone `#(...)` expressions automatically preserve boolean and numeric JSON types across `refData`, `correlations`, and flows.
+
+---
 
 ## Blackbox mode
 
-`--blackbox` (`-b`) now retains `5XX` server errors except `501` and
-high-severity security findings with explicit `CONFIRMED` confidence. A
-confirmed finding can trigger your CI gate even if the HTTP status is `2XX`.
-`FIRM`, `TENTATIVE`, unassessed, and keyword-only security findings are
-informational in blackbox mode, including under `--strict`.
+`--blackbox` (`-b`) now retains `5XX` server errors except `501` and high-severity security findings with explicit `CONFIRMED` confidence. A confirmed finding can trigger your CI gate even if the HTTP status is `2XX`. `FIRM`, `TENTATIVE`, unassessed, and keyword-only security findings are informational in blackbox mode, including under `--strict`.
 
 - For the previous status-code filter, replace `-b` with `-i 2xx,4xx,501`.
-- Explicit ignores still apply. For example, `-b -i 2xx` suppresses confirmed
-  findings returned with a `2XX` response.
-- Use the ordinary reporting mode and retain successful transactions when
-  collecting evidence for `cats triage --export-refdata`.
+- Explicit ignores still apply. For example, `-b -i 2xx` suppresses confirmed findings returned with a `2XX` response.
+- Use the ordinary reporting mode and retain successful transactions when collecting evidence for `cats triage --exportRefData`.
 
 See [Blackbox Mode](./getting-started/running-cats.md#blackbox-mode).
 
+---
+
 ## WFC exports
 
-Update category mappings and review changes in distinct-fault totals. These dedicated CATS categories apply
-when the pinned WFC catalog has no corresponding category.
+Update category mappings and review changes in distinct-fault totals. These dedicated CATS categories apply when the pinned WFC catalog has no corresponding category.
 
 | Finding | Previous category | 16.0.0 category |
 | --- | --- | --- |
@@ -182,8 +316,4 @@ when the pinned WFC catalog has no corresponding category.
 | XML external entity injection | `907` | `914 CATS_XXE` |
 | Path traversal | `309` | `915 CATS_PATH_TRAVERSAL` |
 
-For OpenAPI runs, WFC endpoint IDs and coverage now use declared operations.
-Eligible faults from a synthetic HTTP method can be attributed to a declared
-operation on the same path. The underlying test is still available in the
-report evidence. HTTP 500 fault contexts also mask echoed root-primitive JSON
-string inputs as `<INPUT>` consistently with structured JSON payloads.
+For OpenAPI runs, WFC endpoint IDs and coverage now use declared operations. Eligible faults from a synthetic HTTP method can be attributed to a declared operation on the same path. The underlying test is still available in the report evidence. HTTP 500 fault contexts also mask echoed root-primitive JSON string inputs as `<INPUT>` consistently with structured JSON payloads.

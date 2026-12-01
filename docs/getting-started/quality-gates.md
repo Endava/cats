@@ -58,8 +58,8 @@ You can also compare existing report directories or `cats-summary-report.json`
 files offline using `cats compare` (alias `cats diff`):
 
 ```bash
-cats compare -b ./baseline-cats-report -t ./cats-report
-cats compare -b ./baseline-cats-report -t ./cats-report --failOnNewWarnings -j
+cats compare --baseline ./baseline-cats-report --target ./cats-report
+cats compare --baseline ./baseline-cats-report --target ./cats-report --failOnNewWarnings -j
 ```
 
 | State | Meaning |
@@ -74,7 +74,8 @@ a finding newly observed on an unchanged API build. Check saved coverage and
 verify the finding before treating `FIXED` as a confirmed fix.
 
 `cats compare` exits with `0` when there is no regression, `1` for new errors
-(or new warnings with `--failOnNewWarnings`), and `2` for invalid input.
+(or new warnings with `--failOnNewWarnings`), `2` for invalid input (a missing,
+malformed, or incompatible report), and `3` when an existing report cannot be read.
 Both reports must contain persisted problems with `problemKeyVersion: 1`.
 A run using `--baseline` also exits with `2` if CATS cannot load the baseline.
 See the [16.0.0 migration guide](../upgrading-to-16.md) for JSON and CLI changes.
@@ -90,7 +91,7 @@ cats random -c openapi.yml -s http://localhost:8080 \
   -p /users -X POST --mc 500 --stopAfterTimeInSec 60
 ```
 
-- `--stopAfterTests` stops after the specified number of test cases. `--stopAfterMutations` is an alias.
+- `--stopAfterTests` stops after the specified number of processed test cases. `--stopAfterMutations` is an alias. Test cases that a fuzzer skips (for example because a field is not applicable) count towards the limit even though they are not reported, so the number of reported tests can be lower than the limit.
 - `--stopAfterErrors` stops after the specified number of error results.
 - `--stopAfterTimeInSec` stops after the specified elapsed time.
 - `--fillTimeBudget` (or `--withRandom`) continues fuzzing with `RandomFuzzer` after the deterministic fuzzers finish until the `--stopAfterTimeInSec` time budget expires.
