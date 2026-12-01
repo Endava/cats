@@ -158,7 +158,7 @@ The non-YAML standalone file flags `--fuzzersConfig`, `-K`/`--errorLeaksKeywords
 - `--baseline=FILE_OR_DIR` compares persisted problem occurrences against a baseline report directory or summary JSON file with `problemKeyVersion: 1`. New error occurrences fail the gate.
 - `--failOnNewWarnings` when used with `--baseline`, also fails the build if new warnings are introduced compared to the baseline.
 - `--stopAfterErrors=NUMBER` (`--se`) stops after the specified number of error results.
-- `--stopAfterTests=NUMBER` (`--stopAfterMutations`, `--sm`) stops after the specified number of processed test cases, including test cases a fuzzer skips without reporting.
+- `--stopAfterTests=NUMBER` (`--stopAfterMutations`, `--sm`) stops after the specified number of executed test cases (excluding pre-execution skips where a fuzzer marks a field or case as not applicable).
 - `--stopAfterTimeInSec=SECONDS` (`--st`) stops after the specified elapsed time.
 - `--fillTimeBudget` (`--withRandom`) continues fuzzing with `RandomFuzzer` after the deterministic fuzzers finish until the `--stopAfterTimeInSec` time budget expires.
 

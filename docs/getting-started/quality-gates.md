@@ -91,7 +91,7 @@ cats random -c openapi.yml -s http://localhost:8080 \
   -p /users -X POST --mc 500 --stopAfterTimeInSec 60
 ```
 
-- `--stopAfterTests` stops after the specified number of processed test cases. `--stopAfterMutations` is an alias. Test cases that a fuzzer skips (for example because a field is not applicable) count towards the limit even though they are not reported, so the number of reported tests can be lower than the limit.
+- `--stopAfterTests` stops after the specified number of executed test cases. `--stopAfterMutations` is an alias. Pre-execution skips (for example when a fuzzer marks an inapplicable field as skipped before sending a request) do not consume the limit, while executed tests hidden via `--skipReportingForIgnored` or `--match*` do.
 - `--stopAfterErrors` stops after the specified number of error results.
 - `--stopAfterTimeInSec` stops after the specified elapsed time.
 - `--fillTimeBudget` (or `--withRandom`) continues fuzzing with `RandomFuzzer` after the deterministic fuzzers finish until the `--stopAfterTimeInSec` time budget expires.

@@ -210,8 +210,8 @@ Context lookups (`${var}`, `request.<path>`, `path.<param>`, `response.<path>`) 
 
 Two related behaviours changed with the removal of reflection:
 
-- **Method calls on context values are no longer evaluated.** Expressions such as `${name}.toUpperCase()`, `$request.id.substring(0, 3)`, or `response.code.trim()` are no longer invoked; the placeholder is substituted and the rest is kept as literal text. Use `#(upper(...))` and the other [shorthand functions](./advanced-topics/dynamic-values.md) instead.
-- **Leftover `T(...)` expressions are reported at the end of a run.** When `headers`, `queryParams`, or `refData` (standalone files or `cats.yml` sections) still contain `T(...)` expressions, CATS sends them as literal values and prints a notice listing them once fuzzing completes.
+- **Method calls on context values are no longer evaluated.** Expressions such as `${name}.toUpperCase()`, `$request.id.substring(0, 3)`, or `response.code.trim()` are no longer invoked; the placeholder is substituted and the rest is kept as literal text. Use `#(upper(${name}))`, `#(substring(${request.id}, 0, 3))`, `#(trim(response.code))`, `#(replace(...))`, and the other [shorthand functions](./advanced-topics/dynamic-values.md) instead.
+- **Leftover `T(...)` expressions are reported at the end of a run.** When `headers`, `queryParams`, `refData`, `correlations`, or functional/security flow files still contain `T(...)` expressions, CATS sends them as literal values and prints a notice listing them once fuzzing completes.
 
 ### Dot notation standardized
 

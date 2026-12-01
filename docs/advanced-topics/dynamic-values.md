@@ -55,6 +55,8 @@ String and encoding helpers accept a literal, a context variable name, an embedd
 - `#(capitalize(expr))` — capitalizes the first character and lowercases the remainder (e.g. `#(capitalize(alphabetic(6)))`)
 - `#(trim(expr))` — trims leading and trailing whitespace
 - `#(reverse(expr))` — reverses the resolved string
+- `#(substring(expr, start))` / `#(substring(expr, start, end))` (alias `#(substr(...))`) — slices a string from `start` (inclusive) to `end` (exclusive, clamped to the string length; e.g. `#(substring(${request.id}, 0, 3))`)
+- `#(replace(expr, target, replacement))` — replaces all literal occurrences of `target` with `replacement` (e.g. `#(replace(${request.phone}, '-', ''))`)
 - `#(length(expr))` / `#(len(expr))` — returns the character length of the resolved value
 - `#(base64(expr))` — standard UTF-8 Base64 encoding
 - `#(base64Url(expr))` — URL-safe UTF-8 Base64 encoding without padding
@@ -102,4 +104,4 @@ steps:
 Legacy reflective `T(java.time....)` and `T(org.apache.commons.lang3....)` SpEL expressions (`MiniDslParser`) were **removed in CATS 16.0.0** and are no longer evaluated. Migrate them to zero-reflection `#(...)` shorthand functions and native `expect.that:` expressions. See the [16.0.0 migration table](../upgrading-to-16.md#retirement-of-legacy-t-spel-reflection--dot-notation-standardization).
 :::
 
-Method calls on context values (for example `${name}.toUpperCase()` or `$request.id.substring(0, 3)`) were evaluated by the same reflective parser and are no longer invoked either; use shorthand functions such as `#(upper(...))` instead. When `headers`, `queryParams`, or `refData` still contain `T(...)` expressions, CATS sends them as literal values and lists them in a notice at the end of the run.
+Method calls on context values (for example `${name}.toUpperCase()` or `response.code.trim()`) were evaluated by the same reflective parser and are no longer invoked either; use shorthand functions such as `#(upper(${name}))` or `#(trim(response.code))` instead. When `headers`, `queryParams`, `refData`, `correlations`, or functional/security flow files still contain `T(...)` expressions, CATS sends them as literal values and lists them in a notice at the end of the run.
