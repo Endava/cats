@@ -11,7 +11,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
-import java.util.function.Supplier;
+import java.util.function.BooleanSupplier;
 import java.util.regex.Pattern;
 
 @QuarkusTest
@@ -426,7 +426,7 @@ class StringGeneratorTest {
         pwdSchema.addExtension(CatsModelUtils.X_CATS_FIELD_NAME, "userPassword");
         Assertions.assertThat(StringGenerator.generateValueBasedOnMinMax(pwdSchema)).startsWith("catsISC00l#");
 
-        Supplier<Boolean> match = () -> "abc".matches("^[a-z]+$");
+        BooleanSupplier match = () -> "abc".matches("^[a-z]+$");
         Boolean workerMatch = ReflectionTestUtils.invokeMethod(StringGenerator.class, "matchWithLargerStack", match);
         Assertions.assertThat(workerMatch).isTrue();
     }

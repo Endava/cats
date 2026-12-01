@@ -54,7 +54,7 @@ public record CatsRunJsonOutput(
     }
 
     private static String resolveStatus(int exitCode, ExecutionSummary summary) {
-        return summary.outcome() != null && summary.outcome().status() != null
+        return summary.outcome() != null
                 ? summary.outcome().status().name()
                 : fallbackStatus(exitCode);
     }

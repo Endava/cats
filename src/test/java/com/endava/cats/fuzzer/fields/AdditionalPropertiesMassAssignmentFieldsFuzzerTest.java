@@ -18,8 +18,11 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiFunction;
+import java.util.function.Predicate;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -35,7 +38,9 @@ class AdditionalPropertiesMassAssignmentFieldsFuzzerTest {
     void setup() {
         catsExecutor = new FieldsIteratorExecutor(Mockito.mock(ServiceCaller.class), testCaseListener, Mockito.mock(MatchArguments.class), Mockito.mock(FilesArguments.class));
         ReflectionTestUtils.setField(testCaseListener, "testReportsGenerator", Mockito.mock(TestReportsGenerator.class));
-        additionalPropertiesMassAssignmentFieldsFuzzer = new AdditionalPropertiesMassAssignmentFieldsFuzzer(catsExecutor, Mockito.mock(ProcessingArguments.class));
+        ProcessingArguments processingArguments = Mockito.mock(ProcessingArguments.class);
+        Mockito.when(processingArguments.getLargeStringsSize()).thenReturn(20);
+        additionalPropertiesMassAssignmentFieldsFuzzer = new AdditionalPropertiesMassAssignmentFieldsFuzzer(catsExecutor, processingArguments);
     }
 
     @Test
@@ -89,5 +94,33 @@ class AdditionalPropertiesMassAssignmentFieldsFuzzerTest {
 
         additionalPropertiesMassAssignmentFieldsFuzzer.fuzz(data);
         Mockito.verify(testCaseListener, Mockito.times(1)).reportResult(any(), eq(data), any(), any());
+    }
+
+    @Test
+    void shouldHandleEmptyObjectAndSkipMissingSchemaOrNonObjectField() {
+        FuzzingData data = Mockito.mock(FuzzingData.class);
+        Mockito.when(data.getAllFieldsByHttpMethod()).thenReturn(Set.of("emptyObj", "missingSchema", "scalarField"));
+        Mockito.when(data.getRequestPropertyTypes()).thenReturn(Map.of(
+                "emptyObj", new Schema<>().additionalProperties(false),
+                "scalarField", new Schema<>().additionalProperties(false)));
+        Mockito.when(data.getPayload()).thenReturn("""
+                {"emptyObj": {}, "scalarField": "plain"}
+                """);
+
+        additionalPropertiesMassAssignmentFieldsFuzzer.fuzz(data);
+        Mockito.verifyNoInteractions(testCaseListener);
+
+        var context = additionalPropertiesMassAssignmentFieldsFuzzer.getContext(data);
+        @SuppressWarnings("unchecked")
+        Predicate<String> fieldFilter = (Predicate<String>) ReflectionTestUtils.getField(context, "fieldFilter");
+        @SuppressWarnings("unchecked")
+        BiFunction<Schema<?>, String, List<Object>> producer =
+                (BiFunction<Schema<?>, String, List<Object>>) ReflectionTestUtils.getField(context, "fuzzValueProducer");
+        Assertions.assertThat(fieldFilter.test("missingSchema")).isFalse();
+        Assertions.assertThat(fieldFilter.test("scalarField")).isFalse();
+        Assertions.assertThat(producer.apply(new Schema<>(), "emptyObj"))
+                .singleElement()
+                .asString()
+                .contains("catsExtraProp0", "catsFuzzyValue");
     }
 }

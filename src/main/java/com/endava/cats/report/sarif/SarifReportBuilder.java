@@ -29,8 +29,7 @@ import com.webfuzzing.commons.report.FaultCategoryId;
 import org.apache.commons.lang3.StringUtils;
 
 import java.io.IOException;
-import java.net.URI;
-import java.net.URISyntaxException;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
@@ -38,6 +37,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayDeque;
+import java.util.Arrays;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HexFormat;
@@ -52,6 +52,8 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.StreamSupport;
 
 /**
  * Builds an OASIS SARIF 2.1.0 {@link SarifLog} from CATS test case summaries.
@@ -65,7 +67,7 @@ public final class SarifReportBuilder {
     private static final double SEVERITY_MEDIUM = 5.0;
     private static final double SEVERITY_LOW = 3.0;
     private static final Pattern AUTH_SCHEME_PATTERN =
-            Pattern.compile("(?i)(Bearer|Basic)\\s+[A-Za-z0-9._~+/=-]{6,}");
+            Pattern.compile("(?i)(Bearer|Basic)\\s+[A-Z0-9._~+/=-]{6,}");
     private static final Pattern URL_PATTERN =
             Pattern.compile("https?://[^\\s\"'<>]+");
 
@@ -158,7 +160,7 @@ public final class SarifReportBuilder {
         Set<FaultCategoryId> wfcFaults = WfcFaultClassifier.classify(summary, null);
 
         RuleAccumulator acc = state.ruleAccumulators.computeIfAbsent(ruleId, RuleAccumulator::new);
-        acc.record(summary, sanitizedReason, wfcFaults);
+        acc.accumulate(summary, sanitizedReason, wfcFaults);
 
         String method = normalizeMethod(summary.getHttpMethod());
         String path = StringUtils.defaultIfBlank(summary.getPath(), "/");
@@ -276,22 +278,23 @@ public final class SarifReportBuilder {
             }
             return abs.toUri().toString();
         } catch (InvalidPathException _) {
-            return encodeRelativePath(trimmed.replace('\\', '/'));
+            return Arrays.stream(trimmed.replace('\\', '/').split("/", -1))
+                    .map(SarifReportBuilder::encodeUriSegment)
+                    .collect(Collectors.joining("/"));
         }
     }
 
     private static String toRelativeUriReference(Path relativePath) {
-        String forwardSlashes = relativePath.toString().replace('\\', '/');
-        return forwardSlashes.isEmpty() ? DEFAULT_ARTIFACT_URI : encodeRelativePath(forwardSlashes);
+        String encoded = StreamSupport.stream(relativePath.spliterator(), false)
+                .map(Path::toString)
+                .filter(StringUtils::isNotEmpty)
+                .map(SarifReportBuilder::encodeUriSegment)
+                .collect(Collectors.joining("/"));
+        return encoded.isEmpty() ? DEFAULT_ARTIFACT_URI : encoded;
     }
 
-    private static String encodeRelativePath(String path) {
-        try {
-            String rawPath = new URI(null, null, "/" + path, null).getRawPath();
-            return rawPath != null && rawPath.startsWith("/") ? rawPath.substring(1) : path;
-        } catch (URISyntaxException _) {
-            return path.replace(" ", "%20");
-        }
+    private static String encodeUriSegment(String segment) {
+        return URLEncoder.encode(segment, StandardCharsets.UTF_8).replace("+", "%20");
     }
 
     private static SpecPositionIndex resolvePositionIndex(SpecPositionIndex provided, String contractLocation) {
@@ -444,32 +447,6 @@ public final class SarifReportBuilder {
         }
     }
 
-    private static double computeSeverity(CatsTestCaseSummary summary, Set<FaultCategoryId> wfcFaults) {
-        FindingEvidence evidence = FindingEvidence.from(summary);
-        return SecurityFindingType.fromReason(evidence.reason())
-                .or(() -> SecurityFindingClassifier.fromFuzzer(evidence))
-                .map(type -> severityForSecurityFinding(type, summary))
-                .orElseGet(() -> severityForNonSecurityFinding(summary, wfcFaults));
-    }
-
-    private static double severityForSecurityFinding(SecurityFindingType securityType, CatsTestCaseSummary summary) {
-        boolean confirmedHigh = securityType.isHighSeverity()
-                && summary.getError()
-                && summary.getConfidence() != FindingConfidence.TENTATIVE;
-        return confirmedHigh ? SEVERITY_CRITICAL : SEVERITY_HIGH;
-    }
-
-    private static double severityForNonSecurityFinding(CatsTestCaseSummary summary, Set<FaultCategoryId> wfcFaults) {
-        if (summary.is5xxResponse() || hasSecurityWfcCode(wfcFaults)) {
-            return SEVERITY_HIGH;
-        }
-        return summary.getError() ? SEVERITY_MEDIUM : SEVERITY_LOW;
-    }
-
-    private static boolean hasSecurityWfcCode(Set<FaultCategoryId> wfcFaults) {
-        return wfcFaults.stream().anyMatch(fault -> fault.getCode() >= 300 && fault.getCode() < 400);
-    }
-
     private static final class RuleAccumulator {
         private final String ruleId;
         private final Set<String> tags = new LinkedHashSet<>();
@@ -481,7 +458,7 @@ public final class SarifReportBuilder {
             this.tags.add("api-testing");
         }
 
-        private void record(CatsTestCaseSummary summary, String sanitizedReason, Set<FaultCategoryId> wfcFaults) {
+        private void accumulate(CatsTestCaseSummary summary, String sanitizedReason, Set<FaultCategoryId> wfcFaults) {
             if (representativeReason.isEmpty() && StringUtils.isNotBlank(sanitizedReason)) {
                 representativeReason = sanitizedReason;
             }
@@ -504,6 +481,32 @@ public final class SarifReportBuilder {
                 }
             }
             maxSeverity = Math.max(maxSeverity, computeSeverity(summary, wfcFaults));
+        }
+
+        private static double computeSeverity(CatsTestCaseSummary summary, Set<FaultCategoryId> wfcFaults) {
+            FindingEvidence evidence = FindingEvidence.from(summary);
+            return SecurityFindingType.fromReason(evidence.reason())
+                    .or(() -> SecurityFindingClassifier.fromFuzzer(evidence))
+                    .map(type -> severityForSecurityFinding(type, summary))
+                    .orElseGet(() -> severityForNonSecurityFinding(summary, wfcFaults));
+        }
+
+        private static double severityForSecurityFinding(SecurityFindingType securityType, CatsTestCaseSummary summary) {
+            boolean confirmedHigh = securityType.isHighSeverity()
+                    && summary.getError()
+                    && summary.getConfidence() != FindingConfidence.TENTATIVE;
+            return confirmedHigh ? SEVERITY_CRITICAL : SEVERITY_HIGH;
+        }
+
+        private static double severityForNonSecurityFinding(CatsTestCaseSummary summary, Set<FaultCategoryId> wfcFaults) {
+            if (summary.is5xxResponse() || hasSecurityWfcCode(wfcFaults)) {
+                return SEVERITY_HIGH;
+            }
+            return summary.getError() ? SEVERITY_MEDIUM : SEVERITY_LOW;
+        }
+
+        private static boolean hasSecurityWfcCode(Set<FaultCategoryId> wfcFaults) {
+            return wfcFaults.stream().anyMatch(fault -> fault.getCode() >= 300 && fault.getCode() < 400);
         }
 
         private SarifRule toSarifRule() {

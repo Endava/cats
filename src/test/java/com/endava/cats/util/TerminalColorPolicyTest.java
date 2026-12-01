@@ -41,7 +41,7 @@ class TerminalColorPolicyTest {
             "--no-color=false,true"
     })
     void shouldLetExplicitCliFlagsOverrideEnvironmentAndTty(String flag, boolean expected) {
-        Map<String, String> env = expected ? Map.of("NO_COLOR", "1") : Map.of("FORCE_COLOR", "1");
+        Map<String, String> env = Map.of(expected ? "NO_COLOR" : "FORCE_COLOR", "1");
 
         Assertions.assertThat(TerminalColorPolicy.shouldEnableColor(new String[]{flag}, env, !expected))
                 .isEqualTo(expected);

@@ -20,6 +20,7 @@ import io.quarkus.test.junit.QuarkusTest;
 import org.assertj.core.api.Assertions;
 import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.Test;
+import picocli.CommandLine;
 
 import java.net.URI;
 import java.nio.file.Path;
@@ -65,22 +66,22 @@ class SarifReportBuilderTest {
                 .containsExactly("BypassAuthentication", "PathCaseLinter", "RecommendedHttpCodesLinter", "SqlInjectionInStringFields");
 
         SarifRule bypassRule = driver.rules().get(0);
-        Assertions.assertThat(bypassRule.properties().get("security-severity")).isEqualTo("9.0");
+        Assertions.assertThat(bypassRule.properties()).containsEntry("security-severity", "9.0");
         Assertions.assertThat(bypassRule.properties().get("tags"))
                 .asInstanceOf(InstanceOfAssertFactories.list(String.class))
                 .contains("api-testing", "security", "owasp");
 
         SarifRule linterRule = driver.rules().get(1);
-        Assertions.assertThat(linterRule.properties().get("security-severity")).isEqualTo("5.0");
+        Assertions.assertThat(linterRule.properties()).containsEntry("security-severity", "5.0");
         Assertions.assertThat(linterRule.properties().get("tags"))
                 .asInstanceOf(InstanceOfAssertFactories.list(String.class))
                 .contains("api-testing", "contract-lint");
 
         SarifRule warnRule = driver.rules().get(2);
-        Assertions.assertThat(warnRule.properties().get("security-severity")).isEqualTo("3.0");
+        Assertions.assertThat(warnRule.properties()).containsEntry("security-severity", "3.0");
 
         SarifRule sqliRule = driver.rules().get(3);
-        Assertions.assertThat(sqliRule.properties().get("security-severity")).isEqualTo("7.0");
+        Assertions.assertThat(sqliRule.properties()).containsEntry("security-severity", "7.0");
 
         // Results exclude success test
         List<SarifResult> results = log.runs().getFirst().results();
@@ -240,6 +241,57 @@ class SarifReportBuilderTest {
         Assertions.assertThat(log.runs().getFirst().tool().driver().version()).isEqualTo("1.0.0");
         Assertions.assertThat(log.runs().getFirst().tool().driver().rules()).isEmpty();
         Assertions.assertThat(log.runs().getFirst().results()).isEmpty();
+    }
+
+    @Test
+    void shouldHandleNullInputsMessageFallbacksUriFormsAndShowSecrets() {
+        SarifLog emptyFromNull = SarifReportBuilder.build(null, null, new SarifBuildContext(null, null, null, null));
+        Assertions.assertThat(emptyFromNull.runs().getFirst().results()).isEmpty();
+
+        Assertions.assertThat(SarifReportBuilder.normalizeRuleId(null)).isEqualTo("UnknownFuzzer");
+        Assertions.assertThat(SarifReportBuilder.normalizeRuleId("Fuzzer")).isEqualTo("Fuzzer");
+        Assertions.assertThat(SarifReportBuilder.normalizeArtifactUri(null)).isEqualTo("openapi.yaml");
+        Assertions.assertThat(SarifReportBuilder.normalizeArtifactUri("https://api.example.com/my spec.yml"))
+                .isEqualTo("https://api.example.com/my%20spec.yml");
+        Assertions.assertThat(SarifReportBuilder.normalizeArtifactUri("file:///tmp/my spec.yml"))
+                .isEqualTo("file:///tmp/my%20spec.yml");
+
+        CatsTestCaseSummary detailsOnly = summary("Test 10", "CustomFuzzer", "/pets", "N/A", "error", 400,
+                "", "Only details present", null, null);
+        CatsTestCase scenarioTc = new CatsTestCase();
+        scenarioTc.setTestId("Test 11");
+        scenarioTc.setFuzzer("CustomFuzzer");
+        scenarioTc.setContractPath("/pets");
+        scenarioTc.setPath("/pets");
+        scenarioTc.setResult("warn");
+        scenarioTc.setResultReason("");
+        scenarioTc.setResultDetails("");
+        scenarioTc.setScenario("Scenario fallback text");
+        scenarioTc.setRequest(CatsRequest.builder().httpMethod("GET").url("http://localhost:8080/pets").build());
+        scenarioTc.setResponse(CatsResponse.builder().responseCode(400).responseTimeInMs(10).body("{}").build());
+        CatsTestCaseSummary scenarioOnly = CatsTestCaseSummary.fromCatsTestCase(scenarioTc);
+        CatsTestCaseSummary ruleIdFallback = summary("Test 12", "CustomFuzzer", "/pets", "GET", "warn", 400,
+                "", "", null, null);
+        CatsTestCaseSummary tentativeAuth = summary("Test 13", "BypassAuthenticationFuzzer", "/pets", "POST", "error", 200,
+                "Unexpected behaviour: 200", "{\"password\":\"secret-json-val\"}", FindingConfidence.TENTATIVE, null);
+
+        ReportingArguments showSecrets = new ReportingArguments();
+        new CommandLine(showSecrets).parseArgs("--showSecrets");
+        SarifLog unmaskedLog = SarifReportBuilder.build(List.of(tentativeAuth),
+                new SarifBuildContext("15.1.0", "src/test/resources/petstore.yml", null, showSecrets));
+        Assertions.assertThat(unmaskedLog.runs().getFirst().results().getFirst().message().text())
+                .contains("secret-json-val");
+
+        ReportingArguments maskedArgs = new ReportingArguments();
+        new CommandLine(maskedArgs).parseArgs("--maskFields", "password");
+        SarifLog maskedLog = SarifReportBuilder.build(
+                List.of(detailsOnly, scenarioOnly, ruleIdFallback, tentativeAuth),
+                new SarifBuildContext("15.1.0", "src/test/resources/petstore.yml", null, maskedArgs));
+        List<SarifResult> results = maskedLog.runs().getFirst().results();
+        Assertions.assertThat(results.get(0).message().text()).isEqualTo("Only details present");
+        Assertions.assertThat(results.get(1).message().text()).isEqualTo("Scenario fallback text");
+        Assertions.assertThat(results.get(2).message().text()).isEqualTo("Custom");
+        Assertions.assertThat(results.get(3).message().text()).doesNotContain("secret-json-val").contains("[REDACTED]");
     }
 
     private static CatsTestCaseSummary summary(String id, String fuzzer, String path, String method,

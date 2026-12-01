@@ -26,22 +26,18 @@ class PhoneNumberGeneratorTest {
         Assertions.assertThat(phoneNumberGenerator.generate(new Schema<>()).toString()).hasSizeGreaterThan(1);
     }
 
-    @Test
-    void shouldGenerateUSFormat() {
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "^\\+1 \\(\\d{3}\\) \\d{3}-\\d{4}$ | \\+1 \\(\\d{3}\\) \\d{3}-\\d{4}",
+            "^020 \\d{4} \\d{4}$ | 020 \\d{4} \\d{4}",
+            "^\\+[1-9]\\d{1,14}$ | ^\\+[1-9]\\d{1,14}$"
+    })
+    void shouldGeneratePhoneMatchingPattern(String pattern, String expectedRegex) {
         StringSchema schema = new StringSchema();
-        schema.setPattern("^\\+1 \\(\\d{3}\\) \\d{3}-\\d{4}$");
+        schema.setPattern(pattern);
         Object result = phoneNumberGenerator.generate(schema);
         Assertions.assertThat(result).isNotNull();
-        Assertions.assertThat(result.toString()).matches("\\+1 \\(\\d{3}\\) \\d{3}-\\d{4}");
-    }
-
-    @Test
-    void shouldGenerateUKFormat() {
-        StringSchema schema = new StringSchema();
-        schema.setPattern("^020 \\d{4} \\d{4}$");
-        Object result = phoneNumberGenerator.generate(schema);
-        Assertions.assertThat(result).isNotNull();
-        Assertions.assertThat(result.toString()).matches("020 \\d{4} \\d{4}");
+        Assertions.assertThat(result.toString()).matches(expectedRegex);
     }
 
     @Test
@@ -51,15 +47,6 @@ class PhoneNumberGeneratorTest {
         Object result = phoneNumberGenerator.generate(schema);
         Assertions.assertThat(result).isNotNull();
         Assertions.assertThat(result.toString()).matches("^\\+[1-9]\\d{10}$");
-    }
-
-    @Test
-    void shouldGenerateE164WhenPatternRequiresIt() {
-        StringSchema schema = new StringSchema();
-        schema.setPattern("^\\+[1-9]\\d{1,14}$");
-        Object result = phoneNumberGenerator.generate(schema);
-        Assertions.assertThat(result).isNotNull();
-        Assertions.assertThat(result.toString()).matches("^\\+[1-9]\\d{1,14}$");
     }
 
     @Test

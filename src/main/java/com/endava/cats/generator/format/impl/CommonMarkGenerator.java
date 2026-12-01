@@ -35,7 +35,7 @@ public class CommonMarkGenerator implements ValidDataFormatGenerator, OpenAPIFor
     @Override
     public Object generate(Schema<?> schema) {
         String title = CatsUtil.catsFaker().book().title();
-        String generated = "# %s\n\nSample **CommonMark** content.".formatted(title);
+        String generated = "# %s%n%nSample **CommonMark** content.".formatted(title);
         return DataFormat.matchesPatternOrNull(schema, generated);
     }
 }

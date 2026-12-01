@@ -139,7 +139,9 @@ class ReplaceArraysWithPrimitivesFieldsFuzzerTest {
                 case "pattern" -> itemSchema.setPattern("^[A-Z]+$");
                 case "format" -> itemSchema.setFormat("uuid");
                 case "const" -> itemSchema.setConst("fixed");
-                default -> { }
+                default -> {
+                    // no extra constraint
+                }
             }
             arraySchema.setItems(itemSchema);
         }

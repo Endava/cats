@@ -11,6 +11,9 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
+import java.util.Properties;
+import java.util.Set;
 
 @QuarkusTest
 class CatsProjectConfigLoaderTest {
@@ -385,6 +388,36 @@ class CatsProjectConfigLoaderTest {
                 .isInstanceOf(CatsConfigValidationException.class)
                 .hasMessageContaining("header")
                 .hasMessageContaining("headers:");
+    }
+
+    @Test
+    void shouldHandleNullCollectionsAndReturnDefensiveCopiesInCatsProjectConfig() {
+        CatsProjectConfig fromNulls = new CatsProjectConfig(
+                null, false, null, null, null, null, null, null, null, null, null, null, null);
+        CatsProjectConfig empty = CatsProjectConfig.empty();
+
+        Assertions.assertThat(fromNulls.rootOptionDefaults()).isEmpty();
+        Assertions.assertThat(fromNulls.subcommandOptionDefaults()).isEmpty();
+        Assertions.assertThat(fromNulls.headers()).isEmpty();
+        Assertions.assertThat(fromNulls.refData()).isEmpty();
+        Assertions.assertThat(fromNulls.queryParams()).isEmpty();
+        Assertions.assertThat(fromNulls.urlParams()).isEmpty();
+        Assertions.assertThat(fromNulls.correlations()).isEmpty();
+        Assertions.assertThat(fromNulls.customProfiles()).isEmpty();
+        Assertions.assertThat(fromNulls.fuzzersConfig()).isEmpty();
+        Assertions.assertThat(fromNulls.errorLeaksKeywords()).isEmpty();
+        Assertions.assertThat(fromNulls.pathsRunOrder()).isEmpty();
+        Assertions.assertThat(empty.rootOptionDefaults()).isEmpty();
+
+        Properties props = new Properties();
+        props.setProperty("Fuzzer.expectedResponseCode", "403");
+        CatsProjectConfig withProps = new CatsProjectConfig(
+                null, true, Map.of("k", "v"), Map.of("lint", Map.of("a", "b")),
+                Map.of("all", Map.of("h", "1")), Map.of(), Map.of(),
+                Map.of("u", "1"), List.of(), Map.of(), props, Set.of("leak"), List.of("/a"));
+        withProps.fuzzersConfig().setProperty("mutated", "yes");
+        Assertions.assertThat(withProps.fuzzersConfig().getProperty("mutated")).isNull();
+        Assertions.assertThat(withProps.fuzzersConfig().getProperty("Fuzzer.expectedResponseCode")).isEqualTo("403");
     }
 
     private String resolved(String relativePath) {

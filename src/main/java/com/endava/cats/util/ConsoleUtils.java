@@ -75,7 +75,7 @@ public abstract class ConsoleUtils {
      * @return The modified fuzzer name.
      */
     public static String removeFuzzerSuffix(String currentName) {
-        return currentName.replaceAll(REGEX_TO_REMOVE_FROM_FUZZER_NAMES, "");
+        return currentName.replace(REGEX_TO_REMOVE_FROM_FUZZER_NAMES, "");
     }
 
     /**
@@ -163,6 +163,7 @@ public abstract class ConsoleUtils {
      * @param progress The progress character to be displayed.
      * @param linesUp  Number of rows above the bottom row (0 means the current row).
      */
+    @SuppressWarnings("java:S106")
     public static void renderSameRowAtOffset(String path, char progress, int linesUp) {
         if (linesUp <= 0) {
             renderSameRow(path, progress);
@@ -192,6 +193,7 @@ public abstract class ConsoleUtils {
      * @param prefix The prefix for the progress row.
      * @param path   The path being processed.
      */
+    @SuppressWarnings("java:S106")
     public static void renderRow(String prefix, String path, char progressChar) {
         String withoutAnsi = ANSI_REMOVE_PATTERN.matcher(path).replaceAll("");
         int dots = Math.max(terminalWidth - withoutAnsi.length() - 2, 1);
@@ -218,6 +220,7 @@ public abstract class ConsoleUtils {
      *
      * @param header The header text to be rendered.
      */
+    @SuppressWarnings("java:S106")
     public static void renderHeader(String header) {
         System.err.println();
         int equalsNo = (terminalWidth - header.length()) / 2;
@@ -229,6 +232,7 @@ public abstract class ConsoleUtils {
      *
      * @param message the message
      */
+    @SuppressWarnings("java:S106")
     public static void renderSameRowAndMoveToNextLine(String message) {
         int spacesToAdd = Math.max(getConsoleColumns(message.length()), 0);
 
@@ -239,6 +243,7 @@ public abstract class ConsoleUtils {
     /**
      * Print an empty line to the console.
      */
+    @SuppressWarnings("java:S106")
     public static void emptyLine() {
         System.err.println();
     }

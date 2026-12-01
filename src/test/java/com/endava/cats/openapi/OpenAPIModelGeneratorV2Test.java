@@ -281,9 +281,10 @@ class OpenAPIModelGeneratorV2Test {
                 .map(payload -> JsonParser.parseString(payload).getAsJsonObject().get("code").getAsString().length())
                 .toList();
 
-        Assertions.assertThat(lengths).hasSize(2);
-        Assertions.assertThat(lengths).anySatisfy(len -> Assertions.assertThat(len).isBetween(1, 2));
-        Assertions.assertThat(lengths).anySatisfy(len -> Assertions.assertThat(len).isBetween(6, 10));
+        Assertions.assertThat(lengths)
+                .hasSize(2)
+                .anySatisfy(len -> Assertions.assertThat(len).isBetween(1, 2))
+                .anySatisfy(len -> Assertions.assertThat(len).isBetween(6, 10));
         Assertions.assertThat(generator.getRequestDataTypes().get("code")).isSameAs(choice);
     }
 

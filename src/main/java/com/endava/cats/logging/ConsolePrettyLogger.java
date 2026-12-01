@@ -18,6 +18,7 @@ final class ConsolePrettyLogger extends PrettyLogger {
     private final Supplier<PrintStream> out;
     private final Supplier<PrintStream> err;
 
+    @SuppressWarnings("java:S106")
     private ConsolePrettyLogger() {
         this(() -> System.out, () -> System.err);
     }

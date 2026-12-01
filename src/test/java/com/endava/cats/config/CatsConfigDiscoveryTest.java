@@ -129,7 +129,7 @@ class CatsConfigDiscoveryTest {
     @Test
     void shouldThrowWhenExplicitConfigFileDoesNotExist() {
         Path missing = tempDir.resolve("does-not-exist.yml");
-        String[] args = new String[]{"lint", "--configFile", missing.toString()};
+        String[] args = {"lint", "--configFile", missing.toString()};
 
         Assertions.assertThatThrownBy(() -> CatsConfigDiscovery.discover(args, tempDir))
                 .isInstanceOf(CatsConfigValidationException.class)
@@ -140,7 +140,7 @@ class CatsConfigDiscoveryTest {
     void shouldRejectLegacyPropertiesWhenPassedExplicitly() throws IOException {
         Path legacyProps = tempDir.resolve(".cats.properties");
         Files.writeString(legacyProps, "skipLinters=Versions\n");
-        String[] args = new String[]{"lint", "--config-file", legacyProps.toString()};
+        String[] args = {"lint", "--config-file", legacyProps.toString()};
 
         Assertions.assertThatThrownBy(() -> CatsConfigDiscovery.discover(args, tempDir))
                 .isInstanceOf(CatsConfigValidationException.class)

@@ -262,6 +262,7 @@ public class CatsGlobalContext {
     /**
      * Prints the recorded errors if present.
      */
+    @SuppressWarnings("java:S106")
     public void writeRecordedErrorsIfPresent() {
         if (recordedErrors.isEmpty()) {
             return;

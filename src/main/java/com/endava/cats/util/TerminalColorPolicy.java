@@ -49,17 +49,17 @@ public final class TerminalColorPolicy {
         if (args == null) {
             return Optional.empty();
         }
-        Boolean resolved = null;
+        Optional<Boolean> resolved = Optional.empty();
         for (String arg : args) {
             if ("--".equals(arg)) {
                 break;
             }
-            Boolean parsed = parseSingleColorFlag(arg);
-            if (parsed != null) {
+            Optional<Boolean> parsed = parseSingleColorFlag(arg);
+            if (parsed.isPresent()) {
                 resolved = parsed;
             }
         }
-        return Optional.ofNullable(resolved);
+        return resolved;
     }
 
     /**
@@ -75,11 +75,11 @@ public final class TerminalColorPolicy {
         }
         int optionsEnd = endOfOptions(args);
         int lastColorFlag = IntStream.range(0, optionsEnd)
-                .filter(index -> parseSingleColorFlag(args[index]) != null)
+                .filter(index -> parseSingleColorFlag(args[index]).isPresent())
                 .reduce((_, later) -> later)
                 .orElse(-1);
         return IntStream.range(0, args.length)
-                .filter(index -> index >= optionsEnd || index == lastColorFlag || parseSingleColorFlag(args[index]) == null)
+                .filter(index -> index >= optionsEnd || index == lastColorFlag || parseSingleColorFlag(args[index]).isEmpty())
                 .mapToObj(index -> args[index])
                 .toArray(String[]::new);
     }
@@ -91,18 +91,18 @@ public final class TerminalColorPolicy {
                 .orElse(args.length);
     }
 
-    private static Boolean parseSingleColorFlag(String arg) {
+    private static Optional<Boolean> parseSingleColorFlag(String arg) {
         if (arg == null) {
-            return null;
+            return Optional.empty();
         }
         String lower = arg.trim().toLowerCase(Locale.ROOT);
         if (NO_COLOR_FLAG.equals(lower) || "--color=false".equals(lower) || "--no-color=true".equals(lower)) {
-            return Boolean.FALSE;
+            return Optional.of(Boolean.FALSE);
         }
         if (COLOR_FLAG.equals(lower) || "--color=true".equals(lower) || "--no-color=false".equals(lower)) {
-            return Boolean.TRUE;
+            return Optional.of(Boolean.TRUE);
         }
-        return null;
+        return Optional.empty();
     }
 
     private static boolean isNonEmpty(Map<String, String> env, String key) {

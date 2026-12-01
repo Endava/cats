@@ -213,7 +213,7 @@ class InitCommandTest {
     }
 
     @Test
-    void shouldRelativizeContractPathWhenScaffoldingIntoSubdirectory(@TempDir Path tempDir) throws Exception {
+    void shouldRelativizeContractPathWhenScaffoldingIntoSubdirectory(@TempDir Path tempDir) {
         Path subDir = tempDir.resolve("config");
         InitCommand cmd = new InitCommand();
         cmd.contract = "src/test/resources/petstore.yml";

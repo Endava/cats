@@ -34,6 +34,14 @@ public final class PrettyLogConfig {
         public boolean isLevelEnabled(PrettyLevel level) {
             return level != null && enabledLevels.contains(level);
         }
+
+        private static Set<PrettyLevel> copyToUnmodifiableEnumSet(Set<PrettyLevel> levels) {
+            EnumSet<PrettyLevel> copy = EnumSet.noneOf(PrettyLevel.class);
+            if (levels != null) {
+                levels.stream().filter(Objects::nonNull).forEach(copy::add);
+            }
+            return Collections.unmodifiableSet(copy);
+        }
     }
 
     public static Snapshot current() {
@@ -93,13 +101,5 @@ public final class PrettyLogConfig {
 
     static boolean isLevelEnabled(PrettyLevel level) {
         return current().isLevelEnabled(level);
-    }
-
-    private static Set<PrettyLevel> copyToUnmodifiableEnumSet(Set<PrettyLevel> levels) {
-        EnumSet<PrettyLevel> copy = EnumSet.noneOf(PrettyLevel.class);
-        if (levels != null) {
-            levels.stream().filter(Objects::nonNull).forEach(copy::add);
-        }
-        return Collections.unmodifiableSet(copy);
     }
 }

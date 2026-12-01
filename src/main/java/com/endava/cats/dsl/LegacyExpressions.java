@@ -1,9 +1,9 @@
 package com.endava.cats.dsl;
 
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
-import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /**
@@ -12,9 +12,6 @@ import java.util.stream.Stream;
  * needs to be migrated to {@code #(...)} shorthand functions.
  */
 public final class LegacyExpressions {
-    private static final Pattern TYPE_EXPRESSION =
-            Pattern.compile("^\\s*T\\(\\s*[A-Za-z_][\\w$]*(?:\\.[A-Za-z_][\\w$]*)+\\s*\\)\\s*\\.");
-
     private LegacyExpressions() {
         // Static helpers only.
     }
@@ -26,7 +23,52 @@ public final class LegacyExpressions {
      * @return {@code true} if the value is a string starting with {@code T(fully.qualified.Type).}
      */
     public static boolean isTypeExpression(Object value) {
-        return value instanceof String text && TYPE_EXPRESSION.matcher(text).find();
+        if (!(value instanceof String text)) {
+            return false;
+        }
+        String trimmed = text.trim();
+        if (!trimmed.startsWith("T(")) {
+            return false;
+        }
+        int closeParen = trimmed.indexOf(')', 2);
+        if (closeParen < 0 || !trimmed.substring(closeParen + 1).trim().startsWith(".")) {
+            return false;
+        }
+        String typeName = trimmed.substring(2, closeParen).trim();
+        return isQualifiedJavaTypeName(typeName);
+    }
+
+    private static boolean isQualifiedJavaTypeName(String typeName) {
+        if (!typeName.contains(".")) {
+            return false;
+        }
+        String[] segments = typeName.split("\\.", -1);
+        return Arrays.stream(segments).allMatch(LegacyExpressions::isJavaIdentifierSegment);
+    }
+
+    private static boolean isJavaIdentifierSegment(String segment) {
+        if (segment.isEmpty()) {
+            return false;
+        }
+        char first = segment.charAt(0);
+        if (!isAsciiLetterOrUnderscore(first)) {
+            return false;
+        }
+        for (int i = 1; i < segment.length(); i++) {
+            char c = segment.charAt(i);
+            if (!isAsciiLetterOrUnderscore(c) && !isAsciiDigit(c) && c != '$') {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isAsciiLetterOrUnderscore(char c) {
+        return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_';
+    }
+
+    private static boolean isAsciiDigit(char c) {
+        return c >= '0' && c <= '9';
     }
 
     /**

@@ -235,6 +235,7 @@ class CatsMainTest {
             Assertions.assertThat(parsed.get("exitCode").getAsInt()).isEqualTo(CatsExitCode.FINDINGS);
             Assertions.assertThat(parsed.get("errors").getAsLong()).isGreaterThan(0);
             Assertions.assertThat(List.of("requestsAttempted", "reportedResults", "success", "warnings", "errors", "skippedFromReporting"))
+                    .isNotEmpty()
                     .allMatch(counter -> parsed.getAsJsonPrimitive(counter).isNumber());
             Assertions.assertThat(parsed.get("qualityGatePassed").getAsBoolean()).isFalse();
             Assertions.assertThat(parsed.getAsJsonArray("problems")).isNotEmpty();
@@ -337,11 +338,12 @@ class CatsMainTest {
         PrintStream originalOut = System.out;
         ByteArrayOutputStream listOut = new ByteArrayOutputStream();
         ByteArrayOutputStream explainOut = new ByteArrayOutputStream();
-        try {
-            System.setOut(new PrintStream(listOut, true, StandardCharsets.UTF_8));
+        try (PrintStream listStream = new PrintStream(listOut, true, StandardCharsets.UTF_8);
+             PrintStream explainStream = new PrintStream(explainOut, true, StandardCharsets.UTF_8)) {
+            System.setOut(listStream);
             int listCode = catsMain.run("list", "--profiles", "-j", "--configFile", catsYml.toString());
 
-            System.setOut(new PrintStream(explainOut, true, StandardCharsets.UTF_8));
+            System.setOut(explainStream);
             int explainCode = catsMain.run("explain", "--type", "PROFILE", "custom-team", "--configFile", catsYml.toString());
 
             Assertions.assertThat(listCode).isEqualTo(CatsExitCode.OK);
@@ -362,11 +364,14 @@ class CatsMainTest {
         PrintStream originalOut = System.out;
         ByteArrayOutputStream plainOut = new ByteArrayOutputStream();
         ByteArrayOutputStream colouredOut = new ByteArrayOutputStream();
-        try {
-            System.setOut(new PrintStream(plainOut, true, StandardCharsets.UTF_8));
+        ByteArrayOutputStream lastWinsOut = new ByteArrayOutputStream();
+        try (PrintStream plainStream = new PrintStream(plainOut, true, StandardCharsets.UTF_8);
+             PrintStream colouredStream = new PrintStream(colouredOut, true, StandardCharsets.UTF_8);
+             PrintStream lastWinsStream = new PrintStream(lastWinsOut, true, StandardCharsets.UTF_8)) {
+            System.setOut(plainStream);
             int plainCode = catsMain.run("list", "-f", "--no-color");
 
-            System.setOut(new PrintStream(colouredOut, true, StandardCharsets.UTF_8));
+            System.setOut(colouredStream);
             int colouredCode = catsMain.run("list", "-f", "--color");
 
             Assertions.assertThat(plainCode).isEqualTo(CatsExitCode.OK);
@@ -374,8 +379,7 @@ class CatsMainTest {
             Assertions.assertThat(colouredCode).isEqualTo(CatsExitCode.OK);
             Assertions.assertThat(colouredOut.toString(StandardCharsets.UTF_8)).contains("HappyPath", "\u001B[");
 
-            ByteArrayOutputStream lastWinsOut = new ByteArrayOutputStream();
-            System.setOut(new PrintStream(lastWinsOut, true, StandardCharsets.UTF_8));
+            System.setOut(lastWinsStream);
             int lastWinsCode = catsMain.run("list", "-f", "--color", "--no-color");
 
             Assertions.assertThat(lastWinsCode).isEqualTo(CatsExitCode.OK);
@@ -400,14 +404,16 @@ class CatsMainTest {
         ByteArrayOutputStream fuzzersOut = new ByteArrayOutputStream();
         ByteArrayOutputStream mutatorsOut = new ByteArrayOutputStream();
         ByteArrayOutputStream pathsOut = new ByteArrayOutputStream();
-        try {
-            System.setOut(new PrintStream(fuzzersOut, true, StandardCharsets.UTF_8));
+        try (PrintStream fuzzersStream = new PrintStream(fuzzersOut, true, StandardCharsets.UTF_8);
+             PrintStream mutatorsStream = new PrintStream(mutatorsOut, true, StandardCharsets.UTF_8);
+             PrintStream pathsStream = new PrintStream(pathsOut, true, StandardCharsets.UTF_8)) {
+            System.setOut(fuzzersStream);
             int fuzzersCode = catsMain.run("list", "-f", "-j", "--configFile", catsYml.toString());
 
-            System.setOut(new PrintStream(mutatorsOut, true, StandardCharsets.UTF_8));
+            System.setOut(mutatorsStream);
             int mutatorsCode = catsMain.run("list", "-m", "-j", "--configFile", catsYml.toString());
 
-            System.setOut(new PrintStream(pathsOut, true, StandardCharsets.UTF_8));
+            System.setOut(pathsStream);
             int pathsCode = catsMain.run("list", "--paths", "-c", "src/test/resources/petstore.yml", "-j", "--configFile", catsYml.toString());
 
             Assertions.assertThat(fuzzersCode).isEqualTo(CatsExitCode.OK);
@@ -489,11 +495,12 @@ class CatsMainTest {
         PrintStream originalOut = System.out;
         ByteArrayOutputStream fuzzersOut = new ByteArrayOutputStream();
         ByteArrayOutputStream pathsOut = new ByteArrayOutputStream();
-        try {
-            System.setOut(new PrintStream(fuzzersOut, true, StandardCharsets.UTF_8));
+        try (PrintStream fuzzersStream = new PrintStream(fuzzersOut, true, StandardCharsets.UTF_8);
+             PrintStream pathsStream = new PrintStream(pathsOut, true, StandardCharsets.UTF_8)) {
+            System.setOut(fuzzersStream);
             int fuzzersCode = catsMain.run("list", "--fuzzers", "-j", "--configFile", catsYml.toString());
 
-            System.setOut(new PrintStream(pathsOut, true, StandardCharsets.UTF_8));
+            System.setOut(pathsStream);
             int pathsCode = catsMain.run("list", "--paths", "-j", "--configFile", catsYml.toString());
 
             Assertions.assertThat(fuzzersCode).isEqualTo(CatsExitCode.OK);

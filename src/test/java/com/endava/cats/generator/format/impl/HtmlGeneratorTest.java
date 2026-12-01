@@ -26,7 +26,7 @@ class HtmlGeneratorTest {
 
     @Test
     void shouldGenerateHtmlContent() {
-        Assertions.assertThat(generator.generate(new Schema<>()).toString()).isEqualTo("<p>Sample HTML content</p>");
+        Assertions.assertThat(generator.generate(new Schema<>())).hasToString("<p>Sample HTML content</p>");
         Assertions.assertThat(generator.matchingFormats()).containsExactly("html");
     }
 }

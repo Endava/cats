@@ -387,10 +387,11 @@ public class ShorthandFunctionParser implements Parser {
         List<String> parts = new ArrayList<>();
         int depth = 0;
         int start = 0;
-        for (int i = 0; i < argsStr.length(); i++) {
+        int i = 0;
+        while (i < argsStr.length()) {
             char c = argsStr.charAt(i);
             if (isQuoteChar(c) && isAtArgumentStart(argsStr, start, i)) {
-                i = indexOfClosingQuote(argsStr, i);
+                i = indexOfClosingQuote(argsStr, i) + 1;
                 continue;
             }
             if (c == '(') {
@@ -401,6 +402,7 @@ public class ShorthandFunctionParser implements Parser {
                 parts.add(argsStr.substring(start, i).trim());
                 start = i + 1;
             }
+            i++;
         }
         parts.add(argsStr.substring(start).trim());
         return parts;

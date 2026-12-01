@@ -82,8 +82,7 @@ public class CatsConfigDefaultProvider implements CommandLine.IDefaultValueProvi
         Set<String> rootKnownOptions = registeredLongOptionNames(rootCommand);
         config.rootOptionDefaults().keySet().stream()
                 .filter(key -> !rootKnownOptions.contains(key))
-                .map(key -> "options.%s: unknown option (use camelCase CLI option names; run 'cats --help' to list valid options)"
-                        .formatted(key))
+                .map("options.%s: unknown option (use camelCase CLI option names; run 'cats --help' to list valid options)"::formatted)
                 .forEach(errors::add);
 
         config.subcommandOptionDefaults().forEach((subcommandName, defaults) ->
@@ -91,7 +90,7 @@ public class CatsConfigDefaultProvider implements CommandLine.IDefaultValueProvi
 
         if (!errors.isEmpty()) {
             throw new CatsConfigValidationException(
-                    "Invalid CATS configuration in %s:\n  - %s".formatted(config.sourcePath(), String.join("\n  - ", errors)));
+                    "Invalid CATS configuration in %s:%n  - %s".formatted(config.sourcePath(), String.join(System.lineSeparator() + "  - ", errors)));
         }
     }
 

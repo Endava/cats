@@ -18,9 +18,14 @@ class LegacyExpressionsTest {
             "T(java.util.UUID).randomUUID().toString() | true",
             "'  T( java.time.LocalDate ).now()' | true",
             "T(org.apache.commons.lang3.RandomStringUtils).random(5,true,false) | true",
+            "T(com.example.Inner$1).create() | true",
             "#(uuid) | false",
             "T(est) value | false",
             "T(java.util.UUID) | false",
+            "T(java..UUID).randomUUID() | false",
+            "T(1bad.UUID).randomUUID() | false",
+            "T(java.U!ID).randomUUID() | false",
+            "T(incomplete | false",
             "Bearer T(java.util.UUID).randomUUID() | false",
             "${token} | false"
     })

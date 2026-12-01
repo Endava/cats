@@ -825,7 +825,7 @@ public class OpenAPIModelGeneratorV2 {
     }
 
     private static Schema getArrayItemsOrDefault(Schema schema) {
-        Schema items = schema.getItems();
+        Schema items = schema != null ? schema.getItems() : null;
         if (items == null) {
             return new Schema<>().type("string").description("TODO default missing array inner type to string");
         }
@@ -1613,7 +1613,8 @@ public class OpenAPIModelGeneratorV2 {
     }
 
     private static boolean isScalarConstraintShape(Schema<?> schema, boolean string) {
-        return (CatsModelUtils.getPrimaryType(schema) == null || (string ? CatsModelUtils.isStringSchema(schema) : isNumericSchema(schema)))
+        return schema != null
+                && (CatsModelUtils.getPrimaryType(schema) == null || (string ? CatsModelUtils.isStringSchema(schema) : isNumericSchema(schema)))
                 && schema.get$dynamicRef() == null
                 && CatsUtil.isEmpty(schema.getProperties()) && schema.getDiscriminator() == null
                 && schema.getNot() == null && schema.getIf() == null;
@@ -1872,7 +1873,7 @@ public class OpenAPIModelGeneratorV2 {
         int max = combined.max();
         String format = combined.parts().stream().map(Schema::getFormat).filter(Objects::nonNull).findFirst().orElse(null);
         int generationMax = max > StringGenerator.DEFAULT_MAX_LENGTH
-                ? Math.min(max, Math.max(min, StringGenerator.DEFAULT_MAX_WHEN_NOT_PRESENT)) : max;
+                ? Math.clamp(StringGenerator.DEFAULT_MAX_WHEN_NOT_PRESENT, min, max) : max;
         Schema<String> generationSchema = new Schema<String>().type("string").format(format).minLength(min).maxLength(generationMax);
         if (generateStringValue(propertyName, generationSchema) instanceof String value && matches.test(value)) {
             return value;
@@ -1913,23 +1914,12 @@ public class OpenAPIModelGeneratorV2 {
     private static String sampleStringPatterns(List<Pattern> patterns, int min, int max, Predicate<String> matches) {
         List<String> fragments = new ArrayList<>();
         for (Pattern pattern : patterns) {
-            String fragment = null;
-            for (int attempt = 0; attempt < MAX_STRING_ALL_OF_ATTEMPTS_PER_PATTERN; attempt++) {
-                String value;
-                try {
-                    value = StringGenerator.generate(pattern.pattern(), attempt == 0 ? 0 : min, max);
-                } catch (IllegalArgumentException _) {
-                    break;
-                }
-                if (matches.test(value)) {
-                    return value;
-                }
-                if ((fragment == null || value.length() < fragment.length()) && StringGenerator.containsPattern(value, pattern)) {
-                    fragment = value;
-                }
+            PatternSample sample = sampleSinglePattern(pattern, min, max, matches);
+            if (sample.exactMatch() != null) {
+                return sample.exactMatch();
             }
-            if (fragment != null) {
-                fragments.add(fragment);
+            if (sample.shortestFragment() != null) {
+                fragments.add(sample.shortestFragment());
             }
         }
 
@@ -1942,11 +1932,35 @@ public class OpenAPIModelGeneratorV2 {
         return matches.test(reversed) ? reversed : null;
     }
 
-    private static boolean matchesStringConstraint(Schema<?> schema, String value) {
-        return !Boolean.FALSE.equals(schema.getBooleanSchemaValue())
-                && (schema.getConst() == null || value.equals(schema.getConst()))
-                && (schema.getEnum() == null || schema.getEnum().contains(value))
-                && CatsModelUtils.isValueMatchingFormat(schema, value);
+    private static PatternSample sampleSinglePattern(Pattern pattern, int min, int max, Predicate<String> matches) {
+        String fragment = null;
+        for (int attempt = 0; attempt < MAX_STRING_ALL_OF_ATTEMPTS_PER_PATTERN; attempt++) {
+            String value = tryGeneratePatternValue(pattern, attempt == 0 ? 0 : min, max);
+            if (value == null) {
+                break;
+            }
+            if (matches.test(value)) {
+                return new PatternSample(value, fragment);
+            }
+            fragment = shorterMatchingFragment(fragment, value, pattern);
+        }
+        return new PatternSample(null, fragment);
+    }
+
+    private static String tryGeneratePatternValue(Pattern pattern, int min, int max) {
+        try {
+            return StringGenerator.generate(pattern.pattern(), min, max);
+        } catch (IllegalArgumentException _) {
+            return null;
+        }
+    }
+
+    private static String shorterMatchingFragment(String current, String candidate, Pattern pattern) {
+        boolean shorter = current == null || candidate.length() < current.length();
+        return shorter && StringGenerator.containsPattern(candidate, pattern) ? candidate : current;
+    }
+
+    private record PatternSample(String exactMatch, String shortestFragment) {
     }
 
     private record StringConstraints(List<Schema<?>> parts, int min, int max, List<Pattern> patterns) {
@@ -1969,6 +1983,13 @@ public class OpenAPIModelGeneratorV2 {
             return length >= min && length <= max
                     && parts.stream().allMatch(part -> matchesStringConstraint(part, value))
                     && patterns.stream().allMatch(pattern -> StringGenerator.containsPattern(value, pattern));
+        }
+
+        private static boolean matchesStringConstraint(Schema<?> schema, String value) {
+            return !Boolean.FALSE.equals(schema.getBooleanSchemaValue())
+                    && (schema.getConst() == null || value.equals(schema.getConst()))
+                    && (schema.getEnum() == null || schema.getEnum().contains(value))
+                    && CatsModelUtils.isValueMatchingFormat(schema, value);
         }
     }
 

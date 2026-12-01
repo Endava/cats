@@ -163,16 +163,19 @@ public class CatsTestReport {
         }
         StringBuilder out = new StringBuilder(input.length());
         int len = input.length();
-        for (int i = 0; i < len; i++) {
+        int i = 0;
+        while (i < len) {
             char c = input.charAt(i);
             if (Character.isHighSurrogate(c)) {
                 if (i + 1 < len && Character.isLowSurrogate(input.charAt(i + 1))) {
                     out.append(c).append(input.charAt(i + 1));
-                    i++;
+                    i += 2;
+                    continue;
                 }
             } else if (!Character.isLowSurrogate(c) && isValidXml10BmpChar(c)) {
                 out.append(c);
             }
+            i++;
         }
         return out.toString();
     }

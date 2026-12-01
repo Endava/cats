@@ -20,13 +20,8 @@ import java.util.Set;
 class PrettyLoggerTest {
 
     @BeforeEach
-    void resetLoggingState() {
-        PrettyLogger.enableLevels(PrettyLevel.values());
-        PrettyLogger.enableColors();
-    }
-
     @AfterEach
-    void restoreLoggingState() {
+    void resetLoggingState() {
         PrettyLogger.enableLevels(PrettyLevel.values());
         PrettyLogger.enableColors();
     }
@@ -256,9 +251,10 @@ class PrettyLoggerTest {
         ByteArrayOutputStream errBuffer = new ByteArrayOutputStream();
         PrettyLogger.disableColors();
 
-        try {
-            System.setOut(new PrintStream(outBuffer, true, StandardCharsets.UTF_8));
-            System.setErr(new PrintStream(errBuffer, true, StandardCharsets.UTF_8));
+        try (PrintStream outStream = new PrintStream(outBuffer, true, StandardCharsets.UTF_8);
+             PrintStream errStream = new PrintStream(errBuffer, true, StandardCharsets.UTF_8)) {
+            System.setOut(outStream);
+            System.setErr(errStream);
 
             PrettyLogger console = PrettyLoggerFactory.getConsoleLogger();
             console.noFormat("stdout-line");

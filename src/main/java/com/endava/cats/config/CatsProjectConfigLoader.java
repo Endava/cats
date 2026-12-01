@@ -1,7 +1,6 @@
 package com.endava.cats.config;
 
 import com.endava.cats.args.util.ProfileLoader;
-import com.endava.cats.fuzzer.special.FunctionalFlowDocument.FieldCorrelationRule;
 import com.endava.cats.fuzzer.special.FunctionalFlowParser;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
@@ -40,7 +39,6 @@ public final class CatsProjectConfigLoader {
     private static final String SCHEMA_RESOURCE = "cats-config.schema.json";
     private static final ObjectMapper YAML_MAPPER = new ObjectMapper(new YAMLFactory());
     private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
-    private static volatile Schema compiledSchema;
 
     private static final List<String> SUBCOMMAND_SECTIONS = List.of(
             "lint", "triage", "compare", "replay", "smoke", "run", "random", "template");
@@ -93,17 +91,11 @@ public final class CatsProjectConfigLoader {
     }
 
     private static Schema getCompiledSchema() {
-        Schema schema = compiledSchema;
-        if (schema == null) {
-            synchronized (CatsProjectConfigLoader.class) {
-                schema = compiledSchema;
-                if (schema == null) {
-                    schema = loadCompiledSchema();
-                    compiledSchema = schema;
-                }
-            }
-        }
-        return schema;
+        return SchemaHolder.INSTANCE;
+    }
+
+    private static final class SchemaHolder {
+        private static final Schema INSTANCE = loadCompiledSchema();
     }
 
     private static Schema loadCompiledSchema() {
@@ -148,7 +140,7 @@ public final class CatsProjectConfigLoader {
                     .toList();
             if (!errors.isEmpty()) {
                 throw new CatsConfigValidationException(
-                        "Invalid CATS configuration in %s:\n  - %s".formatted(configPath, String.join("\n  - ", errors)));
+                        "Invalid CATS configuration in %s:%n  - %s".formatted(configPath, String.join(System.lineSeparator() + "  - ", errors)));
             }
         } catch (IOException e) {
             throw new CatsConfigValidationException(

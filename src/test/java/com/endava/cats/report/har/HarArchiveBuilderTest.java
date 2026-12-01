@@ -12,6 +12,9 @@ import com.google.gson.JsonParser;
 import io.quarkus.test.junit.QuarkusTest;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import picocli.CommandLine;
 
 import java.io.StringWriter;
 import java.util.List;
@@ -21,33 +24,44 @@ import java.util.stream.Stream;
 class HarArchiveBuilderTest {
 
     @Test
-    void shouldBuildSpecCompliantHar12SkippingOfflineLintersAndMaskingSecrets() {
-        CatsTestCase postTest = new CatsTestCase();
-        postTest.setTestId("Test 1");
-        postTest.setFuzzer("HappyPath");
-        postTest.setResult("success");
-        postTest.setResultReason("All good");
-        postTest.setRequest(CatsRequest.builder()
-                .httpMethod("POST")
-                .url("https://api.example.com/pets?tag=big+dog&apiKey=secret123#frag")
-                .timestamp("Wed, 01 Jan 2025 12:00:00 GMT")
-                .headers(List.of(
-                        new KeyValuePair<>("Content-Type", "application/json; charset=utf-8"),
-                        new KeyValuePair<>("Authorization", "Bearer raw-jwt-token"),
-                        new KeyValuePair<>("X-Trace", "trace-1")))
-                .payload("{\"name\":\"Rex\"}")
-                .sendBody(true)
-                .build());
-        postTest.setResponse(CatsResponse.builder()
-                .responseCode(302)
-                .responseTimeInMs(42)
-                .headers(List.of(
-                        new KeyValuePair<>("Location", "https://api.example.com/pets/1"),
-                        new KeyValuePair<>("Set-Cookie", "sid=abc"),
-                        new KeyValuePair<>("Content-Type", "application/json")))
-                .body("{\"id\":1}")
-                .build());
+    void shouldBuildSpecCompliantHar12WithMaskedRequestAndResponseDetails() {
+        CatsTestCase postTest = createSamplePostTest();
+        HarArchive archive = HarArchiveBuilder.build(List.of(postTest), "15.1.0", new ReportingArguments());
 
+        Assertions.assertThat(archive.log().version()).isEqualTo("1.2");
+        Assertions.assertThat(archive.log().creator().name()).isEqualTo("CATS");
+        Assertions.assertThat(archive.log().creator().version()).isEqualTo("15.1.0");
+        Assertions.assertThat(archive.log().entries()).hasSize(1);
+
+        HarEntry first = archive.log().entries().getFirst();
+        Assertions.assertThat(first.startedDateTime()).isEqualTo("2025-01-01T12:00:00Z");
+        Assertions.assertThat(first.time()).isEqualTo(42L);
+        Assertions.assertThat(first.request().method()).isEqualTo("POST");
+        Assertions.assertThat(first.request().url()).doesNotContain("secret123").contains("apiKey=$$APIKEY");
+        Assertions.assertThat(first.request().headers())
+                .anySatisfy(h -> Assertions.assertThat(h).extracting("name", "value").containsExactly("Authorization", "$$Authorization"))
+                .anySatisfy(h -> Assertions.assertThat(h).extracting("name", "value").containsExactly("X-Trace", "trace-1"));
+        Assertions.assertThat(first.request().queryString())
+                .anySatisfy(q -> Assertions.assertThat(q).extracting("name", "value").containsExactly("tag", "big dog"));
+        Assertions.assertThat(first.request().postData()).isNotNull();
+        Assertions.assertThat(first.request().postData().mimeType()).isEqualTo("application/json; charset=utf-8");
+        Assertions.assertThat(first.request().postData().text()).isEqualTo("{\"name\":\"Rex\"}");
+        Assertions.assertThat(first.request().bodySize()).isEqualTo("{\"name\":\"Rex\"}".length());
+        Assertions.assertThat(first.request().headersSize()).isEqualTo(-1);
+
+        Assertions.assertThat(first.response().status()).isEqualTo(302);
+        Assertions.assertThat(first.response().statusText()).isEqualTo("Found");
+        Assertions.assertThat(first.response().redirectURL()).isEqualTo("https://api.example.com/pets/1");
+        Assertions.assertThat(first.response().headers())
+                .anySatisfy(h -> Assertions.assertThat(h).extracting("name", "value").containsExactly("Set-Cookie", "[REDACTED]"));
+        Assertions.assertThat(first.response().content().text()).isEqualTo("{\"id\":1}");
+        Assertions.assertThat(first.timings().waitTime()).isEqualTo(42L);
+        Assertions.assertThat(first.cats().testId()).isEqualTo("Test 1");
+    }
+
+    @Test
+    void shouldSkipOfflineLintersMapTransportErrorsAndSerializeCatsExtension() {
+        CatsTestCase postTest = createSamplePostTest();
         CatsTestCase transportError = new CatsTestCase();
         transportError.setTestId("Test 2");
         transportError.setFuzzer("HappyPath");
@@ -91,62 +105,48 @@ class HarArchiveBuilderTest {
                 List.of(postTest, transportError, offlineLinter, emptyUrlTest, emptyPathLinter, httpsEmptyPathLinter),
                 "15.1.0", new ReportingArguments());
 
-        Assertions.assertThat(archive.log().version()).isEqualTo("1.2");
-        Assertions.assertThat(archive.log().creator().name()).isEqualTo("CATS");
-        Assertions.assertThat(archive.log().creator().version()).isEqualTo("15.1.0");
         Assertions.assertThat(archive.log().entries()).hasSize(2);
-
-        HarEntry first = archive.log().entries().getFirst();
-        Assertions.assertThat(first.startedDateTime()).isEqualTo("2025-01-01T12:00:00Z");
-        Assertions.assertThat(first.time()).isEqualTo(42L);
-        Assertions.assertThat(first.request().method()).isEqualTo("POST");
-        Assertions.assertThat(first.request().url()).doesNotContain("secret123").contains("apiKey=$$APIKEY");
-        Assertions.assertThat(first.request().headers())
-                .anySatisfy(h -> {
-                    Assertions.assertThat(h.name()).isEqualTo("Authorization");
-                    Assertions.assertThat(h.value()).isEqualTo("$$Authorization");
-                })
-                .anySatisfy(h -> {
-                    Assertions.assertThat(h.name()).isEqualTo("X-Trace");
-                    Assertions.assertThat(h.value()).isEqualTo("trace-1");
-                });
-        Assertions.assertThat(first.request().queryString())
-                .anySatisfy(q -> {
-                    Assertions.assertThat(q.name()).isEqualTo("tag");
-                    Assertions.assertThat(q.value()).isEqualTo("big dog");
-                });
-        Assertions.assertThat(first.request().postData()).isNotNull();
-        Assertions.assertThat(first.request().postData().mimeType()).isEqualTo("application/json; charset=utf-8");
-        Assertions.assertThat(first.request().postData().text()).isEqualTo("{\"name\":\"Rex\"}");
-        Assertions.assertThat(first.request().bodySize()).isEqualTo("{\"name\":\"Rex\"}".length());
-        Assertions.assertThat(first.request().headersSize()).isEqualTo(-1);
-
-        Assertions.assertThat(first.response().status()).isEqualTo(302);
-        Assertions.assertThat(first.response().statusText()).isEqualTo("Found");
-        Assertions.assertThat(first.response().redirectURL()).isEqualTo("https://api.example.com/pets/1");
-        Assertions.assertThat(first.response().headers())
-                .anySatisfy(h -> {
-                    Assertions.assertThat(h.name()).isEqualTo("Set-Cookie");
-                    Assertions.assertThat(h.value()).isEqualTo("[REDACTED]");
-                });
-        Assertions.assertThat(first.response().content().text()).isEqualTo("{\"id\":1}");
-        Assertions.assertThat(first.timings().waitTime()).isEqualTo(42L);
-        Assertions.assertThat(first.cats().testId()).isEqualTo("Test 1");
-
-        // Synthetic 9xx maps to status 0 + Connection/Transport Error; GET with placeholder {} omits postData
         HarEntry second = archive.log().entries().get(1);
         Assertions.assertThat(second.request().postData()).isNull();
         Assertions.assertThat(second.request().bodySize()).isZero();
         Assertions.assertThat(second.response().status()).isZero();
         Assertions.assertThat(second.response().statusText()).isEqualTo("Connection/Transport Error");
 
-        // Serialized JSON uses _cats extension name and omits null postData
         String json = HarArchiveBuilder.toJson(archive);
         Assertions.assertThat(json).doesNotContain("raw-jwt-token", "secret123", "sid=abc");
         JsonObject root = JsonParser.parseString(json).getAsJsonObject();
         JsonObject secondJson = root.getAsJsonObject("log").getAsJsonArray("entries").get(1).getAsJsonObject();
         Assertions.assertThat(secondJson.has("_cats")).isTrue();
         Assertions.assertThat(secondJson.getAsJsonObject("request").has("postData")).isFalse();
+    }
+
+    private static CatsTestCase createSamplePostTest() {
+        CatsTestCase postTest = new CatsTestCase();
+        postTest.setTestId("Test 1");
+        postTest.setFuzzer("HappyPath");
+        postTest.setResult("success");
+        postTest.setResultReason("All good");
+        postTest.setRequest(CatsRequest.builder()
+                .httpMethod("POST")
+                .url("https://api.example.com/pets?tag=big+dog&apiKey=secret123#frag")
+                .timestamp("Wed, 01 Jan 2025 12:00:00 GMT")
+                .headers(List.of(
+                        new KeyValuePair<>("Content-Type", "application/json; charset=utf-8"),
+                        new KeyValuePair<>("Authorization", "Bearer raw-jwt-token"),
+                        new KeyValuePair<>("X-Trace", "trace-1")))
+                .payload("{\"name\":\"Rex\"}")
+                .sendBody(true)
+                .build());
+        postTest.setResponse(CatsResponse.builder()
+                .responseCode(302)
+                .responseTimeInMs(42)
+                .headers(List.of(
+                        new KeyValuePair<>("Location", "https://api.example.com/pets/1"),
+                        new KeyValuePair<>("Set-Cookie", "sid=abc"),
+                        new KeyValuePair<>("Content-Type", "application/json")))
+                .body("{\"id\":1}")
+                .build());
+        return postTest;
     }
 
     @Test
@@ -187,7 +187,7 @@ class HarArchiveBuilderTest {
     @Test
     void shouldPreserveBooleanAndNumericFieldsWhileMaskingStringSecretsAndExplicitMaskFields() {
         ReportingArguments reportingArguments = new ReportingArguments();
-        new picocli.CommandLine(reportingArguments).parseArgs("--maskFields", "customTag,nested.pin");
+        new CommandLine(reportingArguments).parseArgs("--maskFields", "customTag,nested.pin");
 
         CatsTestCase tc = new CatsTestCase();
         tc.setTestId("Test 1");
@@ -243,5 +243,83 @@ class HarArchiveBuilderTest {
         JsonObject entry = root.getAsJsonObject("log").getAsJsonArray("entries").get(0).getAsJsonObject();
         Assertions.assertThat(entry.getAsJsonObject("response").getAsJsonObject("content").get("text").getAsString())
                 .isEqualTo("{\"ok\":true}");
+    }
+
+    @Test
+    void shouldHandleFormBodiesArraysMalformedJsonNullResponseAndShowSecrets() {
+        CatsTestCase formCase = new CatsTestCase();
+        formCase.setTestId("Test 10");
+        formCase.setRequest(CatsRequest.builder()
+                .httpMethod("POST")
+                .url("https://api.example.com/oauth/token")
+                .timestamp("2025-05-01T10:15:30+02:00")
+                .headers(List.of(
+                        new KeyValuePair<>("Authorization", "$$ALREADY_MASKED"),
+                        new KeyValuePair<>("X-Null", null),
+                        new KeyValuePair<>(" ", "ignored")))
+                .payload("grant_type=client_credentials&client_secret=my-form-secret&token=$$EXISTING&bareflag")
+                .sendBody(true)
+                .build());
+        formCase.setResponse(CatsResponse.builder()
+                .responseCode(200)
+                .responseTimeInMs(5)
+                .responseContentType("text/plain")
+                .headers(List.of(
+                        new KeyValuePair<>("Set-Cookie", "[REDACTED]"),
+                        new KeyValuePair<>("X-Ok", "yes")))
+                .body("[{\"password\":\"arr-secret\",\"count\":1}]")
+                .build());
+
+        HarEntry formEntry = HarArchiveBuilder.toEntry(formCase, null).orElseThrow();
+        Assertions.assertThat(formEntry.startedDateTime()).isEqualTo("2025-05-01T08:15:30Z");
+        Assertions.assertThat(formEntry.request().postData().text())
+                .doesNotContain("my-form-secret")
+                .contains("client_secret=$$client_secret", "token=$$EXISTING", "bareflag");
+        Assertions.assertThat(formEntry.response().content().mimeType()).isEqualTo("text/plain");
+        Assertions.assertThat(formEntry.response().content().text()).doesNotContain("arr-secret").contains("[REDACTED]");
+
+        CatsTestCase malformedAndNullResp = new CatsTestCase();
+        malformedAndNullResp.setRequest(CatsRequest.builder()
+                .httpMethod("GET")
+                .url("https://api.example.com/raw")
+                .timestamp("not-a-date")
+                .payload("{broken-json")
+                .sendBody(true)
+                .build());
+        malformedAndNullResp.setResponse(null);
+        HarEntry nullRespEntry = HarArchiveBuilder.toEntry(malformedAndNullResp, new ReportingArguments()).orElseThrow();
+        Assertions.assertThat(nullRespEntry.request().postData().text()).isEqualTo("{broken-json");
+        Assertions.assertThat(nullRespEntry.response().status()).isZero();
+
+        ReportingArguments showSecretsArgs = new ReportingArguments();
+        new CommandLine(showSecretsArgs).parseArgs("--showSecrets");
+        HarEntry unmasked = HarArchiveBuilder.toEntry(formCase, showSecretsArgs).orElseThrow();
+        Assertions.assertThat(unmasked.request().postData().text()).contains("my-form-secret");
+    }
+
+    @Test
+    void shouldHandleQueryStringAndHttpExchangeEdgeCases() {
+        Assertions.assertThat(HarArchiveBuilder.hasHttpExchange(null)).isFalse();
+        CatsTestCase noRequest = new CatsTestCase();
+        noRequest.setRequest(null);
+        Assertions.assertThat(HarArchiveBuilder.hasHttpExchange(noRequest)).isFalse();
+        CatsTestCase naMethod = new CatsTestCase();
+        naMethod.setRequest(CatsRequest.builder().httpMethod("N/A").url("https://api.example.com/x").build());
+        Assertions.assertThat(HarArchiveBuilder.hasHttpExchange(naMethod)).isFalse();
+        CatsTestCase emptyQuery = new CatsTestCase();
+        emptyQuery.setRequest(CatsRequest.builder().httpMethod("GET").url("https://empty?a=1").build());
+        Assertions.assertThat(HarArchiveBuilder.hasHttpExchange(emptyQuery)).isFalse();
+
+        Assertions.assertThat(HarArchiveBuilder.parseQueryString(null)).isEmpty();
+        Assertions.assertThat(HarArchiveBuilder.parseQueryString("https://api.example.com/x")).isEmpty();
+        Assertions.assertThat(HarArchiveBuilder.parseQueryString("https://api.example.com/x?")).isEmpty();
+        Assertions.assertThat(HarArchiveBuilder.parseQueryString("https://api.example.com/x?#frag")).isEmpty();
+        Assertions.assertThat(HarArchiveBuilder.parseQueryString("https://api.example.com/x?a=1&&b=2")).hasSize(2);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"200,OK", "404,Not Found", "422,Unprocessable Content", "500,Internal Server Error", "999,''"})
+    void shouldResolveStandardAndUnknownHttpReasonPhrases(int status, String expected) {
+        Assertions.assertThat(HarArchiveBuilder.reasonPhrase(status)).isEqualTo(expected);
     }
 }

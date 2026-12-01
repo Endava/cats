@@ -23,6 +23,7 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Function;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -425,17 +426,17 @@ public class StringGenerator {
         return matchWithStackRetry(() -> pattern.matcher(value).find());
     }
 
-    private static boolean matchWithStackRetry(Supplier<Boolean> match) {
+    private static boolean matchWithStackRetry(BooleanSupplier match) {
         try {
-            return match.get();
+            return match.getAsBoolean();
         } catch (StackOverflowError _) {
             LOGGER.debug("Regex matching exhausted the current thread stack; retrying on a larger stack");
             return matchWithLargerStack(match);
         }
     }
 
-    private static boolean matchWithLargerStack(Supplier<Boolean> operation) {
-        FutureTask<Boolean> match = new FutureTask<>(operation::get);
+    private static boolean matchWithLargerStack(BooleanSupplier operation) {
+        FutureTask<Boolean> match = new FutureTask<>(operation::getAsBoolean);
         Thread matcherThread = new Thread(null, match, "cats-regex-matcher", REGEX_MATCH_STACK_SIZE);
         matcherThread.setDaemon(true);
         matcherThread.start();
