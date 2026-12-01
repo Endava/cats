@@ -19,7 +19,6 @@ import jakarta.inject.Inject;
 import org.fusesource.jansi.Ansi;
 import picocli.CommandLine;
 
-import java.io.File;
 import java.util.Optional;
 import java.util.Set;
 
@@ -69,7 +68,8 @@ public class CatsMain implements QuarkusApplication {
                 });
 
         registerColorOptionOnAllSubcommands(commandLine);
-        String[] normalizedArgs = KebabCaseOptionNormalizer.normalize(commandLine, args);
+        String[] normalizedArgs = TerminalColorPolicy.keepLastExplicitColorFlag(
+                KebabCaseOptionNormalizer.normalize(commandLine, args));
         applyColorPolicy(commandLine, normalizedArgs);
         if (isHelpVersionOrMetaCommand(normalizedArgs)) {
             resetConfigOptions();
@@ -179,11 +179,5 @@ public class CatsMain implements QuarkusApplication {
                 .errors(CommandLine.Help.Ansi.Style.fg_red, CommandLine.Help.Ansi.Style.bold)
                 .stackTraces(CommandLine.Help.Ansi.Style.italic)
                 .build();
-    }
-
-    File findConfigFile(String[] args) {
-        return CatsConfigDiscovery.discover(args)
-                .map(found -> found.path().toFile())
-                .orElse(null);
     }
 }

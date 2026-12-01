@@ -149,7 +149,7 @@ class CatsCommandTest {
 
         command.run();
 
-        Assertions.assertThat(command.getExitCode()).isEqualTo(CatsCommand.CANCELLED_EXIT_CODE);
+        Assertions.assertThat(command.getExitCode()).isEqualTo(CatsExitCode.CANCELLED);
         ArgumentCaptor<Runnable> cancellationAction = ArgumentCaptor.forClass(Runnable.class);
         Mockito.verify(launcher).run(Mockito.any(Runnable.class), cancellationAction.capture(), Mockito.eq(10_000));
         cancellationAction.getValue().run();
@@ -267,7 +267,7 @@ class CatsCommandTest {
 
             command.run();
 
-            Assertions.assertThat(command.getExitCode()).isEqualTo(CatsCommand.CANCELLED_EXIT_CODE);
+            Assertions.assertThat(command.getExitCode()).isEqualTo(CatsExitCode.CANCELLED);
             Assertions.assertThat(events).singleElement().isInstanceOfSatisfying(
                     CatsExecutionEvent.SessionEnded.class,
                     event -> Assertions.assertThat(event.summary()).isSameAs(summary));

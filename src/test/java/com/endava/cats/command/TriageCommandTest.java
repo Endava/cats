@@ -559,7 +559,7 @@ class TriageCommandTest {
         cmd.customHeaders.put("X-Override", "1");
         runOn(cmd);
 
-        Assertions.assertThat(cmd.getExitCode()).isEqualTo(CommandLine.ExitCode.SOFTWARE);
+        Assertions.assertThat(cmd.getExitCode()).isEqualTo(CatsExitCode.FINDINGS);
         Assertions.assertThat(cmd.getLastReport().synthesizedCorrelationsYaml())
                 .contains("taxNumber", "code");
         Assertions.assertThat(cmd.getLastReport().contractPatchYaml())

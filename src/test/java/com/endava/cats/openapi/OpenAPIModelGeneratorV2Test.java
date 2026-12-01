@@ -3,6 +3,7 @@ package com.endava.cats.openapi;
 import com.endava.cats.args.ProcessingArguments;
 import com.endava.cats.context.CatsGlobalContext;
 import com.endava.cats.generator.format.api.ValidDataFormat;
+import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.CatsRandom;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.OpenApiUtils;
@@ -39,6 +40,7 @@ import java.time.ZoneId;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
+import java.util.function.Predicate;
 import java.util.Map;
 import java.util.Set;
 
@@ -283,6 +285,61 @@ class OpenAPIModelGeneratorV2Test {
         Assertions.assertThat(lengths).anySatisfy(len -> Assertions.assertThat(len).isBetween(1, 2));
         Assertions.assertThat(lengths).anySatisfy(len -> Assertions.assertThat(len).isBetween(6, 10));
         Assertions.assertThat(generator.getRequestDataTypes().get("code")).isSameAs(choice);
+    }
+
+    @Test
+    void shouldRecordGeneratedStringBranchAsRequestSchemaWhenChoiceParentHasNoType() {
+        Schema<?> date = new StringSchema().format("date");
+        Schema<?> dateTime = new StringSchema().format("date-time");
+        Schema<?> choice = new Schema<>();
+        choice.setOneOf(List.of(date, dateTime));
+        globalContext.putSchemaReference("DateOrDateTime", new ObjectSchema().addProperty("createdOn", choice));
+
+        OpenAPIModelGeneratorV2 allBranches = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(false, false, false, false), 2, false, 2, true);
+        OpenAPIModelGeneratorV2 firstBranchOnly = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(false, false, false, false), 2, false, 2, false);
+
+        Assertions.assertThat(allBranches.generate("DateOrDateTime")).hasSize(2);
+        Assertions.assertThat(allBranches.getRequestDataTypes().get("createdOn")).isSameAs(dateTime);
+        Assertions.assertThat(firstBranchOnly.generate("DateOrDateTime")).hasSize(1);
+        Assertions.assertThat(firstBranchOnly.getRequestDataTypes().get("createdOn")).isSameAs(date);
+        Assertions.assertThat(CatsModelUtils.isStringSchema(firstBranchOnly.getRequestDataTypes().get("createdOn"))).isTrue();
+    }
+
+    @Test
+    void shouldKeepOneOfFieldWhenBranchFormatsCannotBeValidated() {
+        Schema<?> ipv4 = new StringSchema().format("ipv4");
+        Schema<?> ipv6 = new StringSchema().format("ipv6");
+        Schema<?> choice = new Schema<>();
+        choice.setOneOf(List.of(ipv4, ipv6));
+        globalContext.putSchemaReference("IpAddress", new ObjectSchema().addProperty("ipAddress", choice));
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(false, false, false, false), 2, false, 2, true);
+
+        List<String> addresses = generator.generate("IpAddress").stream()
+                .map(payload -> JsonParser.parseString(payload).getAsJsonObject().get("ipAddress").getAsString())
+                .toList();
+
+        Assertions.assertThat(addresses).hasSize(2).doesNotHaveDuplicates().allMatch(Predicate.not(String::isBlank));
+        Assertions.assertThat(generator.getRequestDataTypes().get("ipAddress")).isSameAs(ipv6);
+    }
+
+    @Test
+    void shouldStillRejectValuesMatchingTwoDecidableOneOfBranches() {
+        Schema<?> choice = new Schema<>();
+        choice.setOneOf(List.of(new StringSchema().pattern("^a+$"), new StringSchema().pattern("^a{2,}$"), new StringSchema().format("hostname")));
+        globalContext.putSchemaReference("OverlappingPatterns", new ObjectSchema().addProperty("code", choice));
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(false, false, false, false), 2, false, 4, true);
+
+        List<String> codes = generator.generate("OverlappingPatterns").stream()
+                .map(payload -> JsonParser.parseString(payload).getAsJsonObject().get("code").getAsString())
+                .toList();
+
+        Assertions.assertThat(codes).isNotEmpty().noneMatch(code -> code.matches("^a{2,}$"));
     }
 
     @Test

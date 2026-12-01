@@ -1679,18 +1679,21 @@ public class OpenAPIModelGeneratorV2 {
         List<Schema> branches = stringChoiceBranches(parent);
         int limit = resolveAnyOfAsMultipleSchema ? maxExamples : 1;
         boolean oneOf = CatsModelUtils.hasOneOf(parent);
+        Schema<?> requestSchema = parent;
         try {
             Predicate<String> validChoice = buildStringChoiceValidator(branches, oneOf);
             for (Schema<?> branch : branches) {
                 if (values.size() >= limit) {
                     break;
                 }
-                generateStringChoiceBranch(propertyName, parent, branch, validChoice, oneOf).ifPresent(values::add);
+                Optional<String> value = generateStringChoiceBranch(propertyName, parent, branch, validChoice, oneOf);
+                value.ifPresent(values::add);
+                requestSchema = value.isPresent() ? stringChoiceRequestSchema(parent, branch, requestSchema) : requestSchema;
             }
         } catch (IllegalArgumentException _) {
             // An invalid pattern can prevent validating the enclosing choice.
         } finally {
-            recordRequestSchema(currentProperty, parent);
+            recordRequestSchema(currentProperty, requestSchema);
         }
         if (values.isEmpty()) {
             globalContext.recordError("A valid string could not be generated for the property '%s' using its alternatives.".formatted(propertyName));
@@ -1698,12 +1701,38 @@ public class OpenAPIModelGeneratorV2 {
         return List.copyOf(values);
     }
 
+    /**
+     * Picks the schema field fuzzers see for a string choice. A parent declaring {@code type: string} stays the
+     * request schema. A parent that only lists alternatives carries no type, so the string branch that produced
+     * the generated value is used instead; otherwise fuzzers would no longer recognise the field as a string.
+     */
+    private static Schema<?> stringChoiceRequestSchema(Schema<?> parent, Schema<?> generatedBranch, Schema<?> current) {
+        boolean branchDescribesString = !CatsModelUtils.isStringSchema(parent) && CatsModelUtils.isStringSchema(generatedBranch);
+        return branchDescribesString ? generatedBranch : current;
+    }
+
     private static Predicate<String> buildStringChoiceValidator(List<Schema> branches, boolean oneOf) {
         if (!oneOf) {
             return candidate -> true;
         }
         List<StringConstraints> choices = branches.stream().map(branch -> StringConstraints.from(List.of(branch))).toList();
-        return candidate -> choices.stream().filter(choice -> choice.matches(candidate)).limit(2).count() == 1;
+        return candidate -> matchesExactlyOneChoice(candidate, choices);
+    }
+
+    /**
+     * Applies {@code oneOf} exclusivity using only what can be decided. A branch whose format is not validated accepts
+     * every value, so it cannot prove an overlap: it only vouches for a candidate that no decidable branch matches.
+     */
+    private static boolean matchesExactlyOneChoice(String candidate, List<StringConstraints> choices) {
+        long decidableMatches = choices.stream()
+                .filter(StringConstraints::isDecidable)
+                .filter(choice -> choice.matches(candidate))
+                .limit(2)
+                .count();
+        boolean undecidableMatch = choices.stream()
+                .filter(Predicate.not(StringConstraints::isDecidable))
+                .anyMatch(choice -> choice.matches(candidate));
+        return decidableMatches == 1 || (decidableMatches == 0 && undecidableMatch);
     }
 
     private Optional<String> generateStringChoiceBranch(String propertyName, Schema<?> parent, Schema<?> branch,
@@ -1891,6 +1920,10 @@ public class OpenAPIModelGeneratorV2 {
             int min = Math.max(0, parts.stream().map(Schema::getMinLength).filter(Objects::nonNull).mapToInt(Integer::intValue).max().orElse(0));
             int max = parts.stream().map(Schema::getMaxLength).filter(Objects::nonNull).mapToInt(Integer::intValue).min().orElse(Integer.MAX_VALUE);
             return new StringConstraints(parts, min, max, expressions.stream().map(Pattern::compile).toList());
+        }
+
+        private boolean isDecidable() {
+            return parts.stream().allMatch(CatsModelUtils::isFormatValidated);
         }
 
         private boolean matches(String value) {

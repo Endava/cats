@@ -54,6 +54,8 @@ public abstract class CatsModelUtils {
     public static final String SYNTH_SCHEMA_NAME = "CatsGetSchema";
     public static final String ORIGINAL_SCHEMA_SUFFIX = "Original";
     private static final Pattern GENERATED_PREFIX = Pattern.compile("generated_.*");
+    private static final Set<String> VALIDATED_FORMATS =
+            Set.of(SchemaTypeUtil.DATE_FORMAT, SchemaTypeUtil.DATE_TIME_FORMAT, SchemaTypeUtil.UUID_FORMAT);
     private static final Pattern SYNTHETIC_GET_SCHEMA = Pattern.compile("^" + SYNTH_SCHEMA_NAME + ".*");
     private static final Pattern GENERATED_BODY_OBJECTS_1 = Pattern.compile("body_\\d*");
     private static final Pattern GENERATED_BODY_OBJECTS_2 = Pattern.compile("^\\w{1,30}_body");
@@ -157,6 +159,18 @@ public abstract class CatsModelUtils {
 
     public static boolean isByteArraySchema(Schema<?> schema) {
         return (schema instanceof ByteArraySchema || isType(schema, SchemaTypeUtil.STRING_TYPE)) && SchemaTypeUtil.BYTE_FORMAT.equals(schema.getFormat());
+    }
+
+    /**
+     * Checks whether {@link #isValueMatchingFormat(Schema, String)} can actually decide if a value satisfies the schema's format.
+     * It can for schemas without a format and for the {@code date}, {@code date-time}, and {@code uuid} formats; any other
+     * format is accepted without being checked.
+     *
+     * @param schema the schema declaring the format
+     * @return true if a value can be checked against the schema's format, false if every value would be accepted
+     */
+    public static boolean isFormatValidated(Schema<?> schema) {
+        return schema.getFormat() == null || VALIDATED_FORMATS.contains(schema.getFormat());
     }
 
     /**

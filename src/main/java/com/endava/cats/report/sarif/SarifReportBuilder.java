@@ -340,10 +340,6 @@ public final class SarifReportBuilder {
         return index.locate(JsonUtils.toPointer(segments));
     }
 
-    static String sanitizeText(String raw, ReportingArguments reportingArguments) {
-        return TextSanitizer.from(reportingArguments).sanitize(raw);
-    }
-
     private record TextSanitizer(ReportingArguments reportingArguments,
                                  List<String> runtimeSecrets,
                                  List<Pattern> namedSecretPatterns) {

@@ -58,6 +58,14 @@ class CatsModelUtilsTest {
     }
 
     @ParameterizedTest
+    @CsvSource(value = {"null,true", "date,true", "date-time,true", "uuid,true", "email,false", "ipv4,false", "hostname,false"}, nullValues = "null")
+    void shouldTellWhetherFormatIsValidated(String format, boolean expected) {
+        Schema<?> schema = new StringSchema().format(format);
+
+        Assertions.assertThat(CatsModelUtils.isFormatValidated(schema)).isEqualTo(expected);
+    }
+
+    @ParameterizedTest
     @CsvSource(value = {
             "#/components/schemas/SomeSchema, SomeSchema",
             "#/components/schemas/AnotherSchema, AnotherSchema",

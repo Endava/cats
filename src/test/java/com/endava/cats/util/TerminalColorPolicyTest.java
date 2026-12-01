@@ -56,4 +56,17 @@ class TerminalColorPolicyTest {
         Assertions.assertThat(TerminalColorPolicy.shouldEnableColor(
                 new String[]{"--", "--no-color"}, Map.of(), true)).isTrue();
     }
+
+    @Test
+    void shouldKeepOnlyTheLastExplicitColorFlagBeforeEndOfOptionsMarker() {
+        Assertions.assertThat(TerminalColorPolicy.keepLastExplicitColorFlag(null)).isNull();
+        Assertions.assertThat(TerminalColorPolicy.keepLastExplicitColorFlag(new String[]{"list", "-f"}))
+                .containsExactly("list", "-f");
+        Assertions.assertThat(TerminalColorPolicy.keepLastExplicitColorFlag(
+                new String[]{"--color", "list", "--no-color", "-f", "--color=false"}))
+                .containsExactly("list", "-f", "--color=false");
+        Assertions.assertThat(TerminalColorPolicy.keepLastExplicitColorFlag(
+                new String[]{"--no-color", "--color", "--", "--no-color", "--color"}))
+                .containsExactly("--color", "--", "--no-color", "--color");
+    }
 }

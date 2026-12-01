@@ -8,6 +8,7 @@ import com.endava.cats.args.ReportingArguments;
 import com.endava.cats.args.util.ProfileLoader;
 import com.endava.cats.command.CatsExitCode;
 import com.endava.cats.command.model.ConfigOptions;
+import com.endava.cats.config.CatsConfigDiscovery;
 import com.endava.cats.http.HttpMethod;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -69,7 +70,7 @@ class CatsMainTest {
         Path explicitFile = tempDir.resolve("custom-cats.yml");
         Files.writeString(explicitFile, "lint:\n  skipLinters: [PathPlurals]\n");
 
-        File resolved = catsMain.findConfigFile(new String[]{
+        File resolved = findConfigFile(new String[]{
                 "lint", "-c", contractFile.toString(), "--configFile=" + explicitFile
         });
 
@@ -84,7 +85,7 @@ class CatsMainTest {
         Files.writeString(catsYml, "lint:\n  skipLinters: [Versions]\n");
         Files.writeString(tempDir.resolve(".cats.properties"), "skipLinters=Other\n");
 
-        File resolved = catsMain.findConfigFile(new String[]{"lint", "-c", contractFile.toString()});
+        File resolved = findConfigFile(new String[]{"lint", "-c", contractFile.toString()});
 
         Assertions.assertThat(resolved).isEqualTo(catsYml.toFile());
     }
@@ -95,8 +96,8 @@ class CatsMainTest {
         Files.writeString(contractFile, "openapi: 3.0.3");
         Files.writeString(tempDir.resolve(".cats.properties"), "skipLinters=Versions");
 
-        File resolved = catsMain.findConfigFile(new String[]{"lint", "--contract=" + contractFile});
-        File resolvedUrl = catsMain.findConfigFile(new String[]{"lint", "--contract=http://localhost:8080/v3/api-docs"});
+        File resolved = findConfigFile(new String[]{"lint", "--contract=" + contractFile});
+        File resolvedUrl = findConfigFile(new String[]{"lint", "--contract=http://localhost:8080/v3/api-docs"});
 
         Assertions.assertThat(resolved).isNull();
         Assertions.assertThat(resolvedUrl).isNull();
@@ -372,6 +373,13 @@ class CatsMainTest {
             Assertions.assertThat(plainOut.toString(StandardCharsets.UTF_8)).contains("HappyPath").doesNotContain("\u001B[");
             Assertions.assertThat(colouredCode).isEqualTo(CatsExitCode.OK);
             Assertions.assertThat(colouredOut.toString(StandardCharsets.UTF_8)).contains("HappyPath", "\u001B[");
+
+            ByteArrayOutputStream lastWinsOut = new ByteArrayOutputStream();
+            System.setOut(new PrintStream(lastWinsOut, true, StandardCharsets.UTF_8));
+            int lastWinsCode = catsMain.run("list", "-f", "--color", "--no-color");
+
+            Assertions.assertThat(lastWinsCode).isEqualTo(CatsExitCode.OK);
+            Assertions.assertThat(lastWinsOut.toString(StandardCharsets.UTF_8)).contains("HappyPath").doesNotContain("\u001B[");
         } finally {
             System.setOut(originalOut);
             resetSharedSingletons();
@@ -515,6 +523,12 @@ class CatsMainTest {
         } finally {
             resetSharedSingletons();
         }
+    }
+
+    private static File findConfigFile(String[] args) {
+        return CatsConfigDiscovery.discover(args)
+                .map(found -> found.path().toFile())
+                .orElse(null);
     }
 
     private void resetSharedSingletons() {

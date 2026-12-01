@@ -80,7 +80,7 @@ class SmokeCommandTest {
         smokeCommand.run();
 
         Mockito.verify(filterArguments, Mockito.never()).setSkippedHttpMethods(Mockito.anyList());
-        Assertions.assertThat(smokeCommand.getExitCode()).isEqualTo(CommandLine.ExitCode.SOFTWARE);
+        Assertions.assertThat(smokeCommand.getExitCode()).isEqualTo(CatsExitCode.FINDINGS);
         Assertions.assertThat(smokeCommand.getLastReport().verdict()).isEqualTo("SERVER_CRASHES_DETECTED");
         Assertions.assertThat(smokeCommand.getLastReport().server5xx()).isEqualTo(1);
     }
@@ -122,7 +122,7 @@ class SmokeCommandTest {
         }).when(catsCommand).run();
         smokeCommand.run();
         Assertions.assertThat(smokeCommand.getLastReport().verdict()).isEqualTo("AUTH_FAILURE_ALL_ENDPOINTS");
-        Assertions.assertThat(smokeCommand.getExitCode()).isEqualTo(CommandLine.ExitCode.SOFTWARE);
+        Assertions.assertThat(smokeCommand.getExitCode()).isEqualTo(CatsExitCode.FINDINGS);
 
         // 4. NEEDS_SEED_OR_AUTH_CONFIG (all 404, upgrading probe when 2xx arrives later)
         SmokeCommand.SmokeReport notFoundReport = smokeCommand.buildReport(List.of(

@@ -4,6 +4,7 @@ import java.io.Console;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.stream.IntStream;
 
 /**
  * Determines whether ANSI console colors should be enabled following standard CLI conventions
@@ -58,6 +59,35 @@ public final class TerminalColorPolicy {
             }
         }
         return Optional.ofNullable(resolved);
+    }
+
+    /**
+     * Drops every explicit color flag except the last one, so repeating {@code --color} / {@code --no-color}
+     * follows the "last flag wins" rule instead of being rejected as a duplicate option.
+     *
+     * @param args normalized CLI arguments
+     * @return the arguments with at most one explicit color flag before the {@code --} separator
+     */
+    public static String[] keepLastExplicitColorFlag(String[] args) {
+        if (args == null || args.length == 0) {
+            return args;
+        }
+        int optionsEnd = endOfOptions(args);
+        int lastColorFlag = IntStream.range(0, optionsEnd)
+                .filter(index -> parseSingleColorFlag(args[index]) != null)
+                .reduce((_, later) -> later)
+                .orElse(-1);
+        return IntStream.range(0, args.length)
+                .filter(index -> index >= optionsEnd || index == lastColorFlag || parseSingleColorFlag(args[index]) == null)
+                .mapToObj(index -> args[index])
+                .toArray(String[]::new);
+    }
+
+    private static int endOfOptions(String[] args) {
+        return IntStream.range(0, args.length)
+                .filter(index -> "--".equals(args[index]))
+                .findFirst()
+                .orElse(args.length);
     }
 
     private static Boolean parseSingleColorFlag(String arg) {

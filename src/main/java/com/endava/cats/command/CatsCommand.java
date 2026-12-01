@@ -138,7 +138,6 @@ import java.util.concurrent.TimeUnit;
         })
 public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, AutoCloseable {
 
-    static final int CANCELLED_EXIT_CODE = CatsExitCode.CANCELLED;
     private final PrettyLogger logger;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
 
