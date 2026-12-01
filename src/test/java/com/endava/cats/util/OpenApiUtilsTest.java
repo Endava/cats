@@ -14,10 +14,13 @@ import io.swagger.v3.oas.models.parameters.RequestBody;
 import io.swagger.v3.oas.models.responses.ApiResponse;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mockito;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.AbstractMap;
 import java.util.List;
 import java.util.Map;
@@ -294,6 +297,67 @@ class OpenApiUtilsTest {
         PathItem pathItem = new PathItem().addParametersItem(refParam);
         Operation op = new Operation().addParametersItem(targetParam);
         Assertions.assertThat(OpenApiUtils.collectPathAndOperationParameters(pathItem, op, api)).hasSize(2);
+    }
+
+    @Test
+    void shouldDefaultSwagger2NonFileFormDataToFormUrlEncodedWhilePreservingMultipartAndFiles(@TempDir Path tempDir) throws Exception {
+        Path spec = tempDir.resolve("swagger2-form.json");
+        Files.writeString(spec, """
+                {
+                  "swagger": "2.0",
+                  "info": { "title": "Form Test", "version": "1.0" },
+                  "parameters": {
+                    "SharedDesc": { "name": "description", "in": "formData", "type": "string" }
+                  },
+                  "paths": {
+                    "/plain": {
+                      "put": {
+                        "parameters": [
+                          { "name": "description", "in": "formData", "type": "string" }
+                        ],
+                        "responses": { "200": { "description": "ok" } }
+                      }
+                    },
+                    "/ref-plain": {
+                      "post": {
+                        "parameters": [
+                          { "$ref": "#/parameters/SharedDesc" }
+                        ],
+                        "responses": { "200": { "description": "ok" } }
+                      }
+                    },
+                    "/upload": {
+                      "post": {
+                        "parameters": [
+                          { "name": "file", "in": "formData", "type": "file" },
+                          { "name": "note", "in": "formData", "type": "string" }
+                        ],
+                        "responses": { "200": { "description": "ok" } }
+                      }
+                    },
+                    "/explicit-multipart": {
+                      "post": {
+                        "consumes": ["multipart/form-data"],
+                        "parameters": [
+                          { "name": "description", "in": "formData", "type": "string" }
+                        ],
+                        "responses": { "200": { "description": "ok" } }
+                      }
+                    }
+                  }
+                }
+                """);
+
+        OpenAPI openAPI = OpenApiUtils.readOpenApi(spec.toString());
+
+        Assertions.assertThat(openAPI.getPaths().get("/plain").getPut().getRequestBody().getContent().keySet())
+                .containsExactly("application/x-www-form-urlencoded");
+        Assertions.assertThat(openAPI.getPaths().get("/ref-plain").getPost().getRequestBody().getContent().keySet())
+                .containsExactly("application/x-www-form-urlencoded");
+        Assertions.assertThat(openAPI.getPaths().get("/upload").getPost().getRequestBody().getContent().keySet())
+                .containsExactly("multipart/form-data");
+        Assertions.assertThat(openAPI.getPaths().get("/explicit-multipart").getPost().getRequestBody().getContent().keySet())
+                .containsExactly("multipart/form-data");
     }
 
 }
