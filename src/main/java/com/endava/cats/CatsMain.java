@@ -21,12 +21,16 @@ import picocli.CommandLine;
 
 import java.io.File;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Main application entry point.
  */
 @QuarkusMain
 public class CatsMain implements QuarkusApplication {
+
+    private static final String COLOR_OPTION = "--color";
+    private static final Set<String> PICOCLI_BUILT_IN_SUBCOMMANDS = Set.of("help", "generate-completion");
 
     @Inject
     CatsCommand catsCommand;
@@ -64,6 +68,7 @@ public class CatsMain implements QuarkusApplication {
                     return CatsExitCode.RUNTIME_ERROR;
                 });
 
+        registerColorOptionOnAllSubcommands(commandLine);
         String[] normalizedArgs = KebabCaseOptionNormalizer.normalize(commandLine, args);
         applyColorPolicy(commandLine, normalizedArgs);
         if (isHelpVersionOrMetaCommand(normalizedArgs)) {
@@ -87,7 +92,7 @@ public class CatsMain implements QuarkusApplication {
         if (args == null || args.length == 0) {
             return false;
         }
-        if ("help".equals(args[0]) || "generate-completion".equals(args[0])) {
+        if (PICOCLI_BUILT_IN_SUBCOMMANDS.contains(args[0])) {
             return true;
         }
         for (String arg : args) {
@@ -122,6 +127,27 @@ public class CatsMain implements QuarkusApplication {
             configOptions.setResolvedConfigFile(null);
             configOptions.setProjectConfig(null);
         }
+    }
+
+    /**
+     * Makes {@code --color} / {@code --no-color} valid on every subcommand. The effective value is resolved up front by
+     * {@link TerminalColorPolicy}, so subcommands that do not declare the option themselves only need to accept it.
+     */
+    private static void registerColorOptionOnAllSubcommands(CommandLine commandLine) {
+        commandLine.getSubcommands().values().stream()
+                .distinct()
+                .map(CommandLine::getCommandSpec)
+                .filter(spec -> !PICOCLI_BUILT_IN_SUBCOMMANDS.contains(spec.name()))
+                .filter(spec -> spec.findOption(COLOR_OPTION) == null)
+                .forEach(spec -> spec.addOption(colorOption()));
+    }
+
+    private static CommandLine.Model.OptionSpec colorOption() {
+        return CommandLine.Model.OptionSpec.builder(COLOR_OPTION)
+                .type(boolean.class)
+                .negatable(true)
+                .description("If true, it enables coloured console output. Respects NO_COLOR, FORCE_COLOR, and TTY detection. Default: @|bold,underline true|@")
+                .build();
     }
 
     private void applyColorPolicy(CommandLine commandLine, String... args) {

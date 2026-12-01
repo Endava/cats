@@ -27,7 +27,7 @@ Use this orchestrator skill to run a complete, closed-loop API quality and secur
 ## Standard End-to-End Agent Workflow
 
 ### Phase 1: Discover Contract & Inspect Fuzzability (Offline)
-*(Exit codes across CATS: `0` pass, `1` findings/quality-gate/regression failure, `2` usage/input error, `3` runtime/I/O/unreachable-server error, `130` cancelled. Progress/logs go to `stderr`; `-j`/`--json` emits pure JSON to `stdout` on all commands including root `cats`, `lint`, `run`, `random`, and `smoke`; `-q`/`--quiet` suppresses console progress.)*
+*(Exit codes across CATS: `0` pass, `1` findings/quality-gate/regression failure, `2` usage/input error, `3` runtime/I/O error (including an unreachable server in `cats smoke`), `130` cancelled. Progress/logs go to `stderr`; `-j`/`--json` emits pure JSON to `stdout` on all commands including root `cats`, `lint`, `run`, `random`, and `smoke`; `-q`/`--quiet` suppresses console progress.)*
 1. Locate the OpenAPI/Swagger specification in the workspace (`*.yaml`, `*.yml`, `*.json`).
 2. Validate and analyze the contract using JSON output (`-j`):
    ```bash

@@ -60,6 +60,20 @@ class ContextExpressionParserTest {
         Assertions.assertThat(parser.parse("response.token", ctx)).isEqualTo("resp-tok");
     }
 
+    @ParameterizedTest
+    @CsvSource({
+            "token, resp-tok",
+            "userId, u-42",
+            "nested.id, 99",
+            "${userId}, u-42",
+            "user-${name}, user-Alice"
+    })
+    void shouldReadUnprefixedFieldsFromResponseFirstThenFallBackToRequest(String expression, String expected) {
+        Map<String, String> context = Map.of(Parser.REQUEST, REQUEST_JSON, Parser.RESPONSE, RESPONSE_JSON);
+
+        Assertions.assertThat(parser.parse(expression, context)).isEqualTo(expected);
+    }
+
     @Test
     void shouldInterpolateEmbeddedPlaceholders() {
         Map<String, String> ctx = Map.of(

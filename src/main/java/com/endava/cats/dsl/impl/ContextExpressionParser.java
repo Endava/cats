@@ -6,13 +6,15 @@ import com.endava.cats.logging.PrettyLoggerFactory;
 import com.jayway.jsonpath.JsonPath;
 
 import java.util.Map;
+import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
  * Zero-reflection parser resolving context variables and JSONPath expressions
  * ({@code request.*}, {@code path.*}, {@code response.*}, direct context keys,
- * and embedded {@code ${...}} placeholders).
+ * and embedded {@code ${...}} placeholders). Unprefixed field paths are read from the
+ * response first and fall back to the request.
  * <p>
  * Fail-soft: unresolved references or malformed JSONPath expressions return the
  * original expression unchanged.
@@ -64,7 +66,8 @@ public class ContextExpressionParser implements Parser {
         if (key.startsWith("response.")) {
             return readJsonPath(firstPresent(context, Parser.RESPONSE, "response"), key.substring("response.".length()));
         }
-        return readJsonPath(firstPresent(context, Parser.RESPONSE, "response"), key);
+        return Optional.ofNullable(readJsonPath(firstPresent(context, Parser.RESPONSE, "response"), key))
+                .orElseGet(() -> readJsonPath(firstPresent(context, Parser.REQUEST, "request"), key));
     }
 
     private String readJsonPath(String json, String fieldPath) {

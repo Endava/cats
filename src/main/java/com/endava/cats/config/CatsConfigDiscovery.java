@@ -18,7 +18,8 @@ import java.util.Optional;
  * <ol>
  *   <li>Explicit {@code --configFile} / {@code --config-file} CLI option.</li>
  *   <li>Contract directory (when {@code -c}/{@code --contract} points to a local file).</li>
- *   <li>Working directory walking upward to the nearest {@code .git} boundary (inclusive).</li>
+ *   <li>Working directory walking upward to the nearest {@code .git} boundary (inclusive); only the working
+ *   directory itself when it is not inside a Git repository.</li>
  * </ol>
  * Legacy {@code .cats.properties} files are ignored during auto-discovery (with a warning)
  * and rejected when supplied explicitly via {@code --configFile}.
@@ -101,18 +102,27 @@ public final class CatsConfigDiscovery {
     }
 
     private static Optional<DiscoveredConfig> findWalkingUpToGitRoot(Path startDir, List<Path> legacyCandidates) {
-        Path current = startDir;
-        while (current != null) {
-            Optional<Path> found = findInDirectory(current, legacyCandidates);
-            if (found.isPresent()) {
-                return Optional.of(new DiscoveredConfig(found.get(), false));
-            }
+        return directoriesUpToGitRoot(startDir).stream()
+                .map(directory -> findInDirectory(directory, legacyCandidates))
+                .flatMap(Optional::stream)
+                .findFirst()
+                .map(path -> new DiscoveredConfig(path, false));
+    }
+
+    /**
+     * Lists the directories searched during auto-discovery: {@code startDir} and its ancestors up to the nearest
+     * {@code .git} boundary (inclusive). Outside a Git repository only {@code startDir} is searched, so an unrelated
+     * {@code cats.yml} sitting in a home or filesystem-root directory is never picked up.
+     */
+    private static List<Path> directoriesUpToGitRoot(Path startDir) {
+        List<Path> directories = new ArrayList<>();
+        for (Path current = startDir; current != null; current = current.getParent()) {
+            directories.add(current);
             if (Files.exists(current.resolve(".git"))) {
-                return Optional.empty();
+                return directories;
             }
-            current = current.getParent();
         }
-        return Optional.empty();
+        return List.of(startDir);
     }
 
     private static Optional<Path> findInDirectory(Path directory, List<Path> legacyCandidates) {

@@ -47,7 +47,6 @@ import com.endava.cats.tui.model.RunConfigurationSnapshot;
 import com.endava.cats.util.AnsiUtils;
 import com.endava.cats.util.CatsRandom;
 import com.endava.cats.util.ConsoleUtils;
-import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.OpenApiRefExtractor;
 import com.endava.cats.util.OpenApiUtils;
 import com.endava.cats.util.SensitiveDataPolicy;
@@ -413,7 +412,7 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
         }
         CatsRunJsonOutput jsonOutput = CatsRunJsonOutput.from(
                 getExitCode(), executionSummary, testCaseListener.getReportingPath(), testCaseListener.getLastProblems());
-        PrettyLoggerFactory.getConsoleLogger().noFormat(JsonUtils.GSON.toJson(jsonOutput));
+        PrettyLoggerFactory.getConsoleLogger().noFormat(jsonOutput.toJson());
     }
 
     void printVersion(Future<VersionChecker.CheckResult> newVersion) throws ExecutionException, InterruptedException {
@@ -482,9 +481,20 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
                 String message = AnsiUtils.boldYellow("There were {} tests failing with i/o errors. Make sure that you have access to the service or that the --server url is correct!");
                 logger.star(message, executionStatisticsListener.getIoErrors());
             }
+            printLegacyExpressionsSuggestion();
         } catch (RuntimeException e) {
             logger.debug("Unable to print suggestions", e);
         }
+    }
+
+    private void printLegacyExpressionsSuggestion() {
+        List<String> legacyExpressions = filesArguments.findLegacyTypeExpressions();
+        if (legacyExpressions.isEmpty()) {
+            return;
+        }
+        String message = AnsiUtils.boldYellow("Found {} legacy T(...) expression(s) in headers, query params or reference data. " +
+                "They are no longer evaluated and were sent as literal values. Replace them with #(...) shorthand functions: {}");
+        logger.star(message, legacyExpressions.size(), legacyExpressions);
     }
 
     void printUnresolvedParameters() {

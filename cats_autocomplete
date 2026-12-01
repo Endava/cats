@@ -679,7 +679,7 @@ function _picocli_cats_list() {
   local prev_word=${COMP_WORDS[COMP_CWORD-1]}
 
   local commands=""
-  local flag_opts="'-p' '--paths' 'paths' '--executionOrder' '--dependencyOrder' '-f' '--fuzzers' 'fuzzers' '--linters' 'linters' '-m' '--mutators' 'mutators' '--customMutatorTypes' '--cmt' '--fieldsFuzzingStrategies' 'fieldsFuzzingStrategies' '--formats' 'formats' '--profiles' 'profiles' '-j' '--json' '-h' '--help' '-V' '--version'"
+  local flag_opts="'-p' '--paths' 'paths' '--executionOrder' '--dependencyOrder' '-f' '--fuzzers' 'fuzzers' '--linters' 'linters' '-m' '--mutators' 'mutators' '--customMutatorTypes' '--cmt' '--fieldsFuzzingStrategies' 'fieldsFuzzingStrategies' '--formats' 'formats' '--profiles' 'profiles' '-j' '--json' '-h' '--help' '-V' '--version' '--color'"
   local arg_opts="'--configFile' '--path' '-t' '--tag' '-c' '--contract'"
 
   type compopt &>/dev/null && compopt +o default
@@ -718,7 +718,7 @@ function _picocli_cats_replay() {
   local prev_word=${COMP_WORDS[COMP_CWORD-1]}
 
   local commands=""
-  local flag_opts="'--insecure' '--noEnvFile' '-D' '--debug' '-v' '--verbose' '--errors' '--warnings' '--curl' '--stateful' '-h' '--help' '-V' '--version'"
+  local flag_opts="'--insecure' '--noEnvFile' '-D' '--debug' '-v' '--verbose' '--errors' '--warnings' '--curl' '--stateful' '-h' '--help' '-V' '--version' '--color'"
   local arg_opts="'--configFile' '--sslKeystore' '--sslKeystorePwd' '--sslKeyPwd' '--envFile' '--basicAuth' '--proxyHost' '--proxyPort' '--authRefreshScript' '--ars' '--authRefreshInterval' '--ari' '--wfcAuth' '--wfcAuthName' '-H' '--header' '-R' '--refDataParam' '-s' '--server' '--callTimeout' '--maxResponseBytes' '-o' '--output' '-r' '--report' '--exportFlow' '--exportHar'"
 
   type compopt &>/dev/null && compopt +o default
@@ -1505,7 +1505,7 @@ function _picocli_cats_info() {
   local prev_word=${COMP_WORDS[COMP_CWORD-1]}
 
   local commands=""
-  local flag_opts="'-j' '--json' '-h' '--help' '-V' '--version'"
+  local flag_opts="'-j' '--json' '-h' '--help' '-V' '--version' '--color'"
   local arg_opts="'--configFile'"
 
   type compopt &>/dev/null && compopt +o default
@@ -1535,7 +1535,7 @@ function _picocli_cats_stats() {
   local prev_word=${COMP_WORDS[COMP_CWORD-1]}
 
   local commands=""
-  local flag_opts="'-j' '--json' '--detailed' '-h' '--help' '-V' '--version'"
+  local flag_opts="'-j' '--json' '--detailed' '-h' '--help' '-V' '--version' '--color'"
   local arg_opts="'--configFile' '-c' '--contract' '--skip'"
   local skip_option_args=("TITLE" "DESCRIPTION" "VERSION" "DOCS" "OPENAPI_VERSION" "PATHS" "OPERATIONS" "DEPRECATED_OPERATIONS" "DEPRECATED_HEADERS" "OPERATIONS_MISSING_DESCRIPTION" "SERVERS" "SECURITY_SCHEMES" "UNUSED_SCHEMES" "TAGS" "TAGS_OPERATIONS" "VERSIONING" "CONSUMES" "PRODUCES" "HTTP_METHODS" "RATE_LIMIT" "TRACING" "IDEMPOTENCY" "AUTHENTICATION" "RESPONSE_CODES" "EXTENSIONS" "PAGINATION" "MONITORING") # --skip values
 
@@ -1574,7 +1574,7 @@ function _picocli_cats_validate() {
   local prev_word=${COMP_WORDS[COMP_CWORD-1]}
 
   local commands=""
-  local flag_opts="'-j' '--json' '--detailed' '-h' '--help' '-V' '--version'"
+  local flag_opts="'-j' '--json' '--detailed' '-h' '--help' '-V' '--version' '--color'"
   local arg_opts="'--configFile' '-c' '--contract'"
 
   type compopt &>/dev/null && compopt +o default
@@ -1874,7 +1874,7 @@ function _picocli_cats_generate() {
   local prev_word=${COMP_WORDS[COMP_CWORD-1]}
 
   local commands=""
-  local flag_opts="'-D' '--debug' '--pretty' '--useExamples' '-h' '--help' '-V' '--version'"
+  local flag_opts="'-D' '--debug' '--pretty' '--useExamples' '-h' '--help' '-V' '--version' '--color'"
   local arg_opts="'--configFile' '-c' '--contract' '-X' '--httpMethod' '-p' '--path' '--limit' '--contentType' '-L' '--selfReferenceDepth' '--seed'"
   local httpMethod_option_args=("POST" "PUT" "GET" "TRACE" "DELETE" "PATCH" "HEAD" "OPTIONS" "CONNECT" "COPY" "MOVE" "PROPPATCH" "PROPFIND" "MKCOL" "LOCK" "UNLOCK" "SEARCH" "BIND" "UNBIND" "REBIND" "MKREDIRECTREF" "UPDATEREDIRECTREF" "ORDERPATCH" "ACL" "REPORT" "DIFF" "VERIFY" "PUBLISH" "UNPUBLISH" "BATCH" "VIEW" "PURGE" "DEBUG" "SUBSCRIBE" "UNSUBSCRIBE" "MERGE" "INDEX") # --httpMethod values
 
@@ -1928,7 +1928,7 @@ function _picocli_cats_explain() {
   local prev_word=${COMP_WORDS[COMP_CWORD-1]}
 
   local commands=""
-  local flag_opts="'-h' '--help' '-V' '--version'"
+  local flag_opts="'-h' '--help' '-V' '--version' '--color'"
   local arg_opts="'--configFile' '--type'"
   local type_option_args=("FUZZER" "LINTER" "PROFILE" "MUTATOR" "RESPONSE_CODE" "ERROR_REASON") # --type values
 
@@ -2552,7 +2552,7 @@ function _picocli_cats_compare() {
   local prev_word=${COMP_WORDS[COMP_CWORD-1]}
 
   local commands=""
-  local flag_opts="'--failOnNewWarnings' '-j' '--json' '-h' '--help' '-V' '--version'"
+  local flag_opts="'--failOnNewWarnings' '-j' '--json' '-h' '--help' '-V' '--version' '--color'"
   local arg_opts="'--configFile' '--baseline' '--target'"
 
   type compopt &>/dev/null && compopt +o default
@@ -2594,7 +2594,7 @@ function _picocli_cats_diff() {
   local prev_word=${COMP_WORDS[COMP_CWORD-1]}
 
   local commands=""
-  local flag_opts="'--failOnNewWarnings' '-j' '--json' '-h' '--help' '-V' '--version'"
+  local flag_opts="'--failOnNewWarnings' '-j' '--json' '-h' '--help' '-V' '--version' '--color'"
   local arg_opts="'--configFile' '--baseline' '--target'"
 
   type compopt &>/dev/null && compopt +o default
@@ -2636,7 +2636,7 @@ function _picocli_cats_init() {
   local prev_word=${COMP_WORDS[COMP_CWORD-1]}
 
   local commands=""
-  local flag_opts="'--global' '--force' '-j' '--json' '-h' '--help' '-V' '--version'"
+  local flag_opts="'--global' '--force' '-j' '--json' '-h' '--help' '-V' '--version' '--color'"
   local arg_opts="'--configFile' '-c' '--contract' '--skills' '-o' '--output'"
 
   type compopt &>/dev/null && compopt +o default
@@ -2678,7 +2678,7 @@ function _picocli_cats_analyze() {
   local prev_word=${COMP_WORDS[COMP_CWORD-1]}
 
   local commands=""
-  local flag_opts="'--mermaid' '-j' '--json' '-h' '--help' '-V' '--version'"
+  local flag_opts="'--mermaid' '-j' '--json' '-h' '--help' '-V' '--version' '--color'"
   local arg_opts="'--configFile' '-c' '--contract'"
 
   type compopt &>/dev/null && compopt +o default
@@ -2711,7 +2711,7 @@ function _picocli_cats_blueprint() {
   local prev_word=${COMP_WORDS[COMP_CWORD-1]}
 
   local commands=""
-  local flag_opts="'--mermaid' '-j' '--json' '-h' '--help' '-V' '--version'"
+  local flag_opts="'--mermaid' '-j' '--json' '-h' '--help' '-V' '--version' '--color'"
   local arg_opts="'--configFile' '-c' '--contract'"
 
   type compopt &>/dev/null && compopt +o default
@@ -2744,7 +2744,7 @@ function _picocli_cats_triage() {
   local prev_word=${COMP_WORDS[COMP_CWORD-1]}
 
   local commands=""
-  local flag_opts="'--verify' '--showReproducers' '--includeWarnings' '-j' '--json' '-h' '--help' '-V' '--version'"
+  local flag_opts="'--verify' '--showReproducers' '--includeWarnings' '-j' '--json' '-h' '--help' '-V' '--version' '--color'"
   local arg_opts="'--configFile' '-r' '--report' '-c' '--contract' '-s' '--server' '-H' '--header' '--exportCorrelations' '--exportRefData' '--exportContractPatch' '--exportReproducers'"
 
   type compopt &>/dev/null && compopt +o default
@@ -2798,7 +2798,7 @@ function _picocli_cats_diagnose() {
   local prev_word=${COMP_WORDS[COMP_CWORD-1]}
 
   local commands=""
-  local flag_opts="'--verify' '--showReproducers' '--includeWarnings' '-j' '--json' '-h' '--help' '-V' '--version'"
+  local flag_opts="'--verify' '--showReproducers' '--includeWarnings' '-j' '--json' '-h' '--help' '-V' '--version' '--color'"
   local arg_opts="'--configFile' '-r' '--report' '-c' '--contract' '-s' '--server' '-H' '--header' '--exportCorrelations' '--exportRefData' '--exportContractPatch' '--exportReproducers'"
 
   type compopt &>/dev/null && compopt +o default
@@ -2852,7 +2852,7 @@ function _picocli_cats_doctor() {
   local prev_word=${COMP_WORDS[COMP_CWORD-1]}
 
   local commands=""
-  local flag_opts="'--verify' '--showReproducers' '--includeWarnings' '-j' '--json' '-h' '--help' '-V' '--version'"
+  local flag_opts="'--verify' '--showReproducers' '--includeWarnings' '-j' '--json' '-h' '--help' '-V' '--version' '--color'"
   local arg_opts="'--configFile' '-r' '--report' '-c' '--contract' '-s' '--server' '-H' '--header' '--exportCorrelations' '--exportRefData' '--exportContractPatch' '--exportReproducers'"
 
   type compopt &>/dev/null && compopt +o default

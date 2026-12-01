@@ -14,6 +14,7 @@ import picocli.CommandLine;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.FileSystemException;
 
 /**
  * Compares the persisted problem occurrences of two CATS summaries.
@@ -28,7 +29,8 @@ import java.io.IOException;
         exitCodeListHeading = "%n@|bold,underline Exit Codes:|@%n",
         exitCodeList = {"@|bold 0|@:No new regressions detected compared to baseline",
                 "@|bold 1|@:New error occurrences (or warnings with --failOnNewWarnings)",
-                "@|bold 2|@:Usage error: missing, invalid or incompatible report"},
+                "@|bold 2|@:Usage error: missing, invalid or incompatible report",
+                "@|bold 3|@:Runtime error: a report could not be read or an internal execution error occurred"},
         footerHeading = "%n@|bold,underline Examples:|@%n",
         footer = {"  Compare a baseline report folder against a PR report folder:",
                 "    cats compare --baseline baseline-report --target pr-report",
@@ -72,9 +74,15 @@ public class CompareCommand implements Runnable, CommandLine.IExitCodeGenerator 
         try {
             compareReports();
             exitCode = lastResult.regression() ? CatsExitCode.FINDINGS : CatsExitCode.OK;
+        } catch (FileSystemException e) {
+            logger.error("Failed to read reports: {}: {}", e.getClass().getSimpleName(), e.getMessage());
+            exitCode = CatsExitCode.RUNTIME_ERROR;
         } catch (IOException | UnsupportedReportException e) {
             logger.error("Failed to compare reports: {}", e.getMessage());
             exitCode = CatsExitCode.USAGE;
+        } catch (RuntimeException e) {
+            logger.error("Failed to compare reports: {}", e.toString());
+            exitCode = CatsExitCode.RUNTIME_ERROR;
         }
     }
 

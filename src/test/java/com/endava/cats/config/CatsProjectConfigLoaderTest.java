@@ -206,6 +206,24 @@ class CatsProjectConfigLoaderTest {
     }
 
     @Test
+    void shouldLoadTheBundledSampleCatsYml() {
+        Path sample = Path.of("files/cats.yml");
+
+        CatsProjectConfig config = CatsProjectConfigLoader.load(sample, true);
+
+        Assertions.assertThat(config.rootOptionDefaults())
+                .containsEntry("contract", sample.toAbsolutePath().getParent().resolve("openapi.yml").toString())
+                .containsEntry("server", "http://localhost:8080")
+                .containsEntry("profile", "ci")
+                .containsEntry("stopAfterTimeInSec", "120");
+        Assertions.assertThat(config.headers()).containsKey("all");
+        Assertions.assertThat(config.refData()).containsKey("/pets/{id}");
+        Assertions.assertThat(config.fuzzersConfig().getProperty("DummyAcceptHeaders.expectedResponseCode")).isEqualTo("403");
+        Assertions.assertThat(config.errorLeaksKeywords()).containsExactly("json: cannot unmarshal", "fatal error: stack overflow");
+        Assertions.assertThat(config.pathsRunOrder()).containsExactly("/v1/{resource}:setIamPolicy", "/v1/{resource}:getIamPolicy");
+    }
+
+    @Test
     void shouldResolveSubcommandOverridesBeforeRootDefaultsInDefaultProvider() throws IOException {
         Path configPath = tempDir.resolve("cats.yml");
         Files.writeString(configPath, """
@@ -248,6 +266,13 @@ class CatsProjectConfigLoaderTest {
                   target: reports/current
                 replay:
                   output: reports/replay-out
+                  exportHar: exports/reproducer.har
+                  exportFlow: exports/flow.yml
+                triage:
+                  exportRefData: exports/refData.yml
+                  exportCorrelations: exports/correlations.yml
+                  exportContractPatch: exports/overlay.yml
+                  exportReproducers: exports/reproducers.sh
                 template:
                   data: "@payloads/sample.json"
                 """);
@@ -259,6 +284,14 @@ class CatsProjectConfigLoaderTest {
                 .containsEntry("authRefreshScript", "get-token-from-path");
         Assertions.assertThat(config.subcommandOptionDefaults().get("template"))
                 .containsEntry("data", "@" + tempDir.resolve("payloads/sample.json").toAbsolutePath().normalize());
+        Assertions.assertThat(config.subcommandOptionDefaults().get("triage"))
+                .containsEntry("exportRefData", resolved("exports/refData.yml"))
+                .containsEntry("exportCorrelations", resolved("exports/correlations.yml"))
+                .containsEntry("exportContractPatch", resolved("exports/overlay.yml"))
+                .containsEntry("exportReproducers", resolved("exports/reproducers.sh"));
+        Assertions.assertThat(config.subcommandOptionDefaults().get("replay"))
+                .containsEntry("exportHar", resolved("exports/reproducer.har"))
+                .containsEntry("exportFlow", resolved("exports/flow.yml"));
         Assertions.assertThat(config.subcommandOptionDefaults().get("compare"))
                 .containsEntry("baseline", tempDir.resolve("reports/base").toAbsolutePath().normalize().toString())
                 .containsEntry("target", tempDir.resolve("reports/current").toAbsolutePath().normalize().toString());
@@ -281,6 +314,39 @@ class CatsProjectConfigLoaderTest {
         Assertions.assertThat(provider.defaultValue(replayServer)).isNull();
         Assertions.assertThat(provider.defaultValue(replayOutput))
                 .isEqualTo(tempDir.resolve("reports/replay-out").toAbsolutePath().normalize().toString());
+    }
+
+    @Test
+    void shouldInheritRootDefaultsOnlyForSubcommandOptionsOfTheSameShape() throws IOException {
+        Path configPath = tempDir.resolve("cats.yml");
+        Files.writeString(configPath, """
+                options:
+                  fuzzers: [HappyPath, RemoveFields]
+                  paths: [/pets]
+                  skipDeprecatedOperations: true
+                """);
+        CatsConfigDefaultProvider provider = new CatsConfigDefaultProvider(CatsProjectConfigLoader.load(configPath, true));
+
+        CommandLine.Model.CommandSpec rootSpec = CommandLine.Model.CommandSpec.create().name("cats");
+        rootSpec.addOption(CommandLine.Model.OptionSpec.builder("-f", "--fuzzers").type(List.class).auxiliaryTypes(String.class).build());
+        rootSpec.addOption(CommandLine.Model.OptionSpec.builder("-p", "--paths").type(List.class).auxiliaryTypes(String.class).build());
+        rootSpec.addOption(CommandLine.Model.OptionSpec.builder("--skipDeprecatedOperations").type(boolean.class).build());
+
+        CommandLine.Model.CommandSpec listSpec = CommandLine.Model.CommandSpec.create().name("list");
+        CommandLine.Model.OptionSpec listFuzzers = CommandLine.Model.OptionSpec.builder("-f", "--fuzzers").type(boolean.class).build();
+        listSpec.addOption(listFuzzers);
+        CommandLine.Model.CommandSpec lintSpec = CommandLine.Model.CommandSpec.create().name("lint");
+        CommandLine.Model.OptionSpec lintPaths = CommandLine.Model.OptionSpec.builder("-p", "--paths").type(List.class).auxiliaryTypes(String.class).build();
+        CommandLine.Model.OptionSpec lintSkipDeprecated = CommandLine.Model.OptionSpec.builder("--skipDeprecatedOperations").type(Boolean.class).build();
+        lintSpec.addOption(lintPaths);
+        lintSpec.addOption(lintSkipDeprecated);
+        rootSpec.addSubcommand("list", listSpec);
+        rootSpec.addSubcommand("lint", lintSpec);
+
+        Assertions.assertThat(provider.defaultValue(rootSpec.findOption("--fuzzers"))).isEqualTo("HappyPath,RemoveFields");
+        Assertions.assertThat(provider.defaultValue(listFuzzers)).isNull();
+        Assertions.assertThat(provider.defaultValue(lintPaths)).isEqualTo("/pets");
+        Assertions.assertThat(provider.defaultValue(lintSkipDeprecated)).isEqualTo("true");
     }
 
     @Test
@@ -318,5 +384,9 @@ class CatsProjectConfigLoaderTest {
                 .isInstanceOf(CatsConfigValidationException.class)
                 .hasMessageContaining("header")
                 .hasMessageContaining("headers:");
+    }
+
+    private String resolved(String relativePath) {
+        return tempDir.resolve(relativePath).toAbsolutePath().normalize().toString();
     }
 }

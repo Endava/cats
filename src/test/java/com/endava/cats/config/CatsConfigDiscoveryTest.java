@@ -97,6 +97,21 @@ class CatsConfigDiscoveryTest {
     }
 
     @Test
+    void shouldSearchOnlyWorkingDirectoryWhenNotInsideGitRepository() throws IOException {
+        Files.writeString(tempDir.resolve("cats.yml"), "profile: full\n");
+        Path nestedDir = Files.createDirectories(tempDir.resolve("no-git/project"));
+
+        Assertions.assertThat(CatsConfigDiscovery.discover(new String[]{"lint"}, nestedDir)).isEmpty();
+
+        Path localConfig = nestedDir.resolve("cats.yml");
+        Files.writeString(localConfig, "profile: ci\n");
+
+        Assertions.assertThat(CatsConfigDiscovery.discover(new String[]{"lint"}, nestedDir))
+                .map(CatsConfigDiscovery.DiscoveredConfig::path)
+                .contains(localConfig.toAbsolutePath().normalize());
+    }
+
+    @Test
     void shouldIgnoreLegacyDotCatsPropertiesAndRemoteContractUrls() throws IOException {
         Path repoRoot = Files.createDirectories(tempDir.resolve("legacy-repo"));
         Files.createDirectories(repoRoot.resolve(".git"));

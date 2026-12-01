@@ -8,6 +8,7 @@ import java.math.BigInteger;
 import java.math.RoundingMode;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.stream.Stream;
 
 /** Generates a number satisfying a conjunction of numeric schemas. */
@@ -16,58 +17,86 @@ final class NumericSchemaIntersection {
     }
 
     static BigDecimal generate(List<Schema<?>> constraints, boolean useDefaults) {
-        if (constraints.stream().anyMatch(schema -> Boolean.FALSE.equals(schema.getBooleanSchemaValue()))) {
+        if (isUnsatisfiable(constraints)) {
             return null;
         }
         boolean integer = constraints.stream().anyMatch(CatsModelUtils::isIntegerSchema);
-        for (Schema<?> schema : constraints) {
-            if (schema.getConst() != null || schema.getEnum() != null) {
-                List<?> allowed = schema.getConst() != null ? List.of(schema.getConst()) : schema.getEnum();
-                return allowed.stream().map(NumericSchemaIntersection::decimal)
-                        .filter(value -> matches(value, integer, constraints))
-                        .map(value -> normalize(value, integer))
-                        .findFirst().orElse(null);
-            }
+        Optional<List<?>> allowedValues = firstAllowedValues(constraints);
+        if (allowedValues.isPresent()) {
+            return firstMatching(allowedValues.get().stream(), integer, constraints);
         }
-        if (useDefaults) {
-            for (Schema<?> schema : constraints) {
-                BigDecimal value = decimal(schema.getDefault());
-                if (matches(value, integer, constraints)) {
-                    return normalize(value, integer);
-                }
-            }
-        }
+        BigDecimal validDefault = useDefaults
+                ? firstMatching(constraints.stream().map(Schema::getDefault), integer, constraints) : null;
+        return validDefault != null ? validDefault : generateWithinBounds(constraints, integer);
+    }
 
-        BigDecimal step = integer ? BigDecimal.ONE : null;
-        for (Schema<?> schema : constraints) {
-            if (schema.getMultipleOf() != null) {
-                if (schema.getMultipleOf().signum() <= 0) {
-                    return null;
-                }
-                step = commonMultiple(step, schema.getMultipleOf());
-            }
-        }
-        if (step == null) {
-            int scale = constraints.stream().flatMap(schema -> Stream.of(schema.getMinimum(), schema.getMaximum(),
-                            schema.getExclusiveMinimumValue(), schema.getExclusiveMaximumValue()))
-                    .filter(Objects::nonNull).mapToInt(BigDecimal::scale).max().orElse(0);
-            step = BigDecimal.ONE.scaleByPowerOfTen(-Math.max(2, scale + 1));
-        }
+    private static boolean isUnsatisfiable(List<Schema<?>> constraints) {
+        return constraints.stream().anyMatch(schema -> Boolean.FALSE.equals(schema.getBooleanSchemaValue()))
+                || constraints.stream().map(Schema::getMultipleOf).filter(Objects::nonNull).anyMatch(step -> step.signum() <= 0);
+    }
 
-        BigDecimal lower = null;
-        BigDecimal upper = null;
-        for (Schema<?> schema : constraints) {
-            lower = tighter(lower, stepIndex(schema.getMinimum(), step, schema.getExclusiveMinimum(), true), true);
-            lower = tighter(lower, stepIndex(schema.getExclusiveMinimumValue(), step, true, true), true);
-            upper = tighter(upper, stepIndex(schema.getMaximum(), step, schema.getExclusiveMaximum(), false), false);
-            upper = tighter(upper, stepIndex(schema.getExclusiveMaximumValue(), step, true, false), false);
-        }
+    private static Optional<List<?>> firstAllowedValues(List<Schema<?>> constraints) {
+        return constraints.stream()
+                .filter(schema -> schema.getConst() != null || schema.getEnum() != null)
+                .findFirst()
+                .map(NumericSchemaIntersection::allowedValues);
+    }
+
+    private static List<?> allowedValues(Schema<?> schema) {
+        return schema.getConst() != null ? List.of(schema.getConst()) : schema.getEnum();
+    }
+
+    private static BigDecimal firstMatching(Stream<?> candidates, boolean integer, List<Schema<?>> constraints) {
+        return candidates.map(NumericSchemaIntersection::decimal)
+                .filter(value -> matches(value, integer, constraints))
+                .map(value -> normalize(value, integer))
+                .findFirst()
+                .orElse(null);
+    }
+
+    private static BigDecimal generateWithinBounds(List<Schema<?>> constraints, boolean integer) {
+        BigDecimal step = resolveStep(constraints, integer);
+        BigDecimal lower = tightestIndex(constraints.stream().flatMap(schema -> lowerIndexes(schema, step)), true);
+        BigDecimal upper = tightestIndex(constraints.stream().flatMap(schema -> upperIndexes(schema, step)), false);
         if (lower != null && upper != null && lower.compareTo(upper) > 0) {
             return null;
         }
-
         BigDecimal index = lower != null ? lower : tighter(BigDecimal.ONE, upper, false);
         return normalize(index.multiply(step), integer);
+    }
+
+    private static BigDecimal resolveStep(List<Schema<?>> constraints, boolean integer) {
+        Stream<BigDecimal> integerStep = integer ? Stream.of(BigDecimal.ONE) : Stream.empty();
+        return Stream.concat(integerStep, constraints.stream().map(Schema::getMultipleOf).filter(Objects::nonNull))
+                .reduce(NumericSchemaIntersection::commonMultiple)
+                .orElseGet(() -> stepFromBoundScale(constraints));
+    }
+
+    private static BigDecimal stepFromBoundScale(List<Schema<?>> constraints) {
+        int scale = constraints.stream().flatMap(NumericSchemaIntersection::bounds)
+                .filter(Objects::nonNull).mapToInt(BigDecimal::scale).max().orElse(0);
+        return BigDecimal.ONE.scaleByPowerOfTen(-Math.max(2, scale + 1));
+    }
+
+    private static Stream<BigDecimal> bounds(Schema<?> schema) {
+        return Stream.of(schema.getMinimum(), schema.getMaximum(),
+                schema.getExclusiveMinimumValue(), schema.getExclusiveMaximumValue());
+    }
+
+    private static Stream<BigDecimal> lowerIndexes(Schema<?> schema, BigDecimal step) {
+        return Stream.of(stepIndex(schema.getMinimum(), step, schema.getExclusiveMinimum(), true),
+                stepIndex(schema.getExclusiveMinimumValue(), step, true, true));
+    }
+
+    private static Stream<BigDecimal> upperIndexes(Schema<?> schema, BigDecimal step) {
+        return Stream.of(stepIndex(schema.getMaximum(), step, schema.getExclusiveMaximum(), false),
+                stepIndex(schema.getExclusiveMaximumValue(), step, true, false));
+    }
+
+    private static BigDecimal tightestIndex(Stream<BigDecimal> indexes, boolean greater) {
+        return indexes.filter(Objects::nonNull)
+                .reduce((first, second) -> tighter(first, second, greater))
+                .orElse(null);
     }
 
     private static BigDecimal normalize(BigDecimal value, boolean integer) {
@@ -75,9 +104,6 @@ final class NumericSchemaIntersection {
     }
 
     private static BigDecimal commonMultiple(BigDecimal first, BigDecimal second) {
-        if (first == null) {
-            return second;
-        }
         int scale = Math.max(first.scale(), second.scale());
         BigInteger a = first.setScale(scale).unscaledValue();
         BigInteger b = second.setScale(scale).unscaledValue();

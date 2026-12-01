@@ -322,7 +322,7 @@ public class TemplateFuzzCommand implements Runnable, CommandLine.IExitCodeGener
         if (!parameterError && reportingArguments.isJsonOutput()) {
             CatsRunJsonOutput jsonOutput = CatsRunJsonOutput.from(
                     exitCode, executionSummary, testCaseListener.getReportingPath(), testCaseListener.getLastProblems());
-            PrettyLoggerFactory.getConsoleLogger().noFormat(JsonUtils.GSON.toJson(jsonOutput));
+            PrettyLoggerFactory.getConsoleLogger().noFormat(jsonOutput.toJson());
         }
     }
 

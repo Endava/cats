@@ -21,7 +21,7 @@ public class StopArguments {
     private long stopAfterErrors;
 
     @CommandLine.Option(names = {"--stopAfterTests", "--stopAfterMutations", "--sm"},
-            description = "Number of test cases after which fuzzing will stop")
+            description = "Number of processed test cases after which fuzzing will stop. Test cases skipped by a fuzzer count towards the limit even though they are not reported")
     private long stopAfterMutations;
 
     @CommandLine.Option(names = {"--fillTimeBudget", "--withRandom"},

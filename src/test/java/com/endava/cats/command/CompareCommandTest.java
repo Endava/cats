@@ -9,6 +9,7 @@ import com.google.gson.JsonParser;
 import com.endava.cats.logging.PrettyLogger;
 import io.quarkus.test.junit.QuarkusTest;
 import org.assertj.core.api.Assertions;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
@@ -121,6 +122,19 @@ class CompareCommandTest {
         missing.run();
         Assertions.assertThat(missing.getExitCode()).isEqualTo(2);
         Assertions.assertThat(new CommandLine(new CompareCommand()).execute()).isEqualTo(2);
+    }
+
+    @Test
+    void shouldReturnRuntimeErrorWhenAnExistingReportCannotBeRead() throws Exception {
+        CompareCommand command = command(report(), report());
+        Assumptions.assumeTrue(command.baseline.setReadable(false) && !Files.isReadable(command.baseline.toPath()));
+        try {
+            command.run();
+            Assertions.assertThat(command.getExitCode()).isEqualTo(CatsExitCode.RUNTIME_ERROR);
+            Assertions.assertThat(command.getLastResult()).isNull();
+        } finally {
+            command.baseline.setReadable(true);
+        }
     }
 
     @Test

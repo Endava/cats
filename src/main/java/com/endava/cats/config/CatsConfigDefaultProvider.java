@@ -5,7 +5,9 @@ import picocli.CommandLine;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -15,7 +17,9 @@ import java.util.stream.Stream;
  * Looks up option defaults first in the owning subcommand's block (e.g. {@code lint:}), then in
  * {@code rootOptionDefaults} (top-level {@code contract}, {@code server}, {@code profile},
  * {@code options}, and {@code qualityGate}), while isolating subcommands whose option semantics
- * conflict with root fuzzing defaults (such as {@code init} and {@code replay}).
+ * conflict with root fuzzing defaults (such as {@code init} and {@code replay}) and never handing a
+ * root default to a same-named subcommand option of a different shape (for example root
+ * {@code --fuzzers <list>} versus the {@code cats list --fuzzers} boolean flag).
  */
 public class CatsConfigDefaultProvider implements CommandLine.IDefaultValueProvider {
     private static final String LONG_OPTION_PREFIX = "--";
@@ -37,7 +41,7 @@ public class CatsConfigDefaultProvider implements CommandLine.IDefaultValueProvi
         CommandLine.Model.OptionSpec optionSpec = (CommandLine.Model.OptionSpec) argSpec;
         String commandName = optionSpec.command() != null ? optionSpec.command().name() : "";
         Map<String, String> subcommandDefaults = config.subcommandOptionDefaults().getOrDefault(commandName, Map.of());
-        String subcommandValue = findMatchingOption(optionSpec, subcommandDefaults, Set.of());
+        String subcommandValue = findMatchingOption(optionSpec, subcommandDefaults, _ -> true);
         if (subcommandValue != null) {
             return subcommandValue;
         }
@@ -45,7 +49,21 @@ public class CatsConfigDefaultProvider implements CommandLine.IDefaultValueProvi
             return null;
         }
         Set<String> excludedRootOptions = EXCLUDED_ROOT_OPTIONS_BY_SUBCOMMAND.getOrDefault(commandName, Set.of());
-        return findMatchingOption(optionSpec, config.rootOptionDefaults(), excludedRootOptions);
+        return findMatchingOption(optionSpec, config.rootOptionDefaults(),
+                optionKey -> !excludedRootOptions.contains(optionKey) && hasRootOptionShape(optionSpec, optionKey));
+    }
+
+    private static boolean hasRootOptionShape(CommandLine.Model.OptionSpec optionSpec, String optionKey) {
+        CommandLine.Model.CommandSpec root = optionSpec.command() != null ? optionSpec.command().root() : null;
+        if (root == null || root == optionSpec.command()) {
+            return true;
+        }
+        CommandLine.Model.OptionSpec rootOption = root.findOption(LONG_OPTION_PREFIX + optionKey);
+        return rootOption == null || isBooleanFlag(rootOption) == isBooleanFlag(optionSpec);
+    }
+
+    private static boolean isBooleanFlag(CommandLine.Model.OptionSpec optionSpec) {
+        return optionSpec.type() == boolean.class || optionSpec.type() == Boolean.class;
     }
 
     /**
@@ -102,22 +120,14 @@ public class CatsConfigDefaultProvider implements CommandLine.IDefaultValueProvi
 
     private static String findMatchingOption(CommandLine.Model.OptionSpec optionSpec,
                                              Map<String, String> defaults,
-                                             Set<String> excludedOptions) {
-        if (defaults.isEmpty()) {
-            return null;
-        }
-        for (String name : optionSpec.names()) {
-            if (name.startsWith(LONG_OPTION_PREFIX)) {
-                String optionKey = name.substring(LONG_OPTION_PREFIX.length());
-                if (excludedOptions.contains(optionKey)) {
-                    continue;
-                }
-                String value = defaults.get(optionKey);
-                if (value != null) {
-                    return value;
-                }
-            }
-        }
-        return null;
+                                             Predicate<String> optionKeyAllowed) {
+        return Stream.of(optionSpec.names())
+                .filter(name -> name.startsWith(LONG_OPTION_PREFIX))
+                .map(name -> name.substring(LONG_OPTION_PREFIX.length()))
+                .filter(optionKeyAllowed)
+                .map(defaults::get)
+                .filter(Objects::nonNull)
+                .findFirst()
+                .orElse(null);
     }
 }

@@ -212,7 +212,7 @@ cats compare \
 - Identity is `(problemId, operation)`; `ACCEPTED_REQUEST` also includes each mutated field (empty string when there are no fields).
 - States: `NEW` (target only), `FIXED` (baseline only), `UNCHANGED` (matched by `ID` or `PATTERN`), `NOT_COMPARABLE` (all occurrence fuzzers absent from the other run's `testCases[].fuzzer`, including successful tests).
 - Unmatched `SERVER_ERROR` and `ERROR_MESSAGE` occurrences can match a server-message pattern: equal whitespace-token counts, with each token equal or `<*>` on either side. Matching is one-to-one, within the same kind, operation and statuses; `ERROR_MESSAGE` also requires the same verdict family.
-- Exit codes: `0` no regression, `1` a `NEW` error occurrence (also a warning with `--failOnNewWarnings`), `2` invalid input. Changed test counts are informational and never fail the gate. `NOT_COMPARABLE` never fails it.
+- Exit codes: `0` no regression, `1` a `NEW` error occurrence (also a warning with `--failOnNewWarnings`), `2` invalid input (missing, malformed or incompatible report), `3` an existing report cannot be read. Changed test counts are informational and never fail the gate. `NOT_COMPARABLE` never fails it.
 - Console: baseline/target paths and all four occurrence totals are always shown. Non-empty `New`, `Fixed`, `Not comparable`
   sections use indented blocks with the problem id, error/warning level, operation, optional field, title and test counts.
   Only unchanged occurrences whose test counts differ are expanded, with their total unchanged count kept visible.

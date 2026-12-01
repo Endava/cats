@@ -49,7 +49,8 @@ public final class CatsProjectConfigLoader {
             "contract", "headers", "refData", "queryParams", "correlations", "correlate", "wfcAuth",
             "baseline", "target", "envFile", "profileFile", "functionalFlow", "securityFlow",
             "sslKeystore", "mutators", "operationPrefixMapFile", "output", "report", "words",
-            "exportHar");
+            "exportHar", "exportFlow", "exportRefData", "exportCorrelations", "exportContractPatch",
+            "exportReproducers");
 
     private static final Set<String> SCRIPT_PATH_OPTIONS = Set.of("authRefreshScript", "ars");
 

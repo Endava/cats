@@ -1,0 +1,35 @@
+# yaml-language-server: $schema=https://endava.github.io/cats/schemas/cats-config.schema.json
+# Example unified CATS project configuration.
+# Auto-discovered when named cats.yml / cats.yaml, or pass it explicitly with: --configFile files/cats.yml
+# CLI flags always override the values configured here.
+contract: openapi.yml
+server: http://localhost:8080
+profile: ci
+
+# Default CLI options (camelCase option names)
+options:
+  stopAfterTimeInSec: 120
+
+# Same structure as the standalone --headers file
+headers:
+  all:
+    Authorization: "Bearer $$API_TOKEN"
+
+# Same structure as the standalone --refData file
+refData:
+  "/pets/{id}":
+    id: "251723059453558785"
+
+# Per-fuzzer overrides, such as the expected response code
+fuzzersConfig:
+  DummyAcceptHeaders.expectedResponseCode: 403
+
+# Custom substrings flagged as error leaks when found in response bodies
+errorLeaksKeywords:
+  - "json: cannot unmarshal"
+  - "fatal error: stack overflow"
+
+# Explicit execution order for OpenAPI paths
+pathsRunOrder:
+  - "/v1/{resource}:setIamPolicy"
+  - "/v1/{resource}:getIamPolicy"

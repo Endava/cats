@@ -2,6 +2,7 @@ package com.endava.cats.args;
 
 import com.endava.cats.command.model.ConfigOptions;
 import com.endava.cats.config.CatsProjectConfig;
+import com.endava.cats.dsl.LegacyExpressions;
 import com.endava.cats.exception.CatsException;
 import com.endava.cats.fuzzer.special.FieldCorrelationEvaluator;
 import com.endava.cats.fuzzer.special.FunctionalFlowDocument;
@@ -32,6 +33,7 @@ import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -206,6 +208,16 @@ public class FilesArguments {
         loadErrorLeaksKeywords();
         loadMutators();
         loadPathsOrder();
+    }
+
+    /**
+     * Finds legacy reflective {@code T(...)} expressions still present in the loaded headers, query params,
+     * and reference data. They are no longer evaluated and are sent to the service as literal values.
+     *
+     * @return the distinct legacy expressions, or an empty list when the configuration is clean
+     */
+    public List<String> findLegacyTypeExpressions() {
+        return LegacyExpressions.findTypeExpressions(Arrays.asList(headers, queryParams, refData));
     }
 
     public void loadPathsOrder() {

@@ -760,9 +760,10 @@ public class TestCaseListener {
         executionEventPublisher.publish(new CatsExecutionEvent.SessionStarted(Instant.now(), appName, appVersion,
                 appBuildTime, osDetails));
 
-        if (!reportingArguments.isConsoleOutputSuppressed()) {
-            ConsoleUtils.emptyLine();
+        if (reportingArguments.isConsoleOutputSuppressed()) {
+            return;
         }
+        ConsoleUtils.emptyLine();
         logger.start("Starting {}-{}, build time {} UTC, platform {}",
                 AnsiUtils.green(appName),
                 AnsiUtils.green(appVersion),
@@ -1396,7 +1397,7 @@ public class TestCaseListener {
     }
 
     /**
-     * Returns the expected HTTP response code from the --fuzzersConfig file
+     * Returns the expected HTTP response code from the {@code fuzzersConfig:} section of {@code cats.yml}
      *
      * @param fuzzer       the name of the fuzzer
      * @param defaultValue default value when property is not found

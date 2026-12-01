@@ -245,22 +245,10 @@ import tools.jackson.databind.ValueDeserializer;
 import tools.jackson.databind.ValueSerializer;
 import tools.jackson.databind.ext.OptionalHandlerFactory;
 
-import java.math.BigDecimal;
-import java.math.BigInteger;
-import java.time.Duration;
-import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.OffsetTime;
-import java.time.Period;
-import java.time.ZoneId;
-import java.time.ZoneOffset;
-import java.time.ZonedDateTime;
-import java.time.format.DateTimeFormatter;
-import java.time.temporal.ChronoUnit;
-import java.util.Locale;
 import java.util.UUID;
 
 /**
@@ -317,9 +305,7 @@ import java.util.UUID;
         HarModels.HarEntry.class, HarModels.HarRequest.class, HarModels.HarPostData.class,
         HarModels.HarResponse.class, HarModels.HarContent.class, HarModels.HarNameValue.class,
         HarModels.HarTimings.class, HarModels.HarCatsMetadata.class,
-        Locale.class, BigDecimal.class, BigInteger.class,
-        LocalDate.class, LocalDateTime.class, OffsetDateTime.class, OffsetTime.class, ZonedDateTime.class,
-        Instant.class, Duration.class, Period.class, ZoneOffset.class, DateTimeFormatter.class, LocalTime.class, ZoneId.class, ChronoUnit.class,
+        LocalDate.class, LocalDateTime.class, OffsetDateTime.class, OffsetTime.class,
         String.class, UUID.class, ConvertDate.class, DefaultConverter.class,
         SwaggerParserExtension.class, OpenAPIV3Parser.class, AuthorizationValue.class, SwaggerParseResult.class, ParseOptions.class,
         ApiResponsesSerializer.class, ExampleSerializer.class, MediaTypeSerializer.class, PathsSerializer.class, SchemaSerializer.class, Schema31Serializer.class,

@@ -493,6 +493,28 @@ class CatsCommandTest {
     }
 
     @Test
+    void shouldSuggestMigratingLegacyTypeExpressionsFoundInLoadedConfiguration() {
+        PrettyLogger output = Mockito.mock(PrettyLogger.class);
+        Object savedLogger = ReflectionTestUtils.getField(catsMain, "logger");
+        Object savedRefData = ReflectionTestUtils.getField(catsMain.filesArguments, "refData");
+        ReflectionTestUtils.setField(catsMain, "logger", output);
+        try {
+            ReflectionTestUtils.setField(catsMain.filesArguments, "refData", Map.of("all", Map.of("id", "#(uuid)")));
+            catsMain.printSuggestions();
+            Mockito.verify(output, Mockito.never()).star(Mockito.contains("legacy T(...)"), Mockito.any(Object[].class));
+
+            ReflectionTestUtils.setField(catsMain.filesArguments, "refData",
+                    Map.of("all", Map.of("id", "T(java.util.UUID).randomUUID().toString()")));
+            catsMain.printSuggestions();
+            Mockito.verify(output).star(Mockito.contains("legacy T(...)"), Mockito.eq(1),
+                    Mockito.eq(List.of("T(java.util.UUID).randomUUID().toString()")));
+        } finally {
+            ReflectionTestUtils.setField(catsMain.filesArguments, "refData", savedRefData);
+            ReflectionTestUtils.setField(catsMain, "logger", savedLogger);
+        }
+    }
+
+    @Test
     void shouldReturnErrorsExitCode() {
         Mockito.when(executionStatisticsListener.getErrors()).thenReturn(190L);
         Mockito.when(executionStatisticsListener.getWarns()).thenReturn(0L);

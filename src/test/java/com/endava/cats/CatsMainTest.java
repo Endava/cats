@@ -28,6 +28,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collections;
+import java.util.List;
 
 @QuarkusTest
 class CatsMainTest {
@@ -232,6 +233,8 @@ class CatsMainTest {
             Assertions.assertThat(exitCode).isEqualTo(CatsExitCode.FINDINGS);
             Assertions.assertThat(parsed.get("exitCode").getAsInt()).isEqualTo(CatsExitCode.FINDINGS);
             Assertions.assertThat(parsed.get("errors").getAsLong()).isGreaterThan(0);
+            Assertions.assertThat(List.of("requestsAttempted", "reportedResults", "success", "warnings", "errors", "skippedFromReporting"))
+                    .allMatch(counter -> parsed.getAsJsonPrimitive(counter).isNumber());
             Assertions.assertThat(parsed.get("qualityGatePassed").getAsBoolean()).isFalse();
             Assertions.assertThat(parsed.getAsJsonArray("problems")).isNotEmpty();
             Assertions.assertThat(parsed.get("reportPath").getAsString()).contains("cats-report-json");
@@ -347,6 +350,64 @@ class CatsMainTest {
                     .contains("custom-team")
                     .contains("Custom team profile")
                     .contains("HappyPath");
+        } finally {
+            System.setOut(originalOut);
+            resetSharedSingletons();
+        }
+    }
+
+    @Test
+    void shouldAcceptExplicitColorFlagsOnSubcommandsWithoutReportingOptions() {
+        PrintStream originalOut = System.out;
+        ByteArrayOutputStream plainOut = new ByteArrayOutputStream();
+        ByteArrayOutputStream colouredOut = new ByteArrayOutputStream();
+        try {
+            System.setOut(new PrintStream(plainOut, true, StandardCharsets.UTF_8));
+            int plainCode = catsMain.run("list", "-f", "--no-color");
+
+            System.setOut(new PrintStream(colouredOut, true, StandardCharsets.UTF_8));
+            int colouredCode = catsMain.run("list", "-f", "--color");
+
+            Assertions.assertThat(plainCode).isEqualTo(CatsExitCode.OK);
+            Assertions.assertThat(plainOut.toString(StandardCharsets.UTF_8)).contains("HappyPath").doesNotContain("\u001B[");
+            Assertions.assertThat(colouredCode).isEqualTo(CatsExitCode.OK);
+            Assertions.assertThat(colouredOut.toString(StandardCharsets.UTF_8)).contains("HappyPath", "\u001B[");
+        } finally {
+            System.setOut(originalOut);
+            resetSharedSingletons();
+        }
+    }
+
+    @Test
+    void shouldNotApplyRootListDefaultsToBooleanListFlagsOfTheSameName() throws IOException {
+        Path catsYml = tempDir.resolve("cats.yml");
+        Files.writeString(catsYml, """
+                options:
+                  fuzzers: [HappyPath]
+                  mutators: custom-mutators
+                  paths: [/pets]
+                """);
+
+        PrintStream originalOut = System.out;
+        ByteArrayOutputStream fuzzersOut = new ByteArrayOutputStream();
+        ByteArrayOutputStream mutatorsOut = new ByteArrayOutputStream();
+        ByteArrayOutputStream pathsOut = new ByteArrayOutputStream();
+        try {
+            System.setOut(new PrintStream(fuzzersOut, true, StandardCharsets.UTF_8));
+            int fuzzersCode = catsMain.run("list", "-f", "-j", "--configFile", catsYml.toString());
+
+            System.setOut(new PrintStream(mutatorsOut, true, StandardCharsets.UTF_8));
+            int mutatorsCode = catsMain.run("list", "-m", "-j", "--configFile", catsYml.toString());
+
+            System.setOut(new PrintStream(pathsOut, true, StandardCharsets.UTF_8));
+            int pathsCode = catsMain.run("list", "--paths", "-c", "src/test/resources/petstore.yml", "-j", "--configFile", catsYml.toString());
+
+            Assertions.assertThat(fuzzersCode).isEqualTo(CatsExitCode.OK);
+            Assertions.assertThat(fuzzersOut.toString(StandardCharsets.UTF_8)).contains("HappyPathFuzzer", "RemoveFieldsFuzzer");
+            Assertions.assertThat(mutatorsCode).isEqualTo(CatsExitCode.OK);
+            Assertions.assertThat(mutatorsOut.toString(StandardCharsets.UTF_8)).contains("Mutator");
+            Assertions.assertThat(pathsCode).isEqualTo(CatsExitCode.OK);
+            Assertions.assertThat(pathsOut.toString(StandardCharsets.UTF_8)).contains("/pets");
         } finally {
             System.setOut(originalOut);
             resetSharedSingletons();

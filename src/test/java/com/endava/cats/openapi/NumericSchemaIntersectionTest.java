@@ -103,6 +103,50 @@ class NumericSchemaIntersectionTest {
         Assertions.assertThat(NumericSchemaIntersection.generate(List.of(new IntegerSchema(), falseSchema), false)).isNull();
     }
 
+    @Test
+    void shouldDeriveStepFromBoundScaleWhenNoMultipleOfIsDeclared() {
+        Schema<?> unconstrained = new NumberSchema();
+        Schema<?> decimalBounds = new NumberSchema()
+                .exclusiveMinimumValue(new BigDecimal("1.25"))
+                .maximum(new BigDecimal("1.3"));
+        Schema<?> upperOnly = new NumberSchema().maximum(new BigDecimal("0.004"));
+
+        Assertions.assertThat(NumericSchemaIntersection.generate(List.of(unconstrained), false)).isEqualByComparingTo("0.01");
+        Assertions.assertThat(NumericSchemaIntersection.generate(List.of(decimalBounds), false)).isEqualByComparingTo("1.251");
+        Assertions.assertThat(NumericSchemaIntersection.generate(List.of(upperOnly), false)).isEqualByComparingTo("0.0001");
+    }
+
+    @Test
+    void shouldCombineEveryMultipleOfIntoACommonStep() {
+        Schema<?> sixths = new NumberSchema().multipleOf(new BigDecimal("0.6")).minimum(new BigDecimal("0.5"));
+        Schema<?> quarters = new Schema<>().multipleOf(new BigDecimal("0.4"));
+        Schema<?> integerThirds = new IntegerSchema().multipleOf(new BigDecimal("1.5")).minimum(BigDecimal.ONE);
+
+        Assertions.assertThat(NumericSchemaIntersection.generate(List.of(sixths, quarters), false)).isEqualByComparingTo("1.2");
+        Assertions.assertThat(NumericSchemaIntersection.generate(List.of(integerThirds), false)).isEqualByComparingTo("3");
+    }
+
+    @Test
+    void shouldReturnNullWhenAllowedValuesOrDefaultsCannotSatisfyTheOtherConstraints() {
+        Schema<Object> enumOutOfRange = new Schema<>();
+        enumOutOfRange.setEnum(List.of(1, 2, 3));
+        Schema<?> minimumTen = new NumberSchema().minimum(BigDecimal.TEN);
+        Schema<Object> enumWithInvalidStep = new Schema<>();
+        enumWithInvalidStep.setEnum(List.of(4));
+        enumWithInvalidStep.setMultipleOf(BigDecimal.ZERO);
+        Schema<?> defaultWithInvalidStep = new NumberSchema().multipleOf(BigDecimal.valueOf(-1));
+        defaultWithInvalidStep.setDefault(4);
+        Schema<Object> firstEnum = new Schema<>();
+        firstEnum.setEnum(List.of(20, 30));
+        Schema<Object> secondEnum = new Schema<>();
+        secondEnum.setEnum(List.of(30, 40));
+
+        Assertions.assertThat(NumericSchemaIntersection.generate(List.of(minimumTen, enumOutOfRange), false)).isNull();
+        Assertions.assertThat(NumericSchemaIntersection.generate(List.of(enumWithInvalidStep), false)).isNull();
+        Assertions.assertThat(NumericSchemaIntersection.generate(List.of(defaultWithInvalidStep), true)).isNull();
+        Assertions.assertThat(NumericSchemaIntersection.generate(List.of(minimumTen, firstEnum, secondEnum), false)).isEqualByComparingTo("30");
+    }
+
     @ParameterizedTest
     @ValueSource(doubles = {Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY})
     void shouldIgnoreNonFiniteFloatingPointValuesWithoutThrowing(double nonFinite) {

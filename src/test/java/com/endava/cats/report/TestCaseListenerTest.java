@@ -575,6 +575,18 @@ class TestCaseListenerTest {
         Mockito.verify(executionStatisticsListener).startSession();
     }
 
+    @ParameterizedTest
+    @CsvSource({"true,0", "false,1"})
+    void shouldPrintStartBannerOnlyWhenConsoleOutputIsNotSuppressed(boolean suppressed, int expectedBanners) {
+        Mockito.when(reportingArguments.isConsoleOutputSuppressed()).thenReturn(suppressed);
+        ReflectionTestUtils.setField(testCaseListener, "logger", logger);
+
+        testCaseListener.startSession();
+
+        Mockito.verify(logger, Mockito.times(expectedBanners)).start(Mockito.startsWith("Starting"), Mockito.any(Object[].class));
+        Mockito.verify(executionStatisticsListener).startSession();
+    }
+
     @Test
     void shouldEvaluatePreparedProblemsBeforeSnapshotAndShareThemWithTheReport(@TempDir Path directory) throws Exception {
         List<CatsTestCaseSummary> baseline = ProblemReportFixtures.summaries(ProblemReportFixtures.riskApiRun());

@@ -73,24 +73,22 @@ The [SecurityFuzzer](https://endava.github.io/cats/docs/fuzzers/special-fuzzers/
 
 ---
 
-## 7. Fuzz Configuration (`--fuzzersConfig files/fuzzConfig.properties`)
+## 7. Project Configuration (`cats.yml`)
 
-[fuzzConfig.properties](./fuzzConfig.properties) shows how to override default expected response codes per fuzzer (for example, configuring `DummyAcceptHeaders` to expect `403` instead of `406`).
+CATS auto-discovers a unified, schema-validated `cats.yml` (or `cats.yaml`) from the contract directory, or from the working directory up to the Git repository root, and you can also pass one explicitly with `--configFile <FILE>`.
+
+[cats.yml](./cats.yml) demonstrates:
+- **`contract:`**, **`server:`**, and **`profile:`** — top-level defaults for the matching CLI options
+- **`options:`** — any other CLI option, using its camelCase name
+- **`headers:`** and **`refData:`** — the same structure as the standalone [headers.yml](./headers.yml) and [referenceFields.yml](./referenceFields.yml) files
+- **`fuzzersConfig:`** — per-fuzzer overrides (for example, configuring `DummyAcceptHeaders` to expect `403` instead of `406`)
+- **`errorLeaksKeywords:`** — custom error-leak substrings checked against response bodies
+- **`pathsRunOrder:`** — an explicit execution order for OpenAPI paths
+
+`fuzzersConfig:`, `errorLeaksKeywords:`, and `pathsRunOrder:` can only be configured in `cats.yml`.
 
 ---
 
 ## 8. Custom Mutators (`cats random ... --mutators files/mutators`)
 
 The [mutators](./mutators) folder contains sample mutators ([first.yml](./mutators/first.yml), [second.yml](./mutators/second.yml), [third.yml](./mutators/third.yml) loading [nosql.txt](./nosql.txt)) for `cats random`.
-
----
-
-## 9. Error Leaks Keywords (`--errorLeaksKeywords files/errorLeaks.txt`)
-
-[errorLeaks.txt](./errorLeaks.txt) contains custom error-leak substrings checked against response bodies.
-
----
-
-## 10. Paths Ordering (`--pathsRunOrder files/pathsOrder.txt`)
-
-[pathsOrder.txt](./pathsOrder.txt) specifies an explicit execution order for OpenAPI paths.

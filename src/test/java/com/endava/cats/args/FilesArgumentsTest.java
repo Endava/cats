@@ -65,6 +65,19 @@ class FilesArgumentsTest {
     }
 
     @Test
+    void shouldFindLegacyTypeExpressionsAcrossHeadersQueryParamsAndRefData() {
+        FilesArguments filesArguments = new FilesArguments();
+        Assertions.assertThat(filesArguments.findLegacyTypeExpressions()).isEmpty();
+
+        ReflectionTestUtils.setField(filesArguments, "headers", Map.of("all", Map.of("X-Request-Id", "T(java.util.UUID).randomUUID()")));
+        ReflectionTestUtils.setField(filesArguments, "queryParams", Map.of("/pets", Map.of("since", "T(java.time.Instant).now().toString()")));
+        ReflectionTestUtils.setField(filesArguments, "refData", Map.of("all", Map.of("id", "#(uuid)", "name", "plain", "age", 7)));
+
+        Assertions.assertThat(filesArguments.findLegacyTypeExpressions())
+                .containsExactlyInAnyOrder("T(java.util.UUID).randomUUID()", "T(java.time.Instant).now().toString()");
+    }
+
+    @Test
     void shouldReturnSameUrlWhenUrlParamsEmpty() {
         FilesArguments filesArguments = new FilesArguments();
         ReflectionTestUtils.setField(filesArguments, "params", Collections.emptyList());

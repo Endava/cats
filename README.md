@@ -159,7 +159,7 @@ Compare two report folders (or their `cats-summary-report.json` files) to gate C
 cats compare --baseline baseline-report --target current-report -j
 ```
 
-You can also pass `--baseline <report>` directly during a fuzzing run. Exit codes are `0` (no regression), `1` (new error occurrence, or new warning with `--failOnNewWarnings`), and `2` (invalid input).
+You can also pass `--baseline <report>` directly during a fuzzing run. Exit codes are `0` (no regression), `1` (new error occurrence, or new warning with `--failOnNewWarnings`), and `2` (invalid input); `cats compare` also returns `3` when an existing report cannot be read.
 
 ## Runtime Defaults
 
@@ -169,9 +169,9 @@ You can also pass `--baseline <report>` directly during a fuzzing run. Exit code
 - **Response safety limits**: Calls exceeding `--callTimeout` (default `20` seconds) are cancelled, and response bodies exceeding `--maxResponseBytes` (default `10 MiB` decompressed) are truncated and flagged with a warning. Set either option to `0` to disable the limit.
 - **Dry-run mode**: Pass `--dryRun` to parse contracts and compute test counts without contacting target servers or writing reports.
 - **CI, scripting & terminal contract**:
-  - **Semantic exit codes**: `0` passed, `1` findings/regressions failed the quality gate (or invalid contract in `validate`), `2` CLI usage/input error, `3` runtime/I/O/unreachable-server error, `130` cancelled.
+  - **Semantic exit codes**: `0` passed, `1` findings/regressions failed the quality gate (or invalid contract in `validate`), `2` CLI usage/input error, `3` runtime/I/O error (including an unreachable server in `cats smoke`), `130` cancelled.
   - **Streams, `-j`/`--json` & `-q`/`--quiet`**: Progress, banners, and logs write to `stderr`; structured output (`-j`/`--json` on every command including root `cats`, `lint`, `run`, `random`, `smoke`, `triage`, `compare`, `analyze`, `validate`, `stats`, `list`, `info`, `init`, plus `generate` and `replay --curl`) writes to `stdout` so output can be piped directly to `jq`. Pass `-q`/`--quiet` to suppress human progress/summary output.
-  - **Color policy**: Automatically disables ANSI colors when stdout/stderr is non-TTY, `NO_COLOR` is set, or `TERM=dumb`; honors `FORCE_COLOR` and explicit `--color`/`--no-color`.
+  - **Color policy**: Automatically disables ANSI colors when stdout/stderr is non-TTY, `NO_COLOR` is set, or `TERM=dumb`; honors `FORCE_COLOR` and explicit `--color`/`--no-color` on every command.
 
 ## Bugs Found in Open-Source Projects
 
