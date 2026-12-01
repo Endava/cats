@@ -52,6 +52,7 @@ import java.util.function.Predicate;
 @Singleton
 public class FilesArguments {
     private static final String ALL = "all";
+    private static final ObjectMapper LEGACY_SCAN_YAML_MAPPER = new ObjectMapper(new YAMLFactory());
     private final PrettyLogger log = PrettyLoggerFactory.getLogger(this.getClass());
     private Map<String, Map<String, Object>> headers;
     private Map<String, Map<String, Object>> queryParams;
@@ -212,12 +213,39 @@ public class FilesArguments {
 
     /**
      * Finds legacy reflective {@code T(...)} expressions still present in the loaded headers, query params,
-     * and reference data. They are no longer evaluated and are sent to the service as literal values.
+     * reference data, correlations, and functional or security flow files. They are no longer evaluated and
+     * are sent to the service as literal values.
      *
      * @return the distinct legacy expressions, or an empty list when the configuration is clean
      */
     public List<String> findLegacyTypeExpressions() {
-        return LegacyExpressions.findTypeExpressions(Arrays.asList(headers, queryParams, refData));
+        List<Object> sources = new ArrayList<>(Arrays.asList(
+                headers,
+                queryParams,
+                refData,
+                readYamlForLegacyScan(functionalFlowFile),
+                readYamlForLegacyScan(securityFuzzerFile),
+                readYamlForLegacyScan(correlationsFile)));
+        CatsProjectConfig projectConfig = getProjectConfig();
+        if (projectConfig != null) {
+            projectConfig.correlations().forEach(rule -> {
+                sources.add(rule.when());
+                sources.add(rule.set());
+            });
+        }
+        return LegacyExpressions.findTypeExpressions(sources);
+    }
+
+    private Object readYamlForLegacyScan(File file) {
+        if (file == null || !file.isFile()) {
+            return null;
+        }
+        try {
+            return LEGACY_SCAN_YAML_MAPPER.readValue(file, Object.class);
+        } catch (IOException | RuntimeException e) {
+            log.debug("Skipping legacy T(...) scan for {}: {}", file, e.getMessage());
+            return null;
+        }
     }
 
     public void loadPathsOrder() {

@@ -81,4 +81,15 @@ class DynamicValueResolverTest {
         Assertions.assertThat(DynamicValueResolver.resolveAsTypedValue("#(str(${CODE}))", ctx)).isEqualTo("42");
         Assertions.assertThat(DynamicValueResolver.resolveAsTypedValue("#(string(123))", ctx)).isEqualTo("123");
     }
+
+    @Test
+    void shouldResolveRequestAndResponseContextExpressionsInsideShorthands() {
+        Map<String, String> ctx = Map.of(
+                com.endava.cats.dsl.api.Parser.REQUEST, "{\"name\":\"alice\",\"count\":42}",
+                com.endava.cats.dsl.api.Parser.RESPONSE, "{\"code\":\"  ok  \"}");
+
+        Assertions.assertThat(DynamicValueResolver.resolve("#(upper(${request.name}))", ctx)).isEqualTo("ALICE");
+        Assertions.assertThat(DynamicValueResolver.resolve("#(trim(${response.code}))", ctx)).isEqualTo("ok");
+        Assertions.assertThat(DynamicValueResolver.resolveAsTypedValue("#(int(${request.count}))", ctx)).isEqualTo(42L);
+    }
 }

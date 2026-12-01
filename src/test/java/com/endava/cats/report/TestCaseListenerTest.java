@@ -588,6 +588,25 @@ class TestCaseListenerTest {
     }
 
     @Test
+    void shouldNotCountPreExecutionSkippedTestsTowardsStopAfterTestsLimit() {
+        FuzzingData data = FuzzingData.builder().path("/pets").contractPath("/pets").method(HttpMethod.POST).build();
+        Fuzzer fuzzer = Mockito.mock(Fuzzer.class);
+
+        testCaseListener.createAndExecuteTest(logger, fuzzer, () -> testCaseListener.skipTest(logger, "Field not applicable"), data);
+        Mockito.verify(executionStatisticsListener, Mockito.never()).increaseProcessedTests();
+
+        testCaseListener.createAndExecuteTest(logger, fuzzer, () -> {
+            testCaseListener.addResponse(CatsResponse.builder().responseCode(200).body("{}").build());
+            testCaseListener.skipTest(logger, "Response did not match --matchResponseCodes");
+        }, data);
+        Mockito.verify(executionStatisticsListener, Mockito.times(1)).increaseProcessedTests();
+
+        testCaseListener.createAndExecuteTest(logger, fuzzer, () ->
+                testCaseListener.reportResultInfo(logger, data, "Expected 200"), data);
+        Mockito.verify(executionStatisticsListener, Mockito.times(2)).increaseProcessedTests();
+    }
+
+    @Test
     void shouldEvaluatePreparedProblemsBeforeSnapshotAndShareThemWithTheReport(@TempDir Path directory) throws Exception {
         List<CatsTestCaseSummary> baseline = ProblemReportFixtures.summaries(ProblemReportFixtures.riskApiRun());
         Path baselineFolder = directory.resolve("baseline");

@@ -164,7 +164,11 @@ public class TriageCommand implements Runnable, CommandLine.IExitCodeGenerator {
 
     private static void writeIfRequested(String file, String content) throws IOException {
         if (StringUtils.isNotBlank(file)) {
-            Files.writeString(Paths.get(file), content, StandardCharsets.UTF_8);
+            Path targetPath = Paths.get(file);
+            if (targetPath.getParent() != null) {
+                Files.createDirectories(targetPath.getParent());
+            }
+            Files.writeString(targetPath, content, StandardCharsets.UTF_8);
         }
     }
 

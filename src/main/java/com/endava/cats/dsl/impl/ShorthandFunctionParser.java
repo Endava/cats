@@ -51,6 +51,9 @@ public class ShorthandFunctionParser implements Parser {
 
     private static final int DEFAULT_RANDOM_LENGTH = 12;
     private static final Set<String> PICK_FUNCTIONS = Set.of("pick", "oneof");
+    private static final Set<String> SUBSTRING_FUNCTIONS = Set.of("substring", "substr");
+    private static final String REPLACE_FUNCTION = "replace";
+    private static final ContextExpressionParser CONTEXT_PARSER = new ContextExpressionParser();
 
     private static final Map<String, Function<int[], String>> PARAMETERIZED_FUNCTIONS = Map.ofEntries(
             Map.entry("alphanumeric", args -> args.length == 1 ? CatsRandom.alphanumeric(args[0]) : CatsRandom.alphanumeric(args[0], args[1])),
@@ -256,6 +259,12 @@ public class ShorthandFunctionParser implements Parser {
         if (PICK_FUNCTIONS.contains(funcName)) {
             return evaluatePickFunction(argsStr, originalExpression, context);
         }
+        if (SUBSTRING_FUNCTIONS.contains(funcName)) {
+            return evaluateSubstringFunction(argsStr, originalExpression, context);
+        }
+        if (REPLACE_FUNCTION.equals(funcName)) {
+            return evaluateReplaceFunction(argsStr, originalExpression, context);
+        }
         UnaryOperator<String> stringFunc = STRING_FUNCTIONS.get(funcName);
         if (stringFunc != null) {
             return argsStr.isEmpty() ? originalExpression : stringFunc.apply(resolveArgument(argsStr, context));
@@ -308,6 +317,39 @@ public class ShorthandFunctionParser implements Parser {
         return resolveArgument(chosen, context);
     }
 
+    private String evaluateSubstringFunction(String argsStr, String originalExpression, Map<String, String> context) {
+        List<String> args = splitTopLevelCommas(argsStr);
+        if (args.size() < 2 || args.size() > 3) {
+            return originalExpression;
+        }
+        String text = resolveArgument(args.getFirst(), context);
+        try {
+            int start = Integer.parseInt(resolveArgument(args.get(1), context).trim());
+            int end = args.size() == 3
+                    ? Integer.parseInt(resolveArgument(args.get(2), context).trim())
+                    : Integer.MAX_VALUE;
+            if (start < 0 || end < start) {
+                return originalExpression;
+            }
+            int boundedStart = Math.min(start, text.length());
+            int boundedEnd = Math.min(end, text.length());
+            return text.substring(boundedStart, boundedEnd);
+        } catch (NumberFormatException _) {
+            return originalExpression;
+        }
+    }
+
+    private String evaluateReplaceFunction(String argsStr, String originalExpression, Map<String, String> context) {
+        List<String> args = splitTopLevelCommas(argsStr);
+        if (args.size() != 3) {
+            return originalExpression;
+        }
+        String source = resolveArgument(args.getFirst(), context);
+        String target = resolveArgument(args.get(1), context);
+        String replacement = resolveArgument(args.get(2), context);
+        return source.replace(target, replacement);
+    }
+
     private String resolveArgument(String arg, Map<String, String> context) {
         String trimmed = arg.trim();
         if (isQuoted(trimmed)) {
@@ -318,12 +360,21 @@ public class ShorthandFunctionParser implements Parser {
             return evaluateSingleToken(unwrapped, trimmed, context);
         }
         if (trimmed.contains("#(")) {
-            return replaceEmbeddedShorthands(trimmed, context);
+            String embedded = replaceEmbeddedShorthands(trimmed, context);
+            return hasContext(context) && embedded.contains("${") ? CONTEXT_PARSER.parse(embedded, context) : embedded;
         }
         if (context != null && context.containsKey(trimmed)) {
             return context.get(trimmed);
         }
-        return evaluateSingleToken(trimmed, trimmed, context);
+        String evaluated = evaluateSingleToken(trimmed, trimmed, context);
+        if (!evaluated.equals(trimmed) || !hasContext(context)) {
+            return evaluated;
+        }
+        return CONTEXT_PARSER.parse(trimmed, context);
+    }
+
+    private static boolean hasContext(Map<String, String> context) {
+        return context != null && !context.isEmpty();
     }
 
     private static boolean isQuoted(String value) {
@@ -335,10 +386,19 @@ public class ShorthandFunctionParser implements Parser {
     private static List<String> splitTopLevelCommas(String argsStr) {
         List<String> parts = new ArrayList<>();
         int depth = 0;
+        char quote = 0;
         int start = 0;
         for (int i = 0; i < argsStr.length(); i++) {
             char c = argsStr.charAt(i);
-            if (c == '(') {
+            if (quote != 0) {
+                if (c == quote) {
+                    quote = 0;
+                }
+                continue;
+            }
+            if ((c == '\'' || c == '"') && isAtArgumentStart(argsStr, start, i)) {
+                quote = c;
+            } else if (c == '(') {
                 depth++;
             } else if (c == ')') {
                 depth = Math.max(0, depth - 1);
@@ -349,6 +409,15 @@ public class ShorthandFunctionParser implements Parser {
         }
         parts.add(argsStr.substring(start).trim());
         return parts;
+    }
+
+    private static boolean isAtArgumentStart(String text, int argStart, int quoteIndex) {
+        for (int i = argStart; i < quoteIndex; i++) {
+            if (!Character.isWhitespace(text.charAt(i))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private String evaluateNumericFunction(String funcName, String argsStr, String originalExpression) {

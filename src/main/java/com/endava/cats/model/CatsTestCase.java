@@ -110,6 +110,16 @@ public class CatsTestCase {
     }
 
     /**
+     * Checks whether this test case executed (or was planned in dry-run) and should count towards {@code --stopAfterTests}.
+     * Pre-execution skips where a fuzzer determined a field or case was not applicable do not count.
+     *
+     * @return {@code true} if the test case counts towards test-count stop limits
+     */
+    public boolean countsTowardsTestLimit() {
+        return !SKIPPED.equalsIgnoreCase(result) || hasRequestDetails();
+    }
+
+    /**
      * Records a result ignore reason based on the {@code from} and {@code to} levels.
      *
      * @param from original reporting level

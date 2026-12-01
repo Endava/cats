@@ -146,6 +146,49 @@ class ShorthandFunctionParserTest {
         }
 
         @Test
+        @DisplayName("Should resolve request, response, and path JSON expressions inside helper functions")
+        void shouldResolveJsonContextExpressionsInsideHelpers() {
+            Map<String, String> context = Map.of(
+                    com.endava.cats.dsl.api.Parser.REQUEST, "{\"name\":\"alice\",\"email\":\"ALICE@CATS.IO\",\"count\":7,\"uuid\":\"req-uuid\"}",
+                    com.endava.cats.dsl.api.Parser.RESPONSE, "{\"code\":\"  ab-12  \"}",
+                    com.endava.cats.dsl.api.Parser.PATH, "{\"slug\":\"pet-store\"}");
+
+            assertThat(parser.parse("#(upper(${request.name}))", context)).isEqualTo("ALICE");
+            assertThat(parser.parse("#(lower($request.email))", context)).isEqualTo("alice@cats.io");
+            assertThat(parser.parse("#(trim(response.code))", context)).isEqualTo("ab-12");
+            assertThat(parser.parse("#(upper(${response.code}))", context)).isEqualTo("  AB-12  ");
+            assertThat(parser.parse("#(upper(${path.slug}))", context)).isEqualTo("PET-STORE");
+            assertThat(parser.parse("#(trim(code))", context)).isEqualTo("ab-12");
+            assertThat(parser.parse("#(upper(${uuid}))", context)).isEqualTo("REQ-UUID");
+            assertThat(parser.parse("#(upper(uuid))", context)).matches("[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}");
+            assertThat(parser.parse("#(upper(${request.name}-#(alpha(4))))", context)).matches("ALICE-[A-Z]{4}");
+            assertThat(parser.parse("#(int(${request.count}))", context)).isEqualTo("7");
+        }
+
+        @Test
+        @DisplayName("Should support substring and replace with literals, context values, and nested shorthands")
+        void shouldSupportSubstringAndReplace() {
+            Map<String, String> context = Map.of(
+                    com.endava.cats.dsl.api.Parser.REQUEST, "{\"id\":\"ord-12345\",\"phone\":\"+40-712-345\"}");
+
+            assertThat(parser.parse("#(substring(abcdef, 1, 4))", Map.of())).isEqualTo("bcd");
+            assertThat(parser.parse("#(substr(abcdef, 2))", Map.of())).isEqualTo("cdef");
+            assertThat(parser.parse("#(substring(${request.id}, 0, 3))", context)).isEqualTo("ord");
+            assertThat(parser.parse("#(substring(hi, 0, 10))", Map.of())).isEqualTo("hi");
+            assertThat(parser.parse("#(substring(hi, 10))", Map.of())).isEmpty();
+            assertThat(parser.parse("#(substring(abc, -1, 2))", Map.of())).isEqualTo("#(substring(abc, -1, 2))");
+            assertThat(parser.parse("#(substring(abc, 3, 1))", Map.of())).isEqualTo("#(substring(abc, 3, 1))");
+            assertThat(parser.parse("#(substring(abc, x))", Map.of())).isEqualTo("#(substring(abc, x))");
+            assertThat(parser.parse("#(substring(abc))", Map.of())).isEqualTo("#(substring(abc))");
+
+            assertThat(parser.parse("#(replace('hello world', 'world', 'cats'))", Map.of())).isEqualTo("hello cats");
+            assertThat(parser.parse("#(replace(${request.phone}, '-', ''))", context)).isEqualTo("+40712345");
+            assertThat(parser.parse("#(replace('a,b,c', ',', ';'))", Map.of())).isEqualTo("a;b;c");
+            assertThat(parser.parse("#(upper(replace(${request.id}, '-', '_')))", context)).isEqualTo("ORD_12345");
+            assertThat(parser.parse("#(replace(only, two))", Map.of())).isEqualTo("#(replace(only, two))");
+        }
+
+        @Test
         @DisplayName("Should support pick and oneOf with literals and nested functions")
         void shouldSupportPickAndOneOf() {
             assertThat(parser.parse("#(pick(USD,EUR,GBP))", Map.of())).isIn("USD", "EUR", "GBP");

@@ -331,7 +331,7 @@ Types: standalone `#(...)` expressions are automatically converted to a JSON num
 - **`#(ulid)`** — 26-char lexicographically sortable ULID
 - **`#(email)`** — random valid `@cats.io` email address
 - **`#(alphanumeric(N))`** / **`#(alpha(N))`** / **`#(numeric(N))`** / **`#(hex(N))`** — random string of length `N` (or `#(alpha(min,max))` range; also work without args for default 12-char length)
-- **`#(upper(expr))`** / **`#(lower(expr))`** / **`#(capitalize(expr))`** / **`#(trim(expr))`** / **`#(reverse(expr))`** / **`#(length(expr))`** — composable string helpers (e.g. `#(upper(alphabetic))`, `#(upper(alpha(6)))`, `#(lower(alphanumeric(8)))`)
+- **`#(upper(expr))`** / **`#(lower(expr))`** / **`#(capitalize(expr))`** / **`#(trim(expr))`** / **`#(reverse(expr))`** / **`#(substring(expr, start[, end]))`** / **`#(replace(expr, target, replacement))`** / **`#(length(expr))`** — composable string helpers (e.g. `#(upper(alphabetic))`, `#(substring(${request.id}, 0, 3))`, `#(replace(${request.phone}, '-', ''))`)
 - **`#(int(expr))`** / **`#(float(expr))`** / **`#(bool(expr))`** / **`#(str(expr))`** — explicit type conversion helpers (aliases: `toInt`/`long`, `toFloat`/`double`/`number`, `toBool`/`boolean`, `string`/`toString`), ideal for coercing `$$ENV_VAR` strings into JSON numbers/booleans (e.g. `#(int($$EXPIRY_MONTH))`, `#(bool($$DRY_RUN))`) or forcing a numeric variable back to a JSON string (`#(str(${code}))`)
 - **`#(randomInt(min,max))`** / **`#(bool)`** — random integer in `[min, max)` or random boolean (`true` / `false`)
 - **`#(pick(VAL_1,VAL_2,VAL_3))`** / **`#(oneOf(VAL_1,VAL_2))`** — picks one value from the list (supports nested functions like `#(pick(upper(alpha(4)),numeric(4)))`)

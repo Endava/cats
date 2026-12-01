@@ -65,16 +65,55 @@ class FilesArgumentsTest {
     }
 
     @Test
-    void shouldFindLegacyTypeExpressionsAcrossHeadersQueryParamsAndRefData() {
+    void shouldFindLegacyTypeExpressionsAcrossHeadersQueryParamsRefDataCorrelationsAndFlows(@TempDir Path tempDir) throws Exception {
         FilesArguments filesArguments = new FilesArguments();
         Assertions.assertThat(filesArguments.findLegacyTypeExpressions()).isEmpty();
+
+        Path functionalFlow = tempDir.resolve("functionalFlow.yml");
+        Files.writeString(functionalFlow, """
+                variables:
+                  seedDate: "T(java.time.LocalDate).now()"
+                steps:
+                  - name: createOrder
+                    POST: /orders
+                    body:
+                      code: "#(uuid)"
+                    expect:
+                      that:
+                        - "T(java.time.LocalDate).now().isBefore(expiry)"
+                """);
+        Path securityFlow = tempDir.resolve("securityFlow.yml");
+        Files.writeString(securityFlow, """
+                steps:
+                  - name: probe
+                    POST: /orders
+                    body:
+                      nonce: "T(org.apache.commons.lang3.RandomStringUtils).randomAlphanumeric(8)"
+                """);
+        Path correlations = tempDir.resolve("correlations.yml");
+        Files.writeString(correlations, """
+                - paths: ["/orders"]
+                  when: "type == 'A'"
+                  then:
+                    set:
+                      expiresAt: "T(java.time.OffsetDateTime).now().plusDays(1)"
+                """);
 
         ReflectionTestUtils.setField(filesArguments, "headers", Map.of("all", Map.of("X-Request-Id", "T(java.util.UUID).randomUUID()")));
         ReflectionTestUtils.setField(filesArguments, "queryParams", Map.of("/pets", Map.of("since", "T(java.time.Instant).now().toString()")));
         ReflectionTestUtils.setField(filesArguments, "refData", Map.of("all", Map.of("id", "#(uuid)", "name", "plain", "age", 7)));
+        filesArguments.setFunctionalFlowFile(functionalFlow.toFile());
+        filesArguments.setSecurityFuzzerFile(securityFlow.toFile());
+        filesArguments.setCorrelationsFile(correlations.toFile());
 
         Assertions.assertThat(filesArguments.findLegacyTypeExpressions())
-                .containsExactlyInAnyOrder("T(java.util.UUID).randomUUID()", "T(java.time.Instant).now().toString()");
+                .containsExactlyInAnyOrder(
+                        "T(java.util.UUID).randomUUID()",
+                        "T(java.time.Instant).now().toString()",
+                        "T(java.time.LocalDate).now()",
+                        "T(java.time.LocalDate).now().isBefore(expiry)",
+                        "T(org.apache.commons.lang3.RandomStringUtils).randomAlphanumeric(8)",
+                        "T(java.time.OffsetDateTime).now().plusDays(1)");
     }
 
     @Test

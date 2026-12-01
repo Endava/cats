@@ -52,8 +52,7 @@ public class ExecutionStatisticsListener {
     private final Map<Integer, Integer> responseCodes = new HashMap<>();
 
     /**
-     * Count of test-case boundaries processed by the engine. This drives stop limits only and is deliberately not
-     * exposed as completed-test reporting because it includes ordinary control-flow skips.
+     * Count of executed test cases (excluding pre-execution fuzzer skips) used to enforce {@code --stopAfterTests}.
      */
     @Getter
     private long processedTests;

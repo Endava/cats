@@ -491,7 +491,7 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
         if (legacyExpressions.isEmpty()) {
             return;
         }
-        String message = AnsiUtils.boldYellow("Found {} legacy T(...) expression(s) in headers, query params or reference data. " +
+        String message = AnsiUtils.boldYellow("Found {} legacy T(...) expression(s) in headers, query params, reference data, correlations or flow files. " +
                 "They are no longer evaluated and were sent as literal values. Replace them with #(...) shorthand functions: {}");
         logger.star(message, legacyExpressions.size(), legacyExpressions);
     }

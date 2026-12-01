@@ -534,7 +534,9 @@ public class TestCaseListener {
         try {
             CatsTestCase currentTestCase = currentTestCase();
             currentTestCase.setFuzzer(MDC.get(FUZZER_KEY));
-            executionStatisticsListener.increaseProcessedTests();
+            if (currentTestCase.countsTowardsTestLimit()) {
+                executionStatisticsListener.increaseProcessedTests();
+            }
             if (currentTestCase.isNotSkipped()) {
                 baselineFailureRegistry.recordOrAnnotate(currentTestCase);
                 testReportsGenerator.writeTestCase(currentTestCase);

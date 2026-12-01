@@ -162,10 +162,10 @@ class TriageCommandTest {
                 }
                 """, StandardCharsets.UTF_8);
 
-        Path exportedCorr = tempDir.resolve("correlations.yml");
-        Path exportedRefData = tempDir.resolve("refData.yml");
-        Path exportedPatch = tempDir.resolve("contract-patch.yml");
-        Path exportedSh = tempDir.resolve("reproducers.sh");
+        Path exportedCorr = tempDir.resolve("nested/exports/correlations.yml");
+        Path exportedRefData = tempDir.resolve("nested/exports/refData.yml");
+        Path exportedPatch = tempDir.resolve("nested/exports/contract-patch.yml");
+        Path exportedSh = tempDir.resolve("nested/exports/reproducers.sh");
 
         TriageCommand triageCommand = new TriageCommand();
         triageCommand.reportFolder = tempDir.toString();
