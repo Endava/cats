@@ -93,16 +93,63 @@ body {
    Navbar & Algolia Search
    ========================================================================== */
 .navbar {
-  backdrop-filter: saturate(180%) blur(16px);
-  -webkit-backdrop-filter: saturate(180%) blur(16px);
-  background-color: rgba(251, 251, 253, 0.84);
+  background-color: transparent;
   border-bottom: 1px solid var(--cats-border);
   box-shadow: none;
   padding: 0 1.25rem;
 }
 
-[data-theme='dark'] .navbar {
-  background-color: rgba(9, 10, 13, 0.82);
+/* Apply frosted-glass blur on a pseudo-element rather than .navbar itself.
+   Putting backdrop-filter directly on .navbar creates a CSS containing block
+   that traps position:fixed descendants (.navbar-sidebar & backdrop) inside
+   the 3.6rem navbar height on mobile. */
+.navbar::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-color: rgba(251, 251, 253, 0.86);
+  backdrop-filter: saturate(180%) blur(16px);
+  -webkit-backdrop-filter: saturate(180%) blur(16px);
+}
+
+[data-theme='dark'] .navbar::before {
+  background-color: rgba(9, 10, 13, 0.84);
+}
+
+.navbar__toggle {
+  color: var(--ifm-heading-color);
+}
+
+.navbar-sidebar {
+  background-color: var(--ifm-background-surface-color);
+  border-right: 1px solid var(--cats-border-strong);
+  box-shadow: var(--cats-shadow-md);
+  height: 100vh;
+  height: 100dvh;
+}
+
+.navbar-sidebar__backdrop {
+  background-color: rgba(9, 10, 13, 0.58);
+  height: 100vh;
+  height: 100dvh;
+}
+
+.navbar-sidebar__brand {
+  border-bottom: 1px solid var(--cats-border);
+  box-shadow: none;
+}
+
+.navbar-sidebar__back {
+  background-color: var(--cats-surface-subtle);
+  color: var(--ifm-heading-color);
+  font-size: 0.85rem;
+  font-weight: 560;
+}
+
+.navbar-sidebar__items {
+  height: calc(100% - var(--ifm-navbar-height));
 }
 
 .navbar__inner {

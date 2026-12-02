@@ -49,7 +49,7 @@ quantity: "#(randomInt(1,10))"
 - `#(epochMillis)` (alias `#(timestampMillis)`) — current Unix epoch timestamp in milliseconds
 
 ### Composable String, Encoding & Hashing Helpers
-String and encoding helpers accept a literal, a context variable name, an embedded template (`pre-#(alpha(4))-post`), or a nested shorthand function:
+String and encoding helpers accept a literal, a saved context variable, a JSON context expression (`${request.name}`, `response.code`, `${path.slug}`), an embedded template (`pre-#(alpha(4))-post`), or a nested shorthand function (such as `#(upper(replace(${request.id}, '-', '_')))`):
 - `#(upper(expr))` / `#(uppercase(expr))` — converts the resolved value to uppercase (e.g. `#(upper(alphabetic))`, `#(upper(alpha(6)))`, `#(upper(uuid))`)
 - `#(lower(expr))` / `#(lowercase(expr))` — converts the resolved value to lowercase (e.g. `#(lower(alphanumeric(10)))`)
 - `#(capitalize(expr))` — capitalizes the first character and lowercases the remainder (e.g. `#(capitalize(alphabetic(6)))`)

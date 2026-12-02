@@ -11,7 +11,7 @@ To list all available commands, run:
 cats -h
 ```
 
-Every subcommand supports `--configFile` (and automatic `cats.yml` discovery), `-j` / `--json` where applicable (writing structured JSON to `stdout` while diagnostic logs write to `stderr`), and transparent kebab-case long option normalization alongside canonical camelCase.
+Every subcommand supports `--configFile` (and automatic `cats.yml` discovery), `--color` / `--no-color` (last flag wins), `-j` / `--json` where applicable (writing structured JSON to `stdout` while diagnostic logs write to `stderr`), and transparent kebab-case long option normalization alongside canonical camelCase.
 
 All available subcommands are listed below:
 
@@ -57,7 +57,7 @@ All available subcommands are listed below:
 
 - `cats smoke` (alias `probe`) runs a fast 1-request-per-operation health, route, and authentication check against a live server using `HappyPathFuzzer` (skips `DELETE` by default unless `--includeDelete` is passed; exits with `0` OK, `1` for `5XX`/auth failures, `3` for unreachable server/I/O errors)
 
-- `cats triage` (aliases `diagnose`, `doctor`) reviews persisted report error problems (add `--includeWarnings` for warnings), verifies fixes live against a server (`--verify`), prints full curl commands (`--showReproducers`), mines working `--refData` from `2XX` exchanges (`--exportRefData`), synthesizes `--correlations` rules (`--exportCorrelations`), exports OpenAPI Overlay 1.0.0 drift patches (`--exportContractPatch`), and writes minimal `curl` reproducer scripts (`--exportReproducers`)
+- `cats triage` (aliases `diagnose`, `doctor`) reviews persisted report error problems (add `--includeWarnings` for warnings), verifies fixes live against a server (`--verify`), prints full curl commands (`--showReproducers`), mines working `--refData` from `2XX` exchanges (`--exportRefData`), synthesizes `--correlations` rules (`--exportCorrelations`), exports OpenAPI Overlay 1.0.0 drift patches (`--exportContractPatch`), and writes minimal `curl` reproducer scripts (`--exportReproducers`) — automatically creating missing parent directories for any `--export*` path.
 
 - `cats compare` (alias `diff`) compares two `cats-report` folders or `cats-summary-report.json` files (`--baseline`, `--target`) using persisted problem occurrences to identify `NEW`, `FIXED`, `UNCHANGED`, and `NOT_COMPARABLE` findings
 

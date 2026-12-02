@@ -60,6 +60,17 @@ This is explicitly mentioned in the mapping table.
 | `imei`                      | N/A                                                                        | Luhn-valid 15-digit IMEI               |
 | `isin` / `lei` / `mcc`      | N/A                                                                        | Valid ISO 6166 / 17442 / 18245 code    |
 | `aba` / `routingNumber`     | N/A                                                                        | Checksum-valid ABA routing number      |
+| `iban` / `bic` / `swift` / `sortCode` / `accountNumber` | or matching property name                                      | Valid IBAN, BIC/SWIFT, sort code, or account number |
+| `vat` / `vatNumber` / `gst` / `companyNumber` | or matching property name                                                | Valid VAT/GST or company registration number |
+| `phone` / `phoneNumber` / `e164` | or name ends with `phone` or `phoneNumber`                                            | Valid phone number (E.164 / regional)  |
+| `semver` / `version`        | or name matches `semver` / `semanticVersion`                               | `1.2.3`                                |
+| `cron` / `cronExpression`   | or matching property name                                                  | `0 0 * * *`                            |
+| `mac` / `macAddress`        | or matching property name                                                  | `00:1A:2B:3C:4D:5E`                    |
+| `timeZone` / `unixtime`     | or matching property name                                                  | `Europe/Bucharest` / Unix epoch        |
+| `userAgent` / `username` / `colorHex` | or matching property name                                                        | Browser UA, username, or `#1A2B3C`     |
+| `airportCode` / `flightCode` / `iata` / `icao` / `licensePlate` | or matching property name                                      | Aviation & vehicle identifiers         |
+| `mrn` / `passportNumber` / `dob` | or matching property name                                                             | Medical record, passport, or birth date |
+| `firstName` / `lastName` / `fullName` / `city` / `state` / `postCode` / `companyName` | or matching property name                        | Realistic person, address, and company values |
 | `sf-binary`, `sf-boolean`, `sf-string`, `sf-token` | N/A                                                         | RFC 8941 Structured Field values       |
 
 

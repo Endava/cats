@@ -18,10 +18,14 @@ description: Fuzz specific fields, field types, headers, or bodies with custom p
 | **HTTP methods that will be skipped** | Methods not targeted by the step or unavailable on the selected OpenAPI path. |
 | **Reporting** | Reports results against each step's configured `status` and `expect` assertions. |
 
-You can use CATS with your own inline payloads or custom wordlists of [nasty strings](https://github.com/minimaxir/big-list-of-naughty-strings) via `cats run`:
+You can use CATS with your own inline payloads or custom wordlists of [nasty strings](https://github.com/minimaxir/big-list-of-naughty-strings) via `cats run`. When any step in the YAML file defines a `fuzz:` block, `cats run` automatically routes the file to `SecurityFuzzer` (files without `fuzz:` blocks run with `FunctionalFlowFuzzer`):
 
 ```shell
+# Run only the security flow (auto-detected by the presence of a `fuzz:` block)
 cats run -c openapi.yml -s http://localhost:8080 securityFuzzer.yml
+
+# Or run SecurityFuzzer alongside regular fuzzing (or alone with --fuzzers SecurityFuzzer)
+cats -c openapi.yml -s http://localhost:8080 --securityFlow securityFuzzer.yml
 ```
 
 ---

@@ -8,7 +8,7 @@
 }
 
 .sectionAlt {
-  padding: 4.5rem 0 5.5rem;
+  padding: 4.5rem 0 3.75rem;
 }
 
 .sectionHeader {
@@ -19,36 +19,37 @@
 
 .eyebrow {
   font-family: var(--ifm-font-family-monospace);
-  font-size: 0.76rem;
-  font-weight: 600;
+  font-size: 0.74rem;
+  font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: var(--ifm-color-primary);
-  margin-bottom: 0.55rem;
+  margin-bottom: 0.5rem;
 }
 
 .sectionTitle {
-  font-size: clamp(1.65rem, 3vw, 2.25rem);
-  font-weight: 660;
-  letter-spacing: -0.03em;
-  line-height: 1.18;
+  font-size: clamp(1.7rem, 3vw, 2.3rem);
+  font-weight: 700;
+  letter-spacing: -0.032em;
+  line-height: 1.15;
   color: var(--ifm-heading-color);
   margin: 0 0 0.75rem;
 }
 
 .sectionSubtitle {
-  font-size: 1.02rem;
+  font-size: 1rem;
   line-height: 1.6;
   color: var(--ifm-font-color-secondary);
   margin: 0;
 }
 
+/* Interactive 4-Step Workflow */
 .workflowStage {
   display: grid;
   grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.18fr);
   gap: 1.5rem;
   align-items: start;
-  max-width: 1080px;
+  max-width: 1060px;
   width: 100%;
   margin: 0 auto;
 }
@@ -60,17 +61,16 @@
 }
 
 .railItem {
-  position: relative;
   display: block;
   width: 100%;
   text-align: left;
-  padding: 0.95rem 1.15rem;
+  padding: 0.95rem 1.1rem;
   border-radius: 10px;
   border: 1px solid transparent;
   background: transparent;
   cursor: pointer;
   font-family: var(--ifm-font-family-base);
-  transition: background-color 0.16s ease, border-color 0.16s ease;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
 }
 
 .railItem:hover {
@@ -93,46 +93,40 @@
 
 .stepNumber {
   font-family: var(--ifm-font-family-monospace);
-  font-size: 0.74rem;
-  font-weight: 600;
-  padding: 0.14rem 0.45rem;
+  font-size: 0.72rem;
+  font-weight: 680;
+  padding: 0.12rem 0.44rem;
   border-radius: 5px;
   border: 1px solid var(--cats-border);
   background-color: var(--cats-surface-subtle);
   color: var(--ifm-font-color-secondary);
-  transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
 }
 
 .stepNumberActive {
   color: var(--ifm-color-primary);
-  border-color: rgba(22, 163, 74, 0.35);
-  background-color: rgba(22, 163, 74, 0.08);
-}
-
-[data-theme='dark'] .stepNumberActive {
-  border-color: rgba(52, 211, 153, 0.35);
-  background-color: rgba(52, 211, 153, 0.1);
+  border-color: var(--ifm-color-primary);
+  background-color: var(--ifm-menu-color-background-active);
 }
 
 .railTitle {
-  font-size: 1rem;
-  font-weight: 620;
-  letter-spacing: -0.016em;
+  font-size: 0.98rem;
+  font-weight: 640;
+  letter-spacing: -0.015em;
   color: var(--ifm-heading-color);
 }
 
 .railSummary {
-  font-size: 0.88rem;
-  line-height: 1.56;
+  font-size: 0.87rem;
+  line-height: 1.55;
   color: var(--ifm-font-color-secondary);
   margin: 0;
 }
 
 .railDocLink {
   display: inline-block;
-  margin-top: 0.65rem;
+  margin-top: 0.6rem;
   font-size: 0.82rem;
-  font-weight: 560;
+  font-weight: 600;
   color: var(--ifm-color-primary);
   text-decoration: none !important;
 }
@@ -144,17 +138,13 @@
 .stagePanel {
   position: sticky;
   top: calc(var(--ifm-navbar-height) + 1.5rem);
-  border-radius: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  background-color: #0d0f14;
+  border-radius: 10px;
+  border: 1px solid var(--cats-border-strong);
+  background-color: #0c0e13;
   color: #e5e7eb;
   box-shadow: var(--cats-shadow-md);
   overflow: hidden;
   min-width: 0;
-}
-
-[data-theme='light'] .stagePanel {
-  border-color: var(--cats-border-strong);
 }
 
 .stageHeader {
@@ -162,33 +152,32 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  padding: 0.7rem 0.9rem 0.7rem 1.1rem;
-  background-color: rgba(255, 255, 255, 0.025);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  padding: 0.68rem 0.9rem 0.68rem 1.05rem;
+  background-color: #11141c;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .stageTitleGroup {
   display: flex;
   align-items: center;
-  gap: 0.6rem;
+  gap: 0.55rem;
   min-width: 0;
 }
 
 .stageStepPill {
   font-family: var(--ifm-font-family-monospace);
-  font-size: 0.72rem;
-  font-weight: 600;
-  color: #34d399;
-  background: rgba(52, 211, 153, 0.12);
-  border: 1px solid rgba(52, 211, 153, 0.22);
-  padding: 0.12rem 0.48rem;
-  border-radius: 5px;
+  font-size: 0.7rem;
+  font-weight: 650;
+  color: #4ade80;
+  border: 1px solid rgba(74, 222, 128, 0.35);
+  padding: 0.1rem 0.45rem;
+  border-radius: 4px;
   white-space: nowrap;
 }
 
 .stageLabel {
   font-family: var(--ifm-font-family-monospace);
-  font-size: 0.76rem;
+  font-size: 0.75rem;
   color: #8b92a2;
   white-space: nowrap;
   overflow: hidden;
@@ -205,8 +194,8 @@
 .stageCounter {
   font-family: var(--ifm-font-family-monospace);
   font-size: 0.72rem;
-  color: #6b7280;
-  min-width: 2.4rem;
+  color: #8b92a2;
+  min-width: 2.3rem;
   text-align: center;
 }
 
@@ -217,18 +206,16 @@
   width: 24px;
   height: 24px;
   border-radius: 5px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: transparent;
   color: #d1d5db;
   font-size: 0.78rem;
   cursor: pointer;
-  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
 }
 
 .stageNavBtn:hover:not(:disabled) {
-  border-color: #34d399;
+  border-color: #4ade80;
   color: #ffffff;
-  background: rgba(52, 211, 153, 0.12);
 }
 
 .stageNavBtn:disabled {
@@ -238,7 +225,6 @@
 
 .stageCommands {
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  background-color: rgba(255, 255, 255, 0.015);
 }
 
 .cmdRow {
@@ -246,7 +232,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.6rem;
-  padding: 0.62rem 0.75rem 0.62rem 1.1rem;
+  padding: 0.6rem 0.75rem 0.6rem 1.05rem;
 }
 
 .cmdRow + .cmdRow {
@@ -261,7 +247,7 @@
   border: none;
   padding: 0;
   font-family: var(--ifm-font-family-monospace);
-  font-size: 0.8rem;
+  font-size: 0.79rem;
   line-height: 1.45;
   white-space: nowrap;
   overflow-x: auto;
@@ -273,14 +259,15 @@
 }
 
 .cmdPrompt {
-  color: #34d399;
+  color: #4ade80;
   user-select: none;
-  margin-right: 0.5rem;
+  margin-right: 0.45rem;
+  font-weight: 700;
 }
 
 .cmdBin {
   color: #f9fafb;
-  font-weight: 560;
+  font-weight: 600;
 }
 
 .cmdArgs {
@@ -294,36 +281,34 @@
   width: 26px;
   height: 26px;
   padding: 0;
-  border-radius: 6px;
+  border-radius: 5px;
   border: 1px solid transparent;
   background: transparent;
-  color: #6b7280;
+  color: #8b92a2;
   cursor: pointer;
   flex-shrink: 0;
-  transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
 }
 
 .cmdCopy:hover {
-  color: #e5e7eb;
-  background-color: rgba(255, 255, 255, 0.06);
-  border-color: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.16);
 }
 
 .cmdCopyDone {
-  color: #34d399;
+  color: #4ade80;
 }
 
 .stageOutput {
-  padding: 1.15rem 1.15rem 1.25rem;
+  padding: 1.1rem 1.1rem 1.2rem;
   font-family: var(--ifm-font-family-monospace);
   font-size: 0.78rem;
-  line-height: 1.72;
+  line-height: 1.7;
   min-height: 215px;
   overflow-x: auto;
 }
 
 .outSpacer {
-  height: 0.65rem;
+  height: 0.6rem;
 }
 
 .outHeading {
@@ -334,7 +319,7 @@
 }
 
 .outCode {
-  color: #a7f3d0;
+  color: #86efac;
   white-space: pre;
 }
 
@@ -347,30 +332,32 @@
 }
 
 .outOk {
-  color: #34d399;
-  font-weight: 560;
+  color: #4ade80;
+  font-weight: 600;
 }
 
 .outErr {
   color: #f87171;
-  font-weight: 560;
+  font-weight: 600;
 }
 
 .outMuted {
   color: #d1d5db;
 }
 
-.bentoGrid {
+/* Capabilities Grid (Clean Hairline Matrix) */
+.capGrid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 1.15rem;
-  max-width: 1040px;
+  gap: 1.1rem;
+  max-width: 1060px;
   width: 100%;
   margin: 0 auto;
 }
 
-.bentoCard {
-  display: block;
+.capCard {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   padding: 1.45rem;
   border-radius: 10px;
@@ -380,24 +367,66 @@
   transition: border-color 0.15s ease, transform 0.15s ease;
 }
 
-.bentoCard:hover {
+.capCard:hover {
   border-color: var(--ifm-color-primary);
   transform: translateY(-1px);
 }
 
-.bentoTitle {
-  font-size: 1.02rem;
-  font-weight: 620;
-  letter-spacing: -0.015em;
+.capKicker {
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--ifm-color-primary);
+  margin-bottom: 0.45rem;
+}
+
+.capTitle {
+  font-size: 1.04rem;
+  font-weight: 650;
+  letter-spacing: -0.016em;
   color: var(--ifm-heading-color);
   margin: 0 0 0.45rem;
 }
 
-.bentoBody {
-  font-size: 0.89rem;
+.capBody {
+  font-size: 0.88rem;
   line-height: 1.58;
   color: var(--ifm-font-color-secondary);
-  margin: 0;
+  margin: 0 0 1.15rem;
+}
+
+.capFooter {
+  margin-top: auto;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--cats-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.capMeta {
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.72rem;
+  color: var(--ifm-font-color-secondary);
+  background: transparent;
+  border: none;
+  padding: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.capArrow {
+  color: var(--ifm-color-primary);
+  font-weight: 600;
+  flex-shrink: 0;
+  transition: transform 0.14s ease;
+}
+
+.capCard:hover .capArrow {
+  transform: translateX(3px);
 }
 
 .inlineCode {
@@ -410,8 +439,135 @@
   color: var(--ifm-font-color-base);
 }
 
+/* Solid Closing CTA Band */
+.ctaSection {
+  padding: 1rem 0 4.75rem;
+}
+
+.ctaCard {
+  max-width: 1060px;
+  margin: 0 auto;
+  padding: 2.5rem;
+  border-radius: 12px;
+  border: 1px solid var(--cats-border-strong);
+  background-color: var(--cats-surface);
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  gap: 2rem;
+  align-items: center;
+}
+
+.ctaTitle {
+  font-size: clamp(1.45rem, 2.6vw, 1.9rem);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.18;
+  color: var(--ifm-heading-color);
+  margin: 0 0 0.6rem;
+}
+
+.ctaSubtitle {
+  font-size: 0.94rem;
+  line-height: 1.58;
+  color: var(--ifm-font-color-secondary);
+  margin: 0;
+}
+
+.ctaRight {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.ctaCmdBox {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.65rem 0.75rem 0.65rem 0.95rem;
+  border-radius: 8px;
+  background-color: #0c0e13;
+  color: #f3f4f6;
+  border: 1px solid var(--cats-border-strong);
+}
+
+.ctaCmdBox code {
+  background: transparent;
+  border: none;
+  padding: 0;
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.82rem;
+  color: #f3f4f6;
+  white-space: nowrap;
+  overflow-x: auto;
+}
+
+.ctaCopyBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  padding: 0.25rem 0.6rem;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: transparent;
+  color: #e5e7eb;
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ctaCopyBtn:hover {
+  border-color: #4ade80;
+  color: #4ade80;
+}
+
+.ctaActions {
+  display: flex;
+  gap: 0.7rem;
+  flex-wrap: wrap;
+}
+
+.ctaPrimaryBtn {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.68rem 1.25rem;
+  border-radius: 8px;
+  background-color: var(--ifm-heading-color);
+  color: var(--ifm-background-color) !important;
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-decoration: none !important;
+  transition: opacity 0.14s ease;
+}
+
+.ctaPrimaryBtn:hover {
+  opacity: 0.88;
+}
+
+.ctaSecondaryBtn {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.66rem 1.15rem;
+  border-radius: 8px;
+  border: 1px solid var(--cats-border-strong);
+  background: transparent;
+  color: var(--ifm-heading-color) !important;
+  font-size: 0.9rem;
+  font-weight: 560;
+  text-decoration: none !important;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.ctaSecondaryBtn:hover {
+  border-color: var(--ifm-color-primary);
+  background-color: var(--cats-surface-subtle);
+}
+
 @media screen and (max-width: 996px) {
-  .workflowStage {
+  .workflowStage,
+  .ctaCard {
     grid-template-columns: 1fr;
   }
 
@@ -419,13 +575,17 @@
     position: static;
   }
 
-  .bentoGrid {
+  .capGrid {
     grid-template-columns: repeat(2, 1fr);
   }
 }
 
 @media screen and (max-width: 640px) {
-  .bentoGrid {
+  .capGrid {
     grid-template-columns: 1fr;
+  }
+
+  .ctaCard {
+    padding: 1.75rem 1.25rem;
   }
 }
