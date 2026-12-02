@@ -95,4 +95,13 @@ class CountryCodeGeneratorTest {
     void shouldGenerateTotallyWrongValue() {
         Assertions.assertThat(countryCodeGenerator.getTotallyWrongValue()).isEqualTo("XXX");
     }
+
+    @Test
+    void shouldPreferExplicitLengthThreeOverTwoToThreePattern() {
+        Schema<String> schema = new Schema<>();
+        schema.setMinLength(3);
+        schema.setMaxLength(3);
+        schema.setPattern("^[A-Z]{2,3}$");
+        Assertions.assertThat(countryCodeGenerator.generate(schema).toString()).hasSize(3).matches("^[A-Z]{3}$");
+    }
 }

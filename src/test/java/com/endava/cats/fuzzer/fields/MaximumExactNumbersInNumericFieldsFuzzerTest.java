@@ -106,4 +106,19 @@ class MaximumExactNumbersInNumericFieldsFuzzerTest {
         stringSchema.setFormat(format);
         Assertions.assertThat(maximumExactNumbersInNumericFieldsFuzzer.hasBoundaryDefined("test", data)).isEqualTo(expected);
     }
+
+    @Test
+    void shouldReturnNumericReplaceStrategyFromFieldFuzzingStrategy() {
+        IntegerSchema schema = new IntegerSchema();
+        schema.setMaximum(BigDecimal.valueOf(1000));
+        FuzzingData data = FuzzingData.builder()
+                .path("/rules")
+                .payload("{\"priority\":500}")
+                .requestPropertyTypes(Map.of("priority", schema))
+                .build();
+
+        var strategies = maximumExactNumbersInNumericFieldsFuzzer.getFieldFuzzingStrategy(data, "priority");
+        Assertions.assertThat(strategies).hasSize(1);
+        Assertions.assertThat(strategies.getFirst().getData()).isEqualTo(BigDecimal.valueOf(1000));
+    }
 }

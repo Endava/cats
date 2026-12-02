@@ -98,4 +98,25 @@ class IterateThroughEnumValuesFieldsFuzzerTest {
         iterateThroughEnumValuesFieldsFuzzer.fuzz(data);
         Mockito.verify(testCaseListener, Mockito.times(3)).reportResult(Mockito.any(), Mockito.eq(data), Mockito.any(), Mockito.eq(ResponseCodeFamilyPredefined.TWOXX));
     }
+
+    @Test
+    void shouldSkipEnumFieldPinnedInRefData() {
+        FilesArguments filesArguments = Mockito.mock(FilesArguments.class);
+        Mockito.when(filesArguments.getRefData("/rules")).thenReturn(Map.of("inheritanceMode", "OVERRIDE"));
+        FieldsIteratorExecutor refAwareExecutor = new FieldsIteratorExecutor(serviceCaller, testCaseListener, Mockito.mock(MatchArguments.class), filesArguments);
+        IterateThroughEnumValuesFieldsFuzzer refAwareFuzzer = new IterateThroughEnumValuesFieldsFuzzer(refAwareExecutor);
+
+        FuzzingData data = Mockito.mock(FuzzingData.class);
+        Schema<String> enumSchema = new Schema<>();
+        enumSchema.setEnum(List.of("OVERRIDE", "MERGE"));
+        Mockito.when(data.getPath()).thenReturn("/rules");
+        Mockito.when(data.getAllFieldsByHttpMethod()).thenReturn(Set.of("inheritanceMode"));
+        Mockito.when(data.getRequestPropertyTypes()).thenReturn(Map.of("inheritanceMode", enumSchema));
+        Mockito.when(testCaseListener.isFieldNotADiscriminator("inheritanceMode")).thenReturn(true);
+        Mockito.when(data.getPayload()).thenReturn("{\"inheritanceMode\":\"OVERRIDE\"}");
+
+        refAwareFuzzer.fuzz(data);
+
+        Mockito.verifyNoInteractions(serviceCaller);
+    }
 }

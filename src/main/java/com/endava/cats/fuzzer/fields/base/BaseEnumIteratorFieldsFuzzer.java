@@ -42,6 +42,17 @@ public abstract class BaseEnumIteratorFieldsFuzzer implements Fuzzer {
     protected abstract BiFunction<Schema<?>, String, List<Object>> fuzzValueProducer();
 
     /**
+     * Produces fuzz values with access to the current {@link FuzzingData} (for example to honor pinned
+     * {@code --refData} values). Defaults to {@link #fuzzValueProducer()}.
+     *
+     * @param data the current fuzzing data
+     * @return a BiFunction that produces fuzz values for a schema and field name
+     */
+    protected BiFunction<Schema<?>, String, List<Object>> fuzzValueProducer(FuzzingData data) {
+        return this.fuzzValueProducer();
+    }
+
+    /**
      * The description of the scenario being executed.
      *
      * @return a string describing the scenario
@@ -72,7 +83,7 @@ public abstract class BaseEnumIteratorFieldsFuzzer implements Fuzzer {
                         .skipMessage("It's either not an enum or it's a discriminator.")
                         .fieldFilter(notADiscriminator.and(fieldExists).and(this.additionalFieldFilter(data)))
                         .schemaFilter(schemaFilter)
-                        .fuzzValueProducer(this.fuzzValueProducer())
+                        .fuzzValueProducer(this.fuzzValueProducer(data))
                         .simpleReplaceField(true)
                         .logger(logger)
                         .fuzzer(this)

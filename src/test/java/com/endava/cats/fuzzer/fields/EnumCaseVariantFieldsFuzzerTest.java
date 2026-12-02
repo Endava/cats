@@ -142,4 +142,53 @@ class EnumCaseVariantFieldsFuzzerTest {
 
         Mockito.verifyNoInteractions(serviceCaller);
     }
+
+    @Test
+    void shouldOnlyCaseVaryPinnedRefDataValueWhenAllowDifferentCaseEnumValuesEnabled() {
+        FilesArguments filesArguments = Mockito.mock(FilesArguments.class);
+        Mockito.when(filesArguments.getRefData("/rules")).thenReturn(Map.of("inheritanceMode", "OVERRIDE"));
+        FieldsIteratorExecutor refAwareExecutor = new FieldsIteratorExecutor(serviceCaller, testCaseListener, Mockito.mock(MatchArguments.class), filesArguments);
+        processingArguments.setAllowDifferentCaseEnumValues(true);
+        EnumCaseVariantFieldsFuzzer refAwareFuzzer = new EnumCaseVariantFieldsFuzzer(refAwareExecutor, processingArguments);
+
+        FuzzingData data = Mockito.mock(FuzzingData.class);
+        Schema<String> enumSchema = new Schema<>();
+        enumSchema.setEnum(List.of("OVERRIDE", "MERGE"));
+        Mockito.when(data.getPath()).thenReturn("/rules");
+        Mockito.when(data.getAllFieldsByHttpMethod()).thenReturn(Set.of("inheritanceMode"));
+        Mockito.when(data.getRequestPropertyTypes()).thenReturn(Map.of("inheritanceMode", enumSchema));
+        Mockito.when(testCaseListener.isFieldNotADiscriminator("inheritanceMode")).thenReturn(true);
+        Mockito.when(data.getPayload()).thenReturn("{\"inheritanceMode\":\"OVERRIDE\"}");
+        Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(CatsResponse.builder().body("{}").responseCode(200).build());
+
+        refAwareFuzzer.fuzz(data);
+
+        org.mockito.ArgumentCaptor<com.endava.cats.io.ServiceData> captor = org.mockito.ArgumentCaptor.forClass(com.endava.cats.io.ServiceData.class);
+        Mockito.verify(serviceCaller, Mockito.times(1)).call(captor.capture());
+        String sentValue = String.valueOf(com.endava.cats.util.JsonUtils.getVariableFromJson(captor.getValue().getPayload(), "inheritanceMode"));
+        Assertions.assertThat(sentValue).isEqualToIgnoringCase("OVERRIDE").isNotEqualTo("OVERRIDE");
+    }
+
+    @Test
+    void shouldStillTestAllEnumValuesWhenPinnedInRefDataAndAllowDifferentCaseEnumValuesDisabled() {
+        FilesArguments filesArguments = Mockito.mock(FilesArguments.class);
+        Mockito.when(filesArguments.getRefData("/rules")).thenReturn(Map.of("inheritanceMode", "OVERRIDE"));
+        FieldsIteratorExecutor refAwareExecutor = new FieldsIteratorExecutor(serviceCaller, testCaseListener, Mockito.mock(MatchArguments.class), filesArguments);
+        processingArguments.setAllowDifferentCaseEnumValues(false);
+        EnumCaseVariantFieldsFuzzer refAwareFuzzer = new EnumCaseVariantFieldsFuzzer(refAwareExecutor, processingArguments);
+
+        FuzzingData data = Mockito.mock(FuzzingData.class);
+        Schema<String> enumSchema = new Schema<>();
+        enumSchema.setEnum(List.of("OVERRIDE", "MERGE"));
+        Mockito.when(data.getPath()).thenReturn("/rules");
+        Mockito.when(data.getAllFieldsByHttpMethod()).thenReturn(Set.of("inheritanceMode"));
+        Mockito.when(data.getRequestPropertyTypes()).thenReturn(Map.of("inheritanceMode", enumSchema));
+        Mockito.when(testCaseListener.isFieldNotADiscriminator("inheritanceMode")).thenReturn(true);
+        Mockito.when(data.getPayload()).thenReturn("{\"inheritanceMode\":\"OVERRIDE\"}");
+        Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(CatsResponse.builder().body("{}").responseCode(422).build());
+
+        refAwareFuzzer.fuzz(data);
+
+        Mockito.verify(serviceCaller, Mockito.times(2)).call(Mockito.any());
+    }
 }

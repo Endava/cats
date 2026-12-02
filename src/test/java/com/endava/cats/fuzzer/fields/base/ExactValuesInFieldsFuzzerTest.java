@@ -1,6 +1,7 @@
 package com.endava.cats.fuzzer.fields.base;
 
 import com.endava.cats.args.FilesArguments;
+import com.endava.cats.generator.format.api.ValidDataFormat;
 import com.endava.cats.generator.simple.StringGenerator;
 import com.endava.cats.io.ServiceCaller;
 import com.endava.cats.model.FuzzingData;
@@ -9,6 +10,7 @@ import io.quarkus.test.junit.QuarkusTest;
 import io.swagger.v3.oas.models.media.ByteArraySchema;
 import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.media.StringSchema;
+import jakarta.inject.Inject;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -22,13 +24,16 @@ import java.util.function.Function;
 @QuarkusTest
 class ExactValuesInFieldsFuzzerTest {
 
+    @Inject
+    ValidDataFormat validDataFormat;
+
     private ExactValuesInFieldsFuzzer myBaseBoundaryFuzzer;
     private FilesArguments filesArguments;
 
     @BeforeEach
     void setup() {
         filesArguments = Mockito.mock(FilesArguments.class);
-        myBaseBoundaryFuzzer = new MyExactValueFuzzer(null, null, filesArguments);
+        myBaseBoundaryFuzzer = new MyExactValueFuzzer(null, null, filesArguments, validDataFormat);
     }
 
     @Test
@@ -133,10 +138,22 @@ class ExactValuesInFieldsFuzzerTest {
         Assertions.assertThat(generated).isNull();
     }
 
+    @Test
+    void shouldGenerateValidIsoCurrencyForCurrencyFieldName() {
+        Schema<String> schema = new StringSchema();
+        schema.setPattern("^[A-Z]{3}$");
+        schema.setMinLength(3);
+        schema.setMaxLength(3);
+        Object generated = myBaseBoundaryFuzzer.getBoundaryValue(schema, "currency");
+
+        Assertions.assertThat(generated).asString().hasSize(3).matches("^[A-Z]{3}$");
+        Assertions.assertThatCode(() -> java.util.Currency.getInstance(generated.toString())).doesNotThrowAnyException();
+    }
+
     static class MyExactValueFuzzer extends ExactValuesInFieldsFuzzer {
 
-        public MyExactValueFuzzer(ServiceCaller sc, TestCaseListener lr, FilesArguments cp) {
-            super(sc, lr, cp);
+        public MyExactValueFuzzer(ServiceCaller sc, TestCaseListener lr, FilesArguments cp, ValidDataFormat validDataFormat) {
+            super(sc, lr, cp, validDataFormat);
         }
 
         @Override

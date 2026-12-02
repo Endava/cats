@@ -7,6 +7,7 @@ import com.endava.cats.io.ServiceCaller;
 import com.endava.cats.io.ServiceData;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.CatsResultFactory;
+import com.endava.cats.model.FuzzingData;
 import com.endava.cats.model.RequestTargetResolver;
 import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.strategy.FuzzingStrategy;
@@ -18,6 +19,7 @@ import jakarta.inject.Singleton;
 
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 import static com.endava.cats.io.ServiceCaller.CATS_REMOVE_FIELD;
@@ -165,5 +167,27 @@ public class FieldsIteratorExecutor {
      */
     public boolean isFieldNotADiscriminator(String field) {
         return this.testCaseListener.isFieldNotADiscriminator(field);
+    }
+
+    /**
+     * Checks whether the given field is pinned in {@code --refData} for the current path and HTTP method.
+     *
+     * @param data  the current fuzzing data
+     * @param field the field path
+     * @return {@code true} if the field has a reference data entry
+     */
+    public boolean isRefDataField(FuzzingData data, String field) {
+        return data != null && FilesArguments.isRefDataField(filesArguments, data.getPath(), data.getMethod(), field);
+    }
+
+    /**
+     * Returns the pinned {@code --refData} value for the given field, excluding {@code cats_remove_field}.
+     *
+     * @param data  the current fuzzing data
+     * @param field the field path
+     * @return the pinned reference data value, or empty if not pinned
+     */
+    public Optional<Object> getRefDataValue(FuzzingData data, String field) {
+        return data == null ? Optional.empty() : FilesArguments.resolveRefDataValue(filesArguments, data.getPath(), data.getMethod(), field);
     }
 }

@@ -42,7 +42,7 @@ public abstract class BaseBoundaryFieldFuzzer extends ExpectOnly4XXBaseFieldsFuz
         }
         logger.debug("Field {} has an associated schema", fuzzedField);
         logger.note("Field [{}] schema is [{}] and type [{}]", fuzzedField, schema.getClass().getSimpleName(), schema.getType());
-        Object generatedBoundaryValue = this.getBoundaryValue(schema);
+        Object generatedBoundaryValue = this.getBoundaryValue(schema, fuzzedField);
         if (this.isFieldFuzzable(fuzzedField, data) && generatedBoundaryValue != null) {
             logger.debug("Field {} is fuzzable and has boundary value", fuzzedField);
             logger.debug("{} type matching. Start fuzzing...", getSchemaTypesTheFuzzerWillApplyTo());
@@ -115,6 +115,18 @@ public abstract class BaseBoundaryFieldFuzzer extends ExpectOnly4XXBaseFieldsFuz
      * @return a value to be used for fuzzing
      */
     public abstract Object getBoundaryValue(Schema schema);
+
+    /**
+     * Generates the boundary value with awareness of the target field name. Subclasses may override
+     * to incorporate semantic field naming (such as ISO currency or country codes).
+     *
+     * @param schema      used to extract boundary information
+     * @param fuzzedField the name/path of the field being fuzzed
+     * @return a value to be used for fuzzing
+     */
+    protected Object getBoundaryValue(Schema schema, String fuzzedField) {
+        return this.getBoundaryValue(schema);
+    }
 
     /**
      * Override this to provide information about whether the current field has boundaries defined or not. For example a String

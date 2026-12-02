@@ -3,6 +3,7 @@ package com.endava.cats.fuzzer.fields;
 import com.endava.cats.args.FilesArguments;
 import com.endava.cats.fuzzer.executor.SimpleExecutor;
 import com.endava.cats.fuzzer.executor.SimpleExecutorContext;
+import com.endava.cats.generator.format.api.ValidDataFormat;
 import com.endava.cats.generator.simple.StringGenerator;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.model.FuzzingData;
@@ -13,6 +14,7 @@ import io.swagger.v3.oas.models.media.IntegerSchema;
 import io.swagger.v3.oas.models.media.NumberSchema;
 import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.media.StringSchema;
+import jakarta.inject.Inject;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -31,6 +33,9 @@ import java.util.stream.Stream;
 
 @QuarkusTest
 class AllFieldsAtMaxBoundaryFuzzerTest {
+    @Inject
+    ValidDataFormat validDataFormat;
+
     private SimpleExecutor simpleExecutor;
     private FilesArguments filesArguments;
     private AllFieldsAtMaxBoundaryFuzzer fuzzer;
@@ -40,7 +45,7 @@ class AllFieldsAtMaxBoundaryFuzzerTest {
         simpleExecutor = Mockito.mock(SimpleExecutor.class);
         filesArguments = Mockito.mock(FilesArguments.class);
         Mockito.when(filesArguments.getRefData(Mockito.anyString())).thenReturn(Map.of());
-        fuzzer = new AllFieldsAtMaxBoundaryFuzzer(simpleExecutor, filesArguments);
+        fuzzer = new AllFieldsAtMaxBoundaryFuzzer(simpleExecutor, filesArguments, validDataFormat);
     }
 
     @Test
@@ -162,6 +167,31 @@ class AllFieldsAtMaxBoundaryFuzzerTest {
                     .thenThrow(new IllegalArgumentException("Cannot generate pattern"));
             Assertions.assertThat(AllFieldsAtMaxBoundaryFuzzer.computeMaxValidValue(schema)).isEmpty();
         }
+    }
+
+    @Test
+    void shouldGenerateValidIsoCurrencyAndCountryAtMaxBoundary() {
+        Schema<?> currencySchema = new StringSchema().minLength(3).maxLength(3).pattern("^[A-Z]{3}$");
+        Schema<?> countrySchema = new StringSchema().minLength(2).maxLength(3).pattern("^[A-Z]{2,3}$");
+
+        FuzzingData data = FuzzingData.builder()
+                .path("/decisions")
+                .method(HttpMethod.POST)
+                .payload("{\"currency\":\"EUR\",\"issuerCountry\":\"RO\"}")
+                .allFieldsByHttpMethod(Set.of("currency", "issuerCountry"))
+                .requestPropertyTypes(Map.of(
+                        "currency", currencySchema,
+                        "issuerCountry", countrySchema))
+                .build();
+
+        AllFieldsAtMaxBoundaryFuzzer.MaxBoundaryPayload result = fuzzer.buildAllMaxPayload(data);
+        String currency = String.valueOf(com.endava.cats.util.JsonUtils.getVariableFromJson(result.payload(), "currency"));
+        String country = String.valueOf(com.endava.cats.util.JsonUtils.getVariableFromJson(result.payload(), "issuerCountry"));
+
+        Assertions.assertThat(result.mutatedFields()).containsExactly("currency", "issuerCountry");
+        Assertions.assertThat(currency).hasSize(3).matches("^[A-Z]{3}$");
+        Assertions.assertThatCode(() -> java.util.Currency.getInstance(currency)).doesNotThrowAnyException();
+        Assertions.assertThat(country).hasSize(3).matches("^[A-Z]{3}$");
     }
 
 }

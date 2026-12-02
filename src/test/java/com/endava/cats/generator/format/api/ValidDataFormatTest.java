@@ -149,4 +149,35 @@ class ValidDataFormatTest {
         nonMatchingSchema.setPattern("^[0-9]+$");
         Assertions.assertThat(validDataFormat.generate(nonMatchingSchema, "password")).isNull();
     }
+
+    @Test
+    void shouldGenerateExactLengthUsingRegisteredFormatGenerators() {
+        Schema<String> currencySchema = new Schema<>();
+        currencySchema.setPattern("^[A-Z]{3}$");
+        String currency = validDataFormat.generateExactLength(currencySchema, "currency", 3).orElseThrow();
+        Assertions.assertThat(currency).hasSize(3).matches("^[A-Z]{3}$");
+        Assertions.assertThatCode(() -> java.util.Currency.getInstance(currency)).doesNotThrowAnyException();
+
+        Schema<String> countrySchema = new Schema<>();
+        countrySchema.setPattern("^[A-Z]{2,3}$");
+        Assertions.assertThat(validDataFormat.generateExactLength(countrySchema, "issuerCountry", 2))
+                .isPresent()
+                .get()
+                .satisfies(code -> Assertions.assertThat(java.util.Set.of(java.util.Locale.getISOCountries())).contains(code));
+        Assertions.assertThat(validDataFormat.generateExactLength(countrySchema, "billingCountry", 3))
+                .isPresent()
+                .get()
+                .satisfies(code -> Assertions.assertThat(code).hasSize(3).matches("^[A-Z]{3}$"));
+
+        Schema<String> extNamedCurrency = new Schema<>();
+        extNamedCurrency.setPattern("^[A-Z]{3}$");
+        extNamedCurrency.addExtension(com.endava.cats.util.CatsModelUtils.X_CATS_FIELD_NAME, "currency");
+        Assertions.assertThat(validDataFormat.generateExactLength(extNamedCurrency, null, 3)).isPresent();
+
+        Schema<String> numericCurrency = new Schema<>();
+        numericCurrency.setPattern("^[0-9]{3}$");
+        Assertions.assertThat(validDataFormat.generateExactLength(numericCurrency, "currency", 3)).isEmpty();
+        Assertions.assertThat(validDataFormat.generateExactLength(currencySchema, "currency", 5)).isEmpty();
+        Assertions.assertThat(validDataFormat.generateExactLength(null, "currency", 3)).isEmpty();
+    }
 }

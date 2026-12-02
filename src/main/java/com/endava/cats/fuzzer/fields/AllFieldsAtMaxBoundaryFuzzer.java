@@ -5,6 +5,7 @@ import com.endava.cats.args.FilesArguments;
 import com.endava.cats.fuzzer.api.Fuzzer;
 import com.endava.cats.fuzzer.executor.SimpleExecutor;
 import com.endava.cats.fuzzer.executor.SimpleExecutorContext;
+import com.endava.cats.generator.format.api.ValidDataFormat;
 import com.endava.cats.generator.simple.StringGenerator;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.http.ResponseCodeFamilyPredefined;
@@ -17,6 +18,7 @@ import com.endava.cats.util.JsonUtils;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
 import io.swagger.v3.oas.models.media.Schema;
+import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import org.apache.commons.lang3.StringUtils;
 
@@ -39,10 +41,17 @@ public class AllFieldsAtMaxBoundaryFuzzer implements Fuzzer {
     private final PrettyLogger logger = PrettyLoggerFactory.getLogger(getClass());
     private final SimpleExecutor simpleExecutor;
     private final FilesArguments filesArguments;
+    private final ValidDataFormat validDataFormat;
 
     public AllFieldsAtMaxBoundaryFuzzer(SimpleExecutor simpleExecutor, FilesArguments filesArguments) {
+        this(simpleExecutor, filesArguments, null);
+    }
+
+    @Inject
+    public AllFieldsAtMaxBoundaryFuzzer(SimpleExecutor simpleExecutor, FilesArguments filesArguments, ValidDataFormat validDataFormat) {
         this.simpleExecutor = simpleExecutor;
         this.filesArguments = filesArguments;
+        this.validDataFormat = validDataFormat;
     }
 
     @Override
@@ -81,7 +90,7 @@ public class AllFieldsAtMaxBoundaryFuzzer implements Fuzzer {
             if (!FilesArguments.isRefDataField(filesArguments, data.getPath(), data.getMethod(), field)
                     && JsonUtils.isFieldInJson(currentPayload, field)) {
                 Schema<?> schema = data.getRequestPropertyTypes().get(field);
-                Optional<Object> maxVal = computeMaxValidValue(schema);
+                Optional<Object> maxVal = computeMaxValidValue(schema, field, validDataFormat);
                 if (maxVal.isPresent()) {
                     currentPayload = CatsUtil.justReplaceField(currentPayload, field, maxVal.get()).json();
                     mutatedFields.add(field);
@@ -92,6 +101,10 @@ public class AllFieldsAtMaxBoundaryFuzzer implements Fuzzer {
     }
 
     static Optional<Object> computeMaxValidValue(Schema<?> schema) {
+        return computeMaxValidValue(schema, null, null);
+    }
+
+    static Optional<Object> computeMaxValidValue(Schema<?> schema, String fieldName, ValidDataFormat validDataFormat) {
         if (schema == null || CatsModelUtils.isEnumSchema(schema) || schema.getConst() != null) {
             return Optional.empty();
         }
@@ -99,7 +112,7 @@ public class AllFieldsAtMaxBoundaryFuzzer implements Fuzzer {
             return computeMaxNumericValue(schema);
         }
         if (CatsModelUtils.isStringSchema(schema) && StringUtils.isBlank(schema.getFormat())) {
-            return computeMaxStringValue(schema);
+            return computeMaxStringValue(schema, fieldName, validDataFormat);
         }
         return Optional.empty();
     }
@@ -119,13 +132,19 @@ public class AllFieldsAtMaxBoundaryFuzzer implements Fuzzer {
         return Optional.empty();
     }
 
-    private static Optional<Object> computeMaxStringValue(Schema<?> schema) {
+    private static Optional<Object> computeMaxStringValue(Schema<?> schema, String fieldName, ValidDataFormat validDataFormat) {
         if (schema.getMaxLength() == null || schema.getMaxLength() <= 0) {
             return Optional.empty();
         }
         int length = Math.min(schema.getMaxLength(), MAX_SAFE_STRING_BOUNDARY);
         if (schema.getMinLength() != null && length < schema.getMinLength()) {
             return Optional.empty();
+        }
+        if (validDataFormat != null) {
+            Optional<String> formatGenerated = validDataFormat.generateExactLength(schema, fieldName, length);
+            if (formatGenerated.isPresent()) {
+                return Optional.of(formatGenerated.get());
+            }
         }
         if (StringUtils.isNotBlank(schema.getPattern())) {
             try {

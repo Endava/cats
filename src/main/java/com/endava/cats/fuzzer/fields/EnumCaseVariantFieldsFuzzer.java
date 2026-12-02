@@ -14,6 +14,7 @@ import jakarta.inject.Singleton;
 
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.BiFunction;
 import java.util.function.Predicate;
 
@@ -48,11 +49,28 @@ public class EnumCaseVariantFieldsFuzzer extends BaseEnumIteratorFieldsFuzzer {
 
     @Override
     protected BiFunction<Schema<?>, String, List<Object>> fuzzValueProducer() {
-        return (schema, field) -> schema.getEnum().stream()
+        return (schema, _) -> generateCaseVariants(schema.getEnum(), schema.getEnum());
+    }
+
+    @Override
+    protected BiFunction<Schema<?>, String, List<Object>> fuzzValueProducer(FuzzingData data) {
+        return (schema, field) -> {
+            if (processingArguments.isAllowDifferentCaseEnumValues()) {
+                Optional<Object> pinnedValue = catsExecutor.getRefDataValue(data, field);
+                if (pinnedValue.isPresent()) {
+                    return generateCaseVariants(List.of(pinnedValue.get()), schema.getEnum());
+                }
+            }
+            return generateCaseVariants(schema.getEnum(), schema.getEnum());
+        };
+    }
+
+    private static List<Object> generateCaseVariants(List<?> sourceValues, List<?> enumValues) {
+        return sourceValues.stream()
                 .filter(Objects::nonNull)
                 .map(Object::toString)
                 .map(CatsUtil::randomizeCase)
-                .filter(fuzzed -> !schema.getEnum().contains(fuzzed))
+                .filter(fuzzed -> enumValues == null || !enumValues.contains(fuzzed))
                 .map(Object.class::cast)
                 .toList();
     }

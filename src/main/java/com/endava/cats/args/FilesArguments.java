@@ -490,6 +490,28 @@ public class FilesArguments {
         return resolved.get(field) != null || resolved.get(normalizedField) != null;
     }
 
+    /**
+     * Resolves the pinned {@code --refData} value for a field, excluding {@link ServiceCaller#CATS_REMOVE_FIELD}.
+     *
+     * @param filesArguments the files arguments
+     * @param path           the contract path
+     * @param method         the HTTP method
+     * @param field          the field path
+     * @return the pinned reference data value, or empty if absent or marked for removal
+     */
+    public static Optional<Object> resolveRefDataValue(FilesArguments filesArguments, String path, HttpMethod method, String field) {
+        if (filesArguments == null || field == null) {
+            return Optional.empty();
+        }
+        String normalizedField = FieldCorrelationEvaluator.normalizeFieldPath(field);
+        Map<String, Object> resolved = resolveRefData(filesArguments, path, method);
+        Object value = resolved.getOrDefault(field, resolved.get(normalizedField));
+        if (value == null || ServiceCaller.CATS_REMOVE_FIELD.equalsIgnoreCase(String.valueOf(value))) {
+            return Optional.empty();
+        }
+        return Optional.of(value);
+    }
+
     private static String normalizeRefDataKey(String key) {
         if (key == null || key.matches(CatsDSLWords.ADDITIONAL_PROPERTIES)) {
             return key;

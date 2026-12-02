@@ -31,10 +31,16 @@ public class CountryCodeGenerator implements ValidDataFormatGenerator, InvalidDa
 
         Locale locale = new Locale.Builder().setLanguage("en").setRegion(randomCountry).build();
 
-        if (hasLengthTwo(schema) || patternMatchesTwoLetterIsoCode(schema)) {
+        if (hasLengthTwo(schema)) {
             return locale.getCountry();
         }
-        if (hasLengthThree(schema) || patternMatchesThreeLetterIsoCode(schema)) {
+        if (hasLengthThree(schema)) {
+            return locale.getISO3Country();
+        }
+        if (patternMatchesTwoLetterIsoCode(schema)) {
+            return locale.getCountry();
+        }
+        if (patternMatchesThreeLetterIsoCode(schema)) {
             return locale.getISO3Country();
         }
 

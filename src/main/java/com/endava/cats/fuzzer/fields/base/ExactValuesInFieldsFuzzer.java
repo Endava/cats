@@ -1,6 +1,7 @@
 package com.endava.cats.fuzzer.fields.base;
 
 import com.endava.cats.args.FilesArguments;
+import com.endava.cats.generator.format.api.ValidDataFormat;
 import com.endava.cats.generator.simple.StringGenerator;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.http.ResponseCodeFamily;
@@ -16,6 +17,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
+import java.util.Optional;
 import java.util.function.Function;
 
 /**
@@ -24,6 +26,7 @@ import java.util.function.Function;
  * to initialize common dependencies for fuzzing exact values in fields.
  */
 public abstract class ExactValuesInFieldsFuzzer extends BaseBoundaryFieldFuzzer {
+    private final ValidDataFormat validDataFormat;
 
     /**
      * Constructor for initializing common dependencies for fuzzing exact values in fields.
@@ -33,7 +36,20 @@ public abstract class ExactValuesInFieldsFuzzer extends BaseBoundaryFieldFuzzer 
      * @param cp The {@link FilesArguments} for file-related arguments.
      */
     protected ExactValuesInFieldsFuzzer(ServiceCaller sc, TestCaseListener lr, FilesArguments cp) {
+        this(sc, lr, cp, null);
+    }
+
+    /**
+     * Constructor for initializing common dependencies including {@link ValidDataFormat}.
+     *
+     * @param sc              The {@link ServiceCaller} used to make service calls.
+     * @param lr              The {@link TestCaseListener} for reporting test case events.
+     * @param cp              The {@link FilesArguments} for file-related arguments.
+     * @param validDataFormat Optional format generator registry used for semantic property values.
+     */
+    protected ExactValuesInFieldsFuzzer(ServiceCaller sc, TestCaseListener lr, FilesArguments cp, ValidDataFormat validDataFormat) {
         super(sc, lr, cp);
+        this.validDataFormat = validDataFormat;
     }
 
     @Override
@@ -63,6 +79,18 @@ public abstract class ExactValuesInFieldsFuzzer extends BaseBoundaryFieldFuzzer 
      */
     @Override
     public Object getBoundaryValue(Schema schema) {
+        return getStringBoundaryValue(schema, null);
+    }
+
+    @Override
+    protected Object getBoundaryValue(Schema schema, String fuzzedField) {
+        if (!getSchemaTypesTheFuzzerWillApplyTo().contains("string")) {
+            return getBoundaryValue(schema);
+        }
+        return getStringBoundaryValue(schema, fuzzedField);
+    }
+
+    private Object getStringBoundaryValue(Schema schema, String fuzzedField) {
         Number fromSchemaLength = getExactMethod().apply(schema);
         if (fromSchemaLength == null) {
             logger.debug("Null value for applied boundary function!");
@@ -72,10 +100,10 @@ public abstract class ExactValuesInFieldsFuzzer extends BaseBoundaryFieldFuzzer 
         /* Sometimes the regex generators will generate weird chars at the beginning or end of string.
           So we generate a larger one and substring the right size. */
         try {
-            return generateWithAdjustedLength(schema, 0);
+            return generateWithAdjustedLength(schema, fuzzedField, 0);
         } catch (IllegalArgumentException _) {
             try {
-                return generateWithAdjustedLength(schema, 15);
+                return generateWithAdjustedLength(schema, fuzzedField, 15);
             } catch (Exception _) {
                 testCaseListener.recordError("Fuzzer %s could not generate a value for patten %s, min %s, max %s"
                         .formatted(this.getClass().getSimpleName(), schema.getPattern(), schema.getMinLength(), schema.getMaxLength()));
@@ -84,7 +112,7 @@ public abstract class ExactValuesInFieldsFuzzer extends BaseBoundaryFieldFuzzer 
         }
     }
 
-    private String generateWithAdjustedLength(Schema schema, int adjustedLength) {
+    private String generateWithAdjustedLength(Schema schema, String fuzzedField, int adjustedLength) {
         Number fromSchemaLength = getExactMethod().apply(schema);
         if (fromSchemaLength.intValue() <= 0) {
             return "";
@@ -92,6 +120,12 @@ public abstract class ExactValuesInFieldsFuzzer extends BaseBoundaryFieldFuzzer 
         String pattern = schema.getPattern() != null ? schema.getPattern() : StringGenerator.ALPHANUMERIC_PLUS;
 
         int fromSchemaLengthAdjusted = (fromSchemaLength.intValue() > Integer.MAX_VALUE / 100 - adjustedLength) ? Integer.MAX_VALUE / 100 : fromSchemaLength.intValue();
+        if (adjustedLength == 0 && validDataFormat != null && !CatsModelUtils.isByteArraySchema(schema)) {
+            Optional<String> formatGenerated = validDataFormat.generateExactLength(schema, fuzzedField, fromSchemaLengthAdjusted);
+            if (formatGenerated.isPresent()) {
+                return formatGenerated.get();
+            }
+        }
         int generatedStringLength = fromSchemaLengthAdjusted + adjustedLength;
 
         String generated = StringGenerator.generateExactLength(schema, pattern, generatedStringLength);

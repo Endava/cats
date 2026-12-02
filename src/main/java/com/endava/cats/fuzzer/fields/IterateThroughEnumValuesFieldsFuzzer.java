@@ -3,11 +3,13 @@ package com.endava.cats.fuzzer.fields;
 import com.endava.cats.annotations.FieldFuzzer;
 import com.endava.cats.fuzzer.executor.FieldsIteratorExecutor;
 import com.endava.cats.fuzzer.fields.base.BaseEnumIteratorFieldsFuzzer;
+import com.endava.cats.model.FuzzingData;
 import io.swagger.v3.oas.models.media.Schema;
 import jakarta.inject.Singleton;
 
 import java.util.List;
 import java.util.function.BiFunction;
+import java.util.function.Predicate;
 
 /**
  * Fields that iterates through enum values and sends one request per each value.
@@ -23,6 +25,11 @@ public class IterateThroughEnumValuesFieldsFuzzer extends BaseEnumIteratorFields
      */
     public IterateThroughEnumValuesFieldsFuzzer(FieldsIteratorExecutor ce) {
         super(ce);
+    }
+
+    @Override
+    protected Predicate<String> additionalFieldFilter(FuzzingData data) {
+        return field -> !catsExecutor.isRefDataField(data, field);
     }
 
     @Override
