@@ -1399,9 +1399,13 @@ class FuzzingDataFactoryTest {
         traceResponses.addApiResponse("200", new ApiResponse());
         Operation trace = new Operation().operationId("traceResource").responses(traceResponses);
 
+        ApiResponses optionsResponses = new ApiResponses();
+        optionsResponses.addApiResponse("200", new ApiResponse());
+        Operation options = new Operation().operationId("optionsResource").responses(optionsResponses);
+
         Parameter pathParameter = new Parameter().name("resourceId").in("path").required(true)
                 .schema(new Schema<>().type("string").example("resource-1"));
-        PathItem pathItem = new PathItem().head(head).trace(trace).parameters(List.of(pathParameter));
+        PathItem pathItem = new PathItem().head(head).trace(trace).options(options).parameters(List.of(pathParameter));
         OpenAPI openAPI = new OpenAPI();
         catsGlobalContext.getSchemaMap().clear();
         catsGlobalContext.getSchemaMap().put(NoMediaType.EMPTY_BODY, NoMediaType.EMPTY_BODY_SCHEMA);
@@ -1411,7 +1415,7 @@ class FuzzingDataFactoryTest {
         List<FuzzingData> data = fuzzingDataFactory.fromPathItem("/resources/{resourceId}", pathItem, openAPI);
 
         Assertions.assertThat(data).extracting(FuzzingData::getMethod)
-                .containsExactly(HttpMethod.HEAD, HttpMethod.TRACE);
+                .containsExactly(HttpMethod.HEAD, HttpMethod.TRACE, HttpMethod.OPTIONS);
         Assertions.assertThat(data).allMatch(item -> item.getPayload().contains("resourceId"));
         Assertions.assertThat(data.getFirst().getResponseHeaders().get("200")).containsExactly("X-Rate-Limit");
     }

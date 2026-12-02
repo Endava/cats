@@ -9,6 +9,7 @@ import io.swagger.v3.oas.models.Operation;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Stream;
 
 public abstract class AbstractRequestWithoutBodyLinter extends BaseLinter {
     private final PrettyLogger log = PrettyLoggerFactory.getLogger(this.getClass());
@@ -57,7 +58,7 @@ public abstract class AbstractRequestWithoutBodyLinter extends BaseLinter {
 
     @Override
     public List<HttpMethod> skipForHttpMethods() {
-        return HttpMethod.restMethods().stream()
+        return Stream.concat(HttpMethod.restMethods().stream(), HttpMethod.discoveryMethods().stream())
                 .filter(method -> method != targetHttpMethod())
                 .toList();
     }

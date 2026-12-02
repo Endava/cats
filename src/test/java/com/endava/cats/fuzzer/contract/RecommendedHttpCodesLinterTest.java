@@ -37,7 +37,7 @@ class RecommendedHttpCodesLinterTest {
     @ParameterizedTest
     @CsvSource(value = {"400,500,200;POST", "400,500,201;POST", "400,500,202;POST", "400,500,204;POST", "400,404,500,201;PUT", "404,500,202;GET", "404,200;HEAD",
             "404,202;HEAD", "404,500,200;DELETE", "404,500,201;DELETE", "404,500,202;DELETE", "404,500,204;DELETE",
-            "400,404,500,200;PATCH", "400,404,500,201;PATCH", "400,404,500,202;PATCH", "400,404,500,204;PATCH", "500,200;TRACE"}, delimiter = ';')
+            "400,404,500,200;PATCH", "400,404,500,201;PATCH", "400,404,500,202;PATCH", "400,404,500,204;PATCH", "500,200;TRACE", "200;OPTIONS", "204;OPTIONS"}, delimiter = ';')
     void shouldReportInfoWhenAllResponseCodesAreValid(String responseCode, HttpMethod method) {
         FuzzingData data = ContractFuzzerDataUtilForTesting.prepareFuzzingData("PetStore", "lastName", method, responseCode.split(","));
 
@@ -49,7 +49,7 @@ class RecommendedHttpCodesLinterTest {
     @ParameterizedTest
     @CsvSource(value = {"400,500;POST;200|201|202|204", "400,500;POST;200|201|202|204", "400,202;POST;500", "500,204;POST;400", "404,500,201;PUT;400", "400,500,202;GET;404", "200;HEAD;404",
             "404;HEAD;200|202", "500,201;DELETE;404", "404,202;DELETE;500", "400,404,500;DELETE;200|201|202|204",
-            "404,500,200;PATCH;400", "400,500,201;PATCH;404", "400,404,202;PATCH;500", "400,404,500;PATCH;200|201|202|204", "500,400;TRACE;200", "400,200;TRACE;500"}, delimiter = ';')
+            "404,500,200;PATCH;400", "400,500,201;PATCH;404", "400,404,202;PATCH;500", "400,404,500;PATCH;200|201|202|204", "500,400;TRACE;200", "400,200;TRACE;500", "400;OPTIONS;200|204"}, delimiter = ';')
     void shouldReportErrorWhenAllResponseCodesAreValid(String responseCode, HttpMethod method, String missing) {
         FuzzingData data = ContractFuzzerDataUtilForTesting.prepareFuzzingData("PetStore", "lastName", method, responseCode.split(","));
 

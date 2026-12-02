@@ -148,6 +148,11 @@ public class FuzzingDataFactory {
             fuzzingDataList.addAll(this.getFuzzDataForNonBodyMethods(path, item, item.getTrace(), openAPI, HttpMethod.TRACE));
         }
 
+        if (item.getOptions() != null) {
+            logger.debug("Identified OPTIONS method for path {}", path);
+            fuzzingDataList.addAll(this.getFuzzDataForNonBodyMethods(path, item, item.getOptions(), openAPI, HttpMethod.OPTIONS));
+        }
+
         return fuzzingDataList;
     }
 

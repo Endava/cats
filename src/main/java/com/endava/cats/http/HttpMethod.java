@@ -228,6 +228,7 @@ public enum HttpMethod {
         RECOMMENDED_CODES.put(HttpMethod.DELETE, Arrays.asList("404", "500", TWOXX));
         RECOMMENDED_CODES.put(HttpMethod.PATCH, Arrays.asList("400", "404", "500", TWOXX));
         RECOMMENDED_CODES.put(HttpMethod.TRACE, Arrays.asList("500", "200"));
+        RECOMMENDED_CODES.put(HttpMethod.OPTIONS, List.of("200|204"));
     }
 
     /**

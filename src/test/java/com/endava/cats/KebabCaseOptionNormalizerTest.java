@@ -28,6 +28,7 @@ class KebabCaseOptionNormalizerTest {
             "--config-file,--configFile",
             "--no-strict-types,--no-strictTypes",
             "--no-reuse-successful-resources,--no-reuseSuccessfulResources",
+            "--no-preseed-collection-gets,--no-preseedCollectionGets",
             "--no-use-examples,--no-useExamples",
             "--no-color,--no-color",
             "--rfc-7396,--rfc7396"

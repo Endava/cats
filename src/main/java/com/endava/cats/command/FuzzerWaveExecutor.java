@@ -738,7 +738,7 @@ final class FuzzerWaveExecutor {
     private boolean isSafeResourceSeed(FuzzingData data) {
         return data.getMethod() == HttpMethod.POST || data.getMethod() == HttpMethod.PUT ||
                 data.getMethod() == HttpMethod.PATCH || data.getMethod() == HttpMethod.GET ||
-                data.getMethod() == HttpMethod.HEAD;
+                data.getMethod() == HttpMethod.HEAD || data.getMethod() == HttpMethod.OPTIONS;
     }
 
     private static int seedMethodOrder(HttpMethod method) {
@@ -747,7 +747,8 @@ final class FuzzerWaveExecutor {
             case PUT -> 1;
             case PATCH -> 2;
             case HEAD -> 3;
-            default -> 4;
+            case OPTIONS -> 4;
+            default -> 5;
         };
     }
 
@@ -810,7 +811,7 @@ final class FuzzerWaveExecutor {
     private List<FuzzingData> filterFuzzingData(List<FuzzingData> fuzzingDataListWithHttpMethodsFiltered, Fuzzer fuzzer) {
         List<FuzzingData> methodCompatible = CatsUtil.filterAndPrintNotMatching(
                 fuzzingDataListWithHttpMethodsFiltered,
-                data -> !fuzzer.skipForHttpMethods().contains(data.getMethod()),
+                data -> !Fuzzer.skipsHttpMethod(fuzzer, data.getMethod()),
                 logger,
                 "HTTP method {} is not supported by {}",
                 t -> t.getMethod().toString(), fuzzer.toString());

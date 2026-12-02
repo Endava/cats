@@ -149,8 +149,20 @@ class FilterArgumentsTest {
         List<HttpMethod> httpMethods = new FilterArguments().getHttpMethods();
 
         Assertions.assertThat(httpMethods)
-                .containsExactly(HttpMethod.POST, HttpMethod.PUT, HttpMethod.GET, HttpMethod.DELETE, HttpMethod.PATCH, HttpMethod.HEAD)
+                .containsExactly(HttpMethod.POST, HttpMethod.PUT, HttpMethod.GET, HttpMethod.DELETE, HttpMethod.PATCH, HttpMethod.HEAD, HttpMethod.OPTIONS)
                 .doesNotContain(HttpMethod.TRACE);
+    }
+
+    @Test
+    void shouldFilterOutBodyAndNonDiscoveryFuzzersForOptionsOnlyPath() {
+        List<String> optionsFuzzers = filterArguments.filterOutFuzzersNotMatchingHttpMethodsAndPath(Set.of(HttpMethod.OPTIONS), "/items")
+                .stream()
+                .map(Object::toString)
+                .toList();
+
+        Assertions.assertThat(optionsFuzzers)
+                .contains("HappyPathFuzzer", "CheckSecurityHeadersFuzzer")
+                .doesNotContain("RemoveFieldsFuzzer", "PutIdempotencyFuzzer", "RandomResourcesFuzzer", "DummyRequestFuzzer");
     }
 
     @Test

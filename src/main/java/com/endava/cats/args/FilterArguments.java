@@ -571,7 +571,7 @@ public class FilterArguments {
                 : skipPathFuzzers;
         List<String> skippedForPath = getSkippedFuzzersForPath(currentSkipPathFuzzers, path);
         return this.getFirstPhaseFuzzersAsFuzzers().stream()
-                .filter(fuzzer -> !new HashSet<>(fuzzer.skipForHttpMethods()).containsAll(httpMethods))
+                .filter(fuzzer -> !httpMethods.stream().allMatch(method -> Fuzzer.skipsHttpMethod(fuzzer, method)))
                 .filter(fuzzer -> skippedForPath.stream().noneMatch(string -> fuzzer.toString().contains(string)))
                 .toList();
     }
@@ -933,8 +933,9 @@ public class FilterArguments {
     }
 
     private static List<HttpMethod> defaultHttpMethods() {
-        return HttpMethod.restMethods().stream()
-                .filter(method -> method != HttpMethod.TRACE)
+        return Stream.concat(
+                        HttpMethod.restMethods().stream().filter(method -> method != HttpMethod.TRACE),
+                        HttpMethod.discoveryMethods().stream())
                 .toList();
     }
 

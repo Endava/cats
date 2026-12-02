@@ -50,9 +50,9 @@ cats smoke -c <spec> -s <server_url> -j
 ### Phase 3: Stateful Fuzzing & Triage Loop
 
 For an initial high-signal view, `-b` retains 5XX except 501 and high-severity security findings with explicit `CONFIRMED` confidence. `FIRM`, `TENTATIVE` and unassessed findings are suppressed, even with an ordinary error verdict or `--strict`. Keyword matches alone cannot promote a security finding. Confirmation remains heuristic; inspect the evidence. `-k` drops suppressed results and ordinary successes. Run without `-b` for all findings. This changes error counts/CI gates; use `-i 2xx,4xx,501` without `-b` for the former code filter. Explicit `-i` still applies with `-b`; exceptional-response, response-time and server-error leak handling remain. Keep the unfiltered run below for reference-data triage. Blackbox uses CATS security types independently of WFC codes. Findings without a matching standard WFC category use tool-specific exports: SSTI `913 CATS_SSTI`, XXE `914 CATS_XXE`, and path traversal `915 CATS_PATH_TRAVERSAL`; their confidence requirement is unchanged.
-1. Run fuzzing using the root `cats` command. Stateful resource reuse and breadth-first waves are **on by default**; add `--preseedCollectionGets` to harvest existing IDs first:
+1. Run fuzzing using the root `cats` command. Stateful resource reuse, breadth-first waves, and bounded collection-GET preseeding (`--preseedCollectionGets`, disable with `--no-preseedCollectionGets`) are **on by default**:
    ```bash
-   cats -c <spec> -s <server_url> --profile ci --preseedCollectionGets -o cats-report
+   cats -c <spec> -s <server_url> --profile ci -o cats-report
    ```
    Keep successful results for this configuration-mining workflow: `--srs` removes the `2XX` exchanges needed by `triage --exportRefData` and successful setup steps in `replay --stateful`; `--srw` additionally removes warnings. Ordinary triage still works on retained findings. `-b -k` also filters results, and filtered reports can leave comparison coverage unavailable.
 2. Triage the report and auto-extract configuration fixes (`--exportContractPatch` emits an OpenAPI Overlay 1.0.0 document):

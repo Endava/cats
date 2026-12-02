@@ -41,6 +41,29 @@ public interface Fuzzer {
         return Collections.emptyList();
     }
 
+    /**
+     * Checks whether the given fuzzer should be skipped for the supplied HTTP method.
+     * Fuzzers that skip both {@link HttpMethod#HEAD} and {@link HttpMethod#TRACE}, or body-only
+     * fuzzers that skip both {@link HttpMethod#GET} and {@link HttpMethod#DELETE}, also skip
+     * {@link HttpMethod#OPTIONS}.
+     *
+     * @param fuzzer the fuzzer to evaluate
+     * @param method the HTTP method being considered
+     * @return {@code true} if the fuzzer should be skipped for {@code method}
+     */
+    static boolean skipsHttpMethod(Fuzzer fuzzer, HttpMethod method) {
+        List<HttpMethod> skipped = fuzzer.skipForHttpMethods();
+        if (skipped.contains(method)) {
+            return true;
+        }
+        if (method != HttpMethod.OPTIONS) {
+            return false;
+        }
+        boolean skipsDiscoveryPeers = skipped.contains(HttpMethod.HEAD) && skipped.contains(HttpMethod.TRACE);
+        boolean bodyOnlyFuzzer = skipped.contains(HttpMethod.GET) && skipped.contains(HttpMethod.DELETE);
+        return skipsDiscoveryPeers || bodyOnlyFuzzer;
+    }
+
     default boolean isApplicableTo(FuzzingData data) {
         FieldFuzzer fieldFuzzer = AnnotationUtils.findAnnotation(getClass(), FieldFuzzer.class);
         return fieldFuzzer == null || data.getPayloadFormat().supportsNamedFields();

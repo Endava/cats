@@ -32,13 +32,22 @@ class ProcessingArgumentsTest {
     }
 
     @Test
-    void shouldDefaultPreseedGetLimitToTwentyWithoutEnablingPreseed() {
+    void shouldEnablePreseedCollectionGetsByDefaultWithLimitTwenty() {
         ProcessingArguments processingArguments = new ProcessingArguments();
 
         new CommandLine(processingArguments).parseArgs();
 
-        Assertions.assertThat(processingArguments.isPreseedCollectionGets()).isFalse();
+        Assertions.assertThat(processingArguments.isPreseedCollectionGets()).isTrue();
         Assertions.assertThat(processingArguments.getMaxPreseedCollectionGets()).isEqualTo(20);
+    }
+
+    @Test
+    void shouldDisablePreseedCollectionGetsFromCommandLine() {
+        ProcessingArguments processingArguments = new ProcessingArguments();
+
+        new CommandLine(processingArguments).parseArgs("--no-preseedCollectionGets");
+
+        Assertions.assertThat(processingArguments.isPreseedCollectionGets()).isFalse();
     }
 
     @ParameterizedTest

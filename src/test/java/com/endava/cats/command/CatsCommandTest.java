@@ -687,7 +687,7 @@ class CatsCommandTest {
             Assertions.assertThat(order).containsExactly("happy-GET", "happy-GET", "happy-POST", "happy-GET", "happy-GET");
             Mockito.verify(fuzzingDataFactory, Mockito.times(1)).fromPathItem("/widgets", anotherCollection, api);
         } finally {
-            ReflectionTestUtils.setField(processingArguments, "preseedCollectionGets", false);
+            ReflectionTestUtils.setField(processingArguments, "preseedCollectionGets", true);
             ReflectionTestUtils.setField(processingArguments, "maxPreseedCollectionGets", 20);
         }
     }
@@ -714,9 +714,54 @@ class CatsCommandTest {
             Assertions.assertThat(order).containsExactly("happy-GET");
             Mockito.verify(fuzzingDataFactory).fromPathItem("/items", collection, api);
         } finally {
-            ReflectionTestUtils.setField(processingArguments, "preseedCollectionGets", false);
+            ReflectionTestUtils.setField(processingArguments, "preseedCollectionGets", true);
             ReflectionTestUtils.setField(processingArguments, "maxPreseedCollectionGets", 20);
         }
+    }
+
+    @Test
+    void shouldNotPreseedAnyGetsWhenPreseedIsDisabled() {
+        ReflectionTestUtils.setField(processingArguments, "reuseSuccessfulResources", true);
+        ReflectionTestUtils.setField(processingArguments, "preseedCollectionGets", false);
+        try {
+            List<String> order = new ArrayList<>();
+            HappyPathFuzzer happy = recordingHappyPathFuzzer(order);
+            PathItem collection = new PathItem().get(new Operation());
+            OpenAPI api = new OpenAPI().paths(new Paths().addPathItem("/items", collection));
+            Mockito.when(filterArguments.getPathsToRun(api)).thenReturn(List.of("/items"));
+            Mockito.when(filterArguments.isHttpMethodSupplied(HttpMethod.GET)).thenReturn(true);
+            Mockito.when(filterArguments.filterOutFuzzersNotMatchingHttpMethodsAndPath(Mockito.any(), Mockito.anyString()))
+                    .thenReturn(List.of(happy));
+            Mockito.doReturn(List.of(fuzzingData(HttpMethod.GET, "/items")))
+                    .when(fuzzingDataFactory).fromPathItem("/items", collection, api);
+
+            catsMain.startFuzzing(api);
+
+            Assertions.assertThat(order).containsExactly("happy-GET");
+        } finally {
+            ReflectionTestUtils.setField(processingArguments, "preseedCollectionGets", true);
+        }
+    }
+
+    @Test
+    void shouldRunDeclaredOptionsInSeedWaveAndSkipBodyOnlyFuzzers() {
+        ReflectionTestUtils.setField(processingArguments, "reuseSuccessfulResources", true);
+        List<String> order = new ArrayList<>();
+        HappyPathFuzzer happy = namedFuzzer(HappyPathFuzzer.class, "HappyPath", order);
+        Fuzzer bodyOnlyFuzzer = namedFuzzer(Fuzzer.class, "RemoveFields", order);
+        Mockito.when(bodyOnlyFuzzer.skipForHttpMethods()).thenReturn(List.of(HttpMethod.GET, HttpMethod.DELETE));
+        PathItem optionsPath = new PathItem().options(new Operation());
+        OpenAPI api = new OpenAPI().paths(new Paths().addPathItem("/items", optionsPath));
+        Mockito.when(filterArguments.getPathsToRun(api)).thenReturn(List.of("/items"));
+        Mockito.when(filterArguments.isHttpMethodSupplied(HttpMethod.OPTIONS)).thenReturn(true);
+        Mockito.when(filterArguments.filterOutFuzzersNotMatchingHttpMethodsAndPath(Mockito.any(), Mockito.anyString()))
+                .thenReturn(List.of(happy, bodyOnlyFuzzer));
+        Mockito.doReturn(List.of(fuzzingData(HttpMethod.OPTIONS, "/items")))
+                .when(fuzzingDataFactory).fromPathItem("/items", optionsPath, api);
+
+        catsMain.startFuzzing(api);
+
+        Assertions.assertThat(order).containsExactly("HappyPath:OPTIONS /items");
     }
 
     @Test
@@ -1114,6 +1159,7 @@ class CatsCommandTest {
             catsMain.startFuzzing(api);
 
             Assertions.assertThat(order).containsExactly(
+                    "HappyPath:GET /items",
                     "HappyPath:GET /items", "HappyPath:POST /items", "HappyPath:GET /items/{id}",
                     "RemoveFields:GET /items", "RemoveFields:POST /items", "RemoveFields:GET /items/{id}",
                     "RemoveFields:DELETE /items/{id}", "HappyPath:POST /items",
@@ -1140,6 +1186,7 @@ class CatsCommandTest {
             catsMain.startFuzzing(api);
 
             Assertions.assertThat(order).containsExactly(
+                    "HappyPath:GET /items",
                     "HappyPath:GET /items", "HappyPath:GET /items/{id}",
                     "RemoveFields:GET /items", "RemoveFields:GET /items/{id}", "RemoveFields:DELETE /items/{id}",
                     "HappyPath:GET /items", "HappyPath:DELETE /items/{id}");

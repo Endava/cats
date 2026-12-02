@@ -55,6 +55,7 @@ class HttpMethodTest {
         assertThat(HttpMethod.restMethods()).doesNotContain(HttpMethod.OPTIONS);
         assertThat(HttpMethod.getOperation(HttpMethod.OPTIONS, new PathItem().options(options))).isSameAs(options);
         assertThat(HttpMethod.requiresBody(HttpMethod.OPTIONS)).isFalse();
+        assertThat(HttpMethod.OPTIONS.getRecommendedCodes()).containsExactly("200|204");
     }
 
     @Test
