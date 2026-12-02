@@ -26,6 +26,7 @@ import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -39,7 +40,8 @@ final class ResponseSchemaValidator {
     private record DocumentSchemas(ObjectMapper mapper, SchemaRegistry registry,
                                    IdentityHashMap<Schema<?>, com.networknt.schema.Schema> compiledByIdentity,
                                    Map<String, com.networknt.schema.Schema> compiledByKey,
-                                   Map<String, Set<String>> childrenByParent) {
+                                   Map<String, Set<String>> directChildrenByParent,
+                                   Map<String, Set<String>> allChildrenByParent) {
     }
 
     ValidationResult validate(CatsResponse response, FuzzingData data) {
@@ -77,7 +79,8 @@ final class ResponseSchemaValidator {
                             ? Dialects.getOpenApi31() : Dialects.getOpenApi30(),
                     builder -> builder.schemas(schemaDocuments(mapper, data.getSchemaMap(), SCHEMAS_URI, childrenByParent, directChildrenByParent))
                             .schemaLoader(loader -> loader.fetchRemoteResources(false)));
-            return new DocumentSchemas(mapper, registry, new IdentityHashMap<>(), new LinkedHashMap<>(), directChildrenByParent);
+            return new DocumentSchemas(mapper, registry, new IdentityHashMap<>(), new LinkedHashMap<>(),
+                    directChildrenByParent, childrenByParent);
         });
         com.networknt.schema.Schema byIdentity = docSchemas.compiledByIdentity().get(schema);
         if (byIdentity != null) {
@@ -98,7 +101,8 @@ final class ResponseSchemaValidator {
             throw new IllegalArgumentException("OpenAPI response schema is not an object");
         }
         ObjectNode root = schemaDocument.deepCopy();
-        rewriteSchemaReferences(root, COMPONENTS_REF_PREFIX, SCHEMAS_URI, docSchemas.childrenByParent());
+        rewriteSchemaReferences(root, COMPONENTS_REF_PREFIX, SCHEMAS_URI,
+                docSchemas.directChildrenByParent(), docSchemas.allChildrenByParent(), docSchemas.mapper());
         try {
             String serializedRoot = docSchemas.mapper().writeValueAsString(root);
             String cacheKey = refKey != null ? refKey : serializedRoot;
@@ -131,7 +135,8 @@ final class ResponseSchemaValidator {
             if (schemaNode instanceof ObjectNode objectNode) {
                 enrichPolymorphicSchemaNode(objectNode, simpleName, schema, schemaMap, childrenByParent, mapper);
             }
-            rewriteSchemaReferences(schemaNode, "#/components/schemas/", schemasUri, directChildrenByParent);
+            rewriteSchemaReferences(schemaNode, "#/components/schemas/", schemasUri,
+                    directChildrenByParent, childrenByParent, mapper);
             try {
                 result.putIfAbsent(schemasUri + simpleName, mapper.writeValueAsString(schemaNode));
             } catch (IOException e) {
@@ -214,30 +219,130 @@ final class ResponseSchemaValidator {
             });
         }
         if (values.isEmpty()) {
-            values.add(childSimpleName);
-            values.add(WordUtils.convertToDetectedCasing(childSimpleName, "UPPER_SNAKE_CASE"));
-            values.add(WordUtils.convertToDetectedCasing(childSimpleName, "lower_snake_case"));
-            values.add(WordUtils.convertToDetectedCasing(childSimpleName, "camelCase"));
-            values.add(WordUtils.convertToDetectedCasing(childSimpleName, "kebab-case"));
-            values.add(WordUtils.convertToDetectedCasing(childSimpleName, "lowercase"));
+            values.addAll(defaultDiscriminatorValues(childSimpleName));
         }
         return values;
     }
 
     private void rewriteSchemaReferences(JsonNode node, String sourcePrefix, String targetPrefix,
-                                         Map<String, Set<String>> childrenByParent) {
+                                         Map<String, Set<String>> directChildrenByParent,
+                                         Map<String, Set<String>> allChildrenByParent,
+                                         ObjectMapper mapper) {
         if (node instanceof ObjectNode objectNode) {
-            prunePolymorphicBaseRefs(objectNode.get("oneOf"), childrenByParent);
-            prunePolymorphicBaseRefs(objectNode.get("anyOf"), childrenByParent);
+            prunePolymorphicBaseRefs(objectNode.get("oneOf"), directChildrenByParent);
+            prunePolymorphicBaseRefs(objectNode.get("anyOf"), directChildrenByParent);
+            constrainCompositionDiscriminatorBranches(objectNode, allChildrenByParent, mapper);
             JsonNode reference = objectNode.get("$ref");
             if (reference != null && reference.isTextual() && reference.textValue().startsWith(sourcePrefix)) {
                 objectNode.put("$ref", targetPrefix + reference.textValue().substring(sourcePrefix.length()));
             }
             rewriteDiscriminatorMapping(objectNode, sourcePrefix, targetPrefix);
-            objectNode.elements().forEachRemaining(child -> rewriteSchemaReferences(child, sourcePrefix, targetPrefix, childrenByParent));
+            objectNode.elements().forEachRemaining(child ->
+                    rewriteSchemaReferences(child, sourcePrefix, targetPrefix, directChildrenByParent, allChildrenByParent, mapper));
         } else if (node instanceof ArrayNode arrayNode) {
-            arrayNode.elements().forEachRemaining(child -> rewriteSchemaReferences(child, sourcePrefix, targetPrefix, childrenByParent));
+            arrayNode.elements().forEachRemaining(child ->
+                    rewriteSchemaReferences(child, sourcePrefix, targetPrefix, directChildrenByParent, allChildrenByParent, mapper));
         }
+    }
+
+    private static void constrainCompositionDiscriminatorBranches(ObjectNode objectNode,
+                                                                  Map<String, Set<String>> allChildrenByParent,
+                                                                  ObjectMapper mapper) {
+        if (!(objectNode.get("discriminator") instanceof ObjectNode discriminatorNode)) {
+            return;
+        }
+        JsonNode propertyNameNode = discriminatorNode.get("propertyName");
+        if (propertyNameNode == null || !propertyNameNode.isTextual() || StringUtils.isBlank(propertyNameNode.textValue())) {
+            return;
+        }
+        String propertyName = propertyNameNode.textValue();
+        Map<String, Set<String>> mappedKeysByTarget = extractDiscriminatorMappingByTarget(discriminatorNode);
+        boolean constrained = false;
+        for (String keyword : List.of("oneOf", "anyOf")) {
+            if (objectNode.get(keyword) instanceof ArrayNode branches && branches.size() > 1) {
+                constrained |= constrainDiscriminatorArray(branches, propertyName, mappedKeysByTarget, allChildrenByParent, mapper);
+            }
+        }
+        if (constrained) {
+            objectNode.remove("discriminator");
+        }
+    }
+
+    private static Map<String, Set<String>> extractDiscriminatorMappingByTarget(ObjectNode discriminatorNode) {
+        if (!(discriminatorNode.get("mapping") instanceof ObjectNode mappingNode)) {
+            return Map.of();
+        }
+        Map<String, Set<String>> byTarget = new LinkedHashMap<>();
+        mappingNode.properties().forEach(entry -> {
+            if (entry.getValue() != null && entry.getValue().isTextual()) {
+                String targetSimpleName = CatsModelUtils.getSimpleRef(entry.getValue().textValue());
+                byTarget.computeIfAbsent(targetSimpleName.toLowerCase(Locale.ROOT), _ -> new LinkedHashSet<>())
+                        .add(entry.getKey());
+            }
+        });
+        return byTarget;
+    }
+
+    private static boolean constrainDiscriminatorArray(ArrayNode branches, String propertyName,
+                                                       Map<String, Set<String>> mappedKeysByTarget,
+                                                       Map<String, Set<String>> allChildrenByParent,
+                                                       ObjectMapper mapper) {
+        boolean constrained = false;
+        for (int i = 0; i < branches.size(); i++) {
+            if (branches.get(i) instanceof ObjectNode branch) {
+                JsonNode refNode = branch.get("$ref");
+                if (refNode != null && refNode.isTextual()) {
+                    String branchSimpleName = CatsModelUtils.getSimpleRef(refNode.textValue());
+                    Set<String> allowedValues = discriminatorValuesForBranch(branchSimpleName, mappedKeysByTarget, allChildrenByParent);
+                    branches.set(i, wrapWithDiscriminatorConstraint(branch, propertyName, allowedValues, mapper));
+                    constrained = true;
+                }
+            }
+        }
+        return constrained;
+    }
+
+    private static Set<String> discriminatorValuesForBranch(String branchSimpleName,
+                                                            Map<String, Set<String>> mappedKeysByTarget,
+                                                            Map<String, Set<String>> allChildrenByParent) {
+        Set<String> values = new LinkedHashSet<>(mappedOrDefaultDiscriminatorValues(branchSimpleName, mappedKeysByTarget));
+        for (String descendant : allChildrenByParent.getOrDefault(branchSimpleName, Set.of())) {
+            values.addAll(mappedOrDefaultDiscriminatorValues(descendant, mappedKeysByTarget));
+        }
+        return values;
+    }
+
+    private static Set<String> mappedOrDefaultDiscriminatorValues(String schemaName, Map<String, Set<String>> mappedKeysByTarget) {
+        Set<String> mapped = mappedKeysByTarget.get(schemaName.toLowerCase(Locale.ROOT));
+        if (mapped != null && !mapped.isEmpty()) {
+            return mapped;
+        }
+        return defaultDiscriminatorValues(schemaName);
+    }
+
+    private static Set<String> defaultDiscriminatorValues(String schemaName) {
+        Set<String> values = new LinkedHashSet<>();
+        values.add(schemaName);
+        values.add(WordUtils.convertToDetectedCasing(schemaName, "UPPER_SNAKE_CASE"));
+        values.add(WordUtils.convertToDetectedCasing(schemaName, "lower_snake_case"));
+        values.add(WordUtils.convertToDetectedCasing(schemaName, "camelCase"));
+        values.add(WordUtils.convertToDetectedCasing(schemaName, "kebab-case"));
+        values.add(WordUtils.convertToDetectedCasing(schemaName, "lowercase"));
+        return values;
+    }
+
+    private static ObjectNode wrapWithDiscriminatorConstraint(ObjectNode branch, String propertyName,
+                                                              Set<String> allowedValues, ObjectMapper mapper) {
+        ObjectNode wrapper = mapper.createObjectNode();
+        ArrayNode allOf = wrapper.putArray("allOf");
+        allOf.add(branch);
+        ObjectNode constraint = mapper.createObjectNode();
+        ArrayNode enumNode = constraint.putObject("properties")
+                .putObject(propertyName)
+                .putArray("enum");
+        allowedValues.forEach(enumNode::add);
+        allOf.add(constraint);
+        return wrapper;
     }
 
     private static void prunePolymorphicBaseRefs(JsonNode compositionNode, Map<String, Set<String>> childrenByParent) {

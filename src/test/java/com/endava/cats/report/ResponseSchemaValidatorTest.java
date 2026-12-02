@@ -390,4 +390,89 @@ class ResponseSchemaValidatorTest {
         Assertions.assertThat(result.isValid()).isTrue();
         Assertions.assertThat(result.errors()).isEmpty();
     }
+
+    @Test
+    void shouldValidateOneOfWithDiscriminatorWhenBranchesShareShapeAndRejectMismatchedBranch() {
+        String openApiYaml = """
+                openapi: "3.0.1"
+                info:
+                  title: Routing API
+                  version: "1.0.0"
+                paths:
+                  /rules:
+                    post:
+                      responses:
+                        '201':
+                          description: Created
+                          content:
+                            application/json:
+                              schema:
+                                $ref: '#/components/schemas/RuleResponse'
+                components:
+                  schemas:
+                    AtomicValueKind:
+                      type: string
+                      enum: [STRING_VALUE, DECIMAL_VALUE]
+                    StringValue:
+                      type: object
+                      required: [kind, value]
+                      properties:
+                        kind:
+                          $ref: '#/components/schemas/AtomicValueKind'
+                        value:
+                          type: string
+                          minLength: 1
+                    DecimalValue:
+                      type: object
+                      required: [kind, value]
+                      properties:
+                        kind:
+                          $ref: '#/components/schemas/AtomicValueKind'
+                        value:
+                          type: string
+                          pattern: '^-?\\d+(\\.\\d+)?$'
+                    AtomicValue:
+                      oneOf:
+                        - $ref: '#/components/schemas/StringValue'
+                        - $ref: '#/components/schemas/DecimalValue'
+                      discriminator:
+                        propertyName: kind
+                        mapping:
+                          STRING_VALUE: '#/components/schemas/StringValue'
+                          DECIMAL_VALUE: '#/components/schemas/DecimalValue'
+                    RuleResponse:
+                      type: object
+                      required: [value]
+                      properties:
+                        value:
+                          $ref: '#/components/schemas/AtomicValue'
+                """;
+        OpenAPI openAPI = new OpenAPIV3Parser().readContents(openApiYaml, null, null).getOpenAPI();
+        Map<String, Schema> schemas = OpenApiUtils.getSchemas(openAPI, List.of("application/json"));
+        Schema<?> responseSchema = openAPI.getPaths().get("/rules").getPost()
+                .getResponses().get("201").getContent().get("application/json").getSchema();
+        FuzzingData data = FuzzingData.builder()
+                .openApi(openAPI)
+                .schemaMap(schemas)
+                .responseSchemaDefinitions(Map.of("201", Map.of("application/json", responseSchema)))
+                .build();
+
+        ResponseSchemaValidator validator = new ResponseSchemaValidator();
+        CatsResponse numericStringValue = CatsResponse.builder()
+                .responseCode(201).responseContentType("application/json")
+                .body("{\"value\":{\"kind\":\"STRING_VALUE\",\"value\":\"20.0122\"}}")
+                .build();
+        CatsResponse validDecimalValue = CatsResponse.builder()
+                .responseCode(201).responseContentType("application/json")
+                .body("{\"value\":{\"kind\":\"DECIMAL_VALUE\",\"value\":\"20.0122\"}}")
+                .build();
+        CatsResponse invalidDecimalValue = CatsResponse.builder()
+                .responseCode(201).responseContentType("application/json")
+                .body("{\"value\":{\"kind\":\"DECIMAL_VALUE\",\"value\":\"not-a-number\"}}")
+                .build();
+
+        Assertions.assertThat(validator.validate(numericStringValue, data).isValid()).isTrue();
+        Assertions.assertThat(validator.validate(validDecimalValue, data).isValid()).isTrue();
+        Assertions.assertThat(validator.validate(invalidDecimalValue, data).isValid()).isFalse();
+    }
 }
