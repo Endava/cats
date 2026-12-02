@@ -12,15 +12,20 @@ import com.endava.cats.http.ResponseCodeFamily;
 import com.endava.cats.http.ResponseCodeFamilyPredefined;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.FuzzingData;
+import com.endava.cats.pool.RuntimeResourcePool;
 import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.util.ConsoleUtils;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
+import org.apache.commons.lang3.StringUtils;
 
 import java.net.URI;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 
 /**
  * Fuzzer that checks if deleted resources are still available.
@@ -34,6 +39,7 @@ public class CheckDeletedResourcesNotAvailableFuzzer implements Fuzzer {
     private final CatsGlobalContext catsGlobalContext;
     private final TestCaseListener testCaseListener;
     private final ApiArguments apiArguments;
+    private final RuntimeResourcePool runtimeResourcePool;
 
     /**
      * Creates a new CheckDeletedResourcesNotAvailableFuzzer instance.
@@ -43,7 +49,7 @@ public class CheckDeletedResourcesNotAvailableFuzzer implements Fuzzer {
      * @param testCaseListener  the test case listener
      */
     public CheckDeletedResourcesNotAvailableFuzzer(SimpleExecutor simpleExecutor, CatsGlobalContext catsGlobalContext, TestCaseListener testCaseListener) {
-        this(simpleExecutor, catsGlobalContext, testCaseListener, new ApiArguments());
+        this(simpleExecutor, catsGlobalContext, testCaseListener, new ApiArguments(), null);
     }
 
     /**
@@ -54,13 +60,29 @@ public class CheckDeletedResourcesNotAvailableFuzzer implements Fuzzer {
      * @param testCaseListener  the test case listener
      * @param apiArguments      the API arguments used to resolve server-relative paths
      */
-    @Inject
     public CheckDeletedResourcesNotAvailableFuzzer(SimpleExecutor simpleExecutor, CatsGlobalContext catsGlobalContext,
                                                    TestCaseListener testCaseListener, ApiArguments apiArguments) {
+        this(simpleExecutor, catsGlobalContext, testCaseListener, apiArguments, null);
+    }
+
+    /**
+     * Creates a new CheckDeletedResourcesNotAvailableFuzzer instance.
+     *
+     * @param simpleExecutor      the executor
+     * @param catsGlobalContext   the cats global context
+     * @param testCaseListener    the test case listener
+     * @param apiArguments        the API arguments used to resolve server-relative paths
+     * @param runtimeResourcePool the pool used to inspect pre-delete resource snapshots for soft-delete transitions
+     */
+    @Inject
+    public CheckDeletedResourcesNotAvailableFuzzer(SimpleExecutor simpleExecutor, CatsGlobalContext catsGlobalContext,
+                                                   TestCaseListener testCaseListener, ApiArguments apiArguments,
+                                                   RuntimeResourcePool runtimeResourcePool) {
         this.simpleExecutor = simpleExecutor;
         this.catsGlobalContext = catsGlobalContext;
         this.testCaseListener = testCaseListener;
         this.apiArguments = apiArguments;
+        this.runtimeResourcePool = runtimeResourcePool;
     }
 
     @Override
@@ -69,8 +91,13 @@ public class CheckDeletedResourcesNotAvailableFuzzer implements Fuzzer {
             return;
         }
 
-        logger.info("Stored successful DELETE requests: {}", catsGlobalContext.getSuccessfulDeletes().size());
-        for (String delete : catsGlobalContext.getSuccessfulDeletes()) {
+        List<String> matchingDeletes = findMatchingDeletes(data.getPath());
+        logger.info("Stored successful DELETE requests matching {}: {}", data.getPath(), matchingDeletes.size());
+        Map<String, String> uniqueRelativePaths = new LinkedHashMap<>();
+        for (String delete : matchingDeletes) {
+            uniqueRelativePaths.putIfAbsent(getRelativePath(delete, apiArguments), delete);
+        }
+        for (String relativePath : uniqueRelativePaths.keySet()) {
             simpleExecutor.execute(
                     SimpleExecutorContext.builder()
                             .logger(logger)
@@ -78,26 +105,53 @@ public class CheckDeletedResourcesNotAvailableFuzzer implements Fuzzer {
                             .expectedResponseCode(ResponseCodeFamilyPredefined.FOURXX)
                             .fuzzingData(data)
                             .payload("{}")
-                            .path(getRelativePath(delete, apiArguments))
+                            .path(relativePath)
                             .replaceRefData(false)
                             .replaceUrlParams(false)
                             .scenario("Check that previously deleted resource is not available")
-                            .responseProcessor(this::checkResponse)
+                            .responseProcessor((response, fuzzingData) -> this.checkResponse(response, fuzzingData, relativePath))
                             .build()
             );
         }
-        catsGlobalContext.getSuccessfulDeletes().clear();
+        catsGlobalContext.getSuccessfulDeletes().removeAll(matchingDeletes);
     }
 
-    private void checkResponse(CatsResponse response, FuzzingData data) {
+    private List<String> findMatchingDeletes(String contractPath) {
+        return catsGlobalContext.getSuccessfulDeletes().stream()
+                .filter(delete -> matchesContractPath(contractPath, getRelativePath(delete, apiArguments)))
+                .toList();
+    }
+
+    private static boolean matchesContractPath(String contractPath, String relativePath) {
+        if (StringUtils.isBlank(contractPath)) {
+            return true;
+        }
+        if (StringUtils.isBlank(relativePath)) {
+            return false;
+        }
+        return ObservedHttpTarget.matchesTemplate(normalizePath(contractPath), normalizePath(relativePath));
+    }
+
+    private static String normalizePath(String path) {
+        return path.length() > 1 && path.endsWith("/") ? path.substring(0, path.length() - 1) : path;
+    }
+
+    private void checkResponse(CatsResponse response, FuzzingData data, String relativePath) {
         int code = response.getResponseCode();
         if (ResponseCodeFamily.isNotFoundOrGone(code) || code == ResponseCodeFamily.STATUS_METHOD_NOT_ALLOWED) {
             testCaseListener.reportResultInfo(logger, data, "Request failed as expected for http method [{}] with response code [{}]",
                     response.getHttpMethod(), response.getResponseCode());
-        } else {
-            testCaseListener.reportResultError(logger, data, "Unexpected response code: %s".formatted(response.getResponseCode()), "Request succeeded unexpectedly for http method [{}]: expected [{}], actual [{}]",
-                    data.getMethod(), "404, 405, 410", response.responseCodeAsString());
+            return;
         }
+        Optional<String> softDeleteReason = SoftDeleteDetector.verifySoftDelete(
+                response, data, runtimeResourcePool, apiArguments, relativePath);
+        if (softDeleteReason.isPresent()) {
+            testCaseListener.reportResultInfo(logger, data, "Resource soft-deleted as expected ({})", softDeleteReason.get());
+            return;
+        }
+        testCaseListener.reportResultError(logger, data, "Unexpected response code: %s".formatted(response.getResponseCode()),
+                "Request succeeded unexpectedly for http method [{}]: expected [{}], actual [{}]",
+                data.getMethod(), "404, 405, 410", response.responseCodeAsString());
     }
 
     static String getRelativePath(String url, ApiArguments apiArguments) {

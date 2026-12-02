@@ -26,11 +26,13 @@ import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -43,6 +45,8 @@ public class RuntimeResourcePool {
     private static final int MAX_RESOURCES_PER_PATH = 50;
     private static final int MAX_CORRELATION_FEEDBACK = 5_000;
     private static final int MAX_FEEDBACK_REWARD = 500;
+    private static final Pattern RESPONSE_ROOT_PREFIX = Pattern.compile("^\\$(?:\\[\\d*])?\\.");
+    private static final Pattern ARRAY_INDEX_SEGMENT = Pattern.compile("\\[\\d*]");
     private static final int MIN_FEEDBACK_PENALTY = -5_000;
     private static final int SUCCESS_REWARD = 100;
     private static final int NOT_FOUND_PENALTY = -1_000;
@@ -124,6 +128,22 @@ public class RuntimeResourcePool {
         Map<String, ResourceInstance> requestBindings = new LinkedHashMap<>();
         enricher.enrichJson(data.getPathParamsPayload(), data, correlations, correlationSources, requestBindings, true);
         return enricher.enrichJson(processedPayload, data, correlations, correlationSources, requestBindings, false);
+    }
+
+    /**
+     * Returns the path/query parameters payload enriched with captured runtime resource identifiers
+     * without registering pending feedback.
+     *
+     * @param data service call data
+     * @return enriched path/query parameters payload
+     */
+    public synchronized String previewEnrichedPathParamsPayload(ServiceData data) {
+        if (!processingArguments.isReuseSuccessfulResources() || !data.isReplaceRefData() || resources.isEmpty()
+                || StringUtils.isBlank(data.getPathParamsPayload())) {
+            return data.getPathParamsPayload();
+        }
+        return enricher.enrichJson(data.getPathParamsPayload(), data,
+                new ArrayList<>(), new LinkedHashMap<>(), new LinkedHashMap<>(), true);
     }
 
     public synchronized Map<String, String> resolvePathParameters(ServiceData data) {
@@ -361,6 +381,7 @@ public class RuntimeResourcePool {
                 JsonElement root = JsonUtils.parseAsJsonElement(response.getBody());
                 if (root != null && root.isJsonObject()) {
                     ResourceValueExtractor.collectPrimitiveValues(root.getAsJsonObject(), "$.", "response.body.", pathValues);
+                    removeMutatedResponseValues(data, pathValues);
                     if (!pathValues.isEmpty()) {
                         addResource(data, pathValues);
                         return;
@@ -441,6 +462,7 @@ public class RuntimeResourcePool {
         Map<String, StoredValue> values = new LinkedHashMap<>(context.pathValues());
         ResourceValueExtractor.collectPrimitiveValues(
                 responseObject.value(), responseObject.sourcePrefix(), "response.body.", values);
+        removeMutatedResponseValues(context.data(), values);
         if (context.alignedRequestObjects()) {
             ResourceValueExtractor.collectPrimitiveValues(context.requestObjects().get(index), "$.", "request.body.", values);
         }
@@ -454,6 +476,41 @@ public class RuntimeResourcePool {
         }
         assignFallbackIdentifier(relativePath, Optional.ofNullable(context.locationIdentifier()), values);
         return values;
+    }
+
+    private static void removeMutatedResponseValues(ServiceData data, Map<String, StoredValue> values) {
+        if (!data.hasDeclaredMutation() || values.isEmpty()) {
+            return;
+        }
+        Set<String> mutatedPaths = data.getAllMutationTargets().stream()
+                .filter(target -> target.location() == RequestTarget.Location.BODY
+                        || target.location() == RequestTarget.Location.QUERY
+                        || target.location() == RequestTarget.Location.PATH)
+                .map(target -> normalizeFieldPath(target.name()))
+                .filter(StringUtils::isNotBlank)
+                .collect(Collectors.toSet());
+        if (mutatedPaths.isEmpty()) {
+            return;
+        }
+        values.entrySet().removeIf(entry -> isMutatedResponseValue(entry, mutatedPaths));
+    }
+
+    private static boolean isMutatedResponseValue(Map.Entry<String, StoredValue> entry, Set<String> mutatedPaths) {
+        if (!entry.getValue().sourceLocation().startsWith("response.body.")) {
+            return false;
+        }
+        String responsePath = normalizeFieldPath(entry.getKey());
+        return mutatedPaths.stream()
+                .anyMatch(mutated -> responsePath.equals(mutated) || responsePath.startsWith(mutated + "."));
+    }
+
+    private static String normalizeFieldPath(String fieldPath) {
+        if (StringUtils.isBlank(fieldPath)) {
+            return "";
+        }
+        String strippedRoot = RESPONSE_ROOT_PREFIX.matcher(fieldPath.trim()).replaceFirst("");
+        String normalized = ARRAY_INDEX_SEGMENT.matcher(strippedRoot).replaceAll("").replace('#', '.');
+        return normalized.toLowerCase(Locale.ROOT);
     }
 
     private void assignFallbackIdentifier(String relativePath, Optional<StoredValue> locationIdentifier,

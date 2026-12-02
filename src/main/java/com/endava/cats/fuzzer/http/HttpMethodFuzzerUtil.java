@@ -55,14 +55,15 @@ public class HttpMethodFuzzerUtil {
      * @param httpMethod The HTTP method for which fuzzing is being performed.
      */
     public void process(Fuzzer fuzzer, FuzzingData data, HttpMethod httpMethod) {
+        boolean allowNotImplemented = !HttpMethod.restMethods().contains(httpMethod);
         simpleExecutor.execute(
                 SimpleExecutorContext.builder()
                         .logger(logger)
                         .fuzzer(fuzzer)
-                        .expectedSpecificResponseCode("405")
+                        .expectedSpecificResponseCode(allowNotImplemented ? "405 or 501" : "405")
                         .payload(HttpMethod.requiresBody(httpMethod) ? data.getPayload() : "")
                         .scenario("Send a happy flow request with undocumented HTTP method: %s".formatted(httpMethod))
-                        .responseProcessor(this::checkResponse)
+                        .responseProcessor((response, fuzzingData) -> this.checkResponse(response, fuzzingData, allowNotImplemented))
                         .fuzzingData(data)
                         .httpMethod(httpMethod)
                         .mutationTarget(RequestTarget.httpMethod())
@@ -70,9 +71,12 @@ public class HttpMethodFuzzerUtil {
         );
     }
 
-    private void checkResponse(CatsResponse response, FuzzingData data) {
+    private void checkResponse(CatsResponse response, FuzzingData data, boolean allowNotImplemented) {
         if (response.getResponseCode() == 405) {
             this.handle405(response, data);
+        } else if (allowNotImplemented && response.getResponseCode() == 501) {
+            testCaseListener.reportResultInfo(logger, data, "Request failed as expected for http method [{}] with response code [{}]",
+                    response.getHttpMethod(), response.getResponseCode());
         } else if (ResponseCodeFamily.is2xxCode(response.getResponseCode())) {
             testCaseListener.reportResultError(logger, data, "Unexpected response code: %s".formatted(response.getResponseCode()), "Request succeeded unexpectedly for http method [{}]: expected [{}], actual [{}]",
                     response.getHttpMethod(), 405, response.getResponseCode());

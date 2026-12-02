@@ -79,6 +79,16 @@ class HttpMethodsFuzzerTest {
     }
 
     @Test
+    void shouldStillReportWarnWhenRestMethodReturns501() {
+        FuzzingData data = FuzzingData.builder().pathItem(new PathItem()).reqSchema(new StringSchema()).requestContentTypes(List.of("application/json")).build();
+        CatsResponse catsResponse = CatsResponse.builder().body("{}").responseCode(501).httpMethod("PUT").build();
+        Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(catsResponse);
+
+        httpMethodsFuzzer.fuzz(data);
+        Mockito.verify(testCaseListener, Mockito.times(7)).reportResultWarn(Mockito.any(), Mockito.any(), Mockito.anyString(), Mockito.anyString(), AdditionalMatchers.aryEq(new Object[]{"PUT", 405, 501}));
+    }
+
+    @Test
     void shouldHaveToString() {
         Assertions.assertThat(httpMethodsFuzzer).hasToString(httpMethodsFuzzer.getClass().getSimpleName());
     }

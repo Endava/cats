@@ -3161,6 +3161,33 @@ class RuntimeResourcePoolTest {
         Assertions.assertThat(resourcePool.successfulExchanges("/bulk-500", HttpMethod.POST)).hasSize(1);
     }
 
+    @Test
+    void shouldNotHarvestEchoedMutatedBodyFieldIntoPoolWhileKeepingServerGeneratedId() {
+        enableResourceReuse();
+        ServiceData fuzzedPost = ServiceData.builder()
+                .relativePath("/routing-rules")
+                .contractPath("/routing-rules")
+                .originalPayload("{\"pspId\":\"psp-valid\",\"config\":{\"pspId\":\"psp-valid\",\"label\":\"ok\"}}")
+                .payload("{\"pspId\":9223372036854775807,\"config\":{\"pspId\":9223372036854775807,\"label\":\"ok\"}}")
+                .queryParams(Set.of())
+                .httpMethod(HttpMethod.POST)
+                .contentType("application/json")
+                .mutationTargets(List.of(RequestTarget.body("pspId"), RequestTarget.body("config#pspId")))
+                .build();
+
+        resourcePool.observe(
+                fuzzedPost,
+                request("POST", "/routing-rules", fuzzedPost.getPayload()),
+                response(201, "{\"id\":\"rule-1\",\"pspId\":\"9223372036854775807\",\"config\":{\"pspId\":\"9223372036854775807\",\"label\":\"ok\"}}"));
+
+        Assertions.assertThat(resourcePool.isKnownPoolValue("rule-1")).isTrue();
+        Assertions.assertThat(resourcePool.isKnownPoolValue("9223372036854775807")).isFalse();
+
+        ServiceData followUpPost = postData("/routing-rules", "{\"pspId\":\"fresh-psp\"}");
+        RuntimeResourcePool.ResolvedRequest enriched = resourcePool.enrich(followUpPost, followUpPost.getPayload());
+        Assertions.assertThat(enriched.payload()).doesNotContain("9223372036854775807");
+    }
+
     private void enableResourceReuse() {
         ReflectionTestUtils.setField(processingArguments, "reuseSuccessfulResources", true);
     }

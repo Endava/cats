@@ -8,11 +8,13 @@ import com.endava.cats.io.ServiceCaller;
 import com.endava.cats.io.ServiceData;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.FuzzingData;
+import com.endava.cats.model.RequestTarget;
 import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.report.TestReportsGenerator;
 import com.endava.cats.util.CatsRandom;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.mockito.InjectSpy;
+import io.swagger.v3.oas.models.media.IntegerSchema;
 import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.media.StringSchema;
 import org.assertj.core.api.Assertions;
@@ -111,7 +113,7 @@ class InsecureDirectObjectReferencesFuzzerTest {
         RuntimeResourcePool pool = Mockito.mock(RuntimeResourcePool.class);
         Mockito.when(pool.previewEnrichedPayload(Mockito.any(), Mockito.anyString()))
                 .thenReturn("{\"orderId\":\"100\"}");
-        Mockito.when(pool.isKnownPoolValue(BigInteger.valueOf(101))).thenReturn(true);
+        Mockito.when(pool.isKnownPoolValue("101")).thenReturn(true);
         InsecureDirectObjectReferencesFuzzer poolAwareFuzzer =
                 new InsecureDirectObjectReferencesFuzzer(simpleExecutor, testCaseListener, null, pool);
 
@@ -160,8 +162,104 @@ class InsecureDirectObjectReferencesFuzzerTest {
         Mockito.verify(serviceCaller, Mockito.atLeastOnce()).call(captor.capture());
         List<String> payloads = captor.getAllValues().stream().map(ServiceData::getPayload).toList();
         Assertions.assertThat(payloads)
-                .anyMatch(payload -> payload.contains("100000000000000000000000000"))
-                .anyMatch(payload -> payload.contains("99999999999999999999999998"));
+                .anyMatch(payload -> payload.contains("\"100000000000000000000000000\""))
+                .anyMatch(payload -> payload.contains("\"99999999999999999999999998\""));
+    }
+
+    @Test
+    void shouldPreserveStringAndNumericJsonTypesForNumericAlternativeIds() {
+        Map<String, Schema> stringReqTypes = Map.of("pspId", new StringSchema());
+        FuzzingData stringData = FuzzingData.builder()
+                .reqSchema(new StringSchema())
+                .requestPropertyTypes(stringReqTypes)
+                .requestContentTypes(List.of("application/json"))
+                .responseCodes(Set.of("200", "403"))
+                .method(HttpMethod.GET)
+                .build();
+        ReflectionTestUtils.setField(stringData, "processedPayload", "{\"pspId\":\"9223372036854775807\"}");
+        Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(CatsResponse.builder().body("{}").responseCode(403).build());
+
+        idorFuzzer.fuzz(stringData);
+
+        ArgumentCaptor<ServiceData> stringCaptor = ArgumentCaptor.forClass(ServiceData.class);
+        Mockito.verify(serviceCaller, Mockito.atLeastOnce()).call(stringCaptor.capture());
+        List<String> stringPayloads = stringCaptor.getAllValues().stream().map(ServiceData::getPayload).toList();
+        Assertions.assertThat(stringPayloads)
+                .allMatch(payload -> payload.matches("\\{\"pspId\":\"\\d+\"}"));
+
+        Mockito.reset(serviceCaller);
+        Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(CatsResponse.builder().body("{}").responseCode(403).build());
+        Map<String, Schema> integerReqTypes = Map.of("orderId", new IntegerSchema());
+        FuzzingData integerData = FuzzingData.builder()
+                .reqSchema(new IntegerSchema())
+                .requestPropertyTypes(integerReqTypes)
+                .requestContentTypes(List.of("application/json"))
+                .responseCodes(Set.of("200", "403"))
+                .method(HttpMethod.GET)
+                .build();
+        ReflectionTestUtils.setField(integerData, "processedPayload", "{\"orderId\":42}");
+
+        idorFuzzer.fuzz(integerData);
+
+        ArgumentCaptor<ServiceData> integerCaptor = ArgumentCaptor.forClass(ServiceData.class);
+        Mockito.verify(serviceCaller, Mockito.atLeastOnce()).call(integerCaptor.capture());
+        List<String> integerPayloads = integerCaptor.getAllValues().stream().map(ServiceData::getPayload).toList();
+        Assertions.assertThat(integerPayloads)
+                .allMatch(payload -> payload.matches("\\{\"orderId\":\\d+}"));
+    }
+
+    @Test
+    void shouldNotFlagBodyIdFieldsOnPostOrPutWithoutUnpinnedUrlIdParameters() {
+        Map<String, Schema> reqTypes = Map.of("pspId", new StringSchema(), "name", new StringSchema());
+        FuzzingData postData = FuzzingData.builder()
+                .path("/routing-rules")
+                .contractPath("/routing-rules")
+                .reqSchema(new StringSchema())
+                .requestPropertyTypes(reqTypes)
+                .requestContentTypes(List.of("application/json"))
+                .responseCodes(Set.of("201"))
+                .method(HttpMethod.POST)
+                .build();
+        ReflectionTestUtils.setField(postData, "processedPayload", "{\"pspId\":\"psp-123\",\"name\":\"rule\"}");
+
+        idorFuzzer.fuzz(postData);
+
+        Mockito.verifyNoInteractions(serviceCaller);
+    }
+
+    @Test
+    void shouldFuzzPathIdParameterOnPutAndPreserveRequestBody() {
+        FilesArguments filesArguments = Mockito.mock(FilesArguments.class);
+        Mockito.when(filesArguments.getRefData("/route-owners/{routeOwnerId}/routing-rules/{ruleId}"))
+                .thenReturn(Map.of("routeOwnerId", "owner-1"));
+        InsecureDirectObjectReferencesFuzzer refDataAwareFuzzer =
+                new InsecureDirectObjectReferencesFuzzer(simpleExecutor, testCaseListener, filesArguments);
+
+        Map<String, Schema> reqTypes = Map.of("pspId", new StringSchema());
+        FuzzingData putData = FuzzingData.builder()
+                .path("/route-owners/{routeOwnerId}/routing-rules/{ruleId}")
+                .contractPath("/route-owners/{routeOwnerId}/routing-rules/{ruleId}")
+                .pathParamsPayload("{\"routeOwnerId\":\"owner-1\",\"ruleId\":\"rule-100\"}")
+                .reqSchema(new StringSchema())
+                .requestPropertyTypes(reqTypes)
+                .requestContentTypes(List.of("application/json"))
+                .responseCodes(Set.of("200", "404"))
+                .method(HttpMethod.PUT)
+                .build();
+        ReflectionTestUtils.setField(putData, "processedPayload", "{\"pspId\":\"psp-123\"}");
+        Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(CatsResponse.builder().body("{}").responseCode(404).build());
+
+        refDataAwareFuzzer.fuzz(putData);
+
+        ArgumentCaptor<ServiceData> captor = ArgumentCaptor.forClass(ServiceData.class);
+        Mockito.verify(serviceCaller, Mockito.atLeastOnce()).call(captor.capture());
+        Assertions.assertThat(captor.getAllValues())
+                .allSatisfy(serviceData -> {
+                    Assertions.assertThat(serviceData.getPayload()).isEqualTo("{\"pspId\":\"psp-123\"}");
+                    Assertions.assertThat(serviceData.getPathParamsPayload()).contains("\"routeOwnerId\":\"owner-1\"");
+                    Assertions.assertThat(serviceData.getPathParamsPayload()).doesNotContain("\"ruleId\":\"rule-100\"");
+                    Assertions.assertThat(serviceData.getAllMutationTargets()).containsExactly(RequestTarget.path("ruleId"));
+                });
     }
 
     @Test
@@ -484,5 +582,49 @@ class InsecureDirectObjectReferencesFuzzerTest {
         Mockito.verify(testCaseListener, Mockito.atLeastOnce()).reportResultInfo(
                 Mockito.any(), Mockito.eq(data), Mockito.eq("Heuristic IDOR check inconclusive"),
                 Mockito.any(Object[].class));
+    }
+
+    @Test
+    void shouldNotReusePostCreatedAlternativeIdsOnSubsequentGet() {
+        FuzzingData postData = FuzzingData.builder()
+                .path("/route-owners/{routeOwnerId}/routing-rules")
+                .contractPath("/route-owners/{routeOwnerId}/routing-rules")
+                .pathParamsPayload("{\"routeOwnerId\":\"owner_abc\"}")
+                .reqSchema(new StringSchema())
+                .requestPropertyTypes(Map.of("name", new StringSchema()))
+                .requestContentTypes(List.of("application/json"))
+                .responseCodes(Set.of("201"))
+                .method(HttpMethod.POST)
+                .build();
+        ReflectionTestUtils.setField(postData, "processedPayload", "{\"name\":\"rule\"}");
+        Mockito.when(serviceCaller.call(Mockito.any())).thenAnswer(invocation -> {
+            ServiceData sd = invocation.getArgument(0);
+            return CatsResponse.builder().body(sd.getPathParamsPayload()).responseCode(201).build();
+        });
+
+        idorFuzzer.fuzz(postData);
+
+        Mockito.reset(serviceCaller);
+        Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(CatsResponse.builder().body("[]").responseCode(200).build());
+        FuzzingData getData = FuzzingData.builder()
+                .path("/route-owners/{routeOwnerId}/routing-rules")
+                .contractPath("/route-owners/{routeOwnerId}/routing-rules")
+                .reqSchema(new StringSchema())
+                .requestPropertyTypes(Map.of("routeOwnerId", new StringSchema()))
+                .requestContentTypes(List.of("application/json"))
+                .responseCodes(Set.of("200"))
+                .method(HttpMethod.GET)
+                .build();
+        ReflectionTestUtils.setField(getData, "processedPayload", "{\"routeOwnerId\":\"owner_abc\"}");
+
+        idorFuzzer.fuzz(getData);
+
+        ArgumentCaptor<ServiceData> getCaptor = ArgumentCaptor.forClass(ServiceData.class);
+        Mockito.verify(serviceCaller, Mockito.atLeastOnce()).call(getCaptor.capture());
+        List<String> getPayloads = getCaptor.getAllValues().stream().map(ServiceData::getPayload).toList();
+        Assertions.assertThat(getPayloads)
+                .noneMatch(p -> p.contains("owner_abc_other"))
+                .noneMatch(p -> p.contains("other_owner_abc"))
+                .noneMatch(p -> p.contains("test_user_id"));
     }
 }

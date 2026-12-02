@@ -74,6 +74,12 @@ public class SimpleExecutorContext {
     String payload;
 
     /**
+     * A modified path/query parameters payload for body-carrying HTTP methods. When null,
+     * {@code fuzzingData.getPathParamsPayload()} is used.
+     */
+    String pathParamsPayload;
+
+    /**
      * You can override the list of headers by populating the {@code headers} field.
      * This is useful when adding additional headers on top of the one supplied inside3 the API specs.
      */

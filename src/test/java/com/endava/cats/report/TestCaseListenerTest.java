@@ -1736,6 +1736,32 @@ class TestCaseListenerTest {
         Assertions.assertThat(catsGlobalContext.getSuccessfulDeletes()).isEmpty();
     }
 
+    @ParameterizedTest
+    @CsvSource({"PATH,ruleId", "QUERY,filter", "HTTP_METHOD,Request method"})
+    void shouldNotStoreDeleteResponseWhenUrlWasMutated(RequestTarget.Location location, String targetName) {
+        CatsTestCase testCase = new CatsTestCase();
+        testCase.setResponse(CatsResponse.builder().responseCode(204).build());
+        testCase.setRequest(CatsRequest.builder().httpMethod("DELETE").url("http://localhost/rules/zalgo%07").build());
+        testCase.getRequestProvenance().addMutationTargets(List.of(new RequestTarget(location, targetName)));
+
+        catsGlobalContext.getSuccessfulDeletes().clear();
+        testCaseListener.storeSuccessfulDelete(testCase);
+        Assertions.assertThat(catsGlobalContext.getSuccessfulDeletes()).isEmpty();
+    }
+
+    @Test
+    void shouldStoreDeleteResponseWhenOnlyHeaderWasMutated() {
+        CatsTestCase testCase = new CatsTestCase();
+        testCase.setResponse(CatsResponse.builder().responseCode(204).build());
+        testCase.setRequest(CatsRequest.builder().httpMethod("DELETE").url("http://localhost/rules/42").build());
+        testCase.getRequestProvenance().addMutationTargets(List.of(RequestTarget.header("X-Extra")));
+
+        catsGlobalContext.getSuccessfulDeletes().clear();
+        testCaseListener.storeSuccessfulDelete(testCase);
+        Assertions.assertThat(catsGlobalContext.getSuccessfulDeletes()).containsExactly("http://localhost/rules/42");
+        catsGlobalContext.getSuccessfulDeletes().clear();
+    }
+
     @Test
     void shouldReturnDefaultResponseCodeFamilyWhenConfigNotFound() {
         catsGlobalContext.getFuzzersConfiguration().put("AnotherDummy.expectedResponseCode", "999");

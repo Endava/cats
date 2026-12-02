@@ -136,6 +136,9 @@ public class SimpleExecutor {
                 .relativePath(context.getPath())
                 .headers(context.getHeaders())
                 .payload(context.getPayload())
+                .pathParamsPayload(context.getPathParamsPayload() != null
+                        ? context.getPathParamsPayload()
+                        : context.getFuzzingData().getPathParamsPayload())
                 .httpMethod(context.getHttpMethod())
                 .replaceRefData(context.isReplaceRefData())
                 .skippedHeaders(context.getSkippedHeaders())

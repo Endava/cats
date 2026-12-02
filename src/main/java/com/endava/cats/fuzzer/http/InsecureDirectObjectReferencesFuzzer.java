@@ -14,24 +14,35 @@ import com.endava.cats.io.ServiceData;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.CatsResultFactory;
 import com.endava.cats.model.FuzzingData;
+import com.endava.cats.model.RequestTarget;
 import com.endava.cats.model.RequestTargetResolver;
 import com.endava.cats.report.TestCaseListener;
+import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.CatsRandom;
 import com.endava.cats.util.CatsUtil;
 import com.endava.cats.util.ConsoleUtils;
 import com.endava.cats.util.JsonUtils;
+import com.endava.cats.util.OpenApiUtils;
 import com.google.gson.JsonElement;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
+import io.swagger.v3.oas.models.Operation;
+import io.swagger.v3.oas.models.media.Schema;
+import io.swagger.v3.oas.models.parameters.Parameter;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
+import org.apache.commons.lang3.StringUtils;
 
 import java.math.BigInteger;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /**
  * Fuzzer that detects Insecure Direct Object Reference (IDOR) vulnerabilities.
@@ -57,6 +68,7 @@ public class InsecureDirectObjectReferencesFuzzer implements Fuzzer {
     private final TestCaseListener testCaseListener;
     private final FilesArguments filesArguments;
     private final RuntimeResourcePool runtimeResourcePool;
+    private final Set<String> selfCreatedAlternativeIds = ConcurrentHashMap.newKeySet();
 
     /**
      * Creates a new InsecureDirectObjectReferencesFuzzer instance.
@@ -88,6 +100,10 @@ public class InsecureDirectObjectReferencesFuzzer implements Fuzzer {
 
     @Override
     public void fuzz(FuzzingData data) {
+        if (HttpMethod.requiresBody(data.getMethod())) {
+            fuzzBodyMethodUrlIdParameters(data);
+            return;
+        }
         Set<String> allFields = data.getRequestPropertyTypes().keySet();
         List<String> idFields = findIdFields(allFields);
 
@@ -106,6 +122,117 @@ public class InsecureDirectObjectReferencesFuzzer implements Fuzzer {
                 LOGGER.skip("Field {} is reference data, skipping", idField);
             }
         }
+    }
+
+    private void fuzzBodyMethodUrlIdParameters(FuzzingData data) {
+        Set<String> pathVariables = extractPathVariables(data.getPath());
+        Set<String> urlParams = new LinkedHashSet<>(pathVariables);
+        if (data.getQueryParams() != null) {
+            urlParams.addAll(data.getQueryParams());
+        }
+        List<String> idParams = findIdFields(urlParams);
+        if (idParams.isEmpty()) {
+            LOGGER.skip("No ID-like URL parameters found for {} request", data.getMethod());
+            return;
+        }
+        LOGGER.info("Found {} ID-like URL parameter(s) to test for IDOR on {}: {}", idParams.size(), data.getMethod(), idParams);
+        for (String idParam : idParams) {
+            if (FilesArguments.isRefDataField(filesArguments, data.getPath(), data.getMethod(), idParam)) {
+                LOGGER.skip("Parameter {} is reference data, skipping", idParam);
+                continue;
+            }
+            fuzzUrlIdParameter(data, idParam, pathVariables.contains(idParam));
+        }
+    }
+
+    private void fuzzUrlIdParameter(FuzzingData data, String idParam, boolean pathParameter) {
+        String rawPathParams = data.getPathParamsPayload();
+        if (StringUtils.isBlank(rawPathParams) || !JsonUtils.isValidJson(rawPathParams)) {
+            LOGGER.debug("No path/query parameters payload available for {}, skipping", idParam);
+            return;
+        }
+        String enrichedPathParams = resolveBasePathParamsPayload(data);
+        Object currentValue = JsonUtils.getVariableFromJson(enrichedPathParams, idParam);
+        if (JsonUtils.isNotSet(String.valueOf(currentValue))) {
+            currentValue = JsonUtils.getVariableFromJson(rawPathParams, idParam);
+        }
+        if (JsonUtils.isNotSet(String.valueOf(currentValue))) {
+            LOGGER.debug("Parameter {} has no value set, skipping", idParam);
+            return;
+        }
+        Object resolvedCurrentValue = currentValue;
+        boolean stringTyped = isStringTypedSchema(findParameterSchema(data, idParam), resolvedCurrentValue);
+        List<Object> alternativeIds = generateAlternativeIds(resolvedCurrentValue, stringTyped);
+        RequestTarget mutationTarget = pathParameter ? RequestTarget.path(idParam) : RequestTarget.query(idParam);
+
+        for (Object alternativeId : alternativeIds) {
+            String fuzzedPathParams = CatsUtil.justReplaceField(rawPathParams, idParam, alternativeId).json();
+            simpleExecutor.execute(
+                    SimpleExecutorContext.builder()
+                            .expectedResponseCode(ResponseCodeFamilyPredefined.FOURXX_AA)
+                            .fuzzingData(data)
+                            .logger(LOGGER)
+                            .scenario("Replace ID parameter [%s] with alternative value [%s] to test for IDOR vulnerability. Original value: [%s]"
+                                    .formatted(idParam, alternativeId, resolvedCurrentValue))
+                            .fuzzer(this)
+                            .payload(data.getPayload())
+                            .pathParamsPayload(fuzzedPathParams)
+                            .mutationTargets(List.of(mutationTarget))
+                            .responseProcessor((response, fuzzingData) ->
+                                    checkForIdorVulnerability(response, fuzzingData, resolvedCurrentValue, alternativeId))
+                            .build()
+            );
+        }
+    }
+
+    private String resolveBasePathParamsPayload(FuzzingData data) {
+        if (runtimeResourcePool == null || StringUtils.isBlank(data.getPathParamsPayload())) {
+            return data.getPathParamsPayload();
+        }
+        try {
+            return Optional.ofNullable(runtimeResourcePool.previewEnrichedPathParamsPayload(ServiceData.from(data).build()))
+                    .orElse(data.getPathParamsPayload());
+        } catch (RuntimeException _) {
+            return data.getPathParamsPayload();
+        }
+    }
+
+    private static Set<String> extractPathVariables(String path) {
+        if (StringUtils.isBlank(path)) {
+            return Set.of();
+        }
+        Set<String> variables = new LinkedHashSet<>();
+        Arrays.stream(OpenApiUtils.getPathElements(path))
+                .filter(segment -> segment.startsWith("{") && segment.endsWith("}") && segment.length() > 2)
+                .map(segment -> segment.substring(1, segment.length() - 1))
+                .forEach(variables::add);
+        return variables;
+    }
+
+    private static Schema<?> findParameterSchema(FuzzingData data, String paramName) {
+        if (data.getPathItem() == null) {
+            return null;
+        }
+        Operation operation = data.getMethod() != null ? HttpMethod.getOperation(data.getMethod(), data.getPathItem()) : null;
+        Stream<Parameter> pathParams = Optional.ofNullable(data.getPathItem().getParameters()).stream().flatMap(List::stream);
+        Stream<Parameter> opParams = operation != null && operation.getParameters() != null
+                ? operation.getParameters().stream() : Stream.empty();
+        return Stream.concat(opParams, pathParams)
+                .map(param -> resolveParameter(data, param))
+                .filter(param -> param != null && paramName.equals(param.getName()))
+                .map(Parameter::getSchema)
+                .filter(schema -> schema != null)
+                .findFirst()
+                .orElse(null);
+    }
+
+    private static Parameter resolveParameter(FuzzingData data, Parameter parameter) {
+        if (parameter == null || StringUtils.isBlank(parameter.get$ref()) || data.getOpenApi() == null
+                || data.getOpenApi().getComponents() == null || data.getOpenApi().getComponents().getParameters() == null) {
+            return parameter;
+        }
+        return data.getOpenApi().getComponents().getParameters()
+                .getOrDefault(CatsModelUtils.getSimpleRef(parameter.get$ref()), parameter);
     }
 
     private List<String> findIdFields(Set<String> allFields) {
@@ -145,7 +272,8 @@ public class InsecureDirectObjectReferencesFuzzer implements Fuzzer {
         }
 
         Object resolvedCurrentValue = currentValue;
-        List<Object> alternativeIds = generateAlternativeIds(resolvedCurrentValue);
+        boolean stringTyped = isStringTypedField(data, idField, resolvedCurrentValue);
+        List<Object> alternativeIds = generateAlternativeIds(resolvedCurrentValue, stringTyped);
 
         for (Object alternativeId : alternativeIds) {
             String fuzzedPayload = CatsUtil.justReplaceField(data.getPayload(), idField, alternativeId).json();
@@ -179,7 +307,24 @@ public class InsecureDirectObjectReferencesFuzzer implements Fuzzer {
         }
     }
 
-    private List<Object> generateAlternativeIds(Object currentValue) {
+    private static boolean isStringTypedField(FuzzingData data, String idField, Object currentValue) {
+        Schema<?> schema = data.getRequestPropertyTypes() != null ? data.getRequestPropertyTypes().get(idField) : null;
+        return isStringTypedSchema(schema, currentValue);
+    }
+
+    private static boolean isStringTypedSchema(Schema<?> schema, Object currentValue) {
+        if (schema != null) {
+            if (CatsModelUtils.isStringSchema(schema)) {
+                return true;
+            }
+            if (CatsModelUtils.isNumberSchema(schema) || CatsModelUtils.isIntegerSchema(schema)) {
+                return false;
+            }
+        }
+        return currentValue instanceof String;
+    }
+
+    private List<Object> generateAlternativeIds(Object currentValue, boolean stringTyped) {
         List<Object> alternatives = new ArrayList<>();
         String valueStr = String.valueOf(currentValue);
 
@@ -189,11 +334,15 @@ public class InsecureDirectObjectReferencesFuzzer implements Fuzzer {
             alternatives.add("11111111-1111-1111-1111-111111111111");
         } else if (NUMERIC_ID_PATTERN.matcher(valueStr).matches()) {
             BigInteger numericValue = new BigInteger(valueStr);
-            alternatives.add(numericValue.add(BigInteger.ONE));
-            alternatives.add(numericValue.subtract(BigInteger.ONE));
-            alternatives.add(1L);
-            alternatives.add(0L);
-            alternatives.add(NumberGenerator.generateRandomLong(1, 999999));
+            List<Object> numericAlternatives = List.of(
+                    numericValue.add(BigInteger.ONE),
+                    numericValue.subtract(BigInteger.ONE),
+                    1L,
+                    0L,
+                    NumberGenerator.generateRandomLong(1, 999999));
+            numericAlternatives.stream()
+                    .map(candidate -> stringTyped ? String.valueOf(candidate) : candidate)
+                    .forEach(alternatives::add);
         } else {
             alternatives.add(valueStr + "_other");
             alternatives.add("other_" + valueStr);
@@ -203,6 +352,7 @@ public class InsecureDirectObjectReferencesFuzzer implements Fuzzer {
 
         return alternatives.stream()
                 .filter(alternative -> !String.valueOf(alternative).equals(valueStr))
+                .filter(alternative -> !selfCreatedAlternativeIds.contains(String.valueOf(alternative)))
                 .filter(alternative -> runtimeResourcePool == null || !runtimeResourcePool.isKnownPoolValue(alternative))
                 .distinct()
                 .toList();
@@ -212,6 +362,9 @@ public class InsecureDirectObjectReferencesFuzzer implements Fuzzer {
         int responseCode = response.getResponseCode();
 
         if (ResponseCodeFamily.is2xxCode(responseCode)) {
+            if (data.getMethod() == HttpMethod.POST) {
+                selfCreatedAlternativeIds.add(String.valueOf(alternativeId));
+            }
             if (isUnverifiableSuccessfulResponse(response)) {
                 testCaseListener.reportResultInfo(LOGGER, data,
                         "Heuristic IDOR check inconclusive",

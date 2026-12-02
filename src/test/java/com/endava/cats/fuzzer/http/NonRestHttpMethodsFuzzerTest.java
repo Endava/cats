@@ -60,6 +60,17 @@ class NonRestHttpMethodsFuzzerTest {
     }
 
     @Test
+    void shouldReportInfoWhenNonRestMethodReturns501NotImplemented() {
+        FuzzingData data = FuzzingData.builder().pathItem(new PathItem()).reqSchema(new StringSchema()).requestContentTypes(List.of("application/json")).build();
+        CatsResponse catsResponse = CatsResponse.builder().body("").responseCode(501).httpMethod("CONNECT").build();
+        Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(catsResponse);
+
+        nonRestHttpMethodsFuzzer.fuzz(data);
+        Mockito.verify(testCaseListener, Mockito.times(17)).reportResultInfo(Mockito.any(), Mockito.any(), Mockito.anyString(), AdditionalMatchers.aryEq(new Object[]{"CONNECT", 501}));
+        Mockito.verify(testCaseListener, Mockito.never()).reportResultWarn(Mockito.any(), Mockito.any(), Mockito.anyString(), Mockito.anyString(), Mockito.any());
+    }
+
+    @Test
     void shouldCallServiceAndReportWarnWhenServiceRespondsWith400() {
         FuzzingData data = FuzzingData.builder().pathItem(new PathItem()).reqSchema(new StringSchema()).requestContentTypes(List.of("application/json")).build();
         CatsResponse catsResponse = CatsResponse.builder().body("{}").responseCode(400).httpMethod("POST").headers(List.of(new KeyValuePair<>("Allow","GET"))).build();

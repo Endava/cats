@@ -1441,10 +1441,20 @@ public class TestCaseListener {
     }
 
     void storeSuccessfulDelete(CatsTestCase testCase) {
-        if (ResponseCodeFamily.is2xxCode(testCase.getResponse().getResponseCode()) && HttpMethod.DELETE.name().equalsIgnoreCase(testCase.getRequest().getHttpMethod())) {
+        if (ResponseCodeFamily.is2xxCode(testCase.getResponse().getResponseCode())
+                && HttpMethod.DELETE.name().equalsIgnoreCase(testCase.getRequest().getHttpMethod())
+                && !hasMutatedDeleteUrl(testCase)) {
             globalContext.getSuccessfulDeletes().add(testCase.getRequest().getUrl());
             logger.note("Storing successful DELETE: {}", testCase.getRequest().getUrl());
         }
+    }
+
+    private static boolean hasMutatedDeleteUrl(CatsTestCase testCase) {
+        return testCase.getMutationTargets().stream()
+                .map(RequestTarget::location)
+                .anyMatch(location -> location == RequestTarget.Location.PATH
+                        || location == RequestTarget.Location.QUERY
+                        || location == RequestTarget.Location.HTTP_METHOD);
     }
 
     /**
