@@ -360,4 +360,42 @@ class OpenApiUtilsTest {
                 .containsExactly("multipart/form-data");
     }
 
+    @Test
+    void shouldReparseOpenApiV3SpecWithDuplicateJsonKeysWithoutFallingBackToSwagger2(@TempDir Path tempDir) throws Exception {
+        Path spec = tempDir.resolve("duplicate-keys.json");
+        Files.writeString(spec, """
+                {
+                  "openapi": "3.0.0",
+                  "info": { "title": "Blog", "version": "1.0" },
+                  "paths": {
+                    "/api/albums": {
+                      "get": { "responses": { "200": { "description": "first" } } },
+                      "get": { "responses": { "200": { "description": "second" } } },
+                      "post": {
+                        "requestBody": {
+                          "content": {
+                            "application/json": {
+                              "schema": {
+                                "type": "object",
+                                "properties": { "title": { "type": "string" } }
+                              }
+                            }
+                          }
+                        },
+                        "responses": { "201": { "description": "created" } }
+                      }
+                    }
+                  }
+                }
+                """);
+
+        OpenApiParseResult parseResult = OpenApiUtils.readAsParseResult(spec.toString());
+        OpenAPI openAPI = parseResult.getSwaggerParseResult().getOpenAPI();
+
+        Assertions.assertThat(parseResult.getVersion()).isEqualTo(OpenApiParseResult.OpenApiVersion.V30);
+        Assertions.assertThat(openAPI.getPaths().get("/api/albums").getPost().getRequestBody()).isNotNull();
+        Assertions.assertThat(openAPI.getPaths().get("/api/albums").getPost().getRequestBody().getContent())
+                .containsKey("application/json");
+    }
+
 }

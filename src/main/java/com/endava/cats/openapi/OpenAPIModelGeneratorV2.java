@@ -11,6 +11,7 @@ import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.WordUtils;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
+import com.fasterxml.jackson.databind.JsonNode;
 import io.swagger.v3.oas.models.media.Discriminator;
 import io.swagger.v3.oas.models.media.Schema;
 import lombok.Getter;
@@ -30,6 +31,7 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -838,7 +840,7 @@ public class OpenAPIModelGeneratorV2 {
         Schema itemSchema = getArrayItemsOrDefault(schema);
         int arraySize = getArrayLength(schema);
         List<GeneratedExample> arrayExamples = generateArrayExamples(propertyName, itemSchema, arraySize,
-                item -> unwrapArrayItem(propertyName, item), Boolean.TRUE.equals(schema.getUniqueItems()));
+                item -> unwrapArrayItem(propertyName, item, itemSchema), Boolean.TRUE.equals(schema.getUniqueItems()));
 
         for (GeneratedExample arrayExample : arrayExamples) {
             Map<String, Object> newExample = new HashMap<>();
@@ -849,12 +851,12 @@ public class OpenAPIModelGeneratorV2 {
         return examples;
     }
 
-    private Object unwrapArrayItem(String propertyName, Object itemExample) {
+    private Object unwrapArrayItem(String propertyName, Object itemExample, Schema<?> itemSchema) {
         Object toAdd = itemExample;
         if (itemExample instanceof Map map) {
             // Attempt to unwrap primitive value
             Object value = map.get(propertyName);
-            if (value == null && map.size() == 1) {
+            if (value == null && map.size() == 1 && !isObjectLikeArrayItem(itemSchema)) {
                 value = map.values().iterator().next(); // fallback for primitive map
             }
             toAdd = value != null ? value : itemExample;
@@ -870,6 +872,20 @@ public class OpenAPIModelGeneratorV2 {
         }
 
         return toAdd;
+    }
+
+    private boolean isObjectLikeArrayItem(Schema<?> itemSchema) {
+        if (itemSchema == null) {
+            return false;
+        }
+        Schema<?> referenced = itemSchema.get$ref() != null
+                ? globalContext.getSchemaFromReference(itemSchema.get$ref())
+                : null;
+        Schema<?> resolved = referenced != null ? referenced : itemSchema;
+        return CatsModelUtils.isObjectSchema(resolved)
+                || CatsModelUtils.isMapSchema(resolved)
+                || hasNonEmptyProperties(resolved)
+                || CatsModelUtils.isComposedSchema(resolved);
     }
 
     int getArrayLength(Schema<?> property) {
@@ -945,11 +961,18 @@ public class OpenAPIModelGeneratorV2 {
         List<GeneratedExample> valueExamples = resolvePropertyToExamples("value", additionalProperties);
         GeneratedExample lastValue = null;
         for (GeneratedExample valueExample : valueExamples) {
-            mapExample.put("key", valueExample.value());
+            mapExample.put("key", unwrapMapValueExample("value", valueExample.value(), additionalProperties));
             lastValue = valueExample;
         }
         return new GeneratedExample(mapExample,
                 lastValue == null ? Collections.emptySet() : lastValue.requiredFields());
+    }
+
+    private Object unwrapMapValueExample(String syntheticKey, Object value, Schema<?> valueSchema) {
+        if (value instanceof Map<?, ?> map && map.size() == 1 && map.containsKey(syntheticKey) && !isObjectLikeArrayItem(valueSchema)) {
+            return map.get(syntheticKey);
+        }
+        return value;
     }
 
     private void addRefExample(String propertyName, Schema property, List<GeneratedExample> examples) {
@@ -1176,6 +1199,14 @@ public class OpenAPIModelGeneratorV2 {
                     .orElse("");
         }
 
+        if (result.isEmpty() && !CatsUtil.isEmpty(resolveInnerSchema.getEnum())) {
+            return resolveInnerSchema.getEnum().stream()
+                    .filter(Objects::nonNull)
+                    .map(Object::toString)
+                    .findFirst()
+                    .orElse("");
+        }
+
         // If still empty, try to infer from schema name (for allOf pattern without explicit mapping)
         // Detect casing convention from enum values or existing discriminator mappings
         if (result.isEmpty() && name != null) {
@@ -1328,8 +1359,11 @@ public class OpenAPIModelGeneratorV2 {
     }
 
     private <T> Object generateStringValue(String propertyName, Schema<T> propertySchema) {
-        if (propertyName == null || syntheticSchema(propertyName) || !CatsModelUtils.isStringSchema(propertySchema)) {
+        if (propertyName == null || !CatsModelUtils.isStringSchema(propertySchema)) {
             return null;
+        }
+        if (syntheticSchema(propertyName)) {
+            return propertySchema.getFormat() != null ? validDataFormat.generate(propertySchema, "") : null;
         }
         String isoTimestamp = inferUnformattedTemporalValue(propertyName, propertySchema);
         if (isoTimestamp != null) {
@@ -1380,11 +1414,36 @@ public class OpenAPIModelGeneratorV2 {
             return enumValues.getFirst(); // fallback if all were null
         }
 
-        if (propertySchema.getDefault() != null && useDefaults) {
+        if (propertySchema.getDefault() != null && useDefaults && isValidDefaultValue(propertySchema, propertySchema.getDefault())) {
             return propertySchema.getDefault();
         }
 
         return null;
+    }
+
+    private static boolean isValidDefaultValue(Schema<?> schema, Object defaultValue) {
+        if (!(defaultValue instanceof String str)) {
+            return true;
+        }
+        int length = str.codePointCount(0, str.length());
+        if (schema.getMinLength() != null && length < schema.getMinLength()) {
+            return false;
+        }
+        if (schema.getMaxLength() != null && length > schema.getMaxLength()) {
+            return false;
+        }
+        if (schema.getPattern() != null && !matchesSchemaPattern(schema.getPattern(), str)) {
+            return false;
+        }
+        return CatsModelUtils.isValueMatchingFormat(schema, str);
+    }
+
+    private static boolean matchesSchemaPattern(String pattern, String value) {
+        try {
+            return StringGenerator.containsPattern(value, Pattern.compile(pattern));
+        } catch (PatternSyntaxException _) {
+            return true;
+        }
     }
 
     private boolean syntheticSchema(String currentProperty) {
@@ -1395,6 +1454,11 @@ public class OpenAPIModelGeneratorV2 {
         if (example == null) {
             return null;
         }
+        Object typed = coerceExampleToSchemaType(property, example);
+        if (typed == null) {
+            return null;
+        }
+        example = typed;
         if (CatsModelUtils.isDateSchema(property)) {
             Date date = JsonUtils.getSimpleObjectMapper().convertValue(example, Date.class);
             return DATE_FORMATTER.format(LocalDate.ofInstant(date.toInstant(), ZoneId.systemDefault()));
@@ -1411,10 +1475,78 @@ public class OpenAPIModelGeneratorV2 {
                 return example;
             }
         }
-        if (String.valueOf(example).contains("\n")) {
-            return String.valueOf(example).replace("\n", "");
+        if (example instanceof String s && s.contains("\n")) {
+            return s.replace("\n", "");
         }
         return example;
+    }
+
+    private static Object coerceExampleToSchemaType(Schema<?> property, Object example) {
+        if (CatsModelUtils.isArraySchema(property) && !(example instanceof Collection<?>) && !(example instanceof JsonNode n && n.isArray())) {
+            return parseJsonExample(example, List.class);
+        }
+        if ((CatsModelUtils.isObjectSchema(property) || CatsModelUtils.isMapSchema(property))
+                && !(example instanceof Map<?, ?>) && !(example instanceof JsonNode n && n.isObject())) {
+            Object parsed = parseJsonExample(example, Map.class);
+            if (parsed != null) {
+                return parsed;
+            }
+            return hasNonEmptyProperties(property) || CatsModelUtils.isMapSchema(property) ? null : example;
+        }
+        if (CatsModelUtils.isIntegerSchema(property) && example instanceof String s) {
+            return parseLongOrNull(s);
+        }
+        if (CatsModelUtils.isNumberSchema(property) && example instanceof String s) {
+            return parseDecimalOrNull(s);
+        }
+        if (CatsModelUtils.isBooleanSchema(property) && example instanceof String s) {
+            return parseBooleanOrNull(s);
+        }
+        return example;
+    }
+
+    private static Object parseJsonExample(Object example, Class<?> expectedType) {
+        if (!(example instanceof String s)) {
+            return null;
+        }
+        String trimmed = s.trim();
+        boolean shapeOk = (expectedType == List.class && trimmed.startsWith("["))
+                || (expectedType == Map.class && trimmed.startsWith("{"));
+        if (!shapeOk) {
+            return null;
+        }
+        try {
+            return JsonUtils.getSimpleObjectMapper().readValue(trimmed, expectedType);
+        } catch (Exception _) {
+            return null;
+        }
+    }
+
+    private static Long parseLongOrNull(String s) {
+        try {
+            return Long.parseLong(s.trim());
+        } catch (NumberFormatException _) {
+            return null;
+        }
+    }
+
+    private static BigDecimal parseDecimalOrNull(String s) {
+        try {
+            return new BigDecimal(s.trim());
+        } catch (NumberFormatException _) {
+            return null;
+        }
+    }
+
+    private static Boolean parseBooleanOrNull(String s) {
+        String trimmed = s.trim();
+        if ("true".equalsIgnoreCase(trimmed)) {
+            return Boolean.TRUE;
+        }
+        if ("false".equalsIgnoreCase(trimmed)) {
+            return Boolean.FALSE;
+        }
+        return null;
     }
 
     private List<GeneratedExample> combineExampleLists(List<GeneratedExample> list1, List<GeneratedExample> list2) {

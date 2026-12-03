@@ -1082,6 +1082,73 @@ class OpenAPIModelGeneratorV2Test {
                 OpenAPIModelGeneratorV2.class, "getFreeFormArrayItem", 10)).isEqualTo("cats10");
     }
 
+    @Test
+    void shouldIgnoreDefaultValueThatViolatesPatternConstraint() {
+        Schema<?> urlParam = new Schema<>().type("string")._default("").pattern("^https://[a-z]+\\.example\\.com$");
+        Schema<?> container = new Schema<>().type("object").addProperty("url", urlParam);
+        globalContext.getSchemaMap().put("UrlQuery", container);
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(true, true, true, true), 2, true, 2);
+        List<String> generated = generator.generate("UrlQuery");
+
+        Assertions.assertThat(generated).isNotEmpty();
+        String urlVal = String.valueOf(JsonUtils.getVariableFromJson(generated.getFirst(), "url"));
+        Assertions.assertThat(urlVal).matches("^https://[a-z]+\\.example\\.com$");
+    }
+
+    @Test
+    void shouldPreserveSinglePropertyObjectArrayItemsUnwrapMapArrayValuesCoerceExamplesAndRespectDiscriminatorEnums() {
+        Schema<?> itemObj = new Schema<>().type("object").addProperty("workspaceId", new Schema<>().type("string"));
+        globalContext.getSchemaMap().put("TerminateRequest", itemObj);
+        Schema<?> namedArr = new Schema<>().type("array").items(new Schema<>().$ref("#/components/schemas/TerminateRequest"));
+        globalContext.getSchemaMap().put("TerminateRequests", namedArr);
+
+        Schema<?> mapOfArrays = new Schema<>().type("object")
+                .additionalProperties(new Schema<>().type("array").items(new Schema<>().type("string")));
+
+        Schema<?> stringArrayWithBadExample = new Schema<>().type("array")
+                .items(new Schema<>().type("string"))
+                .example("['MY_GROUP1', 'MY_GROUP2']");
+        Schema<?> intWithStringExample = new Schema<>().type("integer").example("14");
+        Schema<?> objWithJsonExample = new Schema<>().type("object").example("{\"k\":\"v\"}");
+
+        Schema<?> discObj = new Schema<>().type("object")
+                .discriminator(new io.swagger.v3.oas.models.media.Discriminator().propertyName("type"))
+                .addProperty("type", new Schema<>().type("string")._enum(List.of("STRING", "THRESHOLD")));
+
+        Schema<?> root = new Schema<>().type("object")
+                .addProperty("requests", new Schema<>().$ref("#/components/schemas/TerminateRequests"))
+                .addProperty("actions", mapOfArrays)
+                .addProperty("groups", stringArrayWithBadExample)
+                .addProperty("petId", intWithStringExample)
+                .addProperty("metadata", objWithJsonExample)
+                .addProperty("condition", discObj);
+        globalContext.getSchemaMap().put("ComplianceRoot", root);
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(true, true, true, true), 2, true, 2);
+        List<String> generated = generator.generate("ComplianceRoot");
+        Assertions.assertThat(generated).isNotEmpty();
+        var rootObj = JsonUtils.parseAsJsonElement(generated.getFirst()).getAsJsonObject();
+
+        Assertions.assertThat(rootObj.getAsJsonArray("requests").get(0).isJsonObject()).isTrue();
+        Assertions.assertThat(rootObj.getAsJsonArray("requests").get(0).getAsJsonObject().has("workspaceId")).isTrue();
+        Assertions.assertThat(rootObj.getAsJsonObject("actions").get("key").isJsonArray()).isTrue();
+        Assertions.assertThat(rootObj.get("groups").isJsonArray()).isTrue();
+        Assertions.assertThat(rootObj.get("petId").getAsJsonPrimitive().isNumber()).isTrue();
+        Assertions.assertThat(rootObj.get("petId").getAsInt()).isEqualTo(14);
+        Assertions.assertThat(rootObj.get("metadata").isJsonObject()).isTrue();
+        Assertions.assertThat(rootObj.getAsJsonObject("condition").get("type").getAsString()).isIn("STRING", "THRESHOLD");
+
+        Schema<?> synthUuidArray = new Schema<>().type("array").items(new Schema<>().type("string").format("uuid"));
+        globalContext.getSchemaMap().put(OpenAPIModelGeneratorV2.SYNTH_SCHEMA_NAME + "Uuids", synthUuidArray);
+        List<String> uuidPayloads = generator.generate(OpenAPIModelGeneratorV2.SYNTH_SCHEMA_NAME + "Uuids");
+        Assertions.assertThat(uuidPayloads).isNotEmpty();
+        String firstUuid = JsonUtils.parseAsJsonElement(uuidPayloads.getFirst()).getAsJsonArray().get(0).getAsString();
+        Assertions.assertThat(java.util.UUID.fromString(firstUuid)).isNotNull();
+    }
+
     private OpenAPIModelGeneratorV2 generatorFor(String testResource) throws IOException {
         ParseOptions options = new ParseOptions();
         options.setResolve(true);

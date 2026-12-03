@@ -139,9 +139,10 @@ final class ResourceRequestEnricher {
             return currentJson;
         }
         String updated;
+        Object replacementValue = coerceReplacementValue(target, value.value());
         try {
             updated = FuzzingStrategy.replaceField(currentJson, target.path(),
-                    FuzzingStrategy.replace().withData(value.value()), mergeFuzzing).json();
+                    FuzzingStrategy.replace().withData(replacementValue), mergeFuzzing).json();
         } catch (RuntimeException _) {
             return currentJson;
         }
@@ -153,6 +154,16 @@ final class ResourceRequestEnricher {
             recordEnrichmentCorrelation(target, bindingKey, value, session);
         }
         return updated;
+    }
+
+    private static Object coerceReplacementValue(TargetField target, Object rawValue) {
+        if (rawValue == null || target.location() != RequestTarget.Location.BODY) {
+            return rawValue;
+        }
+        if (target.shape().isString() && !(rawValue instanceof String)) {
+            return String.valueOf(rawValue);
+        }
+        return rawValue;
     }
 
     private static boolean isFieldModifiedOrFuzzed(ServiceData data, TargetField target,
@@ -467,7 +478,7 @@ final class ResourceRequestEnricher {
             return currentBest;
         }
         int similarity = matchedSimilarity(value, query.target(), query.matchCtx());
-        if (similarity == 0) {
+        if (similarity == 0 || isIncompatiblePrimitiveType(query.target(), value)) {
             return currentBest;
         }
         if (query.data() != null && !query.data().isAllowedFieldValue(query.target().path(), value.value())) {
@@ -481,6 +492,21 @@ final class ResourceRequestEnricher {
         ResolvedValue candidate = new ResolvedValue(resource, value, score);
         int quality = candidateQuality(candidate, similarity, feedback, query.target(), query.matchCtx(), query.boundResource());
         return currentBest.pickBetter(candidate, quality);
+    }
+
+    private static boolean isIncompatiblePrimitiveType(TargetField target, StoredValue value) {
+        if ((target.shape() == ValueShape.BOOLEAN) != (value.shape() == ValueShape.BOOLEAN)) {
+            return true;
+        }
+        if (target.shape() == ValueShape.INTEGER_NUMBER) {
+            if (value.shape() == ValueShape.DECIMAL_NUMBER || value.shape() == ValueShape.DECIMAL_STRING) {
+                return true;
+            }
+            if (!value.shape().isNumeric() && value.sourceLocation() != null && value.sourceLocation().startsWith("request.")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private RankedCandidate evaluateChildPathFallbacks(ResolutionQuery query, RankedCandidate currentBest) {

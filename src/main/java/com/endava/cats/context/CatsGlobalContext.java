@@ -352,8 +352,11 @@ public class CatsGlobalContext {
 
     private Object extractFromSchema(String part, Schema<?> schema, Object resolvedDefinition) {
         String initialSchemaRef = schema.get$ref();
-        if (schema.get$ref() != null) {
-            schema = getSchemaFromReference(schema.get$ref());
+        if (initialSchemaRef != null) {
+            schema = getSchemaFromReference(initialSchemaRef);
+        }
+        if (schema == null) {
+            return resolvedDefinition;
         }
 
         List<String> ofs = List.of("allof", "oneof", "anyof");
@@ -365,8 +368,11 @@ public class CatsGlobalContext {
         }
 
         if (ofs.contains(part.toLowerCase(Locale.ROOT))) {
-            if (!CatsModelUtils.isComposedSchema(schema)) {
+            if (!CatsModelUtils.isComposedSchema(schema) && initialSchemaRef != null) {
                 schema = getSchemaFromReference(initialSchemaRef + ORIGINAL);
+            }
+            if (schema == null) {
+                return resolvedDefinition;
             }
 
             if ("allof".equalsIgnoreCase(part)) {

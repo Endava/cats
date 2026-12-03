@@ -1754,4 +1754,32 @@ class FuzzingDataFactoryTest {
         Assertions.assertThat(fuzzingDataFactory.mergeParameters(pathWithRefParam, new Operation())).hasSize(1);
         Assertions.assertThat(fuzzingDataFactory.fromPathItem("/wildcard", wildcardItem, openAPI)).isNotEmpty();
     }
+
+    @Test
+    void shouldKeepSingleElementForUniqueItemsTopLevelArrayAndPreservePathParamOverSameNameQueryParam() {
+        Mockito.when(filesArguments.isNotUrlParam(Mockito.anyString())).thenReturn(true);
+        OpenAPI openAPI = new OpenAPI();
+        Schema<?> itemSchema = new Schema<>().type("object").addProperty("name", new Schema<>().type("string"));
+        catsGlobalContext.getSchemaMap().put("Identity", itemSchema);
+        Schema<?> uniqueArraySchema = new Schema<>().type("array").uniqueItems(true).items(new Schema<>().$ref("#/components/schemas/Identity"));
+
+        Operation putOp = new Operation()
+                .requestBody(new RequestBody().content(new Content().addMediaType("application/json", new MediaType().schema(uniqueArraySchema))))
+                .responses(new ApiResponses().addApiResponse("200", new ApiResponse()));
+        List<FuzzingData> putData = fuzzingDataFactory.fromPathItem("/identities", new PathItem().put(putOp), openAPI);
+        Assertions.assertThat(putData).isNotEmpty();
+        Assertions.assertThat(JsonUtils.parseAsJsonElement(putData.getFirst().getPayload()).getAsJsonArray()).hasSize(1);
+
+        Parameter queryType = new Parameter().name("type").in("query")
+                .schema(new Schema<>().type("array").items(new Schema<>().type("string")));
+        Parameter pathType = new Parameter().name("type").in("path").required(true)
+                .schema(new Schema<>().type("string")._enum(List.of("xlsx", "mail")));
+        Operation getOp = new Operation()
+                .parameters(List.of(queryType, pathType))
+                .responses(new ApiResponses().addApiResponse("200", new ApiResponse()));
+        List<FuzzingData> getData = fuzzingDataFactory.fromPathItem("/reports/events/{type}", new PathItem().get(getOp), openAPI);
+        Assertions.assertThat(getData).isNotEmpty();
+        String typeVal = String.valueOf(JsonUtils.getVariableFromJson(getData.getFirst().getPayload(), "type"));
+        Assertions.assertThat(typeVal).isIn("xlsx", "mail");
+    }
 }

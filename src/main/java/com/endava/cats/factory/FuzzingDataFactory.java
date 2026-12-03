@@ -198,22 +198,36 @@ public class FuzzingDataFactory {
         syntheticSchema.setProperties(new LinkedHashMap<>());
         List<String> required = new ArrayList<>();
 
-        for (Parameter parameter : this.getResolvedParameters(operationParameters)) {
-            if (isFuzzableGetParameter(parameter)) {
-                Schema<?> schemaCopy = buildParameterSchemaCopy(parameter);
-                if (bodyMethod && "query".equalsIgnoreCase(parameter.getIn())
-                        && !Boolean.TRUE.equals(parameter.getRequired())
-                        && schemaCopy.getDefault() == null && schemaCopy.getExample() == null) {
-                    continue;
-                }
-                syntheticSchema.addProperty(parameter.getName(), schemaCopy);
-                if (Boolean.TRUE.equals(parameter.getRequired())) {
-                    required.add(parameter.getName());
-                }
-            }
-        }
+        List<Parameter> resolvedParams = this.getResolvedParameters(operationParameters);
+        resolvedParams.stream()
+                .filter(p -> "path".equalsIgnoreCase(p.getIn()))
+                .forEach(p -> addSyntheticParameter(syntheticSchema, required, p, bodyMethod));
+        resolvedParams.stream()
+                .filter(p -> !"path".equalsIgnoreCase(p.getIn()))
+                .forEach(p -> addSyntheticParameter(syntheticSchema, required, p, bodyMethod));
         syntheticSchema.setRequired(required);
         return syntheticSchema;
+    }
+
+    private void addSyntheticParameter(Schema<?> syntheticSchema, List<String> required, Parameter parameter, boolean bodyMethod) {
+        if (!isFuzzableGetParameter(parameter)) {
+            return;
+        }
+        if ("query".equalsIgnoreCase(parameter.getIn())
+                && syntheticSchema.getProperties() != null
+                && syntheticSchema.getProperties().containsKey(parameter.getName())) {
+            return;
+        }
+        Schema<?> schemaCopy = buildParameterSchemaCopy(parameter);
+        if (bodyMethod && "query".equalsIgnoreCase(parameter.getIn())
+                && !Boolean.TRUE.equals(parameter.getRequired())
+                && schemaCopy.getDefault() == null && schemaCopy.getExample() == null) {
+            return;
+        }
+        syntheticSchema.addProperty(parameter.getName(), schemaCopy);
+        if (Boolean.TRUE.equals(parameter.getRequired())) {
+            required.add(parameter.getName());
+        }
     }
 
     private boolean isFuzzableGetParameter(Parameter parameter) {
@@ -776,15 +790,9 @@ public class FuzzingDataFactory {
         GenerationResult generated = this.generateRequestSamples(reqSchemaName, generator);
         List<GeneratedPayload> result = generated.generatedPayloads();
         if (mediaType != null && CatsModelUtils.isArraySchema(mediaType.getSchema())) {
-            /*when dealing with ArraySchemas we make sure we have 2 elements in the array*/
             result = result.stream()
-                    .map(generatedPayload -> {
-                        if (JsonUtils.isJsonArray(generatedPayload.payload())) {
-                            return generatedPayload;
-                        }
-                        String arrayPayload = "[" + generatedPayload.payload() + "," + generatedPayload.payload() + "]";
-                        return new GeneratedPayload(arrayPayload, generatedPayload.requiredFields());
-                    }).toList();
+                    .map(generatedPayload -> wrapTopLevelArrayPayload(mediaType.getSchema(), generatedPayload))
+                    .toList();
         }
 
         if (mediaType != null && processingArguments.isUseRequestBodyExamples()) {
@@ -799,6 +807,18 @@ public class FuzzingDataFactory {
         }
 
         return new GenerationResult(result, generated.requestDataTypes());
+    }
+
+    private static GeneratedPayload wrapTopLevelArrayPayload(Schema<?> arraySchema, GeneratedPayload generatedPayload) {
+        if (JsonUtils.isJsonArray(generatedPayload.payload())) {
+            return generatedPayload;
+        }
+        boolean singleElement = Boolean.TRUE.equals(arraySchema.getUniqueItems())
+                || (arraySchema.getMaxItems() != null && arraySchema.getMaxItems() <= 1);
+        String arrayPayload = singleElement
+                ? "[" + generatedPayload.payload() + "]"
+                : "[" + generatedPayload.payload() + "," + generatedPayload.payload() + "]";
+        return new GeneratedPayload(arrayPayload, generatedPayload.requiredFields());
     }
 
     private GenerationResult generateRequestSamples(String reqSchemaName, OpenAPIModelGeneratorV2 generator) {

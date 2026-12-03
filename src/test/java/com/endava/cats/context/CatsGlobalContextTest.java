@@ -4,6 +4,7 @@ import com.endava.cats.model.CatsConfiguration;
 import io.quarkus.test.junit.QuarkusTest;
 import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.OpenAPI;
+import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.headers.Header;
 import io.swagger.v3.oas.models.parameters.Parameter;
 import io.swagger.v3.oas.models.responses.ApiResponse;
@@ -91,5 +92,18 @@ class CatsGlobalContextTest {
 
         Object otherResolvedObject = context.getApiResponseFromReference("#/components/responses/Missing");
         Assertions.assertThat(otherResolvedObject).isNull();
+    }
+
+    @Test
+    void shouldReturnNullWhenAllOfReferenceResolvesToMissingOriginalSchema() {
+        CatsGlobalContext context = new CatsGlobalContext();
+        OpenAPI openAPI = new OpenAPI();
+        Schema<?> plainSchema = new Schema<>().type("object");
+        openAPI.components(new Components().schemas(Map.of("Plain", plainSchema)));
+        context.init(openAPI, List.of("application/json"), new Properties(),
+                new CatsConfiguration("1", "2", "3", List.of(), 4, 4, 5, 6), Set.of(), Set.of());
+
+        Object resolved = context.getObjectFromPathsReference("#/components/schemas/Plain/allOf/0");
+        Assertions.assertThat(resolved).isNull();
     }
 }

@@ -3188,6 +3188,43 @@ class RuntimeResourcePoolTest {
         Assertions.assertThat(enriched.payload()).doesNotContain("9223372036854775807");
     }
 
+    @Test
+    void shouldNotOverwriteBooleanWithStringAndShouldCoerceNumericIdIntoStringBodyField() {
+        enableResourceReuse();
+        ServiceData postOrder = postData("/orders", "{\"attributes\":\"CUSTOM_ATTR\"}");
+        resourcePool.observe(
+                postOrder,
+                request("POST", "/orders", postOrder.getPayload()),
+                response(201, "{\"id\":42,\"attributes\":\"CUSTOM_ATTR\"}"));
+
+        ServiceData getOrders = ServiceData.builder()
+                .relativePath("/orders").contractPath("/orders")
+                .payload("{\"excludeAttributes\":false}")
+                .queryParams(Set.of("excludeAttributes"))
+                .httpMethod(HttpMethod.GET).contentType("application/json").build();
+        RuntimeResourcePool.ResolvedRequest enrichedGet = resourcePool.enrich(getOrders, getOrders.getPayload());
+        Assertions.assertThat(enrichedGet.payload()).isEqualTo("{\"excludeAttributes\":false}");
+
+        ServiceData postChild = postData("/items", "{\"orderId\":\"placeholder\"}");
+        RuntimeResourcePool.ResolvedRequest enrichedBody = resourcePool.enrich(postChild, postChild.getPayload());
+        Assertions.assertThat(enrichedBody.payload()).isEqualTo("{\"orderId\":\"42\"}");
+
+        ServiceData priorGet = ServiceData.builder()
+                .relativePath("/audit").contractPath("/audit")
+                .payload("{\"from\":\"2026-01-01T00:00:00Z\",\"a\":91932.77}")
+                .queryParams(Set.of("from", "a"))
+                .httpMethod(HttpMethod.GET).contentType("application/json").build();
+        resourcePool.observe(priorGet, request("GET", "/audit", priorGet.getPayload()), response(200, "{}"));
+
+        ServiceData intAudit = ServiceData.builder()
+                .relativePath("/v1/audit").contractPath("/v1/audit")
+                .payload("{\"from\":10,\"a\":5}")
+                .queryParams(Set.of("from", "a"))
+                .httpMethod(HttpMethod.GET).contentType("application/json").build();
+        RuntimeResourcePool.ResolvedRequest enrichedInt = resourcePool.enrich(intAudit, intAudit.getPayload());
+        Assertions.assertThat(enrichedInt.payload()).isEqualTo("{\"from\":10,\"a\":5}");
+    }
+
     private void enableResourceReuse() {
         ReflectionTestUtils.setField(processingArguments, "reuseSuccessfulResources", true);
     }

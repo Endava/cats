@@ -1,7 +1,9 @@
 package com.endava.cats.model;
 
 import com.endava.cats.generator.simple.StringGenerator;
+import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.CatsRandom;
+import com.endava.cats.util.CatsUtil;
 import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.parameters.Parameter;
 import lombok.AllArgsConstructor;
@@ -9,8 +11,13 @@ import lombok.Builder;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
 
+import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
 
 /**
  * This class represents the HTTP headers from the OpenAPI contract and use them as the data model across all layers.
@@ -30,7 +37,7 @@ public class CatsHeader {
         this.name = param.getName();
         this.required = param.getRequired() != null && param.getRequired();
         this.value = this.generateValue(param.getSchema());
-        this.format = param.getSchema().getFormat();
+        this.format = param.getSchema() != null ? param.getSchema().getFormat() : null;
     }
 
     private CatsHeader(String name, String value, Boolean required, String format) {
@@ -94,31 +101,99 @@ public class CatsHeader {
         return CatsHeader.builder().name(this.name).required(this.required).value(this.value).format(this.format).build();
     }
 
-    private String generateValue(Schema schema) {
-        if (schema.getExample() != null) {
-            return schema.getExample().toString();
+    private String generateValue(Schema<?> schema) {
+        if (schema == null) {
+            return this.name;
         }
-
-        if ("uuid".equalsIgnoreCase(schema.getFormat())) {
-            return CatsRandom.uuid();
+        String declared = pickDeclaredHeaderValue(schema);
+        if (declared != null) {
+            return declared;
         }
-        if ("date-time".equalsIgnoreCase(schema.getFormat())) {
-            return OffsetDateTime.now(ZoneId.systemDefault()).toString();
+        if (CatsModelUtils.isBooleanSchema(schema)) {
+            return String.valueOf(CatsRandom.instance().nextBoolean());
         }
-
-        if ("string".equalsIgnoreCase(schema.getType())) {
+        if (CatsModelUtils.isIntegerSchema(schema)) {
+            return generateIntegerHeaderValue(schema);
+        }
+        if (CatsModelUtils.isNumberSchema(schema)) {
+            return generateNumberHeaderValue(schema);
+        }
+        String formatted = generateFormattedHeaderValue(schema);
+        if (formatted != null) {
+            return formatted;
+        }
+        if (CatsModelUtils.isStringSchema(schema)) {
             String pattern = schema.getPattern() != null ? schema.getPattern() : StringGenerator.ALPHANUMERIC_PLUS;
             int minLength = schema.getMinLength() != null ? schema.getMinLength() : 1;
             int maxLength = schema.getMaxLength() != null ? schema.getMaxLength() : 30;
-
             return StringGenerator.generate(pattern, minLength, maxLength);
         }
-
         if (schema.getPattern() != null) {
             return StringGenerator.generate(schema.getPattern(), 1, 200);
         }
-
         return this.name;
+    }
+
+    private static String pickDeclaredHeaderValue(Schema<?> schema) {
+        if (schema.getConst() != null) {
+            return schema.getConst().toString();
+        }
+        if (!CatsUtil.isEmpty(schema.getEnum())) {
+            List<?> nonNull = schema.getEnum().stream().filter(Objects::nonNull).toList();
+            Object chosen = nonNull.isEmpty() ? schema.getEnum().getFirst() : nonNull.get(CatsRandom.instance().nextInt(nonNull.size()));
+            if (chosen != null) {
+                return chosen.toString();
+            }
+        }
+        if (schema.getExample() != null) {
+            return schema.getExample().toString();
+        }
+        if (schema.getDefault() != null) {
+            return schema.getDefault().toString();
+        }
+        return null;
+    }
+
+    private static String generateFormattedHeaderValue(Schema<?> schema) {
+        if (schema.getFormat() == null) {
+            return null;
+        }
+        return switch (schema.getFormat().toLowerCase(Locale.ROOT)) {
+            case "uuid" -> CatsRandom.uuid();
+            case "date-time" -> OffsetDateTime.now(ZoneId.systemDefault()).toString();
+            case "date" -> LocalDate.now(ZoneId.systemDefault()).toString();
+            case "email", "idn-email" -> "cats@endava.com";
+            case "uri", "url" -> "https://cats.example.com";
+            default -> null;
+        };
+    }
+
+    private static String generateIntegerHeaderValue(Schema<?> schema) {
+        long min = schema.getMinimum() != null ? schema.getMinimum().longValue() : 1L;
+        if (Boolean.TRUE.equals(schema.getExclusiveMinimum())) {
+            min++;
+        } else if (schema.getExclusiveMinimumValue() != null) {
+            min = schema.getExclusiveMinimumValue().longValue() + 1L;
+        }
+        long max = schema.getMaximum() != null ? schema.getMaximum().longValue() : Math.max(min, min + 100L);
+        if (Boolean.TRUE.equals(schema.getExclusiveMaximum())) {
+            max--;
+        } else if (schema.getExclusiveMaximumValue() != null) {
+            max = schema.getExclusiveMaximumValue().longValue() - 1L;
+        }
+        long bound = Math.max(min, max);
+        long value = bound > min ? min + CatsRandom.instance().nextLong(bound - min + 1) : min;
+        return String.valueOf(value);
+    }
+
+    private static String generateNumberHeaderValue(Schema<?> schema) {
+        BigDecimal min = schema.getMinimum() != null ? schema.getMinimum() : BigDecimal.ONE;
+        BigDecimal max = schema.getMaximum() != null ? schema.getMaximum() : min.add(BigDecimal.TEN);
+        if (max.compareTo(min) <= 0) {
+            return min.stripTrailingZeros().toPlainString();
+        }
+        BigDecimal value = min.add(max.subtract(min).multiply(BigDecimal.valueOf(0.5)));
+        return value.stripTrailingZeros().toPlainString();
     }
 
     @Override

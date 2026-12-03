@@ -13,6 +13,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.UUID;
 
 @QuarkusTest
@@ -164,5 +165,29 @@ class CatsHeaderTest {
         CatsHeader header = CatsHeader.fromHeaderParameter(parameter);
 
         Assertions.assertThat(header.toString()).contains("header", "required", "{", "}", "=");
+    }
+
+    @Test
+    void shouldRespectEnumConstDefaultBooleanAndNumericHeaderSchemas() {
+        Parameter enumParam = new Parameter().name("X-Amz-Target")
+                .schema(new Schema<>().type("string")._enum(List.of("WorkspacesService.DescribeWorkspaces")));
+        Assertions.assertThat(CatsHeader.fromHeaderParameter(enumParam).getValue())
+                .isEqualTo("WorkspacesService.DescribeWorkspaces");
+
+        Parameter constParam = new Parameter().name("X-Api-Version")
+                .schema(new Schema<>().type("string")._const("v2"));
+        Assertions.assertThat(CatsHeader.fromHeaderParameter(constParam).getValue()).isEqualTo("v2");
+
+        Parameter boolParam = new Parameter().name("x-request-intercepted")
+                .schema(new Schema<>().type("boolean"));
+        Assertions.assertThat(CatsHeader.fromHeaderParameter(boolParam).getValue()).isIn("true", "false");
+
+        Parameter intParam = new Parameter().name("Latest-Version-Number")
+                .schema(new Schema<>().type("integer").minimum(java.math.BigDecimal.valueOf(5)).maximum(java.math.BigDecimal.valueOf(10)));
+        Assertions.assertThat(Long.parseLong(CatsHeader.fromHeaderParameter(intParam).getValue())).isBetween(5L, 10L);
+
+        Parameter defaultParam = new Parameter().name("X-Mode")
+                .schema(new Schema<>().type("string")._default("strict"));
+        Assertions.assertThat(CatsHeader.fromHeaderParameter(defaultParam).getValue()).isEqualTo("strict");
     }
 }

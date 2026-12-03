@@ -2,6 +2,9 @@ package com.endava.cats.util;
 
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.ExternalDocumentation;
 import io.swagger.v3.oas.models.OpenAPI;
@@ -90,6 +93,9 @@ public abstract class OpenApiUtils {
         options.setFlatten(true);
 
         SwaggerParseResult parseResult = getOpenAPI(new OpenAPIV3Parser(), location, options);
+        if (parseResult.getOpenAPI() == null && hasDuplicateFieldError(parseResult)) {
+            parseResult = reparseDeduplicatedOpenApiV3(location, options, parseResult);
+        }
         boolean isOpenAPIValidSpec = parseResult.getOpenAPI() != null;
 
         if (isOpenAPIValidSpec) {
@@ -102,6 +108,35 @@ public abstract class OpenApiUtils {
         LOGGER.debug("Messages {}", parseResult.getMessages());
         openApiParseResult.setSwaggerParseResult(parseResult);
         return openApiParseResult;
+    }
+
+    private static boolean hasDuplicateFieldError(SwaggerParseResult parseResult) {
+        return parseResult != null && parseResult.getMessages() != null &&
+                parseResult.getMessages().stream()
+                        .filter(Objects::nonNull)
+                        .anyMatch(msg -> msg.toLowerCase(Locale.ROOT).contains("duplicate field"));
+    }
+
+    private static SwaggerParseResult reparseDeduplicatedOpenApiV3(String location, ParseOptions options,
+                                                                   SwaggerParseResult fallback) {
+        if (location == null || location.startsWith("http")) {
+            return fallback;
+        }
+        try {
+            String contents = Files.readString(Paths.get(location), StandardCharsets.UTF_8);
+            ObjectMapper reader = contents.stripLeading().startsWith("{")
+                    ? new ObjectMapper()
+                    : new ObjectMapper(new YAMLFactory());
+            JsonNode tree = reader.readTree(contents);
+            if (tree == null || !tree.has("openapi")) {
+                return fallback;
+            }
+            String deduplicatedJson = new ObjectMapper().writeValueAsString(tree);
+            SwaggerParseResult reparsed = new OpenAPIV3Parser().readContents(deduplicatedJson, null, options);
+            return reparsed != null && reparsed.getOpenAPI() != null ? reparsed : fallback;
+        } catch (IOException _) {
+            return fallback;
+        }
     }
 
     private static SwaggerParseResult getOpenAPI(SwaggerParserExtension parserExtension, String location, ParseOptions options) throws IOException {
