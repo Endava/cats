@@ -21,10 +21,16 @@ public class DateOfBirthGenerator implements ValidDataFormatGenerator, OpenAPIFo
 
     @Override
     public boolean appliesTo(String format, String propertyName) {
-        return "dob".equalsIgnoreCase(PropertySanitizer.sanitize(format)) ||
-                PropertySanitizer.sanitize(propertyName).endsWith("birthday") ||
-                PropertySanitizer.sanitize(propertyName).endsWith("dob") ||
-                PropertySanitizer.sanitize(propertyName).endsWith("dateofbirth");
+        String sanitizedFormat = PropertySanitizer.sanitize(format);
+        if ("datetime".equalsIgnoreCase(sanitizedFormat)) {
+            return false;
+        }
+        String sanitizedProperty = PropertySanitizer.sanitize(propertyName);
+        return "dob".equalsIgnoreCase(sanitizedFormat) ||
+                sanitizedProperty.endsWith("birthday") ||
+                sanitizedProperty.endsWith("birthdate") ||
+                sanitizedProperty.endsWith("dob") ||
+                sanitizedProperty.endsWith("dateofbirth");
     }
 
     @Override

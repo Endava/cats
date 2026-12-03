@@ -107,7 +107,9 @@ class ValidDataFormatTest {
             "html,description,HtmlGenerator",
             "html,body,HtmlGenerator",
             "commonmark,description,CommonMarkGenerator",
-            "markdown,body,CommonMarkGenerator"
+            "markdown,body,CommonMarkGenerator",
+            "uuid,country_id,UUIDGenerator",
+            "date-time,schedule,DateTimeGenerator"
     })
     void shouldNotClashOnCombinedFormatAndPropertyName(String format, String propertyName, String expectedSimpleName) {
         Schema<?> schema = new Schema<>();

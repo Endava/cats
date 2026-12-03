@@ -15,7 +15,9 @@ class DurationGeneratorTest {
     @Test
     void shouldGenerate() {
         DurationGenerator durationGenerator = new DurationGenerator();
-        Assertions.assertThatNoException().isThrownBy(() -> Duration.parse(durationGenerator.generate(new Schema<>()).toString()));
+        Object generated = durationGenerator.generate(new Schema<>());
+        Assertions.assertThat(generated).isInstanceOf(String.class);
+        Assertions.assertThatNoException().isThrownBy(() -> Duration.parse(generated.toString()));
     }
 
     @ParameterizedTest

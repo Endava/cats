@@ -195,17 +195,48 @@ public class OpenAPIModelGeneratorV2 {
         this.maxExamples = LIMIT_OF_EXAMPLES;
     }
 
-    private void addExampleAndKeepDepth(String propertyName, GeneratedExample propertyExample, Map<String, Object> newExample,
-                                        Set<String> requiredFields, List<GeneratedExample> combinedExamples) {
+    private void addExampleAndKeepDepth(String propertyName, Schema<?> propertySchema, GeneratedExample propertyExample,
+                                        Map<String, Object> newExample, Set<String> requiredFields,
+                                        List<GeneratedExample> combinedExamples) {
         logger.trace("addExampleAndKeepDepth for property {}", propertyName);
         switch (propertyExample.value()) {
             case Map map when map.get(null) != null -> newExample.put(propertyName, map.values().iterator().next());
-            case Map map when map.get(propertyName) != null && isNotCyclingReference(propertyName) ->
+            case Map map when shouldUnwrapPropertyMap(map, propertySchema, propertyName) ->
                     newExample.put(propertyName, map.get(propertyName));
             case null, default -> newExample.put(propertyName, propertyExample.value());
         }
         requiredFields.addAll(propertyExample.requiredFields());
         combinedExamples.add(new GeneratedExample(newExample, requiredFields));
+    }
+
+    private boolean shouldUnwrapPropertyMap(Map<?, ?> map, Schema<?> propertySchema, String propertyName) {
+        Object nested = map.get(propertyName);
+        if (nested == null || !isNotCyclingReference(propertyName)) {
+            return false;
+        }
+        if (map.size() == 1) {
+            return !propertyDeclaresOwnField(propertySchema, propertyName);
+        }
+        return nested instanceof Map<?, ?>;
+    }
+
+    private boolean propertyDeclaresOwnField(Schema<?> propertySchema, String propertyName) {
+        return propertyDeclaresOwnField(propertySchema, propertyName, Collections.newSetFromMap(new IdentityHashMap<>()));
+    }
+
+    private boolean propertyDeclaresOwnField(Schema<?> propertySchema, String propertyName, Set<Schema<?>> visited) {
+        if (propertySchema == null || propertyName == null || !visited.add(propertySchema)) {
+            return false;
+        }
+        if (propertySchema.getProperties() != null && propertySchema.getProperties().containsKey(propertyName)) {
+            return true;
+        }
+        if (propertySchema.get$ref() != null
+                && propertyDeclaresOwnField(globalContext.getSchemaFromReference(propertySchema.get$ref()), propertyName, visited)) {
+            return true;
+        }
+        return propertySchema.getAllOf() != null && propertySchema.getAllOf().stream()
+                .anyMatch(sub -> sub != null && propertyDeclaresOwnField(sub, propertyName, visited));
     }
 
     private boolean isNotCyclingReference(String propertyName) {
@@ -532,8 +563,10 @@ public class OpenAPIModelGeneratorV2 {
             Schema property = entry.getValue();
             String requiredPropertyPath = appendRequiredProperty(currentRequiredProperty, propertyName);
 
-            // Cap total cyclic/empty property expansions across self-referential response schemas
-            if (currentPropertiesDepth >= totalDepth) {
+            boolean isRequired = requiredProperties.contains(propertyName);
+            // Cap total cyclic/empty property expansions across self-referential response schemas,
+            // while still allowing required sibling properties to be populated.
+            if (currentPropertiesDepth >= totalDepth && (!isRequired || currentPropertiesDepth >= totalDepth * 4)) {
                 continue;
             }
             currentPropertiesDepth++;
@@ -556,22 +589,23 @@ public class OpenAPIModelGeneratorV2 {
             }
 
             if (!propertyExamples.isEmpty()) {
-                examples = combineExamples(examples, propertyName, propertyExamples, requiredPropertyPath,
-                        requiredProperties.contains(propertyName));
+                examples = combineExamples(examples, propertyName, property, propertyExamples, requiredPropertyPath,
+                        isRequired);
                 currentPropertiesDepth--;
             }
         }
-        examples.forEach(example -> normalizeNumericPairRelationships(asMap(example)));
+        examples.forEach(example -> normalizeNumericPairRelationships(asMap(example), schema.getProperties()));
 
         return examples;
     }
 
-    private static void normalizeNumericPairRelationships(Map<String, Object> map) {
+    private static void normalizeNumericPairRelationships(Map<String, Object> map, Map<String, Schema> properties) {
         if (map == null || map.size() < 2) {
             return;
         }
         List<String> numericKeys = map.entrySet().stream()
                 .filter(entry -> entry.getKey() != null && entry.getValue() instanceof Number)
+                .filter(entry -> !hasFixedEnumOrConst(properties, entry.getKey()))
                 .map(Map.Entry::getKey)
                 .toList();
         for (String lowerKey : numericKeys) {
@@ -581,16 +615,30 @@ public class OpenAPIModelGeneratorV2 {
         }
     }
 
+    private static boolean hasFixedEnumOrConst(Map<String, Schema> properties, String key) {
+        if (properties == null) {
+            return false;
+        }
+        Schema<?> propSchema = properties.get(key);
+        return propSchema != null && (propSchema.getConst() != null || !CatsUtil.isEmpty(propSchema.getEnum()));
+    }
+
     private static void swapIfOutOfOrder(Map<String, Object> map, String lowerKey, String upperKey) {
         if (lowerKey.equals(upperKey) || !isLowerBoundOf(lowerKey, upperKey)) {
             return;
         }
         Number lowerVal = (Number) map.get(lowerKey);
         Number upperVal = (Number) map.get(upperKey);
-        if (lowerVal != null && upperVal != null && lowerVal.doubleValue() > upperVal.doubleValue()) {
+        if (lowerVal != null && upperVal != null
+                && isIntegralNumber(lowerVal) == isIntegralNumber(upperVal)
+                && lowerVal.doubleValue() > upperVal.doubleValue()) {
             map.put(lowerKey, upperVal);
             map.put(upperKey, lowerVal);
         }
+    }
+
+    private static boolean isIntegralNumber(Number number) {
+        return number instanceof Integer || number instanceof Long || number instanceof Short || number instanceof Byte;
     }
 
     private static boolean isLowerBoundOf(String candidateLower, String candidateUpper) {
@@ -626,7 +674,12 @@ public class OpenAPIModelGeneratorV2 {
         }
         IdentityHashMap<Schema<?>, Discriminator> previousSubDiscriminators = propagateDiscriminatorToAllOfSubSchemas(schema, allOfDiscriminator);
         try {
-            List<Schema> schemas = schema.getAllOf().stream().filter(iteratingSchema -> !isNullSchema((Schema<?>) iteratingSchema)).toList();
+            List<Schema> schemas = schema.getAllOf().stream()
+                    .filter(iteratingSchema -> !isNullSchema((Schema<?>) iteratingSchema))
+                    .filter(iteratingSchema -> schema.getAllOf().size() == 1
+                            || !CatsModelUtils.isEmptyObjectSchema((Schema<?>) iteratingSchema)
+                            || ((Schema<?>) iteratingSchema).getMinProperties() != null)
+                    .toList();
             for (Schema subSchema : schemas) {
                 mergeAllOfExamples(subSchema, generateExamplesForSchema(propertyName, subSchema), examples);
             }
@@ -969,7 +1022,8 @@ public class OpenAPIModelGeneratorV2 {
     }
 
     private Object unwrapMapValueExample(String syntheticKey, Object value, Schema<?> valueSchema) {
-        if (value instanceof Map<?, ?> map && map.size() == 1 && map.containsKey(syntheticKey) && !isObjectLikeArrayItem(valueSchema)) {
+        if (value instanceof Map<?, ?> map && map.size() == 1 && map.containsKey(syntheticKey)
+                && !propertyDeclaresOwnField(valueSchema, syntheticKey)) {
             return map.get(syntheticKey);
         }
         return value;
@@ -1003,8 +1057,9 @@ public class OpenAPIModelGeneratorV2 {
 
         Schema itemSchema = getArrayItemsOrDefault(property);
         int arraySize = getArrayLength(property);
-        examples.addAll(generateArrayExamples(propertyName + ".items", itemSchema, arraySize,
-                UnaryOperator.identity(), Boolean.TRUE.equals(property.getUniqueItems())));
+        String itemsKey = propertyName + ".items";
+        examples.addAll(generateArrayExamples(itemsKey, itemSchema, arraySize,
+                item -> unwrapArrayItem(itemsKey, item, itemSchema), Boolean.TRUE.equals(property.getUniqueItems())));
     }
 
     private List<GeneratedExample> generateArrayExamples(String propertyName, Schema itemSchema, int arraySize,
@@ -1292,8 +1347,8 @@ public class OpenAPIModelGeneratorV2 {
     }
 
     private List<GeneratedExample> combineExamples(List<GeneratedExample> existingExamples, String propertyName,
-                                                   List<GeneratedExample> propertyExamples, String requiredPropertyPath,
-                                                   boolean required) {
+                                                   Schema<?> propertySchema, List<GeneratedExample> propertyExamples,
+                                                   String requiredPropertyPath, boolean required) {
         logger.trace("combineExamples for property {}", propertyName);
         List<GeneratedExample> combinedExamples = new ArrayList<>();
 
@@ -1307,7 +1362,7 @@ public class OpenAPIModelGeneratorV2 {
                 if (required) {
                     requiredFields.add(requiredPropertyPath);
                 }
-                addExampleAndKeepDepth(propertyName, propertyExample, newExample, requiredFields, combinedExamples);
+                addExampleAndKeepDepth(propertyName, propertySchema, propertyExample, newExample, requiredFields, combinedExamples);
             }
         } else {
             for (GeneratedExample existingExample : existingExamples) {
@@ -1323,7 +1378,7 @@ public class OpenAPIModelGeneratorV2 {
                     if (required) {
                         requiredFields.add(requiredPropertyPath);
                     }
-                    addExampleAndKeepDepth(propertyName, propertyExample, newExample, requiredFields, combinedExamples);
+                    addExampleAndKeepDepth(propertyName, propertySchema, propertyExample, newExample, requiredFields, combinedExamples);
                 }
             }
         }
@@ -2142,13 +2197,39 @@ public class OpenAPIModelGeneratorV2 {
             return this.getExampleForObjectSchema(propertySchema);
         } else if (propertySchema.getAdditionalProperties() instanceof Schema) {
             return this.getExampleFromAdditionalPropertiesSchema(propertyName, propertySchema);
+        } else if (StringUtils.isNotBlank(currentProperty)
+                && !Boolean.FALSE.equals(propertySchema.getBooleanSchemaValue())
+                && CatsModelUtils.getPrimaryType(propertySchema) == null
+                && !CatsModelUtils.isComposedSchema(propertySchema)
+                && propertySchema.get$ref() == null) {
+            if (propertySchema.getFormat() != null) {
+                Object formatted = validDataFormat.generate(propertySchema, currentProperty);
+                if (formatted != null) {
+                    return formatted;
+                }
+            }
+            Object declared = extractExampleFromSchema(propertySchema, true);
+            return declared != null ? declared : StringGenerator.generate(StringGenerator.ALPHANUMERIC_PLUS, 2, 10);
         }
 
         return null;
     }
 
     private <T> Object getExampleForObjectSchema(Schema<T> property) {
-        return extractExampleFromSchema(property, examplesFlags.usePropertyExamples() && !bypassDeclaredExamples);
+        Object example = extractExampleFromSchema(property, examplesFlags.usePropertyExamples() && !bypassDeclaredExamples);
+        if (example != null) {
+            return example;
+        }
+        return CatsModelUtils.isEmptyObjectSchema(property) ? buildFreeFormObjectExample(property) : null;
+    }
+
+    private static Map<String, Object> buildFreeFormObjectExample(Schema<?> property) {
+        int minProps = property.getMinProperties() != null ? property.getMinProperties() : 0;
+        Map<String, Object> result = new LinkedHashMap<>();
+        for (int i = 0; i < minProps; i++) {
+            result.put(i == 0 ? "key" : "key" + (i + 1), "value");
+        }
+        return result;
     }
 
     private Object getExampleFromBooleanSchema() {
@@ -2167,11 +2248,13 @@ public class OpenAPIModelGeneratorV2 {
             max = isPaginationPageProperty(propertyName) ? lower : lower + 19.0;
         }
         double value = randomNumber(min, max);
+        BigDecimal snapped = snapToMultipleOf(BigDecimal.valueOf((long) value), property, min, max);
+        long result = snapped != null ? snapped.longValue() : (long) value;
 
         if (CatsModelUtils.isShortIntegerSchema(property)) {
-            return (int) value;
+            return (int) result;
         }
-        return (long) value;
+        return result;
     }
 
     private static boolean isPaginationPageProperty(String propertyName) {
@@ -2192,11 +2275,42 @@ public class OpenAPIModelGeneratorV2 {
             }
         }
 
+        double raw = randomNumber(min, max);
+        BigDecimal snapped = snapToMultipleOf(BigDecimal.valueOf(raw), property, min, max);
+        if (snapped != null) {
+            return snapped;
+        }
         if (CatsModelUtils.isFloatSchema(property)) {
-            return (float) randomNumber(min, max);
+            return (float) raw;
         }
 
-        return randomNumber(min, max);
+        return raw;
+    }
+
+    private static BigDecimal snapToMultipleOf(BigDecimal value, Schema<?> property, Double min, Double max) {
+        BigDecimal step = property.getMultipleOf();
+        if (step == null || step.compareTo(BigDecimal.ZERO) <= 0) {
+            return null;
+        }
+        BigDecimal candidate = value.divide(step, 0, RoundingMode.DOWN).multiply(step);
+        BigDecimal lower = property.getExclusiveMinimumValue() != null
+                ? property.getExclusiveMinimumValue()
+                : (min != null ? BigDecimal.valueOf(min) : null);
+        boolean exclusiveMin = property.getExclusiveMinimumValue() != null || Boolean.TRUE.equals(property.getExclusiveMinimum());
+        if (lower != null && (exclusiveMin ? candidate.compareTo(lower) <= 0 : candidate.compareTo(lower) < 0)) {
+            candidate = candidate.add(step);
+        }
+        BigDecimal upper = property.getExclusiveMaximumValue() != null
+                ? property.getExclusiveMaximumValue()
+                : (max != null ? BigDecimal.valueOf(max) : null);
+        boolean exclusiveMax = property.getExclusiveMaximumValue() != null || Boolean.TRUE.equals(property.getExclusiveMaximum());
+        if (upper != null && (exclusiveMax ? candidate.compareTo(upper) >= 0 : candidate.compareTo(upper) > 0)) {
+            BigDecimal below = candidate.subtract(step);
+            if (lower == null || (exclusiveMin ? below.compareTo(lower) > 0 : below.compareTo(lower) >= 0)) {
+                candidate = below;
+            }
+        }
+        return candidate;
     }
 
     Map<String, Object> getExampleFromAdditionalPropertiesSchema(String propertyName, Schema property) {

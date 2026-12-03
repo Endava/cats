@@ -398,4 +398,69 @@ class OpenApiUtilsTest {
                 .containsKey("application/json");
     }
 
+    @Test
+    void shouldPreserveSwagger2AllOfRequiredAndExtractPathVarsBeforeFragmentAndSuffix(@TempDir Path tempDir) throws Exception {
+        Path spec = tempDir.resolve("swagger2-allof.yaml");
+        Files.writeString(spec, """
+                swagger: "2.0"
+                info:
+                  title: RouteFilter
+                  version: "1.0"
+                paths:
+                  /filters/{name}:
+                    put:
+                      parameters:
+                        - name: name
+                          in: path
+                          required: true
+                          type: string
+                        - name: body
+                          in: body
+                          required: true
+                          schema:
+                            $ref: '#/definitions/RouteFilter'
+                      responses:
+                        "200":
+                          description: ok
+                definitions:
+                  RouteFilter:
+                    allOf:
+                      - properties:
+                          location:
+                            type: string
+                    properties:
+                      etag:
+                        type: string
+                    required:
+                      - location
+                """);
+
+        OpenAPI openAPI = OpenApiUtils.readAsParseResult(spec.toString()).getSwaggerParseResult().getOpenAPI();
+        Assertions.assertThat(openAPI.getComponents().getSchemas().get("RouteFilter").getRequired()).contains("location");
+        Assertions.assertThat(OpenApiUtils.getPathVariables("/tags/{ResourceArn}#tagKeys")).containsExactly("ResourceArn");
+        Assertions.assertThat(OpenApiUtils.getPathVariables("/{year}/{month}.json?filter={ignored}")).containsExactly("year", "month");
+
+        Path legacyOas3 = tempDir.resolve("legacy-inline-param.yaml");
+        Files.writeString(legacyOas3, """
+                openapi: 3.0.0
+                info:
+                  title: LegacyParam
+                  version: "1.0"
+                paths:
+                  /groups/{site_id}:
+                    get:
+                      parameters:
+                        - name: site_id
+                          in: path
+                          required: true
+                          type: integer
+                      responses:
+                        "200":
+                          description: ok
+                """);
+        OpenAPI oas3 = OpenApiUtils.readAsParseResult(legacyOas3.toString()).getSwaggerParseResult().getOpenAPI();
+        Assertions.assertThat(oas3.getPaths().get("/groups/{site_id}").getGet().getParameters().getFirst().getSchema().getType())
+                .isEqualTo("integer");
+    }
+
 }

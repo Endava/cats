@@ -1149,6 +1149,114 @@ class OpenAPIModelGeneratorV2Test {
         Assertions.assertThat(java.util.UUID.fromString(firstUuid)).isNotNull();
     }
 
+    @Test
+    void shouldPopulateFreeFormObjectPreserveSameNameChildObjectAndAvoidFloatIntSwap() {
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(false, false, false, false), 2, true, 2);
+
+        Schema<?> resourceSchema = new Schema<>().type("object")
+                .required(List.of("name", "configuration"))
+                .addProperty("name", new Schema<>().type("string"))
+                .addProperty("configuration", new Schema<>().type("object"));
+        globalContext.getSchemaMap().put("GraviteeResource", resourceSchema);
+        JsonObject resourceJson = JsonUtils.parseAsJsonElement(generator.generate("GraviteeResource").getFirst()).getAsJsonObject();
+        Assertions.assertThat(resourceJson.has("configuration")).isTrue();
+        Assertions.assertThat(resourceJson.get("configuration").isJsonObject()).isTrue();
+
+        Schema<?> innerSig = new Schema<>().type("object")
+                .required(List.of("signature"))
+                .addProperty("signature", new Schema<>().type("string"));
+        Schema<?> outerSig = new Schema<>().type("object")
+                .addProperty("signature", innerSig);
+        globalContext.getSchemaMap().put("ConsentArtifact", outerSig);
+        JsonObject consentJson = JsonUtils.parseAsJsonElement(generator.generate("ConsentArtifact").getFirst()).getAsJsonObject();
+        Assertions.assertThat(consentJson.get("signature").isJsonObject()).isTrue();
+        Assertions.assertThat(consentJson.getAsJsonObject("signature").get("signature").isJsonPrimitive()).isTrue();
+
+        Schema<?> styleInfo = new Schema<>().type("object")
+                .addProperty("pixelFontSize", new Schema<>().type("number").minimum(BigDecimal.valueOf(1000)).maximum(BigDecimal.valueOf(2000)))
+                .addProperty("fontSize", new Schema<>().type("integer").format("int32").minimum(BigDecimal.valueOf(10)).maximum(BigDecimal.valueOf(20)));
+        globalContext.getSchemaMap().put("StyleInfo", styleInfo);
+        JsonObject styleJson = JsonUtils.parseAsJsonElement(generator.generate("StyleInfo").getFirst()).getAsJsonObject();
+        Assertions.assertThat(styleJson.get("fontSize").getAsBigDecimal().stripTrailingZeros().scale()).isLessThanOrEqualTo(0);
+
+        Schema<?> stopSchema = new Schema<>().type("object").addProperty("id", new Schema<>().type("string"));
+        globalContext.getSchemaMap().put("RouteStop", stopSchema);
+        Schema<?> routeSchema = new Schema<>().type("object")
+                .addProperty("stops", new Schema<>().type("array").items(
+                        new Schema<>().oneOf(List.of(new Schema<>().$ref("#/components/schemas/RouteStop")))));
+        globalContext.getSchemaMap().put("RouteContainer", routeSchema);
+        JsonObject routeJson = JsonUtils.parseAsJsonElement(generator.generate("RouteContainer").getFirst()).getAsJsonObject();
+        Assertions.assertThat(routeJson.getAsJsonArray("stops").get(0).getAsJsonObject().has("stops.items")).isFalse();
+        Assertions.assertThat(routeJson.getAsJsonArray("stops").get(0).getAsJsonObject().has("id")).isTrue();
+
+        Schema<?> costSchema = new Schema<>().type("object")
+                .addProperty("duty", new Schema<>().type("number").multipleOf(new BigDecimal("0.01")).minimum(BigDecimal.ONE).maximum(BigDecimal.TEN));
+        globalContext.getSchemaMap().put("CostModel", costSchema);
+        BigDecimal duty = JsonUtils.parseAsJsonElement(generator.generate("CostModel").getFirst())
+                .getAsJsonObject().get("duty").getAsBigDecimal();
+        Assertions.assertThat(duty.remainder(new BigDecimal("0.01"))).isEqualByComparingTo(BigDecimal.ZERO);
+
+        Schema<?> nameAndKind = new Schema<>().type("object")
+                .addProperty("name", new Schema<>().type("string"))
+                .addProperty("kind", new Schema<>().type("string"));
+        Schema<?> metricUpdate = new Schema<>().type("object").addProperty("name", nameAndKind);
+        globalContext.getSchemaMap().put("MetricUpdate", metricUpdate);
+        Assertions.assertThat(JsonUtils.parseAsJsonElement(generator.generate("MetricUpdate").getFirst())
+                .getAsJsonObject().get("name").isJsonObject()).isTrue();
+
+        Schema<?> scalarAnyOf = new Schema<>().anyOf(List.of(
+                new Schema<>().type("string"), new Schema<>().type("integer"), new Schema<>().type("boolean")));
+        Schema<?> paramsMap = new Schema<>().type("object").additionalProperties(scalarAnyOf);
+        Schema<?> pipelineReq = new Schema<>().type("object").addProperty("parameters", paramsMap);
+        globalContext.getSchemaMap().put("PipelineReq", pipelineReq);
+        JsonObject pipeJson = JsonUtils.parseAsJsonElement(generator.generate("PipelineReq").getFirst()).getAsJsonObject();
+        Assertions.assertThat(pipeJson.getAsJsonObject("parameters").get("key").isJsonPrimitive()).isTrue();
+
+        Schema<?> untypedValueItem = new Schema<>().type("object")
+                .required(List.of("name", "value"))
+                .addProperty("name", new Schema<>().type("string"))
+                .addProperty("value", new Schema<>().example("v"));
+        Schema<?> articleSchema = new Schema<>().type("object")
+                .addProperty("custom_fields_list", new Schema<>().type("array").minItems(2).maxItems(2).items(untypedValueItem));
+        globalContext.getSchemaMap().put("ArticleCreate", articleSchema);
+        var fieldsArr = JsonUtils.parseAsJsonElement(generator.generate("ArticleCreate").getFirst())
+                .getAsJsonObject().getAsJsonArray("custom_fields_list");
+        Assertions.assertThat(fieldsArr).hasSize(2);
+        Assertions.assertThat(fieldsArr.get(0).getAsJsonObject().has("value")).isTrue();
+        Assertions.assertThat(fieldsArr.get(1).getAsJsonObject().has("value")).isTrue();
+
+        Schema<?> pagingSchema = new Schema<>().type("object")
+                .addProperty("page", new Schema<>().type("integer")._default(1))
+                .addProperty("per_page", new Schema<>().type("integer")._enum(List.of(10, 20, 50)));
+        globalContext.getSchemaMap().put("PagingParams", pagingSchema);
+        JsonObject pagingJson = JsonUtils.parseAsJsonElement(generator.generate("PagingParams").getFirst()).getAsJsonObject();
+        Assertions.assertThat(pagingJson.get("per_page").getAsInt()).isIn(10, 20, 50);
+
+        Schema<?> typelessByte = new Schema<>().type("object")
+                .addProperty("pubKey", new Schema<>().format("byte"));
+        globalContext.getSchemaMap().put("TypelessByte", typelessByte);
+        String pubKey = JsonUtils.parseAsJsonElement(generator.generate("TypelessByte").getFirst())
+                .getAsJsonObject().get("pubKey").getAsString();
+        Assertions.assertThatNoException().isThrownBy(() -> java.util.Base64.getDecoder().decode(pubKey));
+
+        Schema<?> withFalseProp = new Schema<>().type("object")
+                .addProperty("allowed", new Schema<>().type("string"))
+                .addProperty("forbidden", new Schema<>().booleanSchemaValue(false));
+        globalContext.getSchemaMap().put("WithFalseProp", withFalseProp);
+        JsonObject falseJson = JsonUtils.parseAsJsonElement(generator.generate("WithFalseProp").getFirst()).getAsJsonObject();
+        Assertions.assertThat(falseJson.has("forbidden")).isFalse();
+
+        Schema<?> exMinMult = new Schema<>().type("object")
+                .addProperty("step", new Schema<>().type("number").multipleOf(BigDecimal.TEN)
+                        .exclusiveMinimumValue(BigDecimal.ZERO).maximum(BigDecimal.valueOf(20)));
+        globalContext.getSchemaMap().put("ExMinMult", exMinMult);
+        BigDecimal stepVal = JsonUtils.parseAsJsonElement(generator.generate("ExMinMult").getFirst())
+                .getAsJsonObject().get("step").getAsBigDecimal();
+        Assertions.assertThat(stepVal).isGreaterThan(BigDecimal.ZERO);
+        Assertions.assertThat(stepVal.remainder(BigDecimal.TEN)).isEqualByComparingTo(BigDecimal.ZERO);
+    }
+
     private OpenAPIModelGeneratorV2 generatorFor(String testResource) throws IOException {
         ParseOptions options = new ParseOptions();
         options.setResolve(true);

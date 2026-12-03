@@ -32,10 +32,20 @@ public abstract class DataFormat<T extends DataFormatGenerator> {
      * @return An optional containing the data format generator for the property, if it exists
      */
     List<T> getGenerators(Schema<?> schema, String propertyName) {
-        return generators.stream()
-                .filter(generator -> generator.appliesTo(Optional.ofNullable(schema.getFormat()).orElse(""),
-                        Optional.ofNullable(propertyName).orElse("")))
+        String format = Optional.ofNullable(schema.getFormat()).orElse("");
+        String name = Optional.ofNullable(propertyName).orElse("");
+        List<T> matching = generators.stream()
+                .filter(generator -> generator.appliesTo(format, name))
                 .toList();
+        if (!format.isBlank() && matching.size() > 1) {
+            List<T> explicitFormatMatches = matching.stream()
+                    .filter(generator -> generator.appliesTo(format, ""))
+                    .toList();
+            if (!explicitFormatMatches.isEmpty()) {
+                return explicitFormatMatches;
+            }
+        }
+        return matching;
     }
 
     public static Object matchesPatternOrNull(Schema<?> schema, Object generated) {

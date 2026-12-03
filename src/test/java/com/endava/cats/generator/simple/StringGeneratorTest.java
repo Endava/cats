@@ -443,4 +443,12 @@ class StringGeneratorTest {
         Assertions.assertThat(StringGenerator.containsPattern(value, Pattern.compile(regex)))
                 .isEqualTo(expected);
     }
+
+    @Test
+    void shouldGenerateStringsForComplexLookaheadPatterns() {
+        String azurePasswordRegex = "^(?=.*[a-z])(?=.*[A-Z])(?=.*[!@#$%\\^&\\*\\(\\)])[a-zA-Z\\d!@#$%\\^&\\*\\(\\)]{12,123}$";
+        String generated = StringGenerator.generate(azurePasswordRegex, -1, -1);
+
+        Assertions.assertThat(generated).matches(azurePasswordRegex);
+    }
 }

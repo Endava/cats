@@ -105,5 +105,8 @@ class CatsGlobalContextTest {
 
         Object resolved = context.getObjectFromPathsReference("#/components/schemas/Plain/allOf/0");
         Assertions.assertThat(resolved).isNull();
+
+        openAPI.getComponents().responses(Map.of("ErrResp", new io.swagger.v3.oas.models.responses.ApiResponse().description("err")));
+        Assertions.assertThat(context.getSchemaFromReference("#/components/responses/ErrResp")).isNull();
     }
 }

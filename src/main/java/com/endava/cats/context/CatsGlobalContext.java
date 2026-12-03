@@ -210,12 +210,11 @@ public class CatsGlobalContext {
             resolvedObject = getObjectFromPathsReference(shortRef);
         }
 
-        Schema<?> result;
-        if (resolvedObject instanceof Parameter parameter) {
-            result = parameter.getSchema();
-        } else {
-            result = (Schema<?>) resolvedObject;
-        }
+        Schema<?> result = switch (resolvedObject) {
+            case Parameter parameter -> parameter.getSchema();
+            case Schema<?> schema -> schema;
+            case null, default -> null;
+        };
 
         if (result != null && result.get$ref() != null && !result.get$ref().endsWith(NoMediaType.EMPTY_BODY) && !result.get$ref().equals(reference)) {
             result = getSchemaFromReference(result.get$ref());

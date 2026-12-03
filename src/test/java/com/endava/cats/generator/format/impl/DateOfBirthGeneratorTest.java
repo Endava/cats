@@ -29,8 +29,15 @@ class DateOfBirthGeneratorTest {
         Assertions.assertThat(dateOfBirthGenerator.appliesTo(format, "")).isEqualTo(expected);
     }
 
+    @Test
+    void shouldNotOverrideExplicitDateTimeFormatForBirthDate() {
+        DateOfBirthGenerator dateOfBirthGenerator = new DateOfBirthGenerator();
+        Assertions.assertThat(dateOfBirthGenerator.appliesTo("date-time", "birthDate")).isFalse();
+        Assertions.assertThat(dateOfBirthGenerator.appliesTo("date", "birthDate")).isTrue();
+    }
+
     @ParameterizedTest
-    @CsvSource({"dateOfBirth,true", "dob,true", "birthday,true", "date_of_birth,true", "other#dob,true", "other, false"})
+    @CsvSource({"dateOfBirth,true", "dob,true", "birthday,true", "birthDate,true", "date_of_birth,true", "other#dob,true", "other, false"})
     void shouldApplyToPropertyName(String property, boolean expected) {
         DateOfBirthGenerator dateOfBirthGenerator = new DateOfBirthGenerator();
         Assertions.assertThat(dateOfBirthGenerator.appliesTo("", property)).isEqualTo(expected);

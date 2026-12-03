@@ -46,6 +46,7 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Holds operations for interacting with OpenAPI objects.
@@ -100,6 +101,7 @@ public abstract class OpenApiUtils {
 
         if (isOpenAPIValidSpec) {
             openApiParseResult.setVersion(OpenApiParseResult.OpenApiVersion.fromSwaggerVersion(parseResult.getOpenAPI().getSpecVersion()));
+            recoverLegacyInlineParameterTypes(parseResult.getOpenAPI(), location);
         } else {
             //it might be a Swagger 2.0 spec
             parseResult = getOpenAPI(new FormAwareSwaggerConverter(), location, options);
@@ -124,10 +126,7 @@ public abstract class OpenApiUtils {
         }
         try {
             String contents = Files.readString(Paths.get(location), StandardCharsets.UTF_8);
-            ObjectMapper reader = contents.stripLeading().startsWith("{")
-                    ? new ObjectMapper()
-                    : new ObjectMapper(new YAMLFactory());
-            JsonNode tree = reader.readTree(contents);
+            JsonNode tree = parseJsonOrYamlTree(contents);
             if (tree == null || !tree.has("openapi")) {
                 return fallback;
             }
@@ -137,6 +136,113 @@ public abstract class OpenApiUtils {
         } catch (IOException _) {
             return fallback;
         }
+    }
+
+    static JsonNode parseJsonOrYamlTree(String contents) throws IOException {
+        if (StringUtils.isBlank(contents)) {
+            return null;
+        }
+        ObjectMapper reader = contents.stripLeading().startsWith("{")
+                ? new ObjectMapper()
+                : new ObjectMapper(new YAMLFactory());
+        return reader.readTree(contents);
+    }
+
+    private static void recoverLegacyInlineParameterTypes(OpenAPI openAPI, String location) {
+        if (openAPI == null || openAPI.getPaths() == null || location == null || location.startsWith("http")) {
+            return;
+        }
+        if (!hasSchemalessParameters(openAPI)) {
+            return;
+        }
+        try {
+            JsonNode root = parseJsonOrYamlTree(Files.readString(Paths.get(location), StandardCharsets.UTF_8));
+            JsonNode pathsNode = root != null ? root.get("paths") : null;
+            if (pathsNode == null || !pathsNode.isObject()) {
+                return;
+            }
+            openAPI.getPaths().forEach((pathKey, pathItem) ->
+                    recoverPathItemParameterTypes(pathItem, pathsNode.get(pathKey)));
+        } catch (IOException _) {
+            // ignore unreadable path
+        }
+    }
+
+    private static boolean hasSchemalessParameters(OpenAPI openAPI) {
+        return openAPI.getPaths().values().stream()
+                .filter(Objects::nonNull)
+                .flatMap(OpenApiUtils::allParametersOf)
+                .anyMatch(OpenApiUtils::isSchemalessParameter);
+    }
+
+    private static Stream<Parameter> allParametersOf(PathItem pathItem) {
+        List<Parameter> all = new ArrayList<>();
+        if (pathItem.getParameters() != null) {
+            all.addAll(pathItem.getParameters());
+        }
+        if (pathItem.readOperations() != null) {
+            pathItem.readOperations().stream()
+                    .filter(op -> op != null && op.getParameters() != null)
+                    .forEach(op -> all.addAll(op.getParameters()));
+        }
+        return all.stream().filter(Objects::nonNull);
+    }
+
+    private static boolean isSchemalessParameter(Parameter param) {
+        return param.getSchema() == null && param.getContent() == null && param.get$ref() == null;
+    }
+
+    private static void recoverPathItemParameterTypes(PathItem pathItem, JsonNode rawPathItem) {
+        if (pathItem == null || rawPathItem == null || !rawPathItem.isObject()) {
+            return;
+        }
+        applyRawParameterTypes(pathItem.getParameters(), rawPathItem.get("parameters"));
+        if (pathItem.readOperationsMap() == null) {
+            return;
+        }
+        pathItem.readOperationsMap().forEach((method, op) -> {
+            if (op != null && method != null) {
+                JsonNode rawOp = rawPathItem.get(method.name().toLowerCase(Locale.ROOT));
+                if (rawOp != null && rawOp.isObject()) {
+                    applyRawParameterTypes(op.getParameters(), rawOp.get("parameters"));
+                }
+            }
+        });
+    }
+
+    private static void applyRawParameterTypes(List<Parameter> params, JsonNode rawParams) {
+        if (params == null || rawParams == null || !rawParams.isArray()) {
+            return;
+        }
+        for (Parameter param : params) {
+            if (param != null && isSchemalessParameter(param) && param.getName() != null) {
+                findRawParameterNode(rawParams, param.getName(), param.getIn())
+                        .ifPresent(rawNode -> applyLegacySchemaFromNode(param, rawNode));
+            }
+        }
+    }
+
+    private static Optional<JsonNode> findRawParameterNode(JsonNode rawParams, String name, String in) {
+        for (JsonNode node : rawParams) {
+            if (node != null && name.equals(node.path("name").asText(null))
+                    && (in == null || in.equalsIgnoreCase(node.path("in").asText(null)))) {
+                return Optional.of(node);
+            }
+        }
+        return Optional.empty();
+    }
+
+    private static void applyLegacySchemaFromNode(Parameter param, JsonNode rawNode) {
+        String type = rawNode.path("type").asText(null);
+        if (StringUtils.isBlank(type)) {
+            return;
+        }
+        Schema<?> schema = new Schema<>().type(type);
+        String format = rawNode.path("format").asText(null);
+        if (StringUtils.isNotBlank(format)) {
+            schema.setFormat(format);
+        }
+        param.setSchema(schema);
     }
 
     private static SwaggerParseResult getOpenAPI(SwaggerParserExtension parserExtension, String location, ParseOptions options) throws IOException {
@@ -273,14 +379,31 @@ public abstract class OpenApiUtils {
      */
     public static Set<String> getPathVariables(String path) {
         Set<String> parameters = new LinkedHashSet<>();
+        if (StringUtils.isBlank(path)) {
+            return parameters;
+        }
+        String pathOnly = stripQueryAndFragment(path);
         Pattern pattern = Pattern.compile("\\{(.*?)}");
-        Matcher matcher = pattern.matcher(path);
+        Matcher matcher = pattern.matcher(pathOnly);
 
         while (matcher.find()) {
             parameters.add(matcher.group(1));
         }
 
         return parameters;
+    }
+
+    private static String stripQueryAndFragment(String path) {
+        int queryIdx = path.indexOf('?');
+        int fragmentIdx = path.indexOf('#');
+        int cut = path.length();
+        if (queryIdx >= 0) {
+            cut = Math.min(cut, queryIdx);
+        }
+        if (fragmentIdx >= 0) {
+            cut = Math.min(cut, fragmentIdx);
+        }
+        return path.substring(0, cut);
     }
 
     /**

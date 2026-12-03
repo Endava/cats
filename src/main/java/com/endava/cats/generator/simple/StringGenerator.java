@@ -12,6 +12,7 @@ import org.cornutum.regexpgen.RegExpGen;
 import org.cornutum.regexpgen.RegExpGenBuilder;
 import org.cornutum.regexpgen.js.Provider;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -284,6 +285,13 @@ public class StringGenerator {
             LOGGER.debug("Generator {} failed #atempt 1", generator.getClass().getSimpleName());
         }
         try {
+            String strippedLookarounds = stripLookaroundAssertions(generatorParams.cleanedPattern());
+            if (!strippedLookarounds.equals(generatorParams.cleanedPattern())) {
+                String generated = generateFromLookaroundStrippedPattern(generator, generatorParams, strippedLookarounds);
+                if (generated != null) {
+                    return generated;
+                }
+            }
             String patternWithLookaheadsRemoved = removeLookaheadAssertions(generatorParams.cleanedPattern());
             LOGGER.debug("Pattern with lookaheads removed {}", patternWithLookaheadsRemoved);
 
@@ -296,6 +304,138 @@ public class StringGenerator {
             LOGGER.debug("Generator {} failed #atempt 2", generator.getClass().getSimpleName());
         }
         return null;
+    }
+
+    private static String generateFromLookaroundStrippedPattern(Function<GeneratorParams, String> generator,
+                                                                GeneratorParams params,
+                                                                String strippedPattern) {
+        List<String> positiveLookaheads = extractPositiveLookaheadAtoms(params.cleanedPattern());
+        GeneratorParams strippedParams = new GeneratorParams(strippedPattern, params.min, params.max, strippedPattern);
+        for (int attempt = 0; attempt < MAX_ATTEMPTS_GENERATE; attempt++) {
+            String candidate = generator.apply(strippedParams);
+            if (candidate == null) {
+                continue;
+            }
+            if (matchesPattern(candidate, params.originalPattern())) {
+                return candidate;
+            }
+            String patched = satisfyPositiveLookaheads(candidate, positiveLookaheads);
+            if (matchesPattern(patched, params.originalPattern())) {
+                return patched;
+            }
+        }
+        return null;
+    }
+
+    private static String satisfyPositiveLookaheads(String candidate, List<String> lookaheadAtoms) {
+        if (lookaheadAtoms.isEmpty() || candidate.length() < lookaheadAtoms.size()) {
+            return candidate;
+        }
+        StringBuilder builder = new StringBuilder(candidate);
+        int replaceIndex = 0;
+        for (String atom : lookaheadAtoms) {
+            String sample = sampleAtomCharacter(atom);
+            if (sample != null && !sample.isEmpty() && replaceIndex < builder.length()) {
+                builder.setCharAt(replaceIndex++, sample.charAt(0));
+            }
+        }
+        return builder.toString();
+    }
+
+    private static String sampleAtomCharacter(String atom) {
+        try {
+            return RgxGen.parse(atom).generate(CatsRandom.instance());
+        } catch (Exception _) {
+            return null;
+        }
+    }
+
+    static String stripLookaroundAssertions(String regex) {
+        if (regex == null || !regex.contains("(?")) {
+            return regex;
+        }
+        List<int[]> spans = findLookaroundSpans(regex, false);
+        if (spans.isEmpty()) {
+            return regex;
+        }
+        StringBuilder out = new StringBuilder(regex.length());
+        int cursor = 0;
+        for (int[] span : spans) {
+            out.append(regex, cursor, span[0]);
+            cursor = span[1] + 1;
+        }
+        return out.append(regex, cursor, regex.length()).toString();
+    }
+
+    private static List<String> extractPositiveLookaheadAtoms(String regex) {
+        if (regex == null || !regex.contains("(?=")) {
+            return List.of();
+        }
+        return findLookaroundSpans(regex, true).stream()
+                .map(span -> regex.substring(span[0] + 3, span[1]).replaceFirst("^\\.\\*\\??", ""))
+                .filter(StringUtils::isNotEmpty)
+                .toList();
+    }
+
+    private static List<int[]> findLookaroundSpans(String regex, boolean positiveOnly) {
+        List<int[]> spans = new ArrayList<>();
+        boolean inCharClass = false;
+        int i = 0;
+        while (i < regex.length()) {
+            char c = regex.charAt(i);
+            if (c == '\\' && i + 1 < regex.length()) {
+                i += 2;
+                continue;
+            }
+            inCharClass = updateCharClassState(c, inCharClass);
+            if (!inCharClass && matchesLookaroundStart(regex, i, positiveOnly)) {
+                int end = findMatchingParen(regex, i);
+                if (end > i) {
+                    spans.add(new int[]{i, end});
+                    i = end + 1;
+                    continue;
+                }
+            }
+            i++;
+        }
+        return spans;
+    }
+
+    private static boolean updateCharClassState(char c, boolean inCharClass) {
+        if (c == '[' && !inCharClass) {
+            return true;
+        }
+        return !(c == ']' && inCharClass) && inCharClass;
+    }
+
+    private static boolean matchesLookaroundStart(String regex, int index, boolean positiveOnly) {
+        if (positiveOnly) {
+            return regex.startsWith("(?=", index);
+        }
+        return regex.startsWith("(?=", index)
+                || regex.startsWith("(?!", index)
+                || regex.startsWith("(?<=", index)
+                || regex.startsWith("(?<!", index);
+    }
+
+    private static int findMatchingParen(String regex, int openIndex) {
+        int depth = 0;
+        boolean inCharClass = false;
+        for (int i = openIndex; i < regex.length(); i++) {
+            char c = regex.charAt(i);
+            if (c == '\\') {
+                i++;
+                continue;
+            }
+            inCharClass = updateCharClassState(c, inCharClass);
+            if (!inCharClass) {
+                depth += c == '(' ? 1 : (c == ')' ? -1 : 0);
+                if (depth == 0) {
+                    return i;
+                }
+            }
+        }
+        return -1;
     }
 
 

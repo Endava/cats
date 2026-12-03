@@ -18,7 +18,7 @@ import java.util.List;
 public class DurationGenerator implements ValidDataFormatGenerator, InvalidDataFormatGenerator, OpenAPIFormat {
     @Override
     public Object generate(Schema<?> schema) {
-        return Duration.ofDays(CatsRandom.instance().nextInt(0, 99999));
+        return Duration.ofDays(CatsRandom.instance().nextInt(0, 99999)).toString();
     }
 
     @Override

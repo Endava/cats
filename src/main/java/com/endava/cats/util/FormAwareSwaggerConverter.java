@@ -1,5 +1,6 @@
 package com.endava.cats.util;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import io.swagger.models.Operation;
 import io.swagger.models.Path;
 import io.swagger.models.Swagger;
@@ -7,9 +8,16 @@ import io.swagger.models.parameters.Parameter;
 import io.swagger.models.parameters.RefParameter;
 import io.swagger.models.parameters.SerializableParameter;
 import io.swagger.parser.util.SwaggerDeserializationResult;
+import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.parser.converter.SwaggerConverter;
+import io.swagger.v3.parser.core.models.AuthorizationValue;
+import io.swagger.v3.parser.core.models.ParseOptions;
 import io.swagger.v3.parser.core.models.SwaggerParseResult;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -22,11 +30,71 @@ final class FormAwareSwaggerConverter extends SwaggerConverter {
     private static final String FORM_URLENCODED = "application/x-www-form-urlencoded";
 
     @Override
+    public SwaggerParseResult readLocation(String url, List<AuthorizationValue> auth, ParseOptions options) {
+        SwaggerParseResult result = super.readLocation(url, auth, options);
+        if (result != null && result.getOpenAPI() != null && url != null && !url.startsWith("http")) {
+            try {
+                restoreAllOfRequired(Files.readString(Paths.get(url), StandardCharsets.UTF_8), result);
+            } catch (IOException _) {
+                // ignore unreadable path
+            }
+        }
+        return result;
+    }
+
+    @Override
+    public SwaggerParseResult readContents(String swaggerAsString, List<AuthorizationValue> auth, ParseOptions options) {
+        SwaggerParseResult result = super.readContents(swaggerAsString, auth, options);
+        if (result != null && result.getOpenAPI() != null && swaggerAsString != null) {
+            restoreAllOfRequired(swaggerAsString, result);
+        }
+        return result;
+    }
+
+    @Override
     public SwaggerParseResult convert(SwaggerDeserializationResult parseResult) {
         if (parseResult != null && parseResult.getSwagger() != null) {
             defaultPlainFormDataConsumes(parseResult.getSwagger());
         }
         return super.convert(parseResult);
+    }
+
+    private static void restoreAllOfRequired(String rawContent, SwaggerParseResult result) {
+        if (result.getOpenAPI().getComponents() == null || result.getOpenAPI().getComponents().getSchemas() == null) {
+            return;
+        }
+        JsonNode definitions = parseDefinitionsNode(rawContent);
+        if (definitions == null || !definitions.isObject()) {
+            return;
+        }
+        Map<String, Schema> schemas = result.getOpenAPI().getComponents().getSchemas();
+        for (Map.Entry<String, JsonNode> entry : definitions.properties()) {
+            JsonNode defNode = entry.getValue();
+            if (defNode != null && defNode.has("allOf") && defNode.has("required") && defNode.get("required").isArray()) {
+                mergeRequiredIntoSchema(schemas.get(entry.getKey()), defNode.get("required"));
+            }
+        }
+    }
+
+    private static JsonNode parseDefinitionsNode(String rawContent) {
+        try {
+            JsonNode root = OpenApiUtils.parseJsonOrYamlTree(rawContent);
+            return root != null ? root.get("definitions") : null;
+        } catch (IOException _) {
+            return null;
+        }
+    }
+
+    private static void mergeRequiredIntoSchema(Schema<?> schema, JsonNode requiredArray) {
+        if (schema == null) {
+            return;
+        }
+        for (JsonNode reqNode : requiredArray) {
+            String reqName = reqNode.asText(null);
+            if (reqName != null) {
+                schema.addRequiredItem(reqName);
+            }
+        }
     }
 
     private static void defaultPlainFormDataConsumes(Swagger swagger) {
