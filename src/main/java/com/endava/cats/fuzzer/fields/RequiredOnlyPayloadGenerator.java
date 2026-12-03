@@ -1,5 +1,8 @@
 package com.endava.cats.fuzzer.fields;
 
+import com.endava.cats.model.FuzzingData;
+import com.endava.cats.model.PayloadFormat;
+import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.WordUtils;
 import com.google.common.base.Splitter;
@@ -27,12 +30,33 @@ public final class RequiredOnlyPayloadGenerator {
     private static final PrettyLogger LOGGER = PrettyLoggerFactory.getLogger(RequiredOnlyPayloadGenerator.class);
     private static final Set<String> PRIMARY_ID_FIELDS = WordUtils.PRIMARY_IDENTIFIER_NAMES;
 
+    /**
+     * Schema and transport context used to avoid emptying constrained containers.
+     */
+    public record GenerationContext(String contractPath,
+                                    boolean bodyMethod,
+                                    Schema<?> rootSchema,
+                                    Map<String, Schema> requestPropertyTypes,
+                                    Map<String, Schema> schemaMap,
+                                    boolean requestBodyRequired,
+                                    PayloadFormat payloadFormat) {
+        public static final GenerationContext NONE = new GenerationContext(
+                null, false, null, Map.of(), Map.of(), false, PayloadFormat.JSON);
+
+        public static GenerationContext from(FuzzingData data) {
+            return new GenerationContext(
+                    data.getPath(), FuzzingData.sendsRequestBody(data), data.getReqSchema(),
+                    data.getRequestPropertyTypes(), data.getSchemaMap(),
+                    data.isRequestBodyRequired(), data.getPayloadFormat());
+        }
+    }
+
     private RequiredOnlyPayloadGenerator() {
         // utility class
     }
 
     public static String generate(String payload, List<String> requiredFields) {
-        return generate(payload, requiredFields, null, false);
+        return generate(payload, requiredFields, GenerationContext.NONE);
     }
 
     /**
@@ -48,25 +72,61 @@ public final class RequiredOnlyPayloadGenerator {
      * @return a JSON payload containing only required (or non-metadata) properties
      */
     public static String generate(String payload, List<String> requiredFields, String contractPath, boolean bodyMethod) {
+        return generate(payload, requiredFields, new GenerationContext(
+                contractPath, bodyMethod, null, Map.of(), Map.of(), false, PayloadFormat.JSON));
+    }
+
+    public static String generate(String payload, List<String> requiredFields, GenerationContext context) {
         if (payload == null || payload.isBlank()) {
             return payload;
         }
+        GenerationContext effectiveContext = context == null ? GenerationContext.NONE : context;
 
         try {
             JsonElement root = JsonUtils.parseAsJsonElement(payload);
             Set<String> required = requiredFields == null ? Collections.emptySet() : Set.copyOf(requiredFields);
-            if (required.isEmpty() && bodyMethod) {
-                JsonElement stripped = stripServerGeneratedFields(root, extractResourceIdNames(contractPath));
+            if (required.isEmpty() && effectiveContext.bodyMethod()) {
+                JsonElement stripped = stripServerGeneratedFields(root, extractResourceIdNames(effectiveContext.contractPath()));
                 if (stripped.isJsonObject() && !stripped.getAsJsonObject().isEmpty() && !stripped.equals(root)) {
                     return JsonUtils.GSON_NO_PRETTY_PRINTING.toJson(stripped);
                 }
             }
-            JsonElement requiredOnly = retainRequired(root, required, "");
+            JsonElement requiredOnly = retainRequired(root, required, "", effectiveContext);
+            if (shouldPreserveNonEmptyRoot(root, requiredOnly, effectiveContext)) {
+                requiredOnly = retainMinimalOptionalField(root.getAsJsonObject(), effectiveContext);
+            }
             return JsonUtils.GSON_NO_PRETTY_PRINTING.toJson(requiredOnly);
         } catch (RuntimeException exception) {
             LOGGER.debug("Could not create a required-only payload. Using the original payload: {}", exception.getMessage());
             return payload;
         }
+    }
+
+    private static boolean shouldPreserveNonEmptyRoot(JsonElement root, JsonElement requiredOnly, GenerationContext context) {
+        if (!context.bodyMethod() || !root.isJsonObject() || root.getAsJsonObject().isEmpty()
+                || !requiredOnly.isJsonObject() || !requiredOnly.getAsJsonObject().isEmpty()) {
+            return false;
+        }
+        return context.payloadFormat() == PayloadFormat.MULTIPART
+                || (context.payloadFormat() == PayloadFormat.FORM && context.requestBodyRequired());
+    }
+
+    private static JsonObject retainMinimalOptionalField(JsonObject rootObj, GenerationContext context) {
+        JsonObject preserved = new JsonObject();
+        Map<String, Schema> propTypes = context.requestPropertyTypes() == null ? Map.of() : context.requestPropertyTypes();
+        String chosen = rootObj.keySet().stream()
+                .filter(key -> hasDefaultOrExample(propTypes.get(key)))
+                .findFirst()
+                .orElseGet(() -> rootObj.keySet().stream()
+                        .filter(Predicate.not(key -> isServerGeneratedField(key, Set.of())))
+                        .findFirst()
+                        .orElseGet(() -> rootObj.keySet().iterator().next()));
+        preserved.add(chosen, rootObj.get(chosen).deepCopy());
+        return preserved;
+    }
+
+    private static boolean hasDefaultOrExample(Schema<?> schema) {
+        return schema != null && (schema.getDefault() != null || schema.getExample() != null);
     }
 
     private static JsonElement stripServerGeneratedFields(JsonElement value, Set<String> resourceIdNames) {
@@ -128,9 +188,14 @@ public final class RequiredOnlyPayloadGenerator {
     }
 
     private static JsonElement retainRequired(JsonElement value, Set<String> requiredFields, String parent) {
+        return retainRequired(value, requiredFields, parent, GenerationContext.NONE);
+    }
+
+    private static JsonElement retainRequired(JsonElement value, Set<String> requiredFields,
+                                              String parent, GenerationContext context) {
         if (value.isJsonArray()) {
             JsonArray result = new JsonArray();
-            value.getAsJsonArray().forEach(item -> result.add(retainRequired(item, requiredFields, parent)));
+            value.getAsJsonArray().forEach(item -> result.add(retainRequired(item, requiredFields, parent, context)));
             return result;
         }
 
@@ -138,14 +203,41 @@ public final class RequiredOnlyPayloadGenerator {
             return value.deepCopy();
         }
 
+        JsonObject source = value.getAsJsonObject();
         JsonObject result = new JsonObject();
-        for (Map.Entry<String, JsonElement> property : value.getAsJsonObject().entrySet()) {
+        for (Map.Entry<String, JsonElement> property : source.entrySet()) {
             String propertyPath = appendPath(parent, property.getKey());
             if (requiredFields.contains(propertyPath)) {
-                result.add(property.getKey(), retainRequired(property.getValue(), requiredFields, propertyPath));
+                result.add(property.getKey(), retainRequired(property.getValue(), requiredFields, propertyPath, context));
             }
         }
+        if (result.isEmpty() && !source.isEmpty()) {
+            preserveMinPropertiesEntries(source, result, resolveContainerSchema(parent, context));
+        }
         return result;
+    }
+
+    private static Schema<?> resolveContainerSchema(String parent, GenerationContext context) {
+        if (context == null) {
+            return null;
+        }
+        Schema<?> schema = parent.isEmpty()
+                ? context.rootSchema()
+                : (context.requestPropertyTypes() == null ? null : context.requestPropertyTypes().get(parent));
+        return CatsModelUtils.resolveSchema(schema, context.schemaMap());
+    }
+
+    private static void preserveMinPropertiesEntries(JsonObject source, JsonObject result, Schema<?> containerSchema) {
+        if (containerSchema == null || containerSchema.getMinProperties() == null || containerSchema.getMinProperties() <= 0) {
+            return;
+        }
+        int needed = containerSchema.getMinProperties();
+        for (Map.Entry<String, JsonElement> entry : source.entrySet()) {
+            if (result.size() >= needed) {
+                break;
+            }
+            result.add(entry.getKey(), entry.getValue().deepCopy());
+        }
     }
 
     private static String appendPath(String parent, String property) {

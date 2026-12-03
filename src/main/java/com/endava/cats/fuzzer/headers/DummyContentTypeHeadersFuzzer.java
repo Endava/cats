@@ -59,7 +59,7 @@ public class DummyContentTypeHeadersFuzzer extends BaseSecurityChecksHeadersFuzz
 
     @Override
     public ResponseCodeFamily getResponseCodeFamily(FuzzingData data) {
-        if (data != null && data.getMethod() != null && !HttpMethod.requiresBody(data.getMethod())) {
+        if (data != null && data.getMethod() != null && !FuzzingData.sendsRequestBody(data)) {
             return ResponseCodeFamilyPredefined.FOURXX_TWOXX;
         }
         return this.getResponseCodeFamily();
@@ -67,7 +67,7 @@ public class DummyContentTypeHeadersFuzzer extends BaseSecurityChecksHeadersFuzz
 
     @Override
     public String getExpectedResponseCode(FuzzingData data) {
-        if (data != null && data.getMethod() != null && !HttpMethod.requiresBody(data.getMethod())) {
+        if (data != null && data.getMethod() != null && !FuzzingData.sendsRequestBody(data)) {
             return "2XX or 4XX";
         }
         return this.getExpectedResponseCode();
@@ -91,7 +91,7 @@ public class DummyContentTypeHeadersFuzzer extends BaseSecurityChecksHeadersFuzz
     }
 
     private static boolean isMultipartWithoutBoundaryOnBodyOperation(FuzzingData data, String headerValue) {
-        return data != null && data.getMethod() != null && HttpMethod.requiresBody(data.getMethod())
+        return data != null && data.getMethod() != null && FuzzingData.sendsRequestBody(data)
                 && MULTIPART_WITHOUT_BOUNDARY.equals(headerValue);
     }
 
@@ -106,7 +106,7 @@ public class DummyContentTypeHeadersFuzzer extends BaseSecurityChecksHeadersFuzz
         Set<CatsHeader> malformedMultipartHeader = Cloner.cloneMe(data.getHeaders());
         malformedMultipartHeader.add(CatsHeader.builder().name(HttpHeaders.CONTENT_TYPE).value(MULTIPART_WITHOUT_BOUNDARY).build());
 
-        if (data.getMethod() != null && !HttpMethod.requiresBody(data.getMethod())) {
+        if (data.getMethod() != null && !FuzzingData.sendsRequestBody(data)) {
             return List.of(dummyHeader, malformedMultipartHeader);
         }
 

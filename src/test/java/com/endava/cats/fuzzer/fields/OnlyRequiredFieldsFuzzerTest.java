@@ -346,6 +346,59 @@ class OnlyRequiredFieldsFuzzerTest {
                 .contains("[{\"req\":\"1\",\"optToken\":\"T1\"},{\"req\":\"2\",\"optToken\":\"T2\"}]");
     }
 
+    @Test
+    void shouldPreserveMinPropertiesMapsAndRequiredFormOrMultipartBodies() {
+        Schema<?> actionsSchema = new Schema<>().type("object").minProperties(1)
+                .additionalProperties(new Schema<>().type("string"));
+        ObjectSchema rootSchema = objectSchema(Map.of("Name", new StringSchema(), "Actions", actionsSchema), List.of("Name", "Actions"));
+        FuzzingData mapData = FuzzingData.builder()
+                .method(HttpMethod.POST)
+                .path("/extensions")
+                .payload("{\"Name\":\"ext\",\"Actions\":{\"key\":\"val\"}}")
+                .reqSchema(rootSchema)
+                .schemaMap(Map.of())
+                .allRequiredFields(List.of("Name", "Actions"))
+                .requestPropertyTypes(Map.of("Name", new StringSchema(), "Actions", actionsSchema))
+                .requestContentTypes(List.of("application/json"))
+                .build();
+        fuzzer.fuzz(mapData);
+        Assertions.assertThat(capturedContext().getPayload()).contains("\"Actions\":{\"key\":\"val\"}");
+
+        Mockito.reset(simpleExecutor);
+        ObjectSchema formSchema = objectSchema(Map.of("client_id", new StringSchema(), "code", new StringSchema()), List.of());
+        FuzzingData formData = FuzzingData.builder()
+                .method(HttpMethod.POST)
+                .path("/oauth2/token")
+                .payload("{\"client_id\":\"cid\",\"code\":\"abc\"}")
+                .reqSchema(formSchema)
+                .schemaMap(Map.of())
+                .allRequiredFields(List.of())
+                .requestPropertyTypes(Map.of("client_id", new StringSchema(), "code", new StringSchema()))
+                .requestContentTypes(List.of("application/x-www-form-urlencoded"))
+                .selectedRequestContentType("application/x-www-form-urlencoded")
+                .isRequestBodyRequired(true)
+                .build();
+        fuzzer.fuzz(formData);
+        Assertions.assertThat(JsonUtils.parseAsJsonElement(capturedContext().getPayload()).getAsJsonObject().size()).isGreaterThanOrEqualTo(1);
+
+        Mockito.reset(simpleExecutor);
+        ObjectSchema mpSchema = objectSchema(Map.of("file", new StringSchema()), List.of());
+        FuzzingData mpData = FuzzingData.builder()
+                .method(HttpMethod.POST)
+                .path("/rest/feed/import")
+                .payload("{\"file\":\"opml\"}")
+                .reqSchema(mpSchema)
+                .schemaMap(Map.of())
+                .allRequiredFields(List.of())
+                .requestPropertyTypes(Map.of("file", new StringSchema()))
+                .requestContentTypes(List.of("multipart/form-data"))
+                .selectedRequestContentType("multipart/form-data")
+                .isRequestBodyRequired(true)
+                .build();
+        fuzzer.fuzz(mpData);
+        Assertions.assertThat(capturedContext().getPayload()).contains("\"file\":\"opml\"");
+    }
+
     private FuzzingData fuzzingData(String payload, Schema<?> schema, Map<String, Schema> schemaMap,
                                     List<String> requiredFields) {
         return FuzzingData.builder()

@@ -42,7 +42,7 @@ public final class RequestTargetResolver {
      * @return every request location affected by mutating the generated payload
      */
     public static List<RequestTarget> resolvePayloadFields(FuzzingData data, Collection<String> fields) {
-        if (HttpMethod.requiresBody(data.getMethod())) {
+        if (FuzzingData.sendsRequestBody(data)) {
             return fields.stream()
                     .map(RequestTarget::body)
                     .distinct()
@@ -127,11 +127,11 @@ public final class RequestTargetResolver {
         if (hasHeader(data.getHeaders(), field)) {
             targets.add(RequestTarget.header(field));
         }
-        if (HttpMethod.requiresBody(data.getMethod()) && JsonUtils.isFieldInJson(data.getPayload(), field)) {
+        if (FuzzingData.sendsRequestBody(data) && JsonUtils.isFieldInJson(data.getPayload(), field)) {
             targets.add(RequestTarget.body(field));
         }
         if (targets.isEmpty()) {
-            targets.add(HttpMethod.requiresBody(data.getMethod())
+            targets.add(FuzzingData.sendsRequestBody(data)
                     ? RequestTarget.body(field)
                     : RequestTarget.query(field));
         }
@@ -237,20 +237,20 @@ public final class RequestTargetResolver {
     private record RequestState(String path, String bodyPayload, String parameterPayload,
                                 Map<String, List<String>> headers) {
         private static RequestState from(FuzzingData data) {
-            boolean bodyMethod = HttpMethod.requiresBody(data.getMethod());
+            boolean bodyMethod = FuzzingData.sendsRequestBody(data);
             return new RequestState(data.getPath(), bodyMethod ? data.getPayload() : null,
                     bodyMethod ? data.getPathParamsPayload() : data.getPayload(), headers(data.getHeaders()));
         }
 
         private static RequestState from(FuzzingData data, String payload, String parameterPayload,
                                          Collection<CatsHeader> headers) {
-            boolean bodyMethod = HttpMethod.requiresBody(data.getMethod());
+            boolean bodyMethod = FuzzingData.sendsRequestBody(data);
             return new RequestState(data.getPath(), bodyMethod ? payload : null,
                     bodyMethod ? parameterPayload : payload, headers(headers));
         }
 
         private static RequestState from(FuzzingData data, CatsRequest request, String parameterPayload) {
-            boolean bodyMethod = HttpMethod.requiresBody(data.getMethod());
+            boolean bodyMethod = FuzzingData.sendsRequestBody(data);
             return new RequestState(request.getUrl(), bodyMethod ? request.getPayload() : null,
                     parameterPayload, headersFromRequest(request.getHeaders()));
         }

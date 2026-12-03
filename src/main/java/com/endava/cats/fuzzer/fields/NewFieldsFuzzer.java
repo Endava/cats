@@ -49,7 +49,7 @@ public class NewFieldsFuzzer implements Fuzzer {
         }
 
         ResponseCodeFamily expectedResultCode = ResponseCodeFamilyPredefined.TWOXX;
-        if (HttpMethod.requiresBody(data.getMethod())) {
+        if (FuzzingData.sendsRequestBody(data)) {
             expectedResultCode = ResponseCodeFamilyPredefined.FOURXX;
         }
 
@@ -58,7 +58,7 @@ public class NewFieldsFuzzer implements Fuzzer {
                 .fuzzer(this)
                 .fuzzingData(data)
                 .payload(fuzzedJson)
-                .mutationTarget(HttpMethod.requiresBody(data.getMethod())
+                .mutationTarget(FuzzingData.sendsRequestBody(data)
                         ? RequestTarget.body(NEW_FIELD)
                         : RequestTarget.query(NEW_FIELD))
                 .expectedResponseCode(expectedResultCode)

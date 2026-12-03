@@ -15,6 +15,8 @@ import lombok.Getter;
 import lombok.Singular;
 import org.apache.commons.lang3.StringUtils;
 
+import java.net.URI;
+import java.util.Base64;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -92,6 +94,8 @@ public class ServiceData {
     private final Map<String, Schema> schemaMap = Map.of();
     @Builder.Default
     private final Map<String, Schema> requestPropertyTypes = Map.of();
+    @Builder.Default
+    private final Map<String, Schema> parameterPropertyTypes = Map.of();
     /** Variables supplied by a custom fuzzer for resolving dynamic request values. */
     @Builder.Default
     private final Map<String, String> dynamicVariables = Map.of();
@@ -100,6 +104,21 @@ public class ServiceData {
     /** Set when the test explicitly expects an HTTP 429 response and must not retry on rate limiting. */
     @Builder.Default
     private final boolean expectsRateLimit = false;
+    /** Set when the operation declares a request body even on methods like GET or DELETE. */
+    @Builder.Default
+    private final boolean sendsRequestBody = false;
+
+    public boolean hasRequestBody() {
+        return hasRequestBody(this);
+    }
+
+    public static boolean hasRequestBody(ServiceData data) {
+        if (data == null) {
+            return false;
+        }
+        HttpMethod currentMethod = data.getHttpMethod();
+        return data.isSendsRequestBody() || (currentMethod != null && HttpMethod.requiresBody(currentMethod));
+    }
 
     /**
      * Creates a service-call builder populated with the operation metadata shared by all executors.
@@ -122,31 +141,77 @@ public class ServiceData {
                 .reqSchema(data.getReqSchema())
                 .schemaMap(data.getSchemaMap() == null ? Map.of() : data.getSchemaMap())
                 .requestPropertyTypes(data.getRequestPropertyTypes() == null ? Map.of() : data.getRequestPropertyTypes())
+                .parameterPropertyTypes(data.getParameterPropertyTypes() == null ? Map.of() : data.getParameterPropertyTypes())
                 .httpMethod(data.getMethod())
+                .sendsRequestBody(FuzzingData.sendsRequestBody(data))
                 .contentType(data.getFirstRequestContentType())
                 .acceptHeader(resolveAcceptHeader(data))
                 .pathParamsPayload(data.getPathParamsPayload());
     }
 
     private static Map<String, Set<String>> extractEnumValuesByField(FuzzingData data) {
-        if (data.getRequestPropertyTypes() == null || data.getRequestPropertyTypes().isEmpty()) {
-            return Map.of();
-        }
         Map<String, Set<String>> result = new LinkedHashMap<>();
-        data.getRequestPropertyTypes().forEach((field, schema) -> {
-            if (field != null && schema != null && schema.getEnum() != null && !schema.getEnum().isEmpty()) {
-                Set<String> allowed = new LinkedHashSet<>();
-                for (Object item : schema.getEnum()) {
-                    if (item != null) {
-                        allowed.add(String.valueOf(item));
-                    }
-                }
-                if (!allowed.isEmpty()) {
-                    result.put(field, Set.copyOf(allowed));
-                }
+        collectEnumValuesFromMap(data.getRequestPropertyTypes(), data.getSchemaMap(), result);
+        return result.isEmpty() ? Map.of() : Map.copyOf(result);
+    }
+
+    private static void collectEnumValuesFromMap(Map<String, Schema> propertyTypes, Map<String, Schema> schemas,
+                                                 Map<String, Set<String>> result) {
+        if (propertyTypes == null || propertyTypes.isEmpty()) {
+            return;
+        }
+        propertyTypes.forEach((field, rawSchema) -> {
+            Schema<?> leaf = resolveLeafSchema(rawSchema, schemas);
+            if (field == null || leaf == null) {
+                return;
+            }
+            Set<String> allowed = extractAllowedValues(leaf);
+            if (!allowed.isEmpty()) {
+                result.put(field, Set.copyOf(allowed));
             }
         });
-        return Map.copyOf(result);
+    }
+
+    private static Set<String> extractAllowedValues(Schema<?> schema) {
+        Set<String> allowed = new LinkedHashSet<>();
+        if (schema.getConst() != null) {
+            allowed.add(String.valueOf(schema.getConst()));
+        }
+        if (schema.getEnum() != null) {
+            for (Object item : schema.getEnum()) {
+                if (item != null) {
+                    allowed.add(String.valueOf(item));
+                }
+            }
+        }
+        return allowed;
+    }
+
+    private static Schema<?> resolveLeafSchema(Schema<?> rawSchema, Map<String, Schema> schemas) {
+        Schema<?> resolved = CatsModelUtils.resolveSchema(rawSchema, schemas);
+        if (resolved != null && CatsModelUtils.isArraySchema(resolved) && resolved.getItems() != null) {
+            return CatsModelUtils.resolveSchema(resolved.getItems(), schemas);
+        }
+        return resolved;
+    }
+
+    private Schema<?> lookupFieldSchema(String fieldPath, RequestTarget.Location location) {
+        if (fieldPath == null) {
+            return null;
+        }
+        if ((location == RequestTarget.Location.PATH || location == RequestTarget.Location.QUERY)
+                && parameterPropertyTypes != null && parameterPropertyTypes.containsKey(fieldPath)) {
+            return parameterPropertyTypes.get(fieldPath);
+        }
+        if (requestPropertyTypes != null && requestPropertyTypes.containsKey(fieldPath)) {
+            return requestPropertyTypes.get(fieldPath);
+        }
+        return parameterPropertyTypes != null ? parameterPropertyTypes.get(fieldPath) : null;
+    }
+
+    public boolean isUniqueItemsArrayField(String fieldPath, RequestTarget.Location location) {
+        Schema<?> resolved = CatsModelUtils.resolveSchema(lookupFieldSchema(fieldPath, location), schemaMap);
+        return resolved != null && CatsModelUtils.isArraySchema(resolved) && Boolean.TRUE.equals(resolved.getUniqueItems());
     }
 
     public boolean isAllowedEnumValue(String fieldPath, Object candidateValue) {
@@ -158,33 +223,87 @@ public class ServiceData {
     }
 
     public boolean isAllowedFieldValue(String fieldPath, Object candidateValue) {
-        if (!isAllowedEnumValue(fieldPath, candidateValue)) {
-            return false;
-        }
-        if (requestPropertyTypes == null || requestPropertyTypes.isEmpty() || candidateValue == null || fieldPath == null) {
+        return isAllowedFieldValue(fieldPath, RequestTarget.Location.BODY, candidateValue);
+    }
+
+    public boolean isAllowedFieldValue(String fieldPath, RequestTarget.Location location, Object candidateValue) {
+        if (candidateValue == null || fieldPath == null) {
             return true;
         }
-        Schema<?> schema = requestPropertyTypes.get(fieldPath);
-        if (schema == null) {
-            return true;
+        Schema<?> leaf = resolveLeafSchema(lookupFieldSchema(fieldPath, location), schemaMap);
+        if (leaf == null) {
+            return isAllowedEnumValue(fieldPath, candidateValue);
         }
+        Set<String> allowed = extractAllowedValues(leaf);
         String candidateStr = String.valueOf(candidateValue);
-        if (schema.getMinLength() != null && candidateStr.length() < schema.getMinLength()) {
+        if (!allowed.isEmpty() && !allowed.contains(candidateStr)) {
             return false;
         }
-        if (schema.getMaxLength() != null && candidateStr.length() > schema.getMaxLength()) {
+        if (leaf.getMinLength() != null && candidateStr.length() < leaf.getMinLength()) {
             return false;
         }
-        if (StringUtils.isNotBlank(schema.getPattern())) {
+        if (leaf.getMaxLength() != null && candidateStr.length() > leaf.getMaxLength()) {
+            return false;
+        }
+        if (StringUtils.isNotBlank(leaf.getPattern())) {
             try {
-                if (!candidateStr.matches(schema.getPattern())) {
+                if (!candidateStr.matches(leaf.getPattern())) {
                     return false;
                 }
             } catch (RuntimeException _) {
                 // ignore non-Java regex syntax
             }
         }
-        return CatsModelUtils.isValueMatchingFormat(schema, candidateStr);
+        return CatsModelUtils.isValueMatchingFormat(leaf, candidateStr)
+                && matchesExtendedRuntimeFormat(leaf.getFormat(), candidateStr);
+    }
+
+    private static boolean matchesExtendedRuntimeFormat(String format, String value) {
+        if (format == null) {
+            return true;
+        }
+        return switch (format.toLowerCase(Locale.ROOT)) {
+            case "email", "idn-email" -> isPlausibleEmail(value);
+            case "byte" -> isValidBase64(value);
+            case "uri", "url" -> isValidUri(value);
+            default -> true;
+        };
+    }
+
+    private static boolean isValidUri(String value) {
+        if (StringUtils.isBlank(value) || value.chars().anyMatch(Character::isWhitespace)) {
+            return false;
+        }
+        try {
+            return URI.create(value).getScheme() != null;
+        } catch (IllegalArgumentException _) {
+            return false;
+        }
+    }
+
+    private static boolean isPlausibleEmail(String value) {
+        if (StringUtils.isBlank(value) || value.chars().anyMatch(Character::isWhitespace)) {
+            return false;
+        }
+        int at = value.indexOf('@');
+        if (at <= 0 || at != value.lastIndexOf('@') || at >= value.length() - 3) {
+            return false;
+        }
+        String domain = value.substring(at + 1);
+        int dot = domain.lastIndexOf('.');
+        return dot > 0 && dot < domain.length() - 1;
+    }
+
+    private static boolean isValidBase64(String value) {
+        if (value == null || value.chars().anyMatch(Character::isWhitespace)) {
+            return false;
+        }
+        try {
+            Base64.getDecoder().decode(value);
+            return true;
+        } catch (IllegalArgumentException _) {
+            return false;
+        }
     }
 
     public boolean isDiscriminatorOrConstantField(String fieldPath, String fieldName) {

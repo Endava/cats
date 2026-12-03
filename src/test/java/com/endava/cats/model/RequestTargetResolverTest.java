@@ -149,5 +149,17 @@ class RequestTargetResolverTest {
                 .containsExactly(RequestTarget.query("unknownQuery"));
         Assertions.assertThat(RequestTargetResolver.resolvePayloadField(getUnchanged, "undeclaredParam"))
                 .containsExactly(RequestTarget.query("undeclaredParam"));
+
+        FuzzingData deleteWithBody = FuzzingData.builder()
+                .method(HttpMethod.DELETE)
+                .path("/items/{id}")
+                .payload("{\"reason\":\"obsolete\"}")
+                .pathParamsPayload("{\"id\":\"1\"}")
+                .hasRequestBody(true)
+                .queryParams(Set.of())
+                .headers(Set.of())
+                .build();
+        Assertions.assertThat(RequestTargetResolver.resolvePayloadField(deleteWithBody, "reason"))
+                .containsExactly(RequestTarget.body("reason"));
     }
 }

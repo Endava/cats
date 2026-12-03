@@ -1782,4 +1782,100 @@ class FuzzingDataFactoryTest {
         String typeVal = String.valueOf(JsonUtils.getVariableFromJson(getData.getFirst().getPayload(), "type"));
         Assertions.assertThat(typeVal).isIn("xlsx", "mail");
     }
+
+    @Test
+    void shouldGenerateRequestBodyPayloadsForDeleteAndGetOperationsWithDeclaredRequestBody() {
+        Mockito.when(filesArguments.isNotUrlParam(Mockito.anyString())).thenReturn(true);
+        OpenAPI openAPI = new OpenAPI();
+        Schema<?> bodySchema = new Schema<>().type("object")
+                .required(List.of("reason"))
+                .addProperty("reason", new Schema<>().type("string"));
+        RequestBody reqBody = new RequestBody().required(true)
+                .content(new Content().addMediaType("application/json", new MediaType().schema(bodySchema)));
+        Parameter idParam = new Parameter().name("id").in("path").required(true).schema(new Schema<>().type("integer"));
+
+        Operation deleteOp = new Operation().parameters(List.of(idParam)).requestBody(reqBody)
+                .responses(new ApiResponses().addApiResponse("200", new ApiResponse()));
+        Operation getOp = new Operation().parameters(List.of(idParam)).requestBody(reqBody)
+                .responses(new ApiResponses().addApiResponse("200", new ApiResponse()));
+
+        List<FuzzingData> results = fuzzingDataFactory.fromPathItem("/items/{id}", new PathItem().delete(deleteOp).get(getOp), openAPI);
+        Assertions.assertThat(results).hasSize(2);
+        for (FuzzingData item : results) {
+            Assertions.assertThat(item.sendsRequestBody()).isTrue();
+            Assertions.assertThat(item.isRequestBodyRequired()).isTrue();
+            Assertions.assertThat(item.getPayload()).contains("\"reason\"");
+            Assertions.assertThat(item.getPathParamsPayload()).contains("\"id\"");
+        }
+    }
+
+    @Test
+    void shouldCoerceNormalizeValidateMediaTypeExamplesAndResolveRefHeaders() {
+        Mockito.when(filesArguments.isNotUrlParam(Mockito.anyString())).thenReturn(true);
+        Mockito.when(processingArguments.isUseRequestBodyExamples()).thenReturn(true);
+        OpenAPI openAPI = new OpenAPI();
+        catsGlobalContext.getExampleMap().put("WebhookEx", new Example().value(Map.of("event", "order.created")));
+
+        Schema<?> webhookSchema = new Schema<>().type("object")
+                .required(List.of("event"))
+                .addProperty("event", new Schema<>().type("string"));
+        MediaType refExampleMedia = new MediaType().schema(webhookSchema)
+                .example(Map.of("$ref", "#/components/examples/WebhookEx/value"));
+        Operation refExampleOp = new Operation()
+                .requestBody(new RequestBody().required(true).content(new Content().addMediaType("application/json", refExampleMedia)))
+                .responses(new ApiResponses().addApiResponse("200", new ApiResponse()));
+        List<FuzzingData> refExData = fuzzingDataFactory.fromPathItem("/webhooks", new PathItem().post(refExampleOp), openAPI);
+        Assertions.assertThat(refExData.getFirst().getPayload()).contains("\"event\":\"order.created\"");
+
+        Schema<?> timesheetArray = new Schema<>().type("array")
+                .items(new Schema<>().type("object").addProperty("id", new Schema<>().type("string")));
+        MediaType stringifiedArrayMedia = new MediaType().schema(timesheetArray).example("[{\"id\":\"ts-1\"}]");
+        Operation xeroOp = new Operation()
+                .requestBody(new RequestBody().required(true).content(new Content().addMediaType("application/json", stringifiedArrayMedia)))
+                .responses(new ApiResponses().addApiResponse("200", new ApiResponse()));
+        List<FuzzingData> xeroData = fuzzingDataFactory.fromPathItem("/timesheets", new PathItem().post(xeroOp), openAPI);
+        Assertions.assertThat(JsonUtils.parseAsJsonElement(xeroData.getFirst().getPayload()).isJsonArray()).isTrue();
+
+        Schema<?> payoutSchema = new Schema<>().type("object")
+                .required(List.of("dateOfBirth"))
+                .addProperty("dateOfBirth", new Schema<>().type("string").format("date"));
+        MediaType dateExampleMedia = new MediaType().schema(payoutSchema)
+                .example(Map.of("dateOfBirth", "1990-01-01T00:00:00.000+00:00"));
+        Operation payoutOp = new Operation()
+                .requestBody(new RequestBody().required(true).content(new Content().addMediaType("application/json", dateExampleMedia)))
+                .responses(new ApiResponses().addApiResponse("200", new ApiResponse()));
+        List<FuzzingData> payoutData = fuzzingDataFactory.fromPathItem("/payout", new PathItem().post(payoutOp), openAPI);
+        Assertions.assertThat(payoutData.getFirst().getPayload()).contains("\"dateOfBirth\":\"1990-01-01\"");
+
+        Schema<?> patchObjSchema = new Schema<>().type("object")
+                .required(List.of("op"))
+                .addProperty("op", new Schema<>().type("string"));
+        MediaType mismatchedArrayExample = new MediaType().schema(patchObjSchema)
+                .example(List.of(Map.of("op", "replace")));
+        Operation patchOp = new Operation()
+                .requestBody(new RequestBody().required(true).content(new Content().addMediaType("application/json", mismatchedArrayExample)))
+                .responses(new ApiResponses().addApiResponse("200", new ApiResponse()));
+        List<FuzzingData> patchData = fuzzingDataFactory.fromPathItem("/patch", new PathItem().patch(patchOp), openAPI);
+        Assertions.assertThat(JsonUtils.parseAsJsonElement(patchData.getFirst().getPayload()).isJsonObject()).isTrue();
+
+        catsGlobalContext.getSchemaMap().put("EtagHeader", new Schema<>().type("string").pattern("^etag-[0-9]{4}$"));
+        Parameter refHeader = new Parameter().name("If-None-Match").in("header")
+                .schema(new Schema<>().$ref("#/components/schemas/EtagHeader"));
+        Operation headerOp = new Operation().parameters(List.of(refHeader))
+                .responses(new ApiResponses().addApiResponse("200", new ApiResponse()));
+        List<FuzzingData> headerData = fuzzingDataFactory.fromPathItem("/cfg", new PathItem().get(headerOp), openAPI);
+        Assertions.assertThat(headerData.getFirst().getHeaders())
+                .anySatisfy(h -> Assertions.assertThat(h.getValue()).matches("^etag-[0-9]{4}$"));
+
+        Schema<?> readOnlyReqSchema = new Schema<>().type("object")
+                .required(List.of("id", "name"))
+                .addProperty("id", new Schema<>().type("string").readOnly(true))
+                .addProperty("name", new Schema<>().type("string"));
+        MediaType roExampleMedia = new MediaType().schema(readOnlyReqSchema).example(Map.of("name", "kept-example"));
+        Operation roOp = new Operation()
+                .requestBody(new RequestBody().required(true).content(new Content().addMediaType("application/json", roExampleMedia)))
+                .responses(new ApiResponses().addApiResponse("200", new ApiResponse()));
+        List<FuzzingData> roData = fuzzingDataFactory.fromPathItem("/ro-example", new PathItem().post(roOp), openAPI);
+        Assertions.assertThat(roData.getFirst().getPayload()).contains("\"name\":\"kept-example\"");
+    }
 }

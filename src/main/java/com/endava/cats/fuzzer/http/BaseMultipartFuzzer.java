@@ -61,7 +61,7 @@ public abstract class BaseMultipartFuzzer implements Fuzzer {
             logger.debug("Skipping fuzzer as payload is empty");
             return;
         }
-        if (!HttpMethod.requiresBody(data.getMethod())) {
+        if (!FuzzingData.sendsRequestBody(data)) {
             logger.debug("Skipping fuzzer as HTTP method {} has no body", data.getMethod());
             return;
         }

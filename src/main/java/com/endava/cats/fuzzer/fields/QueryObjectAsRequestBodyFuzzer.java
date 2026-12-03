@@ -45,7 +45,7 @@ public class QueryObjectAsRequestBodyFuzzer implements Fuzzer {
 
     @Override
     public void fuzz(FuzzingData data) {
-        if (HttpMethod.requiresBody(data.getMethod()) || JsonUtils.isEmptyPayload(data.getPayload())) {
+        if (FuzzingData.sendsRequestBody(data) || JsonUtils.isEmptyPayload(data.getPayload())) {
             logger.skip("Fuzzer only runs for non-body methods with complex query object parameters");
             return;
         }

@@ -25,6 +25,8 @@ import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.KeyValuePair;
 import com.endava.cats.util.OpenApiUtils;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
 import io.swagger.v3.oas.models.OpenAPI;
@@ -55,6 +57,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -67,6 +70,7 @@ import static com.endava.cats.openapi.OpenAPIModelGeneratorV2.SYNTH_SCHEMA_NAME;
 public class FuzzingDataFactory {
     private static final int RESPONSES_ARRAY_SIZE = 1;
     private static final int REQUEST_ARRAY_SIZE = 2;
+    private static final Pattern ISO_DATE_PREFIX = Pattern.compile("\\d{4}-\\d{2}-\\d{2}");
 
     private final PrettyLogger logger = PrettyLoggerFactory.getLogger(FuzzingDataFactory.class);
     private final FilesArguments filesArguments;
@@ -236,7 +240,7 @@ public class FuzzingDataFactory {
     }
 
     private Schema<?> buildParameterSchemaCopy(Parameter parameter) {
-        Schema<?> originalSchema = Optional.ofNullable(parameter.getSchema()).orElse(new Schema<>());
+        Schema<?> originalSchema = Optional.ofNullable(parameter.getSchema()).orElseGet(() -> fallbackParameterSchema(parameter));
         Schema<?> schemaCopy = CatsModelUtils.copySchema(originalSchema);
         if (schemaCopy.get$ref() != null && globalContext.getSchemaFromReference(schemaCopy.get$ref()) == null) {
             globalContext.recordError("Parameter schema %s is not declared; falling back to string".formatted(schemaCopy.get$ref()));
@@ -248,6 +252,16 @@ public class FuzzingDataFactory {
             schemaCopy.setExample(parameter.getExample());
         }
         return schemaCopy;
+    }
+
+    private static Schema<?> fallbackParameterSchema(Parameter parameter) {
+        Schema<?> fallback = new Schema<>();
+        if (parameter.getExtensions() != null && parameter.getExtensions().get("type") instanceof String extType) {
+            fallback.setType(extType);
+        } else {
+            fallback.setType("string");
+        }
+        return fallback;
     }
 
     List<Parameter> getResolvedParameters(List<Parameter> operationParameters) {
@@ -282,11 +296,52 @@ public class FuzzingDataFactory {
     }
 
     private List<FuzzingData> getFuzzingDataForDelete(String path, PathItem item, Operation operation, OpenAPI openAPI) {
+        if (hasDeclaredRequestBody(operation, openAPI)) {
+            return this.getFuzzDataForHttpMethod(path, item, operation, HttpMethod.DELETE, openAPI);
+        }
         return getFuzzDataForNonBodyMethods(path, item, operation, openAPI, HttpMethod.DELETE);
     }
 
     private List<FuzzingData> getFuzzingDataForGet(String path, PathItem item, Operation operation, OpenAPI openAPI) {
+        if (hasDeclaredRequestBody(operation, openAPI)) {
+            return this.getFuzzDataForHttpMethod(path, item, operation, HttpMethod.GET, openAPI);
+        }
         return getFuzzDataForNonBodyMethods(path, item, operation, openAPI, HttpMethod.GET);
+    }
+
+    private boolean hasDeclaredRequestBody(Operation operation, OpenAPI openAPI) {
+        RequestBody requestBody = resolveRequestBody(operation, openAPI);
+        if (requestBody == null || requestBody.getContent() == null || requestBody.getContent().isEmpty()) {
+            return false;
+        }
+        SelectedMediaType selected = this.getMediaType(operation, openAPI);
+        return selected != null && isSupportedRequestContentType(selected.contentType())
+                && selected.mediaType() != null && selected.mediaType().getSchema() != null;
+    }
+
+    private RequestBody resolveRequestBody(Operation operation, OpenAPI openAPI) {
+        if (operation == null || operation.getRequestBody() == null) {
+            return null;
+        }
+        RequestBody requestBody = operation.getRequestBody();
+        if (requestBody.get$ref() != null) {
+            RequestBody resolved = openAPI != null && openAPI.getComponents() != null && openAPI.getComponents().getRequestBodies() != null
+                    ? openAPI.getComponents().getRequestBodies().get(CatsModelUtils.getSimpleRef(requestBody.get$ref()))
+                    : null;
+            if (resolved == null) {
+                Object fromPath = globalContext.getObjectFromPathsReference(requestBody.get$ref());
+                if (fromPath instanceof RequestBody rb) {
+                    resolved = rb;
+                }
+            }
+            if (resolved != null) {
+                requestBody = resolved;
+                if (requestBody.get$ref() != null && globalContext.getObjectFromPathsReference(requestBody.get$ref()) instanceof RequestBody rb) {
+                    requestBody = rb;
+                }
+            }
+        }
+        return requestBody;
     }
 
     /**
@@ -332,7 +387,9 @@ public class FuzzingDataFactory {
 
         KeyValuePair<String, Schema<?>> paramsSchema = this.createSyntheticSchemaForGet(item, operation, true);
         //we need this in order to be able to generate path params if not supplied by the user
-        String pathParamsExample = this.getRequestPayloadsSamples(null, paramsSchema.getKey()).examplePayloads().getFirst();
+        GenerationResult paramsGeneration = this.getRequestPayloadsSamples(null, paramsSchema.getKey());
+        String pathParamsExample = paramsGeneration.examplePayloads().getFirst();
+        Map<String, Schema> parameterPropertyTypes = paramsGeneration.requestDataTypes();
         Set<String> queryParams = this.extractQueryParams(paramsSchema.getValue());
         Map<String, QueryParameterSerialization> queryParameterSerializations =
                 this.extractQueryParameterSerializations(mergeParameters(item, operation));
@@ -346,6 +403,8 @@ public class FuzzingDataFactory {
         Map<String, Set<String>> responseHeaders = this.getResponseHeaders(operation);
         logger.debug("Request content types for path {}, method {}: {}", path, method, requestContentTypes);
 
+        boolean requestBodyRequired = this.isRequestBodyRequired(operation, openAPI);
+        boolean declaredRequestBody = this.hasDeclaredRequestBody(operation, openAPI);
         for (String reqSchemaName : reqSchemaNames) {
             GenerationResult generationResult = this.getRequestPayloadsSamples(mediaType, reqSchemaName);
             Map<String, Schema> requestPropertyTypes = new HashMap<>(generationResult.requestDataTypes());
@@ -366,11 +425,13 @@ public class FuzzingDataFactory {
                             .pathItem(item).responseContentTypes(responsesContentTypes)
                             .requestContentTypes(requestContentTypes)
                             .selectedRequestContentType(selectedMediaType.contentType())
-                            .isRequestBodyRequired(this.isRequestBodyRequired(operation))
+                            .isRequestBodyRequired(requestBodyRequired)
+                            .hasRequestBody(declaredRequestBody)
                             .schemaMap(globalContext.getSchemaMap())
                             .responses(responses)
                             .responseSchemaDefinitions(responseSchemaDefinitions)
                             .requestPropertyTypes(requestPropertyTypes)
+                            .parameterPropertyTypes(parameterPropertyTypes)
                             .openApi(openAPI)
                             .tags(operation.getTags())
                             .reqSchemaName(reqSchemaName)
@@ -393,8 +454,9 @@ public class FuzzingDataFactory {
         return List.copyOf(fuzzingDataList);
     }
 
-    private boolean isRequestBodyRequired(Operation operation) {
-        return operation.getRequestBody() != null && Boolean.TRUE.equals(operation.getRequestBody().getRequired());
+    private boolean isRequestBodyRequired(Operation operation, OpenAPI openAPI) {
+        RequestBody requestBody = resolveRequestBody(operation, openAPI);
+        return requestBody != null && Boolean.TRUE.equals(requestBody.getRequired());
     }
 
     private boolean isDeprecated(Operation operation) {
@@ -634,7 +696,8 @@ public class FuzzingDataFactory {
         if (mediaType == null) {
             return examples;
         }
-        examples.add(Optional.ofNullable(mediaType.getExample()).orElse(""));
+        Object directExample = resolveDirectExampleRef(mediaType.getExample());
+        examples.add(Optional.ofNullable(directExample).orElse(""));
         if (mediaType.getExamples() != null) {
             examples.addAll(mediaType.getExamples().values()
                     .stream()
@@ -645,29 +708,68 @@ public class FuzzingDataFactory {
             examples.addAll(mediaType.getExamples().values()
                     .stream()
                     .filter(example -> example.get$ref() != null)
-                    .map(example -> {
-                        Example exampleFromSchemaMap = globalContext.getExampleMap().get(CatsModelUtils.getSimpleRef(example.get$ref()));
-
-                        if (exampleFromSchemaMap == null && example.get$ref().contains("/value/")) {
-                            //this might be a multi-level example something like: #/components/examples/JSON_WORKER_EXAMPLES/value/WORKER_COMPENSATION_PAYRATE_POST_PATCH
-
-                            String[] exampleKeys = example.get$ref().replace("#/components/examples/", "")
-                                    .replace("value/", "")
-                                    .split("/", -1);
-                            return ((ObjectNode) globalContext.getExampleMap().get(exampleKeys[0]).getValue()).get(exampleKeys[1]).get("value").toString();
-                        }
-
-                        if (exampleFromSchemaMap == null) {
-                            exampleFromSchemaMap = (Example) globalContext.getObjectFromPathsReference(example.get$ref());
-                        }
-
-                        return exampleFromSchemaMap != null ? exampleFromSchemaMap.getValue() : null;
-                    })
+                    .map(example -> resolveExampleReference(example.get$ref()))
                     .filter(Objects::nonNull)
                     .collect(Collectors.toSet()));
         }
         examples.remove("");
         return examples;
+    }
+
+    private Object resolveDirectExampleRef(Object rawExample) {
+        if (rawExample == null) {
+            return null;
+        }
+        String ref = extractExampleRef(rawExample);
+        if (ref == null) {
+            return rawExample;
+        }
+        Object resolved = resolveExampleReference(ref);
+        return resolved != null ? resolved : rawExample;
+    }
+
+    private static String extractExampleRef(Object rawExample) {
+        if (rawExample instanceof Map<?, ?> map && map.size() == 1 && map.get("$ref") instanceof String ref) {
+            return ref;
+        }
+        if (rawExample instanceof ObjectNode node && node.size() == 1 && node.has("$ref")) {
+            return node.get("$ref").asText(null);
+        }
+        return null;
+    }
+
+    private Object resolveExampleReference(String ref) {
+        if (StringUtils.isBlank(ref)) {
+            return null;
+        }
+        String normalizedRef = ref.endsWith("/value") && ref.startsWith("#/components/examples/")
+                ? ref.substring(0, ref.length() - "/value".length())
+                : ref;
+        Example exampleFromSchemaMap = globalContext.getExampleMap().get(CatsModelUtils.getSimpleRef(normalizedRef));
+
+        if (exampleFromSchemaMap == null && normalizedRef.contains("/value/")) {
+            String[] exampleKeys = normalizedRef.replace("#/components/examples/", "")
+                    .replace("value/", "")
+                    .split("/", -1);
+            if (exampleKeys.length >= 2) {
+                Example parent = globalContext.getExampleMap().get(exampleKeys[0]);
+                if (parent != null && parent.getValue() instanceof ObjectNode obj && obj.has(exampleKeys[1])
+                        && obj.get(exampleKeys[1]).has("value")) {
+                    return obj.get(exampleKeys[1]).get("value").toString();
+                }
+            }
+        }
+
+        if (exampleFromSchemaMap == null) {
+            Object resolved = globalContext.getObjectFromPathsReference(normalizedRef);
+            if (resolved instanceof Example ex) {
+                exampleFromSchemaMap = ex;
+            } else if (resolved != null) {
+                return resolved;
+            }
+        }
+
+        return exampleFromSchemaMap != null ? exampleFromSchemaMap.getValue() : null;
     }
 
 
@@ -721,15 +823,9 @@ public class FuzzingDataFactory {
     }
 
     private SelectedMediaType getMediaType(Operation operation, OpenAPI openAPI) {
-        if (operation.getRequestBody() == null) {
+        RequestBody requestBody = resolveRequestBody(operation, openAPI);
+        if (requestBody == null) {
             return new SelectedMediaType(noBodyRequestContentType(operation), new NoMediaType());
-        }
-        RequestBody requestBody = operation.getRequestBody();
-        if (requestBody.get$ref() != null) {
-            requestBody = openAPI.getComponents().getRequestBodies().get(CatsModelUtils.getSimpleRef(requestBody.get$ref()));
-            if (requestBody.get$ref() != null) {
-                requestBody = (RequestBody) globalContext.getObjectFromPathsReference(requestBody.get$ref());
-            }
         }
         Content content = requestBody.getContent();
         if (content == null) {
@@ -796,17 +892,149 @@ public class FuzzingDataFactory {
         }
 
         if (mediaType != null && processingArguments.isUseRequestBodyExamples()) {
-            List<GeneratedPayload> examples = extractExamples(mediaType).stream()
-                    .map(JsonUtils::serialize)
-                    .filter(Objects::nonNull)
-                    .map(example -> new GeneratedPayload(example, generator.getRequiredFields(reqSchemaName)))
-                    .toList();
+            List<String> requiredFields = generator.getRequiredFields(reqSchemaName);
+            List<GeneratedPayload> examples = prepareValidRequestBodyExamples(
+                    mediaType, reqSchemaName, requiredFields, generated.requestDataTypes());
             if (!examples.isEmpty()) {
                 result = new ArrayList<>(examples);
             }
         }
 
         return new GenerationResult(result, generated.requestDataTypes());
+    }
+
+    private List<GeneratedPayload> prepareValidRequestBodyExamples(MediaType mediaType, String reqSchemaName,
+                                                                   List<String> requiredFields,
+                                                                   Map<String, Schema> requestDataTypes) {
+        Schema<?> rootSchema = resolveRequestBodyRootSchema(mediaType.getSchema(), reqSchemaName);
+        return extractExamples(mediaType).stream()
+                .map(example -> serializeAndCoerceRequestExample(example, rootSchema))
+                .filter(Objects::nonNull)
+                .map(json -> normalizeExampleDateFields(json, requestDataTypes))
+                .filter(json -> isCompatibleWithRootSchema(json, rootSchema, requiredFields))
+                .map(json -> new GeneratedPayload(json, requiredFields))
+                .toList();
+    }
+
+    private Schema<?> resolveRequestBodyRootSchema(Schema<?> mediaSchema, String reqSchemaName) {
+        if (mediaSchema != null && mediaSchema.get$ref() != null) {
+            Schema<?> resolved = globalContext.getSchemaFromReference(mediaSchema.get$ref());
+            if (resolved != null) {
+                return resolved;
+            }
+        }
+        if (mediaSchema != null && (CatsModelUtils.isArraySchema(mediaSchema) || CatsModelUtils.isObjectSchema(mediaSchema))) {
+            return mediaSchema;
+        }
+        Schema<?> fromContext = globalContext.getSchemaFromReference(reqSchemaName);
+        return fromContext != null ? fromContext : mediaSchema;
+    }
+
+    private static String serializeAndCoerceRequestExample(Object example, Schema<?> rootSchema) {
+        if (example instanceof String str && (CatsModelUtils.isArraySchema(rootSchema) || CatsModelUtils.isObjectSchema(rootSchema))) {
+            String trimmed = str.trim();
+            if ((trimmed.startsWith("[") || trimmed.startsWith("{")) && JsonUtils.isValidJson(trimmed)) {
+                return trimmed;
+            }
+        }
+        return JsonUtils.serialize(example);
+    }
+
+    private static String normalizeExampleDateFields(String json, Map<String, Schema> requestDataTypes) {
+        if (requestDataTypes == null || requestDataTypes.isEmpty() || !JsonUtils.isValidJson(json)) {
+            return json;
+        }
+        JsonElement root = JsonUtils.parseAsJsonElement(json);
+        if (!root.isJsonObject()) {
+            return json;
+        }
+        boolean modified = normalizeDateFieldsRecursive(root.getAsJsonObject(), "", requestDataTypes);
+        return modified ? JsonUtils.GSON_NO_PRETTY_PRINTING.toJson(root) : json;
+    }
+
+    private static boolean normalizeDateFieldsRecursive(JsonObject obj, String prefix,
+                                                        Map<String, Schema> requestDataTypes) {
+        boolean modified = false;
+        for (Map.Entry<String, JsonElement> entry : obj.entrySet()) {
+            String path = prefix.isEmpty() ? entry.getKey() : prefix + "#" + entry.getKey();
+            JsonElement val = entry.getValue();
+            if (val.isJsonPrimitive() && val.getAsJsonPrimitive().isString()) {
+                modified |= normalizeDatePrimitive(obj, entry.getKey(), val.getAsString(), requestDataTypes.get(path));
+            } else if (val.isJsonObject()) {
+                modified |= normalizeDateFieldsRecursive(val.getAsJsonObject(), path, requestDataTypes);
+            } else if (val.isJsonArray()) {
+                modified |= normalizeDateFieldsInArray(val, path, requestDataTypes);
+            }
+        }
+        return modified;
+    }
+
+    private static boolean normalizeDatePrimitive(JsonObject obj, String key, String text, Schema<?> propSchema) {
+        if (propSchema == null || !CatsModelUtils.isDateSchema(propSchema)) {
+            return false;
+        }
+        if (text.length() > 10 && text.charAt(10) == 'T' && ISO_DATE_PREFIX.matcher(text.substring(0, 10)).matches()) {
+            obj.addProperty(key, text.substring(0, 10));
+            return true;
+        }
+        return false;
+    }
+
+    private static boolean normalizeDateFieldsInArray(JsonElement arrayEl, String path,
+                                                      Map<String, Schema> requestDataTypes) {
+        boolean modified = false;
+        for (JsonElement item : arrayEl.getAsJsonArray()) {
+            if (item.isJsonObject()) {
+                modified |= normalizeDateFieldsRecursive(item.getAsJsonObject(), path, requestDataTypes);
+            }
+        }
+        return modified;
+    }
+
+    private boolean isCompatibleWithRootSchema(String json, Schema<?> rootSchema, List<String> requiredFields) {
+        if (rootSchema == null || !JsonUtils.isValidJson(json)) {
+            return true;
+        }
+        JsonElement parsed = JsonUtils.parseAsJsonElement(json);
+        if (CatsModelUtils.isArraySchema(rootSchema)) {
+            return !parsed.isJsonPrimitive();
+        }
+        if (!CatsModelUtils.isObjectSchema(rootSchema) || CatsModelUtils.isComposedSchema(rootSchema)) {
+            return true;
+        }
+        if (!parsed.isJsonObject()) {
+            return false;
+        }
+        JsonObject obj = parsed.getAsJsonObject();
+        if (obj.size() == 1 && obj.has("$ref")) {
+            return false;
+        }
+        return hasAllWritableTopLevelRequired(obj, rootSchema, requiredFields);
+    }
+
+    private boolean hasAllWritableTopLevelRequired(JsonObject obj, Schema<?> rootSchema, List<String> requiredFields) {
+        if (requiredFields == null) {
+            return true;
+        }
+        return requiredFields.stream()
+                .filter(req -> req != null && !req.contains("#"))
+                .filter(req -> !isReadOnlyProperty(rootSchema, req))
+                .allMatch(obj::has);
+    }
+
+    private boolean isReadOnlyProperty(Schema<?> rootSchema, String propertyName) {
+        if (rootSchema.getProperties() == null) {
+            return false;
+        }
+        Schema<?> prop = (Schema<?>) rootSchema.getProperties().get(propertyName);
+        if (prop == null) {
+            return false;
+        }
+        if (Boolean.TRUE.equals(prop.getReadOnly())) {
+            return true;
+        }
+        Schema<?> resolved = prop.get$ref() != null ? globalContext.getSchemaFromReference(prop.get$ref()) : null;
+        return resolved != null && Boolean.TRUE.equals(resolved.getReadOnly());
     }
 
     private static GeneratedPayload wrapTopLevelArrayPayload(Schema<?> arraySchema, GeneratedPayload generatedPayload) {
@@ -870,13 +1098,10 @@ public class FuzzingDataFactory {
 
     private List<String> getRequestContentTypes(Operation operation, OpenAPI openAPI) {
         List<String> requests = new ArrayList<>();
-        if (operation.getRequestBody() != null) {
+        RequestBody requestBody = resolveRequestBody(operation, openAPI);
+        if (requestBody != null) {
             Content defaultContent = buildDefaultContent();
-            String reqBodyRef = operation.getRequestBody().get$ref();
-            if (reqBodyRef != null) {
-                operation.getRequestBody().setContent(openAPI.getComponents().getRequestBodies().get(CatsModelUtils.getSimpleRef(reqBodyRef)).getContent());
-            }
-            requests.addAll(new ArrayList<>(Optional.ofNullable(operation.getRequestBody().getContent()).orElse(defaultContent).keySet()));
+            requests.addAll(new ArrayList<>(Optional.ofNullable(requestBody.getContent()).orElse(defaultContent).keySet()));
         } else {
             requests.add(noBodyRequestContentType(operation));
         }
@@ -1062,11 +1287,16 @@ public class FuzzingDataFactory {
         for (Parameter param : mergedParameters) {
             if ("header".equalsIgnoreCase(param.getIn())) {
                 this.inlineSchemaIfNeeded(param);
+                Schema<?> resolvedHeaderSchema = param.getSchema() != null && param.getSchema().get$ref() != null
+                        && param.getSchema().getExample() == null
+                        ? globalContext.getSchemaFromReference(param.getSchema().get$ref())
+                        : param.getSchema();
                 try {
-                    headers.add(CatsHeader.fromHeaderParameter(param));
+                    headers.add(CatsHeader.fromHeaderParameter(param, resolvedHeaderSchema));
                 } catch (IllegalArgumentException _) {
-                    globalContext.recordError("A valid string could not be generated for the header '" + param.getName() + "' using the pattern '" + param.getSchema().getPattern() + "'. Please consider either changing the pattern or simplifying it.");
-                    headers.add(CatsHeader.from(param.getName(), OpenAPIModelGeneratorV2.DEFAULT_STRING_WHEN_GENERATION_FAILS, param.getRequired(), Optional.ofNullable(param.getSchema()).map(Schema::getFormat).orElse(null)));
+                    String pattern = resolvedHeaderSchema != null ? resolvedHeaderSchema.getPattern() : null;
+                    globalContext.recordError("A valid string could not be generated for the header '" + param.getName() + "' using the pattern '" + pattern + "'. Please consider either changing the pattern or simplifying it.");
+                    headers.add(CatsHeader.from(param.getName(), OpenAPIModelGeneratorV2.DEFAULT_STRING_WHEN_GENERATION_FAILS, param.getRequired(), Optional.ofNullable(resolvedHeaderSchema).map(Schema::getFormat).orElse(null)));
                 }
             }
         }

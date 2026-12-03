@@ -54,6 +54,8 @@ public class FuzzingData {
     @Builder.Default
     private final Map<String, Map<String, Schema<?>>> responseSchemaDefinitions = Collections.emptyMap();
     private final Map<String, Schema> requestPropertyTypes;
+    @Builder.Default
+    private final Map<String, Schema> parameterPropertyTypes = Collections.emptyMap();
     private final List<String> requestContentTypes;
     private final String selectedRequestContentType;
     private final Set<String> queryParams;
@@ -76,6 +78,19 @@ public class FuzzingData {
     private int limitNumberOfFields;
     private String pathParamsPayload;
     private boolean isRequestBodyRequired;
+    private boolean hasRequestBody;
+
+    public boolean sendsRequestBody() {
+        return sendsRequestBody(this);
+    }
+
+    public static boolean sendsRequestBody(FuzzingData data) {
+        if (data == null) {
+            return false;
+        }
+        HttpMethod currentMethod = data.getMethod();
+        return (currentMethod != null && HttpMethod.requiresBody(currentMethod)) || data.isHasRequestBody();
+    }
 
     @Builder.Default
     private final Map<String, List<String>> responseContentTypes = Collections.emptyMap();
@@ -142,7 +157,7 @@ public class FuzzingData {
     }
 
     private String removeReadWrite() {
-        if (HttpMethod.requiresBody(method)) {
+        if (this.sendsRequestBody()) {
             return this.removeReadOnlyFields(this.getAllReadOnlyFields());
         }
         return this.removeReadOnlyFields(this.getAllWriteOnlyFields());
@@ -332,7 +347,7 @@ public class FuzzingData {
      */
     public Set<String> getAllFieldsByHttpMethod() {
         if (allFieldsByHttpMethod == null) {
-            Set<String> excluded = HttpMethod.requiresBody(method) ? this.getAllReadOnlyFields() : this.getAllWriteOnlyFields();
+            Set<String> excluded = this.sendsRequestBody() ? this.getAllReadOnlyFields() : this.getAllWriteOnlyFields();
             List<String> eligible = getAllFields().stream()
                     .filter(field -> !excluded.contains(field))
                     .collect(Collectors.toList());

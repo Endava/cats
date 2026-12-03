@@ -76,6 +76,7 @@ import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -286,7 +287,7 @@ public class ServiceCaller {
                 .headers(headers).payload(processedPayload)
                 .encodedBody(encodedBody.body() == null ? null : Base64.getEncoder().encodeToString(encodedBody.body()))
                 .httpMethod(data.getHttpMethod().name())
-                .sendBody(data.getAllMutationTargets().contains(RequestTarget.requestBody()))
+                .sendBody(data.hasRequestBody() || data.getAllMutationTargets().contains(RequestTarget.requestBody()))
                 .preserveContentType(preserveContentType)
                 .expectsRateLimit(data.isExpectsRateLimit())
                 .build();
@@ -530,14 +531,14 @@ public class ServiceCaller {
 
         String url = this.getPathWithRefDataReplacedForHttpEntityRequests(data, apiArguments.getServer() + data.getRelativePath());
 
-        if (!HttpMethod.requiresBody(data.getHttpMethod())) {
+        if (!data.hasRequestBody()) {
             url = this.getPathWithRefDataReplacedForNonHttpEntityRequests(data, processedPayload, apiArguments.getServer() + data.getRelativePath());
             if (!data.getAllMutationTargets().contains(RequestTarget.requestBody())) {
                 url = this.addUriParams(processedPayload, data, url);
             }
         }
         url = this.addPathParamsIfNotReplaced(url, pathParamsPayload);
-        if (HttpMethod.requiresBody(data.getHttpMethod())) {
+        if (data.hasRequestBody()) {
             url = this.addQueryParamsFromPathParamsPayload(url, data, pathParamsPayload);
         }
         url = this.addAdditionalQueryParams(url, data);
@@ -553,10 +554,21 @@ public class ServiceCaller {
         logger.debug("Path variables found in the URL: {}", pathVariables);
 
         for (String pathVariable : pathVariables) {
-            String pathValue = String.valueOf(JsonUtils.getVariableFromJson(pathParamsPayload, pathVariable));
+            Object rawValue = JsonUtils.getVariableFromJson(pathParamsPayload, pathVariable);
+            String pathValue = formatPathVariableValue(rawValue);
             url = url.replace("{" + pathVariable + "}", CatsUtil.urlEncodePathSegment(pathValue));
         }
         return url;
+    }
+
+    private static String formatPathVariableValue(Object value) {
+        if (value instanceof Map<?, ?> || value instanceof Collection<?>) {
+            String serialized = JsonUtils.serialize(value);
+            if (serialized != null) {
+                return serialized;
+            }
+        }
+        return String.valueOf(value);
     }
 
     String addQueryParamsFromPathParamsPayload(String url, ServiceData data) {
@@ -607,7 +619,7 @@ public class ServiceCaller {
     }
 
     private EncodedRequestBody encodeRequestBody(String payload, ServiceData data) {
-        if (!HttpMethod.requiresBody(data.getHttpMethod())) {
+        if (!data.hasRequestBody()) {
             return new EncodedRequestBody(payload, data.getContentType());
         }
         return switch (data.getPayloadFormat()) {
@@ -902,16 +914,15 @@ public class ServiceCaller {
 
     private String replacePathParams(String path, String processedPayload, ServiceData data) {
         String payloadAsJson = JsonUtils.parseOrConvertToJsonElement(processedPayload).toString();
+        String currentPath = path;
 
-        return Arrays.stream(OpenApiUtils.getPathElements(path))
-                .filter(pathElement -> pathElement.contains("{"))
-                .reduce(path,
-                        (currentPath, pathElement) -> {
-                            String pathElementWithoutBrackets = pathElement.replace("{", "").replace("}", "");
-                            Object pathElementValue = JsonUtils.getVariableFromJson(payloadAsJson, pathElementWithoutBrackets);
-                            data.getPathParams().add(pathElementWithoutBrackets);
-                            return currentPath.replace(pathElement, CatsUtil.urlEncodePathSegment(String.valueOf(pathElementValue)));
-                        });
+        for (String pathVariable : OpenApiUtils.getPathVariables(path)) {
+            Object pathElementValue = JsonUtils.getVariableFromJson(payloadAsJson, pathVariable);
+            data.getPathParams().add(pathVariable);
+            currentPath = currentPath.replace("{" + pathVariable + "}",
+                    CatsUtil.urlEncodePathSegment(formatPathVariableValue(pathElementValue)));
+        }
+        return currentPath;
     }
 
     private void addMandatoryHeaders(ServiceData data, String contentType, List<KeyValuePair<String, Object>> headers) {
@@ -944,7 +955,7 @@ public class ServiceCaller {
             boolean namedQueryParameter = data.getQueryParams().contains(child.getKey())
                     || serializations.containsKey(child.getKey())
                     || CatsDSLWords.isExtraField(child.getKey());
-            if (child.getValue().isJsonObject() && !namedQueryParameter) {
+            if (child.getValue().isJsonObject() && !namedQueryParameter && !data.getPathParams().contains(child.getKey())) {
                 queryParams.addAll(this.buildQueryParameters(child.getValue().toString(), data));
             } else if (!data.getPathParams().contains(child.getKey()) || data.getQueryParams().contains(child.getKey()) || CatsDSLWords.isExtraField(child.getKey())) {
                 if (child.getValue().isJsonNull()) {

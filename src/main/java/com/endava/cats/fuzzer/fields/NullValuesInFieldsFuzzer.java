@@ -54,7 +54,7 @@ public class NullValuesInFieldsFuzzer extends Expect4XXForRequiredBaseFieldsFuzz
 
     @Override
     public boolean isFuzzerWillingToFuzz(FuzzingData data, String fuzzedField) {
-        return HttpMethod.requiresBody(data.getMethod()) || data.isQueryParam(fuzzedField);
+        return FuzzingData.sendsRequestBody(data) || data.isQueryParam(fuzzedField);
     }
 
     @Override

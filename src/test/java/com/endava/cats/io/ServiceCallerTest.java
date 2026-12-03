@@ -2364,6 +2364,42 @@ class ServiceCallerTest {
         Mockito.verify(testCaseListener, Mockito.times(1)).recordRequestAttempt();
     }
 
+    @Test
+    void shouldSubstitutePathParamsWithFragmentsSuffixesAndJsonObjectValues() {
+        ServiceData fragmentData = ServiceData.builder()
+                .relativePath("/tags/{ResourceArn}#tagKeys")
+                .payload("{\"ResourceArn\":\"arn:aws:appconfig:us-east-1:123456789012:app/abc\",\"tagKeys\":[\"env\"]}")
+                .queryParams(Set.of("tagKeys"))
+                .httpMethod(HttpMethod.DELETE)
+                .build();
+        String fragmentUrl = serviceCaller.constructUrl(fragmentData, fragmentData.getPayload());
+        Assertions.assertThat(fragmentUrl)
+                .contains("/tags/arn%3Aaws%3Aappconfig%3Aus-east-1%3A123456789012%3Aapp%2Fabc")
+                .contains("tagKeys=env")
+                .doesNotContain("NOT_SET");
+
+        ServiceData suffixData = ServiceData.builder()
+                .relativePath("/stream/{deviceId}/{channel}/{index}.ts")
+                .payload("{\"deviceId\":15,\"channel\":7,\"index\":12}")
+                .httpMethod(HttpMethod.GET)
+                .build();
+        String suffixUrl = serviceCaller.constructUrl(suffixData, suffixData.getPayload());
+        Assertions.assertThat(suffixUrl)
+                .endsWith("/stream/15/7/12.ts")
+                .doesNotContain("NOT_SET")
+                .doesNotContain("index=12");
+
+        ServiceData objectPathData = ServiceData.builder()
+                .relativePath("/service/lessoninfo.mvc/{lesson}")
+                .payload("{\"lesson\":{\"lessonName\":\"SQLi\"}}")
+                .httpMethod(HttpMethod.GET)
+                .build();
+        String objectPathUrl = serviceCaller.constructUrl(objectPathData, objectPathData.getPayload());
+        Assertions.assertThat(objectPathUrl)
+                .contains("%7B%22lessonName%22%3A%22SQLi%22%7D")
+                .doesNotContain("lessonName=SQLi");
+    }
+
     private List<Long> configureInstantRetryPolicy() {
         serviceCaller.initHttpClient();
         AtomicLong clockMillis = new AtomicLong(1_000_000L);

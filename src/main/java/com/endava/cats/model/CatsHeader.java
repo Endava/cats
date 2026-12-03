@@ -33,11 +33,12 @@ public class CatsHeader {
     private String value;
     private String format;
 
-    private CatsHeader(Parameter param) {
+    private CatsHeader(Parameter param, Schema<?> resolvedSchema) {
+        Schema<?> effectiveSchema = resolvedSchema != null ? resolvedSchema : param.getSchema();
         this.name = param.getName();
         this.required = param.getRequired() != null && param.getRequired();
-        this.value = this.generateValue(param.getSchema());
-        this.format = param.getSchema() != null ? param.getSchema().getFormat() : null;
+        this.value = this.generateValue(effectiveSchema);
+        this.format = effectiveSchema != null ? effectiveSchema.getFormat() : null;
     }
 
     private CatsHeader(String name, String value, Boolean required, String format) {
@@ -54,7 +55,11 @@ public class CatsHeader {
      * @return a CatsHeader object created based on the supplied Parameter
      */
     public static CatsHeader fromHeaderParameter(Parameter param) {
-        return new CatsHeader(param);
+        return new CatsHeader(param, param.getSchema());
+    }
+
+    public static CatsHeader fromHeaderParameter(Parameter param, Schema<?> resolvedSchema) {
+        return new CatsHeader(param, resolvedSchema);
     }
 
     /**
@@ -123,13 +128,17 @@ public class CatsHeader {
             return formatted;
         }
         if (CatsModelUtils.isStringSchema(schema)) {
-            String pattern = schema.getPattern() != null ? schema.getPattern() : StringGenerator.ALPHANUMERIC_PLUS;
+            if (schema.getPattern() != null) {
+                int minLength = schema.getMinLength() != null ? schema.getMinLength() : -1;
+                int maxLength = schema.getMaxLength() != null ? schema.getMaxLength() : -1;
+                return StringGenerator.generate(schema.getPattern(), minLength, maxLength);
+            }
             int minLength = schema.getMinLength() != null ? schema.getMinLength() : 1;
             int maxLength = schema.getMaxLength() != null ? schema.getMaxLength() : 30;
-            return StringGenerator.generate(pattern, minLength, maxLength);
+            return StringGenerator.generate(StringGenerator.ALPHANUMERIC_PLUS, minLength, maxLength);
         }
         if (schema.getPattern() != null) {
-            return StringGenerator.generate(schema.getPattern(), 1, 200);
+            return StringGenerator.generate(schema.getPattern(), -1, -1);
         }
         return this.name;
     }
@@ -140,7 +149,9 @@ public class CatsHeader {
         }
         if (!CatsUtil.isEmpty(schema.getEnum())) {
             List<?> nonNull = schema.getEnum().stream().filter(Objects::nonNull).toList();
-            Object chosen = nonNull.isEmpty() ? schema.getEnum().getFirst() : nonNull.get(CatsRandom.instance().nextInt(nonNull.size()));
+            List<?> asciiOnly = nonNull.stream().filter(val -> isPrintableAscii(val.toString())).toList();
+            List<?> candidates = asciiOnly.isEmpty() ? nonNull : asciiOnly;
+            Object chosen = candidates.isEmpty() ? schema.getEnum().getFirst() : candidates.get(CatsRandom.instance().nextInt(candidates.size()));
             if (chosen != null) {
                 return chosen.toString();
             }
@@ -152,6 +163,10 @@ public class CatsHeader {
             return schema.getDefault().toString();
         }
         return null;
+    }
+
+    private static boolean isPrintableAscii(String value) {
+        return value.chars().allMatch(c -> c >= 0x20 && c <= 0x7E);
     }
 
     private static String generateFormattedHeaderValue(Schema<?> schema) {

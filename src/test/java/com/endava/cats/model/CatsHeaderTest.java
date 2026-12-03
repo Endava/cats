@@ -189,5 +189,16 @@ class CatsHeaderTest {
         Parameter defaultParam = new Parameter().name("X-Mode")
                 .schema(new Schema<>().type("string")._default("strict"));
         Assertions.assertThat(CatsHeader.fromHeaderParameter(defaultParam).getValue()).isEqualTo("strict");
+
+        Parameter mixedAsciiEnum = new Parameter().name("status")
+                .schema(new Schema<>().type("string")._enum(List.of("FERDIG", "MANUELL_OPPFØLGING", "AVVIKSHÅNDTERT")));
+        for (int i = 0; i < 10; i++) {
+            Assertions.assertThat(CatsHeader.fromHeaderParameter(mixedAsciiEnum).getValue()).isEqualTo("FERDIG");
+        }
+
+        String uuidPattern = "^[{(]?[0-9a-f]{8}[-]?([0-9a-f]{4}[-]?){3}[0-9a-f]{12}[)}]?$";
+        Parameter uuidPatternHeader = new Parameter().name("x-ms-client-request-id")
+                .schema(new Schema<>().type("string").pattern(uuidPattern));
+        Assertions.assertThat(CatsHeader.fromHeaderParameter(uuidPatternHeader).getValue()).matches(uuidPattern);
     }
 }
