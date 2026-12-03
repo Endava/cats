@@ -2159,6 +2159,9 @@ class ServiceCallerTest {
     void shouldRetryWithoutAuthHeadersWhenPreAuthSeedOrOptionsIsRejected() {
         ReflectionTestUtils.setField(authArguments, "basicAuth", null);
         ReflectionTestUtils.setField(authArguments, "wfcAuthFile", new File("src/test/resources/wfc-static-auth.yml"));
+        wireMockServer.stubFor(WireMock.options(WireMock.urlEqualTo("/error"))
+                .withHeader("X-Session-Token", WireMock.equalTo("static-secret"))
+                .willReturn(WireMock.noContent()));
         wireMockServer.stubFor(WireMock.post(WireMock.urlEqualTo("/bootstrap"))
                 .withHeader("X-Session-Token", WireMock.equalTo("static-secret"))
                 .willReturn(WireMock.unauthorized()));
@@ -2174,6 +2177,17 @@ class ServiceCallerTest {
 
         serviceCaller.initHttpClient();
         serviceCaller.initRateLimiter();
+
+        CatsResponse preflightOptionsResponse = serviceCaller.call(ServiceData.builder()
+                .relativePath("/error")
+                .contractPath("/error")
+                .payload("")
+                .httpMethod(HttpMethod.OPTIONS)
+                .headers(Set.of())
+                .contentType("application/json")
+                .build());
+        Assertions.assertThat(preflightOptionsResponse.getResponseCode()).isEqualTo(204);
+        Assertions.assertThat(wfcAuthProvider.hasAnyRequestSucceeded()).isFalse();
 
         CatsResponse postResponse = serviceCaller.call(ServiceData.builder()
                 .relativePath("/bootstrap")

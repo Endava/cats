@@ -27,7 +27,7 @@ public class SessionHealthMonitor {
     static final int MAX_CONSECUTIVE_UNEXPECTED_UNAUTHORIZED = 3;
     static final int MIN_DISTINCT_FAILING_OPERATIONS = 2;
     private static final int UNAUTHORIZED = 401;
-    private static final Set<HttpMethod> SAFE_METHODS = Set.of(HttpMethod.GET, HttpMethod.HEAD, HttpMethod.TRACE);
+    private static final Set<HttpMethod> SAFE_METHODS = Set.of(HttpMethod.GET, HttpMethod.HEAD, HttpMethod.TRACE, HttpMethod.OPTIONS);
 
     private final PrettyLogger logger = PrettyLoggerFactory.getLogger(SessionHealthMonitor.class);
     private final WfcAuthProvider wfcAuthProvider;
@@ -71,7 +71,7 @@ public class SessionHealthMonitor {
      * @param credentialsIntact true when the request carried the configured credentials unmodified
      */
     public synchronized void recordOutcome(String path, HttpMethod method, int statusCode, boolean credentialsIntact) {
-        if (!credentialsIntact || method == null) {
+        if (!credentialsIntact || method == null || method == HttpMethod.OPTIONS) {
             return;
         }
         String credential = wfcAuthProvider.getActiveEntryName(path, method.name());

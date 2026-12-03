@@ -23,6 +23,7 @@ class SessionHealthMonitorTest {
     void shouldIgnoreRequestsWithTamperedCredentialsOrUnknownMethod() {
         monitor.recordOutcome("/orders", HttpMethod.GET, 200, false);
         monitor.recordOutcome("/orders", null, 200, true);
+        monitor.recordOutcome("/error", HttpMethod.OPTIONS, 204, true);
 
         Mockito.verifyNoInteractions(wfcAuthProvider);
     }

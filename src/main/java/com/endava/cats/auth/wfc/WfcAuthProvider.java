@@ -4,6 +4,7 @@ import com.endava.cats.annotations.DryRun;
 import com.endava.cats.args.ApiArguments;
 import com.endava.cats.args.AuthArguments;
 import com.endava.cats.exception.CatsException;
+import com.endava.cats.http.HttpMethod;
 import com.endava.cats.http.ResponseCodeFamily;
 import com.endava.cats.io.BoundedResponseBodyReader;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -236,7 +237,7 @@ public class WfcAuthProvider {
      * @param statusCode HTTP response code
      */
     public synchronized void recordOutcome(String path, String method, int statusCode) {
-        if (!isEnabled()) {
+        if (!isEnabled() || HttpMethod.OPTIONS.name().equalsIgnoreCase(method)) {
             return;
         }
         String opKey = operationKey(path, method);

@@ -539,6 +539,10 @@ class WfcAuthProviderTest {
         Assertions.assertThat(provider.hasAnyRequestSucceeded()).isFalse();
         Assertions.assertThat(provider.shouldRetryUnresolvedSeeds()).isFalse();
 
+        provider.recordOutcome("/error", "OPTIONS", 204);
+        Assertions.assertThat(provider.hasAnyRequestSucceeded()).isFalse();
+        Assertions.assertThat(provider.shouldRetryUnresolvedSeeds()).isFalse();
+
         provider.recordOutcome("/orders", "GET", 401);
         Assertions.assertThat(provider.shouldRetryUnresolvedSeeds()).isFalse();
 
