@@ -57,7 +57,7 @@ final class SuccessfulBaselineStore {
         boolean fallbackBaseline = requiredOnlyFallback || fieldRemovalFallback;
         if ((ResourceValueExtractor.isRequestBodyFuzzed(data) && !fallbackBaseline) || !data.isReplaceRefData() || !data.isValidJson() ||
                 !data.getPayloadFormat().supportsNamedFields() ||
-                (!HttpMethod.requiresBody(data.getHttpMethod()) && !fallbackBaseline) ||
+                (!ServiceData.hasRequestBody(data) && !fallbackBaseline) ||
                 !JsonUtils.isValidJson(effectivePayload)) {
             return;
         }

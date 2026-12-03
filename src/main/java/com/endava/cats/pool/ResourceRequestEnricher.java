@@ -3,6 +3,7 @@ package com.endava.cats.pool;
 import com.endava.cats.args.FilesArguments;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.io.ServiceData;
+import com.endava.cats.model.PayloadFormat;
 import com.endava.cats.model.RequestTarget;
 import com.endava.cats.model.ResourceCorrelation;
 import com.endava.cats.strategy.FuzzingStrategy;
@@ -14,6 +15,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonPrimitive;
 import org.apache.commons.lang3.StringUtils;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -52,7 +54,7 @@ final class ResourceRequestEnricher {
                       Map<String, ResourceInstance> requestBindings, boolean pathParametersPayload) {
         JsonElement parsedJson = parseJsonOrNull(json);
         if (parsedJson == null || (!parsedJson.isJsonObject() && !parsedJson.isJsonArray())) {
-            if (!pathParametersPayload && HttpMethod.requiresBody(data.getHttpMethod())) {
+            if (!pathParametersPayload && data.hasRequestBody()) {
                 Optional<String> rootScalar = enrichRootScalarBody(json, data, correlations, correlationSources);
                 if (rootScalar.isPresent()) {
                     return rootScalar.get();
@@ -163,6 +165,20 @@ final class ResourceRequestEnricher {
         if (target.shape().isString() && !(rawValue instanceof String)) {
             return String.valueOf(rawValue);
         }
+        if (target.shape() == ValueShape.INTEGER_NUMBER && rawValue instanceof String str) {
+            try {
+                return Long.parseLong(str.trim());
+            } catch (NumberFormatException _) {
+                return rawValue;
+            }
+        }
+        if (target.shape() == ValueShape.DECIMAL_NUMBER && rawValue instanceof String str) {
+            try {
+                return new BigDecimal(str.trim());
+            } catch (NumberFormatException _) {
+                return rawValue;
+            }
+        }
         return rawValue;
     }
 
@@ -211,7 +227,9 @@ final class ResourceRequestEnricher {
         if (data.hasDeclaredMutation() || StringUtils.isBlank(json) || StringUtils.isBlank(data.getRelativePath())) {
             return Optional.empty();
         }
-        String trimmed = json.trim().replace("\"", "");
+        String rawTrimmed = json.trim();
+        boolean quotedJsonString = rawTrimmed.length() >= 2 && rawTrimmed.startsWith("\"") && rawTrimmed.endsWith("\"");
+        String trimmed = rawTrimmed.replace("\"", "");
         if (trimmed.isEmpty() || trimmed.length() > 128 || trimmed.chars().anyMatch(Character::isWhitespace)) {
             return Optional.empty();
         }
@@ -232,7 +250,9 @@ final class ResourceRequestEnricher {
                     .build();
             correlations.add(correlation);
             correlationSources.put(correlation, resolved.resource().sequence());
-            return String.valueOf(resolved.value());
+            String valueStr = String.valueOf(resolved.value());
+            return quotedJsonString && data.getPayloadFormat() == PayloadFormat.JSON
+                    ? JsonUtils.GSON.toJson(valueStr) : valueStr;
         });
     }
 
@@ -290,8 +310,12 @@ final class ResourceRequestEnricher {
                         ResourceSemanticNaming.valueShape(value.getAsJsonPrimitive())));
             }
         } else if (ResourceValueExtractor.isPrimitiveArray(value)) {
-            JsonPrimitive firstElement = value.getAsJsonArray().get(0).getAsJsonPrimitive();
+            JsonArray arr = value.getAsJsonArray();
             RequestTarget.Location location = targetLocation(data, entry.getKey(), pathParametersPayload);
+            if (arr.size() > 1 && data.isUniqueItemsArrayField(path, location)) {
+                return;
+            }
+            JsonPrimitive firstElement = arr.get(0).getAsJsonPrimitive();
             if (isParameterOrIdentifier(location, entry.getKey())) {
                 targets.add(new TargetField(path, entry.getKey(), location,
                         ResourceSemanticNaming.valueShape(firstElement)));
@@ -317,7 +341,7 @@ final class ResourceRequestEnricher {
     }
 
     private RequestTarget.Location targetLocation(ServiceData data, String name, boolean pathParametersPayload) {
-        if (pathParametersPayload || !HttpMethod.requiresBody(data.getHttpMethod())) {
+        if (pathParametersPayload || !data.hasRequestBody()) {
             if (OpenApiUtils.getPathVariables(data.getRelativePath()).stream().anyMatch(name::equalsIgnoreCase)) {
                 return RequestTarget.Location.PATH;
             }
@@ -481,7 +505,7 @@ final class ResourceRequestEnricher {
         if (similarity == 0 || isIncompatiblePrimitiveType(query.target(), value)) {
             return currentBest;
         }
-        if (query.data() != null && !query.data().isAllowedFieldValue(query.target().path(), value.value())) {
+        if (query.data() != null && !query.data().isAllowedFieldValue(query.target().path(), query.target().location(), value.value())) {
             return currentBest;
         }
         int feedback = feedbackScore(resource, value, query.targetPath(), query.target());
@@ -498,13 +522,17 @@ final class ResourceRequestEnricher {
         if ((target.shape() == ValueShape.BOOLEAN) != (value.shape() == ValueShape.BOOLEAN)) {
             return true;
         }
+        boolean fromRequest = value.sourceLocation() != null && value.sourceLocation().startsWith("request.");
         if (target.shape() == ValueShape.INTEGER_NUMBER) {
             if (value.shape() == ValueShape.DECIMAL_NUMBER || value.shape() == ValueShape.DECIMAL_STRING) {
                 return true;
             }
-            if (!value.shape().isNumeric() && value.sourceLocation() != null && value.sourceLocation().startsWith("request.")) {
+            if (!value.shape().isNumeric() && fromRequest) {
                 return true;
             }
+        }
+        if (target.shape() == ValueShape.DECIMAL_NUMBER && !value.shape().isNumeric() && fromRequest) {
+            return true;
         }
         return false;
     }
@@ -514,6 +542,13 @@ final class ResourceRequestEnricher {
         int targetLevel = targetParameterLevel(query.targetPath(), query.target().name());
         for (ResolvedValue candidate : childPathFallbackCandidates(
                 query.matchCtx().targetPathSegments(), targetLevel, query.boundResource())) {
+            if (isIncompatiblePrimitiveType(query.target(), candidate.storedValue())) {
+                continue;
+            }
+            if (query.data() != null && !query.data().isAllowedFieldValue(
+                    query.target().path(), query.target().location(), candidate.value())) {
+                continue;
+            }
             int similarity = ResourceSemanticNaming.nameSimilarity(candidate.storedValue(), query.matchCtx());
             int feedback = feedbackScore(candidate.resource(), candidate.storedValue(), query.targetPath(), query.target());
             int quality = candidateQuality(candidate, similarity, feedback, query.target(), query.matchCtx(), query.boundResource());
@@ -592,6 +627,13 @@ final class ResourceRequestEnricher {
     ValueShape pathParameterShape(ServiceData data, String name) {
         for (String payload : List.of(Optional.ofNullable(data.getPathParamsPayload()).orElse(""),
                 Optional.ofNullable(data.getPayload()).orElse(""))) {
+            JsonElement parsed = parseJsonOrNull(payload);
+            if (parsed != null && parsed.isJsonObject() && parsed.getAsJsonObject().has(name)) {
+                JsonElement member = parsed.getAsJsonObject().get(name);
+                if (member != null && member.isJsonPrimitive()) {
+                    return ResourceSemanticNaming.valueShape(member.getAsJsonPrimitive());
+                }
+            }
             if (JsonUtils.isValidJson(payload)) {
                 Object value = JsonUtils.getVariableFromJson(payload, name);
                 if (!JsonUtils.isNotSet(String.valueOf(value))) {

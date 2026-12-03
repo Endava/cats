@@ -351,7 +351,7 @@ public class RuntimeResourcePool {
     }
 
     private static List<JsonObject> unfuzzedRequestObjects(ServiceData data, String effectiveRequestPayload) {
-        return HttpMethod.requiresBody(data.getHttpMethod()) && !ResourceValueExtractor.isRequestBodyFuzzed(data)
+        return data.hasRequestBody() && !ResourceValueExtractor.isRequestBodyFuzzed(data)
                 ? ResourceValueExtractor.requestObjects(effectiveRequestPayload) : List.of();
     }
 
@@ -359,7 +359,7 @@ public class RuntimeResourcePool {
         if (data.isFuzzedField(name, RequestTarget.Location.PATH)) {
             return true;
         }
-        return !HttpMethod.requiresBody(data.getHttpMethod()) && enricher.wasModifiedByFuzzer(data, name, false);
+        return !data.hasRequestBody() && enricher.wasModifiedByFuzzer(data, name, false);
     }
 
     private static boolean isResourceProducingMethod(HttpMethod method) {
@@ -1051,7 +1051,7 @@ public class RuntimeResourcePool {
     }
 
     private boolean isSingleInputRequest(ServiceData data) {
-        if (HttpMethod.requiresBody(data.getHttpMethod()) && StringUtils.isNotBlank(data.getPathParamsPayload()) &&
+        if (data.hasRequestBody() && StringUtils.isNotBlank(data.getPathParamsPayload()) &&
                 !JsonUtils.isEmptyPayload(data.getPayload())) {
             return false;
         }

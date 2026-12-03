@@ -7,6 +7,7 @@ import com.endava.cats.io.ServiceData;
 import com.endava.cats.model.CatsRequest;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.CatsResultFactory;
+import com.endava.cats.model.FuzzingData;
 import com.endava.cats.model.RequestTarget;
 import com.endava.cats.model.ResourceCorrelation;
 import com.endava.cats.util.JsonUtils;
@@ -3223,6 +3224,107 @@ class RuntimeResourcePoolTest {
                 .httpMethod(HttpMethod.GET).contentType("application/json").build();
         RuntimeResourcePool.ResolvedRequest enrichedInt = resourcePool.enrich(intAudit, intAudit.getPayload());
         Assertions.assertThat(enrichedInt.payload()).isEqualTo("{\"from\":10,\"a\":5}");
+    }
+
+    @Test
+    void shouldRespectArrayItemConstraintsUniqueItemsNumericTypesAndJsonRootStrings() {
+        enableResourceReuse();
+        ServiceData postWorkspace = postData("/workspaces", "{\"SubnetIds\":[\"wsipg-uu6kd6a3\"]}");
+        resourcePool.observe(postWorkspace, request("POST", "/workspaces", postWorkspace.getPayload()),
+                response(201, "{\"WorkspaceId\":\"wsipg-uu6kd6a3\"}"));
+
+        Schema<?> subnetArraySchema = new Schema<>().type("array").items(
+                new Schema<>().type("string").pattern("^(subnet-([0-9a-f]{8}|[0-9a-f]{17}))$").minLength(15));
+        ServiceData registerDir = ServiceData.builder()
+                .relativePath("/register").contractPath("/register")
+                .payload("{\"SubnetIds\":[\"subnet-12345678\",\"subnet-abcdef12\"]}")
+                .requestPropertyTypes(Map.of("SubnetIds", subnetArraySchema))
+                .httpMethod(HttpMethod.POST).contentType("application/json").build();
+        Assertions.assertThat(resourcePool.enrich(registerDir, registerDir.getPayload()).payload())
+                .doesNotContain("wsipg-uu6kd6a3");
+
+        Schema<?> uniqueArraySchema = new Schema<>().type("array").uniqueItems(true)
+                .items(new Schema<>().type("string"));
+        ServiceData postLib = postData("/libraries", "{\"libraryId\":\"lib-1\"}");
+        resourcePool.observe(postLib, request("POST", "/libraries", postLib.getPayload()),
+                response(201, "{\"id\":\"lib-1\"}"));
+        ServiceData createUser = ServiceData.builder()
+                .relativePath("/users").contractPath("/users")
+                .payload("{\"libraryIds\":[\"a\",\"b\"]}")
+                .requestPropertyTypes(Map.of("libraryIds", uniqueArraySchema))
+                .httpMethod(HttpMethod.POST).contentType("application/json").build();
+        Assertions.assertThat(resourcePool.enrich(createUser, createUser.getPayload()).payload())
+                .isEqualTo("{\"libraryIds\":[\"a\",\"b\"]}");
+
+        ServiceData getPet = ServiceData.builder()
+                .relativePath("/pet/{petId}").contractPath("/pet/{petId}")
+                .payload("{\"petId\":\"14\"}")
+                .httpMethod(HttpMethod.GET).contentType("application/json").build();
+        resourcePool.observe(getPet, request("GET", "/pet/14", ""), response(200, "{}"));
+        ServiceData postOrder = postData("/store/order", "{\"petId\":10}");
+        Assertions.assertThat(resourcePool.enrich(postOrder, postOrder.getPayload()).payload())
+                .isEqualTo("{\"petId\":14}");
+
+        ServiceData postPatient = postData("/hospitals/{hospitalId}/patients", "{\"name\":\"Bob\"}");
+        resourcePool.observe(postPatient, request("POST", "/hospitals/h1/patients", postPatient.getPayload()),
+                response(201, "{\"id\":\"pat-77\"}"));
+        ServiceData jsonScalarCheckout = ServiceData.builder()
+                .relativePath("/hospitals/{hospitalId}/patients/checkout")
+                .contractPath("/hospitals/{hospitalId}/patients/checkout")
+                .httpMethod(HttpMethod.POST).contentType("application/json")
+                .payload("\"placeholder\"").build();
+        Assertions.assertThat(resourcePool.enrich(jsonScalarCheckout, "\"placeholder\"").payload())
+                .isEqualTo("\"pat-77\"");
+
+        ServiceData getStrArg = ServiceData.builder()
+                .relativePath("/calc/{op}/{arg1}/{arg2}").contractPath("/calc/{op}/{arg1}/{arg2}")
+                .payload("{\"op\":\"add\",\"arg1\":\"NOT_A_NUMBER\",\"arg2\":\"x\"}")
+                .httpMethod(HttpMethod.GET).contentType("application/json").build();
+        resourcePool.observe(getStrArg, request("GET", "/calc/add/NOT_A_NUMBER/x", ""), response(200, "{}"));
+        ServiceData getNumArg = ServiceData.builder()
+                .relativePath("/calc/{op}/{arg1}/{arg2}").contractPath("/calc/{op}/{arg1}/{arg2}")
+                .payload("{\"op\":\"add\",\"arg1\":12.5,\"arg2\":3.5}")
+                .httpMethod(HttpMethod.GET).contentType("application/json").build();
+        Assertions.assertThat(resourcePool.enrich(getNumArg, getNumArg.getPayload()).payload())
+                .contains("\"arg1\":12.5");
+
+        ServiceData postIdent = postData("/api/journalpost/for-bruker", "{\"ident\":\"e)h##15G<=2\"}");
+        resourcePool.observe(postIdent, request("POST", "/api/journalpost/for-bruker", postIdent.getPayload()),
+                response(200, "{}"));
+        ServiceData deleteMottaker = ServiceData.builder()
+                .relativePath("/api/brevmottaker/{behandlingId}/{mottakerId}")
+                .contractPath("/api/brevmottaker/{behandlingId}/{mottakerId}")
+                .payload("{\"behandlingId\":9,\"mottakerId\":8}")
+                .httpMethod(HttpMethod.DELETE).contentType("application/json").build();
+        Assertions.assertThat(resourcePool.resolvePathParameters(deleteMottaker).get("mottakerId"))
+                .isNotEqualTo("e)h##15G<=2");
+
+        ServiceData formatChecked = ServiceData.builder()
+                .relativePath("/messages").contractPath("/messages")
+                .httpMethod(HttpMethod.POST).contentType("application/json")
+                .requestPropertyTypes(Map.of(
+                        "From", new Schema<>().type("string").format("email"),
+                        "resumeToken", new Schema<>().type("string").format("byte"),
+                        "origin", new Schema<>().type("string").format("uri")))
+                .build();
+        Assertions.assertThat(formatChecked.isAllowedFieldValue("From", "2026-01-01T00:00:00Z")).isFalse();
+        Assertions.assertThat(formatChecked.isAllowedFieldValue("From", "alice@example.com")).isTrue();
+        Assertions.assertThat(formatChecked.isAllowedFieldValue("resumeToken", "not base64!")).isFalse();
+        Assertions.assertThat(formatChecked.isAllowedFieldValue("resumeToken", "aGVsbG8=")).isTrue();
+        Assertions.assertThat(formatChecked.isAllowedFieldValue("origin", "GVI")).isFalse();
+        Assertions.assertThat(formatChecked.isAllowedFieldValue("origin", "https://example.com")).isTrue();
+
+        FuzzingData sameNameParamAndBody = FuzzingData.builder()
+                .method(HttpMethod.POST).path("/items/{type}").contractPath("/items/{type}")
+                .payload("{\"type\":\"bodyVal\"}")
+                .requestContentTypes(List.of("application/json"))
+                .requestPropertyTypes(Map.of("type", new Schema<>().type("string")))
+                .parameterPropertyTypes(Map.of("type", new Schema<>().type("string")._enum(List.of("ONLY_PATH"))))
+                .build();
+        ServiceData sd = ServiceData.from(sameNameParamAndBody).build();
+        Assertions.assertThat(sd.isDiscriminatorOrConstantField("type", "type")).isFalse();
+        Assertions.assertThat(sd.isAllowedFieldValue("type", RequestTarget.Location.PATH, "OTHER")).isFalse();
+        Assertions.assertThat(sd.isAllowedFieldValue("type", RequestTarget.Location.PATH, "ONLY_PATH")).isTrue();
     }
 
     private void enableResourceReuse() {
