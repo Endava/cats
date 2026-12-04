@@ -13,6 +13,8 @@ import com.endava.cats.util.CatsModelUtils;
 import io.swagger.v3.oas.models.media.Schema;
 import org.apache.commons.lang3.StringUtils;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Base64;
@@ -170,6 +172,16 @@ public abstract class ExactValuesInFieldsFuzzer extends BaseBoundaryFieldFuzzer 
     public String description() {
         return String.format("iterate through each %s fields that have %s defined and send values matching the %s size/value",
                 getSchemaTypesTheFuzzerWillApplyTo(), exactValueTypeString(), exactValueTypeString());
+    }
+
+    protected static Object normalizeNumericBoundary(Schema<?> schema, Number value) {
+        if (!(value instanceof BigDecimal bd)) {
+            return value;
+        }
+        if (CatsModelUtils.isIntegerSchema(schema) && bd.stripTrailingZeros().scale() <= 0) {
+            return bd.setScale(0, RoundingMode.UNNECESSARY);
+        }
+        return bd.scale() < 0 ? bd.setScale(0, RoundingMode.UNNECESSARY) : bd;
     }
 
     /**

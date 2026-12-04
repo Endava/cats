@@ -80,4 +80,21 @@ class ExclusiveBoundaryNumbersInNumericFieldsFuzzerTest {
         Mockito.verify(testCaseListener, Mockito.times(4))
                 .reportResult(Mockito.any(), Mockito.eq(data), Mockito.any(), Mockito.eq(ResponseCodeFamilyPredefined.FOURXX), Mockito.eq(true), Mockito.eq(true));
     }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "-99999999999999999999, 99999999999999999999",
+            "-123456789012345678901234, 123456789012345678901234"
+    })
+    void shouldNotTruncateExclusiveIntegerBoundariesExceedingLongRange(String minVal, String maxVal) {
+        Schema<?> hugeInt = new IntegerSchema();
+        hugeInt.setFormat(null);
+        hugeInt.setMinimum(new BigDecimal(minVal));
+        hugeInt.setExclusiveMinimum(true);
+        hugeInt.setMaximum(new BigDecimal(maxVal));
+        hugeInt.setExclusiveMaximum(true);
+
+        Assertions.assertThat(ExclusiveBoundaryNumbersInNumericFieldsFuzzer.extractExcludedBoundaries(hugeInt))
+                .containsExactly(new java.math.BigInteger(minVal), new java.math.BigInteger(maxVal));
+    }
 }

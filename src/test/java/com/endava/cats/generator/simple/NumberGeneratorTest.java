@@ -239,4 +239,38 @@ class NumberGeneratorTest {
         Assertions.assertThat(generated).isEqualTo(BigDecimal.valueOf(Float.MAX_VALUE).add(NumberGenerator.DECIMAL_CONSTANT));
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "9223372036854775807",
+            "9999999999999999999999999"
+    })
+    void shouldNotOverflowWhenGeneratingRightBoundaryAboveLongMax(String maxVal) {
+        Schema<?> schema = new IntegerSchema();
+        schema.setFormat(null);
+        schema.setMaximum(new BigDecimal(maxVal));
+
+        Number rightBoundary = NumberGenerator.generateRightBoundaryIntegerValue(schema);
+
+        BigInteger expected = new BigInteger(maxVal).add(BigInteger.valueOf(NumberGenerator.TEN_THOUSANDS));
+        Assertions.assertThat(new BigInteger(rightBoundary.toString())).isEqualTo(expected);
+        Assertions.assertThat(new BigInteger(rightBoundary.toString())).isGreaterThan(new BigInteger(maxVal));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "-9223372036854775808",
+            "-9999999999999999999999999"
+    })
+    void shouldNotOverflowWhenGeneratingLeftBoundaryBelowLongMin(String minVal) {
+        Schema<?> schema = new IntegerSchema();
+        schema.setFormat(null);
+        schema.setMinimum(new BigDecimal(minVal));
+
+        Number leftBoundary = NumberGenerator.generateLeftBoundaryIntegerValue(schema);
+
+        BigInteger expected = new BigInteger(minVal).subtract(BigInteger.valueOf(NumberGenerator.TEN_THOUSANDS));
+        Assertions.assertThat(new BigInteger(leftBoundary.toString())).isEqualTo(expected);
+        Assertions.assertThat(new BigInteger(leftBoundary.toString())).isLessThan(new BigInteger(minVal));
+    }
+
 }

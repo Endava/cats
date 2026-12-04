@@ -103,7 +103,7 @@ public class ExamplesFieldsFuzzer implements Fuzzer {
             }
             example = formatTemporalExample(schema, example);
             if (example != null && JsonUtils.isFieldInJson(candidate, entry.getKey())) {
-                candidate = CatsUtil.justReplaceField(candidate, entry.getKey(), example).json();
+                candidate = CatsUtil.justReplaceField(candidate, entry.getKey(), example, schema).json();
                 replaced = true;
             }
         }

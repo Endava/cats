@@ -5,15 +5,22 @@ import com.endava.cats.fuzzer.api.Fuzzer;
 import com.endava.cats.fuzzer.executor.FieldsIteratorExecutor;
 import com.endava.cats.fuzzer.executor.FieldsIteratorExecutorContext;
 import com.endava.cats.http.ResponseCodeFamilyPredefined;
+import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.strategy.FuzzingStrategy;
 import com.endava.cats.util.ConsoleUtils;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
+import com.google.gson.JsonPrimitive;
 import io.swagger.v3.oas.models.media.Schema;
 import jakarta.inject.Singleton;
 
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.Date;
 import java.util.List;
 import java.util.function.BiFunction;
 import java.util.function.Predicate;
@@ -40,7 +47,7 @@ public class DefaultValuesInFieldsFuzzer implements Fuzzer {
     public void fuzz(FuzzingData data) {
         Predicate<Schema<?>> isNotEnum = schema -> schema.getEnum() == null;
         Predicate<Schema<?>> hasDefault = schema -> schema.getDefault() != null;
-        BiFunction<Schema<?>, String, List<Object>> fuzzedValueProducer = (schema, field) -> List.of(schema.getDefault());
+        BiFunction<Schema<?>, String, List<Object>> fuzzedValueProducer = (schema, field) -> List.of(formatDefaultValue(schema, schema.getDefault()));
         Predicate<String> isNotDiscriminator = catsExecutor::isFieldNotADiscriminator;
         Predicate<String> isFieldInRequestPayload = field -> JsonUtils.isFieldInJson(data.getPayload(), field);
 
@@ -57,6 +64,24 @@ public class DefaultValuesInFieldsFuzzer implements Fuzzer {
                         .simpleReplaceField(true)
                         .fuzzer(this)
                         .build());
+    }
+
+    private static Object formatDefaultValue(Schema<?> schema, Object value) {
+        if (value instanceof Date date) {
+            return CatsModelUtils.isDateSchema(schema)
+                    ? LocalDate.ofInstant(date.toInstant(), ZoneOffset.UTC).toString()
+                    : date.toInstant().toString();
+        }
+        if (value instanceof LocalDate localDate) {
+            return localDate.format(DateTimeFormatter.ISO_LOCAL_DATE);
+        }
+        if (value instanceof OffsetDateTime dateTime) {
+            return dateTime.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
+        }
+        if (value instanceof String stringValue && CatsModelUtils.isStringSchema(schema) && JsonUtils.isValidJson(stringValue)) {
+            return new JsonPrimitive(stringValue);
+        }
+        return value;
     }
 
     @Override

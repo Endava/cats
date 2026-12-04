@@ -105,4 +105,15 @@ class MinimumExactNumbersInNumericFieldsFuzzerTest {
         stringSchema.setFormat(format);
         Assertions.assertThat(minimumExactNumbersInNumericFieldsFuzzer.hasBoundaryDefined("test", data)).isEqualTo(expected);
     }
+
+    @Test
+    void shouldNormalizeScientificMinimumForIntegerSchema() {
+        IntegerSchema schema = new IntegerSchema();
+        schema.setMinimum(new BigDecimal("1E+2"));
+
+        Object generated = minimumExactNumbersInNumericFieldsFuzzer.getBoundaryValue(schema);
+
+        Assertions.assertThat(generated).isEqualTo(new BigDecimal("100"));
+        Assertions.assertThat(generated.toString()).isEqualTo("100");
+    }
 }

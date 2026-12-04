@@ -6,6 +6,7 @@ import com.endava.cats.fuzzer.api.Fuzzer;
 import com.endava.cats.fuzzer.executor.SimpleExecutor;
 import com.endava.cats.fuzzer.executor.SimpleExecutorContext;
 import com.endava.cats.generator.format.api.ValidDataFormat;
+import com.endava.cats.generator.simple.NumberGenerator;
 import com.endava.cats.generator.simple.StringGenerator;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.http.ResponseCodeFamilyPredefined;
@@ -121,13 +122,13 @@ public class AllFieldsAtMaxBoundaryFuzzer implements Fuzzer {
         boolean isInteger = CatsModelUtils.isIntegerSchema(schema);
         if (schema.getExclusiveMaximumValue() != null) {
             BigDecimal bound = schema.getExclusiveMaximumValue().subtract(BigDecimal.ONE);
-            return Optional.of(isInteger ? bound.longValue() : bound);
+            return Optional.of(isInteger ? NumberGenerator.toExactIntegerNumber(bound.toBigInteger()) : bound);
         }
         if (schema.getMaximum() != null) {
             BigDecimal max = Boolean.TRUE.equals(schema.getExclusiveMaximum())
                     ? schema.getMaximum().subtract(BigDecimal.ONE)
                     : schema.getMaximum();
-            return Optional.of(isInteger ? max.longValue() : max);
+            return Optional.of(isInteger ? NumberGenerator.toExactIntegerNumber(max.toBigInteger()) : max);
         }
         return Optional.empty();
     }

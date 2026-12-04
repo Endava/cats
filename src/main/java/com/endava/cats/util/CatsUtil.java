@@ -5,10 +5,14 @@ import com.endava.cats.dsl.api.Parser;
 import com.endava.cats.exception.CatsException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonPrimitive;
 import com.jayway.jsonpath.DocumentContext;
 import com.jayway.jsonpath.JsonPath;
+import com.jayway.jsonpath.spi.json.GsonJsonProvider;
 import com.endava.cats.logging.PrettyLogger;
 import io.swagger.v3.oas.models.PathItem;
+import io.swagger.v3.oas.models.media.Schema;
 import net.minidev.json.parser.ParseException;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.math.NumberUtils;
@@ -16,6 +20,7 @@ import org.jboss.logmanager.LogContext;
 
 import java.io.File;
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.Collection;
@@ -128,6 +133,13 @@ public abstract class CatsUtil {
         return new FuzzingResult(jsonDocument.jsonString(), with);
     }
 
+    public static FuzzingResult justReplaceField(String payload, String jsonPropertyForReplacement, Object with, Schema<?> targetSchema) {
+        if (CatsModelUtils.isStringSchema(targetSchema) && with instanceof String stringValue) {
+            return justReplaceField(payload, jsonPropertyForReplacement, new JsonPrimitive(stringValue));
+        }
+        return justReplaceField(payload, jsonPropertyForReplacement, with);
+    }
+
     public static boolean isRootArray(String jsonPropertyForReplacement) {
         return jsonPropertyForReplacement.equals("$") || jsonPropertyForReplacement.equals("$[*]");
     }
@@ -136,18 +148,21 @@ public abstract class CatsUtil {
         if (areBothPropertyToReplaceAndValueToReplaceArrays(jsonPropertyForReplacement, valueToSet)) {
             jsonPropertyForReplacement = removeArrayTermination(jsonPropertyForReplacement);
         }
-        if (valueToSet instanceof List<?> || valueToSet instanceof Map<?, ?>) {
+        if (valueToSet instanceof List<?> || valueToSet instanceof Map<?, ?>
+                || (valueToSet instanceof JsonElement && jsonDocument.configuration().jsonProvider() instanceof GsonJsonProvider)) {
             jsonDocument.set(JsonUtils.sanitizeToJsonPath(jsonPropertyForReplacement), valueToSet);
             return;
         }
-        if (JsonUtils.isValidJson(String.valueOf(valueToSet))) {
+        Object normalizedValue = valueToSet instanceof BigDecimal bd && bd.scale() < 0 ? bd.setScale(0) : valueToSet;
+        String serializedValue = normalizedValue instanceof BigDecimal bd ? bd.toPlainString() : String.valueOf(normalizedValue);
+        if (JsonUtils.isValidJson(serializedValue)) {
             try {
-                jsonDocument.set(JsonUtils.sanitizeToJsonPath(jsonPropertyForReplacement), JsonUtils.JSON_PERMISSIVE_PARSER.parse(String.valueOf(valueToSet)));
+                jsonDocument.set(JsonUtils.sanitizeToJsonPath(jsonPropertyForReplacement), JsonUtils.JSON_PERMISSIVE_PARSER.parse(serializedValue));
             } catch (ParseException e) {
                 throw new CatsException(e);
             }
         } else {
-            jsonDocument.set(JsonUtils.sanitizeToJsonPath(jsonPropertyForReplacement), valueToSet);
+            jsonDocument.set(JsonUtils.sanitizeToJsonPath(jsonPropertyForReplacement), normalizedValue);
         }
     }
 

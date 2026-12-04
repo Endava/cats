@@ -194,4 +194,15 @@ class AllFieldsAtMaxBoundaryFuzzerTest {
         Assertions.assertThat(country).hasSize(3).matches("^[A-Z]{3}$");
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"99999999999999999999", "12345678901234567890123456"})
+    void shouldNotTruncateIntegerMaxBoundaryAboveLongMax(String hugeMax) {
+        Schema<?> schema = new IntegerSchema();
+        schema.setFormat(null);
+        schema.setMaximum(new BigDecimal(hugeMax));
+
+        Assertions.assertThat(AllFieldsAtMaxBoundaryFuzzer.computeMaxValidValue(schema))
+                .contains(new java.math.BigInteger(hugeMax));
+    }
+
 }

@@ -28,6 +28,8 @@ public class NumberGenerator {
      * The most negative BigInteger value representable.
      */
     public static final BigInteger MOST_NEGATIVE_INTEGER = BigInteger.valueOf(Long.MIN_VALUE).add(BigInteger.valueOf(Long.MIN_VALUE));
+    private static final BigInteger BIG_LONG_MIN = BigInteger.valueOf(Long.MIN_VALUE);
+    private static final BigInteger BIG_LONG_MAX = BigInteger.valueOf(Long.MAX_VALUE);
     /**
      * A constant representing 10,000.
      */
@@ -97,9 +99,16 @@ public class NumberGenerator {
         return generateRightBoundaryIntegerValue(schema, TEN_THOUSANDS);
     }
 
+    public static Number toExactIntegerNumber(BigInteger value) {
+        if (value.compareTo(BIG_LONG_MIN) >= 0 && value.compareTo(BIG_LONG_MAX) <= 0) {
+            return value.longValue();
+        }
+        return value;
+    }
+
     private static Number generateRightBoundaryIntegerValue(Schema schema, int toAdd) {
         if (schema.getMaximum() != null) {
-            return schema.getMaximum().longValue() + toAdd;
+            return toExactIntegerNumber(schema.getMaximum().toBigInteger().add(BigInteger.valueOf(toAdd)));
         }
         if (CatsModelUtils.isShortIntegerSchema(schema)) {
             return (long) Integer.MAX_VALUE + toAdd;
@@ -109,7 +118,7 @@ public class NumberGenerator {
 
     private static Number generateLeftBoundaryIntegerValue(Schema schema, int toAdd) {
         if (schema.getMinimum() != null) {
-            return schema.getMinimum().longValue() - toAdd;
+            return toExactIntegerNumber(schema.getMinimum().toBigInteger().subtract(BigInteger.valueOf(toAdd)));
         }
         if (CatsModelUtils.isShortIntegerSchema(schema)) {
             return (long) Integer.MIN_VALUE - toAdd;

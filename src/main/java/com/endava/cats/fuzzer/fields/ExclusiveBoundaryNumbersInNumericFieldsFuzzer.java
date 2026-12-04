@@ -3,6 +3,7 @@ package com.endava.cats.fuzzer.fields;
 import com.endava.cats.annotations.FieldFuzzer;
 import com.endava.cats.fuzzer.executor.FieldsIteratorExecutor;
 import com.endava.cats.fuzzer.fields.base.BaseReplaceFieldsFuzzer;
+import com.endava.cats.generator.simple.NumberGenerator;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.JsonUtils;
@@ -70,7 +71,7 @@ public class ExclusiveBoundaryNumbersInNumericFieldsFuzzer extends BaseReplaceFi
 
     private static void addIfPresent(List<Object> target, BigDecimal bound, boolean isInteger) {
         if (bound != null) {
-            target.add(isInteger ? bound.longValue() : bound);
+            target.add(isInteger ? NumberGenerator.toExactIntegerNumber(bound.toBigInteger()) : bound);
         }
     }
 }

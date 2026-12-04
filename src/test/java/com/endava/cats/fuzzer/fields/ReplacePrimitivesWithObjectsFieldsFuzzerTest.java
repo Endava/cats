@@ -76,4 +76,21 @@ class ReplacePrimitivesWithObjectsFieldsFuzzerTest {
         replacePrimitivesWithObjectsFieldsFuzzer.fuzz(data);
         Mockito.verify(testCaseListener, Mockito.times(1)).reportResult(Mockito.any(), Mockito.eq(data), Mockito.any(), Mockito.eq(ResponseCodeFamilyPredefined.FOURXX));
     }
+
+    @Test
+    void shouldReplaceStringSchemaFieldWithActualJsonObject() {
+        FuzzingData data = Mockito.mock(FuzzingData.class);
+        Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(CatsResponse.builder().body("{}").responseCode(400).build());
+        Mockito.when(data.getAllFieldsByHttpMethod()).thenReturn(Set.of("description"));
+        Mockito.when(data.getRequestPropertyTypes()).thenReturn(java.util.Map.of("description", new io.swagger.v3.oas.models.media.StringSchema()));
+        Mockito.when(data.getPayload()).thenReturn("{\"description\":\"plain text\"}");
+
+        replacePrimitivesWithObjectsFieldsFuzzer.fuzz(data);
+
+        org.mockito.ArgumentCaptor<com.endava.cats.io.ServiceData> captor = org.mockito.ArgumentCaptor.forClass(com.endava.cats.io.ServiceData.class);
+        Mockito.verify(serviceCaller).call(captor.capture());
+        com.google.gson.JsonElement desc = com.google.gson.JsonParser.parseString(captor.getValue().getPayload())
+                .getAsJsonObject().get("description");
+        Assertions.assertThat(desc.isJsonObject()).isTrue();
+    }
 }

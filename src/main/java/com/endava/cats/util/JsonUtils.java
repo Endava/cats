@@ -14,7 +14,10 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.Strictness;
+import com.google.gson.TypeAdapter;
 import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonToken;
+import com.google.gson.stream.JsonWriter;
 import com.jayway.jsonpath.Configuration;
 import com.jayway.jsonpath.DocumentContext;
 import com.jayway.jsonpath.InvalidPathException;
@@ -37,9 +40,15 @@ import org.apache.commons.text.StringEscapeUtils;
 import java.io.IOException;
 import java.io.StringReader;
 import java.io.Writer;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Date;
 import java.util.Deque;
 import java.util.List;
 import java.util.Locale;
@@ -91,10 +100,11 @@ public abstract class JsonUtils {
     public static final JSONParser JSON_PERMISSIVE_PARSER = new JSONParser(JSONParser.MODE_PERMISSIVE);
 
     /**
-     * A more strict JSON parser adhering to the RFC4627.
+     * A strict JSON parser rejecting malformed JSON syntax while still allowing unpaired UTF-16 surrogates
+     * produced by Unicode fuzzing payloads.
      */
     public static final Gson JSON_STRICT_PARSER = new GsonBuilder()
-            .setStrictness(Strictness.STRICT)
+            .setStrictness(Strictness.LEGACY_STRICT)
             .disableHtmlEscaping()
             .create();
 
@@ -109,6 +119,167 @@ public abstract class JsonUtils {
      */
     public static final String JSON_PATCH = "application/merge-patch+json";
 
+    private static final class PlainDecimalNumber extends Number {
+        private final BigDecimal value;
+        private final String plain;
+
+        private PlainDecimalNumber(BigDecimal value) {
+            this.value = value;
+            this.plain = value.toPlainString();
+        }
+
+        @Override
+        public int intValue() {
+            return value.intValue();
+        }
+
+        @Override
+        public long longValue() {
+            return value.longValue();
+        }
+
+        @Override
+        public float floatValue() {
+            return value.floatValue();
+        }
+
+        @Override
+        public double doubleValue() {
+            return value.doubleValue();
+        }
+
+        @Override
+        public String toString() {
+            return plain;
+        }
+    }
+
+    private static final TypeAdapter<BigDecimal> PLAIN_BIG_DECIMAL_ADAPTER = new TypeAdapter<>() {
+        @Override
+        public void write(JsonWriter out, BigDecimal value) throws IOException {
+            if (value == null) {
+                out.nullValue();
+            } else {
+                out.value(new PlainDecimalNumber(value));
+            }
+        }
+
+        @Override
+        public BigDecimal read(JsonReader in) throws IOException {
+            if (in.peek() == JsonToken.NULL) {
+                in.nextNull();
+                return null;
+            }
+            return new BigDecimal(in.nextString());
+        }
+    };
+
+    private static final TypeAdapter<Double> PLAIN_DOUBLE_ADAPTER = new TypeAdapter<>() {
+        private static final double MAX_PLAIN_DOUBLE = 1e21d;
+        private static final double MIN_PLAIN_DOUBLE = 1e-18d;
+
+        @Override
+        public void write(JsonWriter out, Double value) throws IOException {
+            if (value == null) {
+                out.nullValue();
+                return;
+            }
+            double abs = Math.abs(value);
+            if (Double.isFinite(value) && abs < MAX_PLAIN_DOUBLE && (value == 0.0d || abs >= MIN_PLAIN_DOUBLE)) {
+                BigDecimal stripped = BigDecimal.valueOf(value).stripTrailingZeros();
+                BigDecimal plainDecimal = stripped.scale() <= 0 ? stripped.setScale(1) : stripped;
+                out.value(new PlainDecimalNumber(plainDecimal));
+            } else {
+                out.value(value);
+            }
+        }
+
+        @Override
+        public Double read(JsonReader in) throws IOException {
+            if (in.peek() == JsonToken.NULL) {
+                in.nextNull();
+                return null;
+            }
+            return in.nextDouble();
+        }
+    };
+
+    private static final TypeAdapter<Float> PLAIN_FLOAT_ADAPTER = new TypeAdapter<>() {
+        private static final float MAX_PLAIN_FLOAT = 1e21f;
+        private static final float MIN_PLAIN_FLOAT = 1e-18f;
+
+        @Override
+        public void write(JsonWriter out, Float value) throws IOException {
+            if (value == null) {
+                out.nullValue();
+                return;
+            }
+            float abs = Math.abs(value);
+            if (Float.isFinite(value) && abs < MAX_PLAIN_FLOAT && (value == 0.0f || abs >= MIN_PLAIN_FLOAT)) {
+                BigDecimal stripped = new BigDecimal(Float.toString(value)).stripTrailingZeros();
+                BigDecimal plainDecimal = stripped.scale() <= 0 ? stripped.setScale(1) : stripped;
+                out.value(new PlainDecimalNumber(plainDecimal));
+            } else {
+                out.value(value);
+            }
+        }
+
+        @Override
+        public Float read(JsonReader in) throws IOException {
+            if (in.peek() == JsonToken.NULL) {
+                in.nextNull();
+                return null;
+            }
+            return (float) in.nextDouble();
+        }
+    };
+
+    private static final TypeAdapter<Date> ISO_DATE_ADAPTER = new TypeAdapter<>() {
+        @Override
+        public void write(JsonWriter out, Date value) throws IOException {
+            if (value == null) {
+                out.nullValue();
+                return;
+            }
+            Instant instant = value.toInstant();
+            OffsetDateTime utc = instant.atOffset(ZoneOffset.UTC);
+            boolean midnightUtc = utc.getHour() == 0 && utc.getMinute() == 0 && utc.getSecond() == 0 && utc.getNano() == 0;
+            out.value(midnightUtc ? utc.toLocalDate().format(DateTimeFormatter.ISO_LOCAL_DATE) : instant.toString());
+        }
+
+        @Override
+        public Date read(JsonReader in) throws IOException {
+            if (in.peek() == JsonToken.NULL) {
+                in.nextNull();
+                return null;
+            }
+            String text = in.nextString();
+            return text.length() == 10
+                    ? Date.from(LocalDate.parse(text).atStartOfDay(ZoneOffset.UTC).toInstant())
+                    : Date.from(Instant.parse(text));
+        }
+    };
+
+    private static final TypeAdapter<LocalDate> ISO_LOCAL_DATE_ADAPTER = new TypeAdapter<>() {
+        @Override
+        public void write(JsonWriter out, LocalDate value) throws IOException {
+            if (value == null) {
+                out.nullValue();
+            } else {
+                out.value(value.format(DateTimeFormatter.ISO_LOCAL_DATE));
+            }
+        }
+
+        @Override
+        public LocalDate read(JsonReader in) throws IOException {
+            if (in.peek() == JsonToken.NULL) {
+                in.nextNull();
+                return null;
+            }
+            return LocalDate.parse(in.nextString(), DateTimeFormatter.ISO_LOCAL_DATE);
+        }
+    };
+
     /**
      * To not be used to serialize data ending in console or files. Use the TestCaseExporter serializer for that.
      */
@@ -119,6 +290,11 @@ public abstract class JsonUtils {
             .setExclusionStrategies(new ExcludeTestCaseStrategy())
             .registerTypeAdapter(Long.class, new LongTypeSerializer())
             .registerTypeAdapter(OffsetDateTime.class, new OffsetDatetimeTypeAdapter())
+            .registerTypeAdapter(BigDecimal.class, PLAIN_BIG_DECIMAL_ADAPTER)
+            .registerTypeAdapter(Double.class, PLAIN_DOUBLE_ADAPTER)
+            .registerTypeAdapter(Float.class, PLAIN_FLOAT_ADAPTER)
+            .registerTypeAdapter(Date.class, ISO_DATE_ADAPTER)
+            .registerTypeAdapter(LocalDate.class, ISO_LOCAL_DATE_ADAPTER)
             .serializeNulls()
             .create();
 
@@ -127,6 +303,11 @@ public abstract class JsonUtils {
             .disableHtmlEscaping()
             .setExclusionStrategies(new ExcludeTestCaseStrategy())
             .registerTypeAdapter(OffsetDateTime.class, new OffsetDatetimeTypeAdapter())
+            .registerTypeAdapter(BigDecimal.class, PLAIN_BIG_DECIMAL_ADAPTER)
+            .registerTypeAdapter(Double.class, PLAIN_DOUBLE_ADAPTER)
+            .registerTypeAdapter(Float.class, PLAIN_FLOAT_ADAPTER)
+            .registerTypeAdapter(Date.class, ISO_DATE_ADAPTER)
+            .registerTypeAdapter(LocalDate.class, ISO_LOCAL_DATE_ADAPTER)
             .serializeNulls()
             .create();
 
@@ -310,6 +491,8 @@ public abstract class JsonUtils {
         }
     }
 
+    private static final int JSON_NESTING_LIMIT = 1_024;
+
     /**
      * Parses the given payload as a JsonElement.
      *
@@ -319,6 +502,7 @@ public abstract class JsonUtils {
     public static JsonElement parseAsJsonElement(String payload) {
         JsonReader reader = new JsonReader(new StringReader(payload));
         reader.setStrictness(Strictness.LENIENT);
+        reader.setNestingLimit(JSON_NESTING_LIMIT);
         return JsonParser.parseReader(reader);
     }
 
@@ -353,7 +537,13 @@ public abstract class JsonUtils {
             return false;
         }
         try {
-            var _ = JSON_STRICT_PARSER.fromJson(text, Object.class);
+            JsonReader reader = new JsonReader(new StringReader(text));
+            reader.setStrictness(Strictness.LEGACY_STRICT);
+            reader.setNestingLimit(JSON_NESTING_LIMIT);
+            var _ = JSON_STRICT_PARSER.fromJson(reader, Object.class);
+            if (reader.peek() != JsonToken.END_DOCUMENT) {
+                return false;
+            }
         } catch (Exception _) {
             return false;
         }
@@ -634,7 +824,7 @@ public abstract class JsonUtils {
      */
     public static List<String> getAllFieldsOf(String jsonPayload) {
         List<String> fields = new ArrayList<>();
-        JsonElement root = JsonParser.parseString(jsonPayload);
+        JsonElement root = parseAsJsonElement(jsonPayload);
         traverseJson(root, "", fields);
         return fields;
     }

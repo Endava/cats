@@ -271,4 +271,69 @@ class CatsModelUtilsTest {
         Assertions.assertThat(CatsModelUtils.declares401(Set.of("200", "4XX"))).isTrue();
         Assertions.assertThat(CatsModelUtils.declares401(Set.of("200", "4xx"))).isTrue();
     }
+
+    @Test
+    void shouldPreserveExactBigDecimalBoundsWhenCopyingSchema() {
+        Schema<?> original30 = new Schema<>()
+                .type("integer")
+                .format("int32")
+                .minimum(new java.math.BigDecimal("100"))
+                .maximum(new java.math.BigDecimal("1000"));
+        original30.setSpecVersion(SpecVersion.V30);
+
+        Schema<?> copied30 = CatsModelUtils.copySchema(original30);
+        Assertions.assertThat(copied30.getMinimum().toString()).isEqualTo("100");
+        Assertions.assertThat(copied30.getMaximum().toString()).isEqualTo("1000");
+
+        JsonSchema original31 = new JsonSchema();
+        original31.setSpecVersion(SpecVersion.V31);
+        original31.setTypes(Set.of("integer"));
+        original31.setMinimum(new java.math.BigDecimal("10"));
+        original31.setMaximum(new java.math.BigDecimal("10000"));
+
+        Schema<?> copied31 = CatsModelUtils.copySchema(original31);
+        Assertions.assertThat(copied31.getMinimum().toString()).isEqualTo("10");
+        Assertions.assertThat(copied31.getMaximum().toString()).isEqualTo("10000");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "2026-01-01, 2025-12-31",
+            "2024-02-29, 2020-06-15",
+            "1999-07-04, 2030-11-20"
+    })
+    void shouldPreserveDateExampleAndDefaultWhenCopyingSchema(String exampleDate, String defaultDate) {
+        java.util.Date ex = java.util.Date.from(java.time.LocalDate.parse(exampleDate).atStartOfDay(java.time.ZoneOffset.UTC).toInstant());
+        java.util.Date def = java.util.Date.from(java.time.LocalDate.parse(defaultDate).atStartOfDay(java.time.ZoneOffset.UTC).toInstant());
+        Schema<Object> original = new Schema<>();
+        original.type("string").format("date").example(ex)._default(def);
+
+        Schema<?> copied = CatsModelUtils.copySchema(original);
+
+        Assertions.assertThat(copied.getExample()).isNotNull();
+        Assertions.assertThat(copied.getDefault()).isNotNull();
+    }
+
+    @Test
+    void shouldPreserveDateExampleAndDefaultInsideComposedAndAdditionalPropertiesSchemas() {
+        java.util.Date date = java.util.Date.from(java.time.LocalDate.parse("2026-03-15").atStartOfDay(java.time.ZoneOffset.UTC).toInstant());
+        Schema<Object> branch = new Schema<>();
+        branch.type("string").format("date").example(date)._default(date);
+        Schema<Object> addProp = new Schema<>();
+        addProp.type("string").format("date").example(date)._default(date);
+
+        Schema<Object> composed = new Schema<>();
+        composed.allOf(List.of(branch));
+        Schema<?> copiedComposed = CatsModelUtils.copySchema(composed);
+        Schema<?> copiedBranch = (Schema<?>) copiedComposed.getAllOf().getFirst();
+        Assertions.assertThat(copiedBranch.getExample()).isNotNull();
+        Assertions.assertThat(copiedBranch.getDefault()).isNotNull();
+
+        Schema<Object> mapSchema = new Schema<>();
+        mapSchema.type("object").additionalProperties(addProp);
+        Schema<?> copiedMap = CatsModelUtils.copySchema(mapSchema);
+        Schema<?> copiedAddProp = (Schema<?>) copiedMap.getAdditionalProperties();
+        Assertions.assertThat(copiedAddProp.getExample()).isNotNull();
+        Assertions.assertThat(copiedAddProp.getDefault()).isNotNull();
+    }
 }

@@ -1,6 +1,9 @@
 package com.endava.cats.util;
 
 import com.endava.cats.util.external.ModelUtils;
+import com.fasterxml.jackson.core.JsonGenerator;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.cfg.JsonNodeFeature;
 import io.quarkus.runtime.annotations.RegisterForReflection;
 import io.swagger.v3.core.util.Json;
 import io.swagger.v3.core.util.Json31;
@@ -564,6 +567,15 @@ public abstract class CatsModelUtils {
         return composed;
     }
 
+    private static final ObjectMapper SCHEMA_COPY_MAPPER = createExactBigDecimalMapper(Json.mapper());
+    private static final ObjectMapper SCHEMA_COPY_MAPPER_31 = createExactBigDecimalMapper(Json31.mapper());
+
+    private static ObjectMapper createExactBigDecimalMapper(ObjectMapper base) {
+        return base.copy()
+                .configure(JsonNodeFeature.STRIP_TRAILING_BIGDECIMAL_ZEROES, false)
+                .enable(JsonGenerator.Feature.WRITE_BIGDECIMAL_AS_PLAIN);
+    }
+
     /**
      * Deep-copies an OpenAPI {@link Schema} using the spec-version-appropriate Jackson mapper.
      */
@@ -573,14 +585,56 @@ public abstract class CatsModelUtils {
             return new Schema<>();
         }
         boolean isOpenApi31 = isOpenApi31SchemaTree(originalSchema);
-        Schema<?> schemaCopy = Optional.ofNullable((isOpenApi31 ? Json31.mapper() : Json.mapper())
+        Schema<?> schemaCopy = Optional.ofNullable((isOpenApi31 ? SCHEMA_COPY_MAPPER_31 : SCHEMA_COPY_MAPPER)
                         .convertValue(originalSchema, Schema.class))
                 .orElseGet(Schema::new);
         Set<String> originalTypes = originalSchema.getTypes();
         if (originalTypes != null && !originalTypes.isEmpty() && CatsUtil.isEmpty(schemaCopy.getTypes())) {
             schemaCopy.setTypes(new HashSet<>(originalTypes));
         }
+        preserveDroppedExamplesAndDefaults(originalSchema, schemaCopy, Collections.newSetFromMap(new IdentityHashMap<>()));
         return schemaCopy;
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static void preserveDroppedExamplesAndDefaults(Schema<?> original, Schema<?> copy, Set<Schema<?>> visited) {
+        if (original == null || copy == null || !visited.add(original)) {
+            return;
+        }
+        if (original.getExample() != null && copy.getExample() == null) {
+            copy.setExample(original.getExample());
+        }
+        if (original.getDefault() != null && copy.getDefault() == null) {
+            ((Schema) copy).setDefault(original.getDefault());
+        }
+        if (original.getItems() != null && copy.getItems() != null) {
+            preserveDroppedExamplesAndDefaults(original.getItems(), copy.getItems(), visited);
+        }
+        if (original.getAdditionalProperties() instanceof Schema<?> origAddProp
+                && copy.getAdditionalProperties() instanceof Schema<?> copyAddProp) {
+            preserveDroppedExamplesAndDefaults(origAddProp, copyAddProp, visited);
+        }
+        preserveComposedExamplesAndDefaults(original.getAllOf(), copy.getAllOf(), visited);
+        preserveComposedExamplesAndDefaults(original.getOneOf(), copy.getOneOf(), visited);
+        preserveComposedExamplesAndDefaults(original.getAnyOf(), copy.getAnyOf(), visited);
+        if (original.getProperties() != null && copy.getProperties() != null) {
+            original.getProperties().forEach((name, origProp) -> {
+                Object copyProp = copy.getProperties().get(name);
+                if (origProp instanceof Schema<?> origSchema && copyProp instanceof Schema<?> copySchema) {
+                    preserveDroppedExamplesAndDefaults(origSchema, copySchema, visited);
+                }
+            });
+        }
+    }
+
+    private static void preserveComposedExamplesAndDefaults(List<Schema> originalList, List<Schema> copyList, Set<Schema<?>> visited) {
+        if (originalList == null || copyList == null) {
+            return;
+        }
+        int size = Math.min(originalList.size(), copyList.size());
+        for (int i = 0; i < size; i++) {
+            preserveDroppedExamplesAndDefaults(originalList.get(i), copyList.get(i), visited);
+        }
     }
 
     private static boolean isOpenApi31SchemaTree(Schema<?> schema) {

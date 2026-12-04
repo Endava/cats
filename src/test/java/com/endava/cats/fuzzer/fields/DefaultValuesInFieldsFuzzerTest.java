@@ -98,4 +98,72 @@ class DefaultValuesInFieldsFuzzerTest {
         defaultValuesInFieldsFuzzer.fuzz(data);
         Mockito.verify(testCaseListener, Mockito.times(1)).reportResult(Mockito.any(), Mockito.eq(data), Mockito.any(), Mockito.eq(ResponseCodeFamilyPredefined.TWOXX));
     }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "date, 2026-01-01, 2026-01-01",
+            "date, 2024-02-29, 2024-02-29",
+            "date-time, 2026-01-01T10:15:30Z, 2026-01-01T10:15:30Z"
+    })
+    void shouldFormatTemporalDefaultsAsIso8601(String format, String input, String expectedIso) {
+        FuzzingData data = Mockito.mock(FuzzingData.class);
+        Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(CatsResponse.builder().body("{}").responseCode(200).build());
+        Schema<Object> temporalSchema = new Schema<>();
+        temporalSchema.type("string").format(format);
+        Object defaultVal = "date".equals(format)
+                ? java.util.Date.from(java.time.LocalDate.parse(input).atStartOfDay(java.time.ZoneOffset.UTC).toInstant())
+                : java.time.OffsetDateTime.parse(input);
+        temporalSchema.setDefault(defaultVal);
+        Mockito.when(data.getRequestPropertyTypes()).thenReturn(Map.of("createdOn", temporalSchema));
+        Mockito.when(testCaseListener.isFieldNotADiscriminator("createdOn")).thenReturn(true);
+        Mockito.when(data.getAllFieldsByHttpMethod()).thenReturn(Set.of("createdOn"));
+        Mockito.when(data.getPayload()).thenReturn("{\"createdOn\":\"2020-01-01\"}");
+
+        defaultValuesInFieldsFuzzer.fuzz(data);
+
+        org.mockito.ArgumentCaptor<com.endava.cats.io.ServiceData> captor = org.mockito.ArgumentCaptor.forClass(com.endava.cats.io.ServiceData.class);
+        Mockito.verify(serviceCaller).call(captor.capture());
+        Assertions.assertThat(captor.getValue().getPayload()).contains("\"createdOn\":\"" + expectedIso + "\"");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"{\"a\":1}", "[1,2,3]", "{}"})
+    void shouldKeepJsonLookingStringDefaultsAsJsonStrings(String jsonLikeDefault) {
+        FuzzingData data = Mockito.mock(FuzzingData.class);
+        Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(CatsResponse.builder().body("{}").responseCode(200).build());
+        Schema<String> stringSchema = new Schema<>();
+        stringSchema.type("string")._default(jsonLikeDefault);
+        Mockito.when(data.getRequestPropertyTypes()).thenReturn(Map.of("template", stringSchema));
+        Mockito.when(testCaseListener.isFieldNotADiscriminator("template")).thenReturn(true);
+        Mockito.when(data.getAllFieldsByHttpMethod()).thenReturn(Set.of("template"));
+        Mockito.when(data.getPayload()).thenReturn("{\"template\":\"plain\"}");
+
+        defaultValuesInFieldsFuzzer.fuzz(data);
+
+        org.mockito.ArgumentCaptor<com.endava.cats.io.ServiceData> captor = org.mockito.ArgumentCaptor.forClass(com.endava.cats.io.ServiceData.class);
+        Mockito.verify(serviceCaller).call(captor.capture());
+        com.google.gson.JsonElement parsed = com.google.gson.JsonParser.parseString(captor.getValue().getPayload());
+        com.google.gson.JsonElement templateEl = parsed.getAsJsonObject().get("template");
+        Assertions.assertThat(templateEl.isJsonPrimitive() && templateEl.getAsJsonPrimitive().isString()).isTrue();
+        Assertions.assertThat(templateEl.getAsString()).isEqualTo(jsonLikeDefault);
+    }
+
+    @Test
+    void shouldNotWrapPlainStringDefaultInExtraQuotesInScenario() {
+        FuzzingData data = Mockito.mock(FuzzingData.class);
+        Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(CatsResponse.builder().body("{}").responseCode(200).build());
+        Schema<String> stringSchema = new Schema<>();
+        stringSchema.type("string")._default("plain-default");
+        Mockito.when(data.getRequestPropertyTypes()).thenReturn(Map.of("label", stringSchema));
+        Mockito.when(testCaseListener.isFieldNotADiscriminator("label")).thenReturn(true);
+        Mockito.when(data.getAllFieldsByHttpMethod()).thenReturn(Set.of("label"));
+        Mockito.when(data.getPayload()).thenReturn("{\"label\":\"old\"}");
+
+        defaultValuesInFieldsFuzzer.fuzz(data);
+
+        org.mockito.ArgumentCaptor<Object[]> argsCaptor = org.mockito.ArgumentCaptor.forClass(Object[].class);
+        Mockito.verify(testCaseListener).addScenario(Mockito.any(), Mockito.anyString(), argsCaptor.capture());
+        String strategyText = String.valueOf(argsCaptor.getValue()[1]);
+        Assertions.assertThat(strategyText).contains("REPLACE with plain-default").doesNotContain("\"plain-default\"");
+    }
 }

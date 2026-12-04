@@ -79,6 +79,17 @@ class JsonUtilsTest {
         boolean result = JsonUtils.isValidJson("{no");
 
         Assertions.assertThat(result).isFalse();
+        Assertions.assertThat(JsonUtils.isValidJson("{a:1}")).isFalse();
+        Assertions.assertThat(JsonUtils.isValidJson("{\"a\":1,}")).isFalse();
+        Assertions.assertThat(JsonUtils.isValidJson("{\"a\":1} trailing")).isFalse();
+        Assertions.assertThat(JsonUtils.isValidJson("{\"a\":NaN}")).isFalse();
+    }
+
+    @Test
+    void shouldAcceptUnpairedSurrogatesAndDeeplyNestedJsonInIsValidJson() {
+        Assertions.assertThat(JsonUtils.isValidJson("{\"a\":\"\uD800\"}")).isTrue();
+        String deep = "{\"k\":".repeat(40) + "1" + "}".repeat(40);
+        Assertions.assertThat(JsonUtils.isValidJson(deep)).isTrue();
     }
 
     @Test

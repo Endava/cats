@@ -121,4 +121,23 @@ class MaximumExactNumbersInNumericFieldsFuzzerTest {
         Assertions.assertThat(strategies).hasSize(1);
         Assertions.assertThat(strategies.getFirst().getData()).isEqualTo(BigDecimal.valueOf(1000));
     }
+
+    @Test
+    void shouldNormalizeScientificAndIntegralDecimalMaximumForIntegerSchema() {
+        IntegerSchema scientificSchema = new IntegerSchema();
+        scientificSchema.setMaximum(new BigDecimal("1E+3"));
+
+        IntegerSchema trailingZeroSchema = new IntegerSchema();
+        trailingZeroSchema.setMaximum(new BigDecimal("1000.0"));
+
+        Object fromScientific = maximumExactNumbersInNumericFieldsFuzzer.getBoundaryValue(scientificSchema);
+        Object fromTrailingZero = maximumExactNumbersInNumericFieldsFuzzer.getBoundaryValue(trailingZeroSchema);
+
+        Assertions.assertThat(fromScientific).isEqualTo(new BigDecimal("1000"));
+        Assertions.assertThat(fromScientific.toString()).isEqualTo("1000");
+        Assertions.assertThat(fromTrailingZero).isEqualTo(new BigDecimal("1000"));
+        Assertions.assertThat(fromTrailingZero.toString()).isEqualTo("1000");
+        Assertions.assertThat(com.endava.cats.util.CatsUtil.justReplaceField("{\"priority\":50}", "priority", fromScientific).json())
+                .isEqualTo("{\"priority\":1000}");
+    }
 }

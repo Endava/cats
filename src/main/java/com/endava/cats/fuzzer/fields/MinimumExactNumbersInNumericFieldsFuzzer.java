@@ -47,7 +47,7 @@ public class MinimumExactNumbersInNumericFieldsFuzzer extends ExactValuesInField
 
     @Override
     public Object getBoundaryValue(Schema schema) {
-        return getExactMethod().apply(schema);
+        return normalizeNumericBoundary(schema, getExactMethod().apply(schema));
     }
 
     @Override

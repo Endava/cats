@@ -190,4 +190,80 @@ class CatsUtilTest {
         String result = CatsUtil.randomizeCase(input);
         Assertions.assertThat(result).isEqualTo(input);
     }
+
+    @Test
+    void shouldSerializeScientificBigDecimalAsPlainIntegerWhenReplacingField() {
+        String json = "{\"priority\":50,\"amount\":10.5}";
+
+        String replacedPriority = CatsUtil.justReplaceField(json, "priority", new java.math.BigDecimal("1E+3")).json();
+        String replacedAmount = CatsUtil.justReplaceField(json, "amount", new java.math.BigDecimal("999999999999.99")).json();
+
+        Assertions.assertThat(replacedPriority).contains("\"priority\":1000").doesNotContain("1000.0").doesNotContain("1E+3");
+        Assertions.assertThat(replacedAmount).contains("\"amount\":999999999999.99");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "0.0000001, 0.0000001",
+            "0.0000000005, 0.0000000005",
+            "1E+6, 1000000"
+    })
+    void shouldSerializeSmallAndLargeBigDecimalsWithoutScientificNotation(String input, String expectedPlain) {
+        String result = CatsUtil.justReplaceField("{\"rate\":1.0}", "rate", new java.math.BigDecimal(input)).json();
+
+        Assertions.assertThat(result).isEqualTo("{\"rate\":" + expectedPlain + "}");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "10000000.0, 10000000.0",
+            "0.00001, 0.00001",
+            "0.0000005, 0.0000005"
+    })
+    void shouldSerializeModerateDoublesWithoutScientificNotation(double input, String expectedPlain) {
+        String result = CatsUtil.justReplaceField("{\"amount\":1.0}", "amount", input).json();
+
+        Assertions.assertThat(result).isEqualTo("{\"amount\":" + expectedPlain + "}");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "2026-01-01",
+            "2024-02-29",
+            "1999-12-31"
+    })
+    void shouldSerializeJavaUtilDateAndLocalDateAsIso8601(String isoDate) {
+        java.time.LocalDate localDate = java.time.LocalDate.parse(isoDate);
+        java.util.Date utilDate = java.util.Date.from(localDate.atStartOfDay(java.time.ZoneOffset.UTC).toInstant());
+
+        String fromUtilDate = CatsUtil.justReplaceField("{\"d\":\"2020-01-01\"}", "d", utilDate).json();
+        String fromLocalDate = CatsUtil.justReplaceField("{\"d\":\"2020-01-01\"}", "d", localDate).json();
+
+        Assertions.assertThat(fromUtilDate).isEqualTo("{\"d\":\"" + isoDate + "\"}");
+        Assertions.assertThat(fromLocalDate).isEqualTo("{\"d\":\"" + isoDate + "\"}");
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"{\"a\":1}", "[1,2]", "{}", "[]"})
+    void shouldPreserveStringTypeWhenReplacingStringSchemaWithJsonLookingValue(String jsonLikeString) {
+        io.swagger.v3.oas.models.media.Schema<?> stringSchema = new io.swagger.v3.oas.models.media.Schema<>().type("string");
+
+        String result = CatsUtil.justReplaceField("{\"payload\":\"old\"}", "payload", jsonLikeString, stringSchema).json();
+        com.google.gson.JsonElement element = com.google.gson.JsonParser.parseString(result).getAsJsonObject().get("payload");
+
+        Assertions.assertThat(element.isJsonPrimitive() && element.getAsJsonPrimitive().isString()).isTrue();
+        Assertions.assertThat(element.getAsString()).isEqualTo(jsonLikeString);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "10000000.0, 10000000.0",
+            "0.00001, 0.00001",
+            "0.0000005, 0.0000005"
+    })
+    void shouldSerializeModerateFloatsWithoutScientificNotation(float input, String expectedPlain) {
+        String result = CatsUtil.justReplaceField("{\"amount\":1.0}", "amount", input).json();
+
+        Assertions.assertThat(result).isEqualTo("{\"amount\":" + expectedPlain + "}");
+    }
 }
