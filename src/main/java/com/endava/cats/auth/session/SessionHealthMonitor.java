@@ -26,6 +26,8 @@ import java.util.Set;
 public class SessionHealthMonitor {
     static final int MAX_CONSECUTIVE_UNEXPECTED_UNAUTHORIZED = 3;
     static final int MIN_DISTINCT_FAILING_OPERATIONS = 2;
+    static final int MAX_CONSECUTIVE_POST_MUTATION_UNAUTHORIZED = 3;
+    static final int MIN_DISTINCT_POST_MUTATION_FAILING_OPERATIONS = 3;
     private static final int UNAUTHORIZED = 401;
     private static final Set<HttpMethod> SAFE_METHODS = Set.of(HttpMethod.GET, HttpMethod.HEAD, HttpMethod.TRACE, HttpMethod.OPTIONS);
 
@@ -43,12 +45,16 @@ public class SessionHealthMonitor {
     private static final class CredentialHealth {
         private final Set<Operation> knownGoodOperations = new HashSet<>();
         private final Set<Operation> failingOperations = new HashSet<>();
+        private final Set<Operation> postMutationFailingOperations = new HashSet<>();
         private int consecutiveUnexpectedUnauthorized;
+        private int consecutivePostMutationUnauthorized;
         private Operation lastSuccessfulMutation;
 
         private void resetFailures() {
             failingOperations.clear();
             consecutiveUnexpectedUnauthorized = 0;
+            postMutationFailingOperations.clear();
+            consecutivePostMutationUnauthorized = 0;
         }
     }
 
@@ -79,8 +85,8 @@ public class SessionHealthMonitor {
         Operation operation = new Operation(path, method);
         if (ResponseCodeFamily.is2xxCode(statusCode)) {
             recordSuccess(credential, health, operation);
-        } else if (statusCode == UNAUTHORIZED && health.knownGoodOperations.contains(operation)) {
-            recordUnexpectedUnauthorized(credential, health, operation);
+        } else if (statusCode == UNAUTHORIZED) {
+            recordUnauthorized(credential, health, operation);
         }
     }
 
@@ -98,13 +104,32 @@ public class SessionHealthMonitor {
         health.lastSuccessfulMutation = SAFE_METHODS.contains(operation.method()) ? null : operation;
     }
 
-    private void recordUnexpectedUnauthorized(String credential, CredentialHealth health, Operation operation) {
-        health.consecutiveUnexpectedUnauthorized++;
-        health.failingOperations.add(operation);
-        if (health.consecutiveUnexpectedUnauthorized < MAX_CONSECUTIVE_UNEXPECTED_UNAUTHORIZED ||
-                health.failingOperations.size() < MIN_DISTINCT_FAILING_OPERATIONS) {
+    private void recordUnauthorized(String credential, CredentialHealth health, Operation operation) {
+        if (health.knownGoodOperations.contains(operation) && recordKnownGoodUnauthorized(health, operation)) {
+            triggerSessionLost(credential, health);
             return;
         }
+        if (health.lastSuccessfulMutation != null && !operation.equals(health.lastSuccessfulMutation)
+                && recordPostMutationUnauthorized(health, operation)) {
+            triggerSessionLost(credential, health);
+        }
+    }
+
+    private static boolean recordKnownGoodUnauthorized(CredentialHealth health, Operation operation) {
+        health.consecutiveUnexpectedUnauthorized++;
+        health.failingOperations.add(operation);
+        return health.consecutiveUnexpectedUnauthorized >= MAX_CONSECUTIVE_UNEXPECTED_UNAUTHORIZED
+                && health.failingOperations.size() >= MIN_DISTINCT_FAILING_OPERATIONS;
+    }
+
+    private static boolean recordPostMutationUnauthorized(CredentialHealth health, Operation operation) {
+        health.consecutivePostMutationUnauthorized++;
+        health.postMutationFailingOperations.add(operation);
+        return health.consecutivePostMutationUnauthorized >= MAX_CONSECUTIVE_POST_MUTATION_UNAUTHORIZED
+                && health.postMutationFailingOperations.size() >= MIN_DISTINCT_POST_MUTATION_FAILING_OPERATIONS;
+    }
+
+    private void triggerSessionLost(String credential, CredentialHealth health) {
         Operation suspect = health.lastSuccessfulMutation;
         logger.warning("Session for {} appears invalidated{}",
                 credential.isEmpty() ? "the supplied credentials" : "WFC Auth entry " + credential,

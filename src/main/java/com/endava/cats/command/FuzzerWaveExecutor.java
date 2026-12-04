@@ -76,15 +76,20 @@ final class FuzzerWaveExecutor {
         private final PathItem pathItem;
         private final OpenAPI openAPI;
         private final boolean binaryStreamOnly;
+        private final boolean deferDisruptiveOperations;
         private List<FuzzingData> filteredFuzzingData;
+        private List<FuzzingData> primaryFuzzingData;
+        private List<FuzzingData> deferredDisruptiveData;
         private List<Fuzzer> fuzzersToRun;
         private boolean initialized;
 
-        PreparedPath(String pathKey, PathItem pathItem, OpenAPI openAPI, boolean binaryStreamOnly) {
+        PreparedPath(String pathKey, PathItem pathItem, OpenAPI openAPI,
+                     boolean binaryStreamOnly, boolean deferDisruptiveOperations) {
             this.pathKey = pathKey;
             this.pathItem = pathItem;
             this.openAPI = openAPI;
             this.binaryStreamOnly = binaryStreamOnly;
+            this.deferDisruptiveOperations = deferDisruptiveOperations;
         }
 
         String pathKey() {
@@ -104,6 +109,8 @@ final class FuzzerWaveExecutor {
             if (fuzzingDataList.isEmpty()) {
                 logger.warning("There was a problem fuzzing path {}. You might want to enable debug mode for more details. Additionally, you can log a GitHub issue at: https://github.com/Endava/cats/issues.", pathKey);
                 this.filteredFuzzingData = List.of();
+                this.primaryFuzzingData = List.of();
+                this.deferredDisruptiveData = List.of();
                 this.fuzzersToRun = List.of();
                 return;
             }
@@ -111,6 +118,12 @@ final class FuzzerWaveExecutor {
                     .filter(fuzzingData -> command.filterArguments.isHttpMethodSupplied(fuzzingData.getMethod()))
                     .filter(fuzzingData -> command.processingArguments.matchesXxxSelection(fuzzingData.getPayload()))
                     .toList();
+            this.deferredDisruptiveData = deferDisruptiveOperations
+                    ? filteredFuzzingData.stream().filter(DisruptiveOperationClassifier::isDisruptive).toList()
+                    : List.of();
+            this.primaryFuzzingData = deferredDisruptiveData.isEmpty()
+                    ? filteredFuzzingData
+                    : filteredFuzzingData.stream().filter(data -> !DisruptiveOperationClassifier.isDisruptive(data)).toList();
             Set<HttpMethod> allHttpMethodsFromFuzzingData = filteredFuzzingData.stream()
                     .map(FuzzingData::getMethod)
                     .collect(Collectors.toSet());
@@ -123,13 +136,24 @@ final class FuzzerWaveExecutor {
             return filteredFuzzingData;
         }
 
+        List<FuzzingData> primaryFuzzingData() {
+            ensureInitialized();
+            return primaryFuzzingData;
+        }
+
+        List<FuzzingData> deferredDisruptiveData() {
+            ensureInitialized();
+            return deferredDisruptiveData;
+        }
+
         List<Fuzzer> fuzzersToRun() {
             ensureInitialized();
             return fuzzersToRun;
         }
 
         boolean isRunnable() {
-            return !binaryStreamOnly && (!filteredFuzzingData().isEmpty() || !fuzzersToRun().isEmpty());
+            return !binaryStreamOnly && (!primaryFuzzingData().isEmpty()
+                    || (deferredDisruptiveData().isEmpty() && !fuzzersToRun().isEmpty()));
         }
     }
 
@@ -198,6 +222,7 @@ final class FuzzerWaveExecutor {
         }
 
         boolean unparameterizedBinaryRan = false;
+        boolean deferredDisruptiveRan = false;
         try {
             runPhasedWavesAcrossPaths(preparedPaths);
             runBinaryStreamPaths(preparedPaths, true);
@@ -205,9 +230,12 @@ final class FuzzerWaveExecutor {
             runBinaryStreamPaths(preparedPaths, false);
             unparameterizedBinaryRan = true;
             runContinuousRandomUntilTimeLimit(preparedPaths);
+            runDeferredDisruptiveOperations(preparedPaths);
+            deferredDisruptiveRan = true;
         } catch (CatsExecutionLimitReachedException e) {
             boolean binaryAlreadyRan = unparameterizedBinaryRan;
-            runWithinCleanupGrace(() -> runLimitReachedCleanup(preparedPaths, binaryAlreadyRan));
+            boolean disruptiveAlreadyRan = deferredDisruptiveRan;
+            runWithinCleanupGrace(() -> runLimitReachedCleanup(preparedPaths, binaryAlreadyRan, disruptiveAlreadyRan));
             throw e;
         } finally {
             if (command.randomFuzzer != null) {
@@ -216,10 +244,14 @@ final class FuzzerWaveExecutor {
         }
     }
 
-    private void runLimitReachedCleanup(List<PreparedPath> preparedPaths, boolean unparameterizedBinaryRan) {
+    private void runLimitReachedCleanup(List<PreparedPath> preparedPaths, boolean unparameterizedBinaryRan,
+                                        boolean deferredDisruptiveRan) {
         runDeferredHappyPathDeletes();
         if (!unparameterizedBinaryRan) {
             runBinaryStreamHappyPathOnly(preparedPaths);
+        }
+        if (!deferredDisruptiveRan) {
+            runDeferredDisruptiveHappyPathOnly(preparedPaths);
         }
     }
 
@@ -232,6 +264,9 @@ final class FuzzerWaveExecutor {
 
     private List<PreparedPath> preparePathsForExecution(List<Map.Entry<String, PathItem>> paths,
                                                         List<String> suppliedPaths, OpenAPI openAPI) {
+        boolean deferDisruptive = command.processingArguments.isReuseSuccessfulResources()
+                && !command.filterArguments.isDryRun()
+                && command.filesArguments.getPathsOrder().isEmpty();
         List<PreparedPath> preparedPaths = new ArrayList<>();
         for (Map.Entry<String, PathItem> entry : paths) {
             CatsExecutionCancelledException.check();
@@ -242,7 +277,7 @@ final class FuzzerWaveExecutor {
             boolean binaryStreamOnly = entry.getValue().getGet() != null &&
                     entry.getValue().readOperationsMap().size() == 1 &&
                     isBinaryStreamOnlyResponse(entry.getValue().getGet());
-            preparedPaths.add(new PreparedPath(entry.getKey(), entry.getValue(), openAPI, binaryStreamOnly));
+            preparedPaths.add(new PreparedPath(entry.getKey(), entry.getValue(), openAPI, binaryStreamOnly, deferDisruptive));
         }
         return preparedPaths;
     }
@@ -264,7 +299,7 @@ final class FuzzerWaveExecutor {
                 CatsExecutionCancelledException.check();
                 logger.start(AnsiUtils.bold("Start fuzzing path {}"), path.pathKey());
                 command.executionEventPublisher.publish(new CatsExecutionEvent.PathStarted(Instant.now(), path.pathKey()));
-                runSeedFuzzersForPath(path.filteredFuzzingData(), path.fuzzersToRun());
+                runSeedFuzzersForPath(path.primaryFuzzingData(), path.fuzzersToRun());
             }
         }
         if (command.wfcAuthProvider != null && command.wfcAuthProvider.shouldRetryUnresolvedSeeds()) {
@@ -317,7 +352,7 @@ final class FuzzerWaveExecutor {
         Predicate<Fuzzer> remainingFilter =
                 fuzzer -> !isInWave(fuzzer, coverageWaveFuzzers) && !isInWave(fuzzer, crashWaveFuzzers);
         runWave(preparedPaths, remainingFilter,
-                path -> runSecondPhaseFuzzers(path.filteredFuzzingData(), SecondPhaseFuzzer.Trigger.PATH_COMPLETED));
+                path -> runSecondPhaseFuzzers(path.primaryFuzzingData(), SecondPhaseFuzzer.Trigger.PATH_COMPLETED));
         for (PreparedPath path : preparedPaths.reversed()) {
             if (path.isRunnable()) {
                 command.executionEventPublisher.publish(new CatsExecutionEvent.PathCompleted(Instant.now(), path.pathKey()));
@@ -339,14 +374,14 @@ final class FuzzerWaveExecutor {
         for (PreparedPath path : preparedPaths) {
             if (path.isRunnable()) {
                 CatsExecutionCancelledException.check();
-                runFuzzers(nonDeleteData(path.filteredFuzzingData()), waveFuzzers(path, waveFilter));
+                runFuzzers(nonDeleteData(path.primaryFuzzingData()), waveFuzzers(path, waveFilter));
                 afterNonDeletePhase.accept(path);
             }
         }
         for (PreparedPath path : preparedPaths.reversed()) {
             if (path.isRunnable()) {
                 CatsExecutionCancelledException.check();
-                runDeleteOperations(deleteData(path.filteredFuzzingData()), waveFuzzers(path, waveFilter));
+                runDeleteOperations(deleteData(path.primaryFuzzingData()), waveFuzzers(path, waveFilter));
             }
         }
     }
@@ -433,7 +468,7 @@ final class FuzzerWaveExecutor {
 
     private void replayProducer(PreparedPath producer, String consumerPath) {
         Optional<Fuzzer> happyPath = producer.fuzzersToRun().stream().filter(HappyPathFuzzer.class::isInstance).findFirst();
-        List<FuzzingData> safeSeeds = producer.filteredFuzzingData().stream().filter(this::isSafeResourceSeed).toList();
+        List<FuzzingData> safeSeeds = producer.primaryFuzzingData().stream().filter(this::isSafeResourceSeed).toList();
         List<FuzzingData> posts = safeSeeds.stream().filter(data -> data.getMethod() == HttpMethod.POST).toList();
         List<FuzzingData> replayData = posts.isEmpty()
                 ? safeSeeds.stream().filter(data -> data.getMethod() == HttpMethod.GET).toList() : posts;
@@ -460,7 +495,7 @@ final class FuzzerWaveExecutor {
         if (seedFuzzers.isEmpty()) {
             return;
         }
-        List<FuzzingData> unresolvedSeedData = path.filteredFuzzingData().stream()
+        List<FuzzingData> unresolvedSeedData = path.primaryFuzzingData().stream()
                 .filter(this::isSafeResourceSeed)
                 .filter(data -> !command.runtimeResourcePool.hasSucceededWithUnmodifiedRequest(data.getPath(), data.getMethod()))
                 .sorted(Comparator.comparingInt(data -> seedMethodOrder(data.getMethod())))
@@ -497,14 +532,66 @@ final class FuzzerWaveExecutor {
         }
     }
 
+    private void runDeferredDisruptiveOperations(List<PreparedPath> preparedPaths) {
+        List<PreparedPath> deferredPaths = preparedPaths.stream()
+                .filter(path -> !path.binaryStreamOnly() && !path.deferredDisruptiveData().isEmpty())
+                .toList();
+        if (deferredPaths.isEmpty()) {
+            return;
+        }
+        logger.note("Running deferred session/server-disrupting operations across {} path(s)", deferredPaths.size());
+        deferredPaths.forEach(this::runDeferredSeedPass);
+        deferredPaths.forEach(this::runDeferredRemainingPass);
+    }
+
+    private void runDeferredSeedPass(PreparedPath path) {
+        CatsExecutionCancelledException.check();
+        if (!path.isRunnable()) {
+            logger.start(AnsiUtils.bold("Start fuzzing path {}"), path.pathKey());
+            command.executionEventPublisher.publish(new CatsExecutionEvent.PathStarted(Instant.now(), path.pathKey()));
+        }
+        List<Fuzzer> seeds = seedFuzzers(path.fuzzersToRun());
+        if (!seeds.isEmpty()) {
+            runFuzzers(path.deferredDisruptiveData(), seeds);
+        }
+    }
+
+    private void runDeferredRemainingPass(PreparedPath path) {
+        CatsExecutionCancelledException.check();
+        runFuzzers(path.deferredDisruptiveData(), nonSeedFuzzers(path.fuzzersToRun()));
+        runSecondPhaseFuzzers(path.deferredDisruptiveData(), SecondPhaseFuzzer.Trigger.PATH_COMPLETED);
+        if (!path.isRunnable()) {
+            command.executionEventPublisher.publish(new CatsExecutionEvent.PathCompleted(Instant.now(), path.pathKey()));
+        }
+    }
+
+    private void runDeferredDisruptiveHappyPathOnly(List<PreparedPath> preparedPaths) {
+        for (PreparedPath path : preparedPaths) {
+            if (path.binaryStreamOnly() || path.deferredDisruptiveData().isEmpty()) {
+                continue;
+            }
+            CatsExecutionCancelledException.check();
+            List<Fuzzer> happyOnly = path.fuzzersToRun().stream().filter(HappyPathFuzzer.class::isInstance).toList();
+            if (!happyOnly.isEmpty()) {
+                runFuzzers(path.deferredDisruptiveData(), happyOnly);
+            }
+        }
+    }
+
     private void runContinuousRandomUntilTimeLimit(List<PreparedPath> preparedPaths) {
         if (!shouldRunContinuousRandom()) {
             return;
         }
         List<FuzzingData> nonEmptyData = preparedPaths.stream()
-                .flatMap(path -> path.filteredFuzzingData().stream())
+                .flatMap(path -> path.primaryFuzzingData().stream())
                 .filter(data -> !JsonUtils.isEmptyPayload(data.getPayload()))
                 .toList();
+        if (nonEmptyData.isEmpty()) {
+            nonEmptyData = preparedPaths.stream()
+                    .flatMap(path -> path.filteredFuzzingData().stream())
+                    .filter(data -> !JsonUtils.isEmptyPayload(data.getPayload()))
+                    .toList();
+        }
         if (nonEmptyData.isEmpty()) {
             return;
         }

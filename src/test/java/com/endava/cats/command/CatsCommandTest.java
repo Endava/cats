@@ -48,6 +48,7 @@ import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.Operation;
 import io.swagger.v3.oas.models.PathItem;
 import io.swagger.v3.oas.models.Paths;
+import io.swagger.v3.oas.models.media.BooleanSchema;
 import io.swagger.v3.oas.models.media.Content;
 import io.swagger.v3.oas.models.media.MediaType;
 import io.swagger.v3.oas.models.parameters.Parameter;
@@ -1440,6 +1441,94 @@ class CatsCommandTest {
         Mockito.when(data.getContractPath()).thenReturn(path);
         Mockito.when(data.getPayload()).thenReturn("{}");
         return data;
+    }
+
+    @Test
+    void shouldDeferDisruptiveOperationsUntilAfterNormalWavesWhileKeepingSafeOperationsInWaves() {
+        ReflectionTestUtils.setField(processingArguments, "reuseSuccessfulResources", true);
+        ReflectionTestUtils.setField(processingArguments, "preseedCollectionGets", false);
+        try {
+            List<String> order = new ArrayList<>();
+            HappyPathFuzzer happy = namedFuzzer(HappyPathFuzzer.class, "HappyPath", order);
+            Fuzzer removeFields = namedFuzzer(Fuzzer.class, "RemoveFields", order);
+
+            PathItem logoutPath = new PathItem().post(new Operation());
+            PathItem consolePath = new PathItem().post(new Operation());
+            PathItem mePath = new PathItem().get(new Operation()).delete(new Operation());
+            PathItem itemsPath = new PathItem().post(new Operation());
+            OpenAPI api = new OpenAPI().paths(new Paths()
+                    .addPathItem("/auth/logout", logoutPath)
+                    .addPathItem("/management/organizations/DEFAULT/console", consolePath)
+                    .addPathItem("/users/me", mePath)
+                    .addPathItem("/items", itemsPath));
+
+            FuzzingData consolePost = fuzzingData(HttpMethod.POST, "/management/organizations/DEFAULT/console");
+            Mockito.when(consolePost.getRequestPropertyTypes())
+                    .thenReturn(Map.of("maintenance#enabled", new BooleanSchema()));
+
+            Mockito.when(filterArguments.getPathsToRun(api))
+                    .thenReturn(List.of("/auth/logout", "/management/organizations/DEFAULT/console", "/users/me", "/items"));
+            Mockito.when(filterArguments.isHttpMethodSupplied(Mockito.any())).thenReturn(true);
+            Mockito.when(filterArguments.filterOutFuzzersNotMatchingHttpMethodsAndPath(Mockito.any(), Mockito.anyString()))
+                    .thenReturn(List.of(happy, removeFields));
+            Mockito.doReturn(List.of(fuzzingData(HttpMethod.POST, "/auth/logout")))
+                    .when(fuzzingDataFactory).fromPathItem("/auth/logout", logoutPath, api);
+            Mockito.doReturn(List.of(consolePost))
+                    .when(fuzzingDataFactory).fromPathItem("/management/organizations/DEFAULT/console", consolePath, api);
+            Mockito.doReturn(List.of(fuzzingData(HttpMethod.GET, "/users/me"), fuzzingData(HttpMethod.DELETE, "/users/me")))
+                    .when(fuzzingDataFactory).fromPathItem("/users/me", mePath, api);
+            Mockito.doReturn(List.of(fuzzingData(HttpMethod.POST, "/items")))
+                    .when(fuzzingDataFactory).fromPathItem("/items", itemsPath, api);
+
+            catsMain.startFuzzing(api);
+
+            Assertions.assertThat(order).containsExactly(
+                    "HappyPath:POST /items",
+                    "HappyPath:GET /users/me",
+                    "RemoveFields:POST /items",
+                    "RemoveFields:GET /users/me",
+                    "HappyPath:POST /auth/logout",
+                    "HappyPath:DELETE /users/me",
+                    "HappyPath:POST /management/organizations/DEFAULT/console",
+                    "RemoveFields:POST /auth/logout",
+                    "RemoveFields:DELETE /users/me",
+                    "RemoveFields:POST /management/organizations/DEFAULT/console");
+        } finally {
+            ReflectionTestUtils.setField(processingArguments, "preseedCollectionGets", true);
+        }
+    }
+
+    @Test
+    void shouldRespectExplicitPathsRunOrderWithoutDeferringDisruptiveOperations() {
+        ReflectionTestUtils.setField(processingArguments, "reuseSuccessfulResources", true);
+        ReflectionTestUtils.setField(processingArguments, "preseedCollectionGets", false);
+        Object savedPathsOrder = ReflectionTestUtils.getField(catsMain.filesArguments, "pathsOrder");
+        try {
+            List<String> order = new ArrayList<>();
+            HappyPathFuzzer happy = namedFuzzer(HappyPathFuzzer.class, "HappyPath", order);
+            PathItem logoutPath = new PathItem().post(new Operation());
+            PathItem itemsPath = new PathItem().post(new Operation());
+            OpenAPI api = new OpenAPI().paths(new Paths()
+                    .addPathItem("/auth/logout", logoutPath)
+                    .addPathItem("/items", itemsPath));
+
+            ReflectionTestUtils.setField(catsMain.filesArguments, "pathsOrder", List.of("/auth/logout", "/items"));
+            Mockito.when(filterArguments.getPathsToRun(api)).thenReturn(List.of("/auth/logout", "/items"));
+            Mockito.when(filterArguments.isHttpMethodSupplied(Mockito.any())).thenReturn(true);
+            Mockito.when(filterArguments.filterOutFuzzersNotMatchingHttpMethodsAndPath(Mockito.any(), Mockito.anyString()))
+                    .thenReturn(List.of(happy));
+            Mockito.doReturn(List.of(fuzzingData(HttpMethod.POST, "/auth/logout")))
+                    .when(fuzzingDataFactory).fromPathItem("/auth/logout", logoutPath, api);
+            Mockito.doReturn(List.of(fuzzingData(HttpMethod.POST, "/items")))
+                    .when(fuzzingDataFactory).fromPathItem("/items", itemsPath, api);
+
+            catsMain.startFuzzing(api);
+
+            Assertions.assertThat(order).containsExactly("HappyPath:POST /auth/logout", "HappyPath:POST /items");
+        } finally {
+            ReflectionTestUtils.setField(catsMain.filesArguments, "pathsOrder", savedPathsOrder);
+            ReflectionTestUtils.setField(processingArguments, "preseedCollectionGets", true);
+        }
     }
 
     @Test

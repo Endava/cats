@@ -116,4 +116,46 @@ class SessionHealthMonitorTest {
 
         Mockito.verify(wfcAuthProvider, Mockito.never()).reportSessionLost(Mockito.any());
     }
+
+    @Test
+    void shouldReportSessionLossAfterPostMutationFailuresAcrossDistinctUnseenPaths() {
+        monitor.recordOutcome("/api/v1/users/me/password", HttpMethod.PATCH, 204, true);
+
+        monitor.recordOutcome("/api/v1/books", HttpMethod.GET, 401, true);
+        monitor.recordOutcome("/api/v1/series", HttpMethod.GET, 401, true);
+        Mockito.verify(wfcAuthProvider, Mockito.never()).reportSessionLost(Mockito.any(), Mockito.any(), Mockito.any());
+
+        monitor.recordOutcome("/api/v1/collections", HttpMethod.POST, 401, true);
+        Mockito.verify(wfcAuthProvider).reportSessionLost("user1", "/api/v1/users/me/password", "PATCH");
+    }
+
+    @Test
+    void shouldRequireThreeDistinctOperationsForPostMutationUnseenPathRotation() {
+        monitor.recordOutcome("/api/v1/auth/rotate", HttpMethod.POST, 200, true);
+
+        monitor.recordOutcome("/api/v1/admin", HttpMethod.GET, 401, true);
+        monitor.recordOutcome("/api/v1/admin", HttpMethod.GET, 401, true);
+        monitor.recordOutcome("/api/v1/secret", HttpMethod.GET, 401, true);
+        monitor.recordOutcome("/api/v1/admin", HttpMethod.GET, 401, true);
+
+        Mockito.verify(wfcAuthProvider, Mockito.never()).reportSessionLost(Mockito.any(), Mockito.any(), Mockito.any());
+    }
+
+    @Test
+    void shouldNotTriggerUnseenPathSessionLossWithoutPrecedingMutationOrAfterRecoverySuccess() {
+        monitor.recordOutcome("/api/v1/books", HttpMethod.GET, 200, true);
+        monitor.recordOutcome("/api/v1/series", HttpMethod.GET, 401, true);
+        monitor.recordOutcome("/api/v1/libraries", HttpMethod.GET, 401, true);
+        monitor.recordOutcome("/api/v1/collections", HttpMethod.GET, 401, true);
+        Mockito.verify(wfcAuthProvider, Mockito.never()).reportSessionLost(Mockito.any());
+        Mockito.verify(wfcAuthProvider, Mockito.never()).reportSessionLost(Mockito.any(), Mockito.any(), Mockito.any());
+
+        monitor.recordOutcome("/api/v1/profile", HttpMethod.PUT, 200, true);
+        monitor.recordOutcome("/api/v1/unseen-1", HttpMethod.GET, 401, true);
+        monitor.recordOutcome("/api/v1/unseen-2", HttpMethod.GET, 401, true);
+        monitor.recordOutcome("/api/v1/books", HttpMethod.GET, 200, true);
+        monitor.recordOutcome("/api/v1/unseen-3", HttpMethod.GET, 401, true);
+        monitor.recordOutcome("/api/v1/unseen-4", HttpMethod.GET, 401, true);
+        Mockito.verify(wfcAuthProvider, Mockito.never()).reportSessionLost(Mockito.any(), Mockito.any(), Mockito.any());
+    }
 }
