@@ -29,6 +29,7 @@ import com.endava.cats.report.security.SecurityFindingClassifier;
 import com.endava.cats.report.error.extract.EmptyBody;
 import com.endava.cats.util.ConsoleUtils;
 import com.endava.cats.util.KeyValuePair;
+import com.google.common.base.Splitter;
 import com.google.common.net.HttpHeaders;
 import com.webfuzzing.commons.faults.DefinedFaultCategory;
 import com.webfuzzing.commons.faults.FaultCategory;
@@ -117,6 +118,16 @@ public final class WfcFaultClassifier {
      */
     public static Set<FaultCategoryId> classify(CatsTestCaseSummary summary, CatsTestCase fullTestCase,
                                                 OperationAuthContract authContract) {
+        return classify(summary, fullTestCase, authContract, PathAllowContract.UNKNOWN);
+    }
+
+    /**
+     * Classifies a {@link CatsTestCaseSummary} with its {@link OperationAuthContract} and {@link PathAllowContract}
+     * into zero or more WFC {@link FaultCategoryId} entries, including passive schema-dependent auth faults
+     * (WFC 202 and 203) and passive {@code Allow} header conformance faults (WFC 201).
+     */
+    public static Set<FaultCategoryId> classify(CatsTestCaseSummary summary, CatsTestCase fullTestCase,
+                                                OperationAuthContract authContract, PathAllowContract allowContract) {
         if (summary == null) {
             return Set.of();
         }
@@ -124,17 +135,20 @@ public final class WfcFaultClassifier {
         int code = summary.getHttpResponseCode();
         String method = optionalUpper(summary.getHttpMethod());
         OperationAuthContract effectiveContract = authContract != null ? authContract : OperationAuthContract.UNKNOWN;
+        PathAllowContract effectiveAllowContract = allowContract != null ? allowContract : PathAllowContract.UNKNOWN;
 
         classifyPassiveProtocolFaults(summary, fullTestCase, code, method, faults);
         classifyAuthSchemaFaults(code, effectiveContract, faults);
-        if ((!summary.getError() && !summary.getWarning())
-                || Reason.RATE_LIMITED.value().equals(summary.getResultReason())) {
-            return Set.copyOf(faults);
+        if ((summary.getError() || summary.getWarning())
+                && !Reason.RATE_LIMITED.value().equals(summary.getResultReason())) {
+            findingFaults(FindingEvidence.from(summary)).stream()
+                    .map(fault -> contextualFault(fault, summary))
+                    .forEach(faults::add);
         }
+        classifyPassiveAllowHeaderContractFault(fullTestCase, code, method, effectiveAllowContract, faults);
 
-        findingFaults(FindingEvidence.from(summary)).stream().map(fault -> contextualFault(fault, summary)).forEach(faults::add);
-
-        if (faults.isEmpty() && summary.getError() && !summary.is9xxResponse()) {
+        if (faults.isEmpty() && summary.getError() && !summary.is9xxResponse()
+                && !Reason.RATE_LIMITED.value().equals(summary.getResultReason())) {
             faults.add(faultId(CatsWfcFaultCategory.CATS_UNEXPECTED_BEHAVIOUR, summary.getResultReason()));
         }
         return Set.copyOf(faults);
@@ -235,6 +249,41 @@ public final class WfcFaultClassifier {
         } else if (code == ResponseCodeFamily.STATUS_UPGRADE_REQUIRED && !containsHeader(headers, HttpHeaders.UPGRADE)) {
             faults.add(faultId(DefinedFaultCategory.HTTP_STATUS_NO_426_IF_NO_UPGRADE, null));
         }
+    }
+
+    private static void classifyPassiveAllowHeaderContractFault(CatsTestCase fullTestCase, int code, String method,
+                                                                PathAllowContract allowContract, Set<FaultCategoryId> faults) {
+        if (fullTestCase == null || !allowContract.known() || fullTestCase.getResponse() == null) {
+            return;
+        }
+        boolean checkableResponse = code == ResponseCodeFamily.STATUS_METHOD_NOT_ALLOWED
+                || (ResponseCodeFamily.is2xxCode(code) && HttpMethod.OPTIONS.matches(method));
+        if (!checkableResponse || hasFaultCode(faults, DefinedFaultCategory.SCHEMA_INVALID_ALLOW.getCode())) {
+            return;
+        }
+        Set<String> allowedMethods = parseAllowMethods(fullTestCase.getResponse().getHeaders());
+        if (!allowedMethods.isEmpty() && !allowContract.matches(allowedMethods)) {
+            faults.add(faultId(DefinedFaultCategory.SCHEMA_INVALID_ALLOW, null));
+        }
+    }
+
+    private static boolean hasFaultCode(Set<FaultCategoryId> faults, int code) {
+        return faults.stream().anyMatch(fault -> fault.getCode() != null && fault.getCode() == code);
+    }
+
+    private static Set<String> parseAllowMethods(List<KeyValuePair<String, String>> headers) {
+        if (headers == null || headers.isEmpty()) {
+            return Set.of();
+        }
+        Set<String> methods = new LinkedHashSet<>();
+        for (KeyValuePair<String, String> header : headers) {
+            if (header.getKey() != null && header.getKey().equalsIgnoreCase(HttpHeaders.ALLOW) && header.getValue() != null) {
+                for (String token : Splitter.on(',').trimResults().omitEmptyStrings().split(header.getValue())) {
+                    methods.add(token.toUpperCase(Locale.ROOT));
+                }
+            }
+        }
+        return methods;
     }
 
     private static boolean containsHeader(List<KeyValuePair<String, String>> headers, String target) {

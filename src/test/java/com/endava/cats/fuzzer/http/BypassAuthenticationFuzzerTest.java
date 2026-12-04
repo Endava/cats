@@ -15,6 +15,7 @@ import com.endava.cats.pool.RuntimeResourcePool;
 import com.endava.cats.model.CatsHeader;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.FuzzingData;
+import com.endava.cats.model.RequestTarget;
 import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.report.TestReportsGenerator;
 import io.quarkus.test.junit.QuarkusTest;
@@ -139,6 +140,37 @@ class BypassAuthenticationFuzzerTest {
         Set<String> authHeaders = bypassAuthenticationFuzzer.getAuthenticationHeaderProvided(data);
 
         Assertions.assertThat(authHeaders).containsExactly("X-Session-Token");
+    }
+
+    @Test
+    void shouldIncludeBasicAuthAuthorizationHeaderAndStripWfcQueryAuthParams() {
+        AuthArguments basicAuthArgs = Mockito.mock(AuthArguments.class);
+        Mockito.when(basicAuthArgs.isBasicAuthSupplied()).thenReturn(true);
+        Mockito.when(wfcAuthProvider.getAuthenticationQueryParamNames()).thenReturn(Set.of("api_key"));
+        ServiceCaller callerWithBasicAndQueryAuth = Mockito.spy(new ServiceCaller(testCaseListener, filesArguments, basicAuthArgs,
+                Mockito.mock(ApiArguments.class), Mockito.mock(ProcessingArguments.class), Mockito.mock(ReportingArguments.class), wfcAuthProvider,
+                Mockito.mock(RuntimeResourcePool.class), Mockito.mock(FilterArguments.class),
+                Mockito.mock(SessionHealthMonitor.class)));
+        SimpleExecutor executor = new SimpleExecutor(testCaseListener, callerWithBasicAndQueryAuth);
+        BypassAuthenticationFuzzer fuzzer = new BypassAuthenticationFuzzer(executor, filesArguments, callerWithBasicAndQueryAuth);
+
+        FuzzingData data = FuzzingData.builder()
+                .headers(new HashSet<>())
+                .path("/items/{id}")
+                .reqSchema(new StringSchema())
+                .requestContentTypes(List.of("application/json"))
+                .responseCodes(Set.of("200"))
+                .build();
+        CatsResponse response = CatsResponse.builder().body("{}").responseCode(200).build();
+        Mockito.doReturn(response).when(callerWithBasicAndQueryAuth).call(Mockito.any());
+        Mockito.doNothing().when(testCaseListener).reportResult(Mockito.any(), Mockito.eq(data), Mockito.any(), Mockito.any(), Mockito.anyBoolean());
+
+        fuzzer.fuzz(data);
+
+        Mockito.verify(callerWithBasicAndQueryAuth).call(Mockito.argThat(sd ->
+                sd.getSkippedHeaders().contains("Authorization")
+                        && sd.isFuzzedHeader("Authorization")
+                        && sd.isFuzzedField("api_key", RequestTarget.Location.QUERY)));
     }
 
     private Map<String, Object> createCustomFuzzerFile() {

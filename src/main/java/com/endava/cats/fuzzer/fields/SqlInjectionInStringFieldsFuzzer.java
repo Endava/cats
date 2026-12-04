@@ -141,6 +141,25 @@ public class SqlInjectionInStringFieldsFuzzer extends BaseSecurityInjectionFuzze
         return "iterate through each string field and send SQL injection payloads to detect SQL injection vulnerabilities";
     }
 
+    private static final List<String> SQL_DRIVER_ERROR_SIGNATURES = List.of(
+            "you have an error in your sql syntax",
+            "syntax error in sql statement",
+            "jdbcsqlsyntaxerrorexception",
+            "sqlsyntaxerrorexception",
+            "sqlgrammarexception",
+            "org.postgresql.util.psqlexception",
+            "sqlstate[42",
+            "unclosed quotation mark after the character string",
+            "unterminated quoted string at or near",
+            "quoted string not properly terminated",
+            "ora-00933",
+            "ora-00907",
+            "ora-01756",
+            "sqlite3::sqlexception",
+            "sqlite_error",
+            "near \"'\": syntax error"
+    );
+
     private static final List<String> SQL_ERROR_KEYWORDS = List.of(
             "sql syntax", "syntax error", "unclosed quotation", "unterminated string",
             "unexpected end of sql", "invalid query", "database error", "db error",
@@ -157,10 +176,18 @@ public class SqlInjectionInStringFieldsFuzzer extends BaseSecurityInjectionFuzze
     protected InjectionDetectionResult detectInjectionEvidence(CatsResponse response, FuzzingData data) {
         String responseBody = response.getBody() != null ? response.getBody().toLowerCase(Locale.ROOT) : "";
         int responseCode = response.getResponseCode();
+        String cleanedBody = stripReflectedPayloads(responseBody);
+
+        String driverError = findFirstMatch(cleanedBody, SQL_DRIVER_ERROR_SIGNATURES);
+        if (driverError != null) {
+            return InjectionDetectionResult.strongEvidence(SQL_INJECTION_DETECTED,
+                    "Response contains database driver SQL syntax error signature (%s). Response code: %d"
+                            .formatted(driverError, responseCode));
+        }
 
         List<String> indicators = new ArrayList<>();
 
-        if (hasUnionSelectWithData(responseBody)) {
+        if (hasUnionSelectWithData(cleanedBody)) {
             indicators.add(UNION_SELECT_OUTPUT);
         }
 
@@ -184,11 +211,19 @@ public class SqlInjectionInStringFieldsFuzzer extends BaseSecurityInjectionFuzze
         return InjectionDetectionResult.notVulnerable();
     }
 
-    private boolean hasUnionSelectWithData(String responseBody) {
+    private static String stripReflectedPayloads(String responseBody) {
         String cleaned = responseBody;
         for (String payload : ALL_SQL_INJECTION_PAYLOADS) {
             cleaned = cleaned.replace(payload.toLowerCase(Locale.ROOT), "");
         }
+        return cleaned;
+    }
+
+    private static String findFirstMatch(String text, List<String> patterns) {
+        return patterns.stream().filter(text::contains).findFirst().orElse(null);
+    }
+
+    private boolean hasUnionSelectWithData(String cleaned) {
         boolean hasUnionSelect = cleaned.contains("union") && cleaned.contains("select");
         if (!hasUnionSelect) {
             return false;

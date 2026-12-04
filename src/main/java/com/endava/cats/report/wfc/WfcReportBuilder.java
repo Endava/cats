@@ -79,6 +79,7 @@ public final class WfcReportBuilder {
                 new LinkedHashSet<>(documentedEndpoints),
                 collectPrimaryOperationByPath(openAPI),
                 OperationAuthContractIndex.from(openAPI),
+                PathAllowContractIndex.from(openAPI),
                 new LinkedHashSet<>(),
                 new ArrayList<>(sortedSummaries.size()),
                 new ArrayList<>(sortedSummaries.size()),
@@ -159,7 +160,10 @@ public final class WfcReportBuilder {
         OperationAuthContract authContract = isDocumented
                 ? acc.authContracts().getOrDefault(operationId, OperationAuthContract.UNKNOWN)
                 : OperationAuthContract.UNKNOWN;
-        Set<FaultCategoryId> classifiedFaults = classifyForOperation(summary, parsedTestCase, authContract, isDocumented);
+        String contractPath = StringUtils.defaultIfBlank(summary.getPath(), "/").trim();
+        PathAllowContract allowContract = acc.allowContracts().getOrDefault(contractPath, PathAllowContract.UNKNOWN);
+        Set<FaultCategoryId> classifiedFaults = classifyForOperation(
+                summary, parsedTestCase, authContract, allowContract, isDocumented);
         if (classifiedFaults.isEmpty()) {
             return;
         }
@@ -218,8 +222,10 @@ public final class WfcReportBuilder {
     }
 
     private static Set<FaultCategoryId> classifyForOperation(CatsTestCaseSummary summary, CatsTestCase parsedTestCase,
-                                                             OperationAuthContract authContract, boolean isDocumentedOperation) {
-        Set<FaultCategoryId> rawFaults = WfcFaultClassifier.classify(summary, parsedTestCase, authContract);
+                                                             OperationAuthContract authContract,
+                                                             PathAllowContract allowContract,
+                                                             boolean isDocumentedOperation) {
+        Set<FaultCategoryId> rawFaults = WfcFaultClassifier.classify(summary, parsedTestCase, authContract, allowContract);
         if (isDocumentedOperation) {
             return rawFaults;
         }
@@ -320,6 +326,7 @@ public final class WfcReportBuilder {
             Set<String> endpointIds,
             Map<String, String> primaryOperationByPath,
             Map<String, OperationAuthContract> authContracts,
+            Map<String, PathAllowContract> allowContracts,
             Set<String> testFilePaths,
             List<TestCase> wfcTestCases,
             List<CoveredEndpoint> coveredEndpoints,

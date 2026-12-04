@@ -49,8 +49,9 @@ public class BypassAuthenticationFuzzer implements Fuzzer {
     @Override
     public void fuzz(FuzzingData data) {
         Set<String> authenticationHeaders = this.getAuthenticationHeaderProvided(data);
-        if (authenticationHeaders.isEmpty()) {
-            logger.skip("No authentication header provided.");
+        Set<String> authenticationQueryParams = this.getAuthenticationQueryParamsProvided();
+        if (authenticationHeaders.isEmpty() && authenticationQueryParams.isEmpty()) {
+            logger.skip("No authentication header or query parameter provided.");
             return;
         }
         simpleExecutor.execute(
@@ -59,11 +60,27 @@ public class BypassAuthenticationFuzzer implements Fuzzer {
                         .logger(logger)
                         .fuzzingData(data)
                         .payload(data.getPayload())
-                        .scenario("Send a happy flow bypassing authentication. Removed headers " + authenticationHeaders)
+                        .scenario(buildScenario(authenticationHeaders, authenticationQueryParams))
                         .expectedResponseCode(ResponseCodeFamilyPredefined.FOURXX_AA)
                         .skippedHeaders(authenticationHeaders)
-                        .mutationTargets(authenticationHeaders.stream().map(RequestTarget::header).toList())
+                        .mutationTargets(Stream.concat(
+                                authenticationHeaders.stream().map(RequestTarget::header),
+                                authenticationQueryParams.stream().map(RequestTarget::query)).toList())
                         .build());
+    }
+
+    private static String buildScenario(Set<String> headers, Set<String> queryParams) {
+        if (queryParams.isEmpty()) {
+            return "Send a happy flow bypassing authentication. Removed headers " + headers;
+        }
+        if (headers.isEmpty()) {
+            return "Send a happy flow bypassing authentication. Removed query params " + queryParams;
+        }
+        return "Send a happy flow bypassing authentication. Removed headers " + headers + " and query params " + queryParams;
+    }
+
+    Set<String> getAuthenticationQueryParamsProvided() {
+        return Optional.ofNullable(serviceCaller.getAuthenticationQueryParamNames()).orElse(Collections.emptySet());
     }
 
     Set<String> getAuthenticationHeaderProvided(FuzzingData data) {

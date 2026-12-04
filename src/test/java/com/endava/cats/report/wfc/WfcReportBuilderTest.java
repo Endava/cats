@@ -5,6 +5,8 @@ import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.CatsResultFactory.Reason;
 import com.endava.cats.model.CatsTestCase;
 import com.endava.cats.model.CatsTestCaseSummary;
+import com.endava.cats.util.JsonUtils;
+import com.endava.cats.util.KeyValuePair;
 import com.webfuzzing.commons.faults.DefinedFaultCategory;
 import com.webfuzzing.commons.report.FaultCategoryId;
 import com.webfuzzing.commons.report.Report;
@@ -19,7 +21,10 @@ import io.swagger.v3.parser.OpenAPIV3Parser;
 import io.swagger.v3.parser.core.models.ParseOptions;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 
@@ -196,6 +201,37 @@ class WfcReportBuilderTest {
                         Assertions.tuple(DefinedFaultCategory.HTTP_STATUS_500.getCode(), "{}"),
                         Assertions.tuple(DefinedFaultCategory.SECURITY_HIDDEN_ACCESSIBLE_ENDPOINT.getCode(), "DELETE"),
                         Assertions.tuple(DefinedFaultCategory.HTTP_STATUS_NO_405_IF_NO_ALLOW.getCode(), "HttpMethods"));
+    }
+
+    @Test
+    void shouldClassifyInvalidAllowHeaderOn405PassivelyUsingOpenApiContract(@TempDir Path tempDir) throws Exception {
+        OpenAPI openAPI = parseOpenApi("""
+                openapi: 3.0.3
+                info: { title: Allow API, version: 1.0.0 }
+                paths:
+                  /items:
+                    get:
+                      responses: { '200': { description: ok } }
+                    post:
+                      responses: { '201': { description: created } }
+                """);
+        CatsTestCase bad405 = buildTestCase("Test 1", "DELETE", "/items", 405, "success", null, "HttpMethods");
+        bad405.setResponse(CatsResponse.builder().responseCode(405).body("")
+                .headers(List.of(new KeyValuePair<>("Allow", "GET, DELETE, HEAD, OPTIONS"))).build());
+        Files.writeString(tempDir.resolve("Test1.json"), JsonUtils.GSON.toJson(bad405));
+
+        Report report = WfcReportBuilder.build(
+                List.of(CatsTestCaseSummary.fromCatsTestCase(bad405)),
+                null, openAPI, List.of(), tempDir, "1.0.0", 1L);
+
+        Assertions.assertThat(report.getFaults().getFoundFaults())
+                .hasSize(1)
+                .allSatisfy(ff -> {
+                    Assertions.assertThat(ff.getOperationId()).isEqualTo("GET:/items");
+                    Assertions.assertThat(ff.getFaultCategories())
+                            .extracting(FaultCategoryId::getCode)
+                            .containsExactly(DefinedFaultCategory.SCHEMA_INVALID_ALLOW.getCode());
+                });
     }
 
     private static CatsTestCase buildTestCase(String testId, String method, String path, int statusCode,

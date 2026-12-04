@@ -391,6 +391,49 @@ class WfcFaultClassifierTest {
                 .extracting(FaultCategoryId::getCode)
                 .containsExactly(DefinedFaultCategory.SCHEMA_INVALID_ALLOW.getCode());
 
+        PathAllowContract getPostAllow = new PathAllowContract(Set.of("GET", "POST"), Set.of("GET", "POST"), true);
+        CatsTestCase bad405Allow = new CatsTestCase();
+        bad405Allow.setTestId("Test 405-bad");
+        bad405Allow.setResult("success");
+        bad405Allow.setPath("/pets");
+        bad405Allow.setContractPath("/pets");
+        bad405Allow.setFuzzer("HttpMethodsFuzzer");
+        bad405Allow.setRequest(CatsRequest.builder().httpMethod("DELETE").payload("").build());
+        bad405Allow.setResponse(CatsResponse.builder().responseCode(405).body("")
+                .headers(List.of(new KeyValuePair<>("Allow", "GET, DELETE, HEAD, OPTIONS"))).build());
+        Assertions.assertThat(WfcFaultClassifier.classify(
+                        CatsTestCaseSummary.fromCatsTestCase(bad405Allow), bad405Allow, OperationAuthContract.UNKNOWN, getPostAllow))
+                .extracting(FaultCategoryId::getCode)
+                .containsExactly(DefinedFaultCategory.SCHEMA_INVALID_ALLOW.getCode());
+
+        CatsTestCase compliant405Allow = new CatsTestCase();
+        compliant405Allow.setTestId("Test 405-ok");
+        compliant405Allow.setResult("success");
+        compliant405Allow.setPath("/pets");
+        compliant405Allow.setContractPath("/pets");
+        compliant405Allow.setFuzzer("HttpMethodsFuzzer");
+        compliant405Allow.setRequest(CatsRequest.builder().httpMethod("DELETE").payload("").build());
+        compliant405Allow.setResponse(CatsResponse.builder().responseCode(405).body("")
+                .headers(List.of(new KeyValuePair<>("Allow", "GET, POST, HEAD, OPTIONS"))).build());
+        Assertions.assertThat(WfcFaultClassifier.classify(
+                        CatsTestCaseSummary.fromCatsTestCase(compliant405Allow), compliant405Allow, OperationAuthContract.UNKNOWN, getPostAllow))
+                .isEmpty();
+
+        CatsTestCase optionsAlreadyClassified = new CatsTestCase();
+        optionsAlreadyClassified.setTestId("Test 200-opt");
+        optionsAlreadyClassified.setResult("warning");
+        optionsAlreadyClassified.setResultReason(Reason.OPTIONS_ALLOW_MISMATCH.value());
+        optionsAlreadyClassified.setPath("/pets");
+        optionsAlreadyClassified.setContractPath("/pets");
+        optionsAlreadyClassified.setFuzzer("OptionsAllowConformanceFuzzer");
+        optionsAlreadyClassified.setRequest(CatsRequest.builder().httpMethod("OPTIONS").payload("").build());
+        optionsAlreadyClassified.setResponse(CatsResponse.builder().responseCode(200).body("")
+                .headers(List.of(new KeyValuePair<>("Allow", "GET, DELETE"))).build());
+        Assertions.assertThat(WfcFaultClassifier.classify(
+                        CatsTestCaseSummary.fromCatsTestCase(optionsAlreadyClassified), optionsAlreadyClassified, OperationAuthContract.UNKNOWN, getPostAllow))
+                .extracting(FaultCategoryId::getCode)
+                .containsExactly(DefinedFaultCategory.SCHEMA_INVALID_ALLOW.getCode());
+
         CatsTestCase filterIgnored = buildTestCase("GET", "/pets", 200, "warning",
                 Reason.FILTER_PARAMETER_IGNORED.value(), "FilterParameterHonoredFuzzer", "[]");
         Assertions.assertThat(WfcFaultClassifier.classify(CatsTestCaseSummary.fromCatsTestCase(filterIgnored), filterIgnored))

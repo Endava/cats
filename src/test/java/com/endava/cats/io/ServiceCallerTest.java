@@ -2400,6 +2400,34 @@ class ServiceCallerTest {
                 .doesNotContain("lessonName=SQLi");
     }
 
+    @Test
+    void shouldSkipWfcAuthQueryParamsWhenBypassedByMutationTarget() {
+        WfcAuthProvider mockWfc = Mockito.mock(WfcAuthProvider.class);
+        Mockito.when(mockWfc.getAuthenticationQueryParamNames()).thenReturn(Set.of("api_key"));
+        Mockito.when(mockWfc.applyQueryParams(Mockito.anyString(), Mockito.any(), Mockito.anyString(), Mockito.anyString()))
+                .thenAnswer(inv -> inv.getArgument(0) + "?api_key=secret");
+        Object originalWfc = ReflectionTestUtils.getField(serviceCaller, "wfcAuthProvider");
+        ReflectionTestUtils.setField(serviceCaller, "wfcAuthProvider", mockWfc);
+        try {
+            ServiceData normalPut = ServiceData.builder()
+                    .relativePath("/items/1")
+                    .payload("{}")
+                    .httpMethod(HttpMethod.PUT)
+                    .build();
+            ServiceData bypassedPut = ServiceData.builder()
+                    .relativePath("/items/1")
+                    .payload("{}")
+                    .httpMethod(HttpMethod.PUT)
+                    .mutationTarget(RequestTarget.query("api_key"))
+                    .build();
+
+            Assertions.assertThat(serviceCaller.constructUrl(normalPut, "{}")).contains("api_key=secret");
+            Assertions.assertThat(serviceCaller.constructUrl(bypassedPut, "{}")).doesNotContain("api_key=secret");
+        } finally {
+            ReflectionTestUtils.setField(serviceCaller, "wfcAuthProvider", originalWfc);
+        }
+    }
+
     private List<Long> configureInstantRetryPolicy() {
         serviceCaller.initHttpClient();
         AtomicLong clockMillis = new AtomicLong(1_000_000L);

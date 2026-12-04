@@ -79,6 +79,7 @@ import java.util.Base64;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -1147,12 +1148,27 @@ public class ServiceCaller {
     }
 
     /**
-     * Gets authentication headers added by runtime auth providers but not necessarily present in the OpenAPI contract or headers file.
+     * Gets authentication headers added by runtime auth providers (such as WFC Auth or {@code --basicAuth})
+     * that are not necessarily present in the OpenAPI contract or headers file.
      *
      * @return runtime authentication header names
      */
     public Set<String> getAuthenticationHeaderNames() {
-        return wfcAuthProvider.getAuthenticationHeaderNames();
+        Set<String> headers = new LinkedHashSet<>(
+                wfcAuthProvider == null ? Set.of() : wfcAuthProvider.getAuthenticationHeaderNames());
+        if (authArguments != null && authArguments.isBasicAuthSupplied()) {
+            headers.add("Authorization");
+        }
+        return Collections.unmodifiableSet(headers);
+    }
+
+    /**
+     * Gets authentication query parameter names added by runtime auth providers (such as WFC Auth).
+     *
+     * @return runtime authentication query parameter names
+     */
+    public Set<String> getAuthenticationQueryParamNames() {
+        return wfcAuthProvider == null ? Set.of() : wfcAuthProvider.getAuthenticationQueryParamNames();
     }
 
     private void addWfcAuthHeaders(ServiceData data, List<KeyValuePair<String, Object>> headers) {
@@ -1163,6 +1179,10 @@ public class ServiceCaller {
     }
 
     private String addWfcAuthQueryParams(String url, ServiceData data) {
+        if (wfcAuthProvider == null || wfcAuthProvider.getAuthenticationQueryParamNames().stream()
+                .anyMatch(param -> data.isFuzzedField(param, RequestTarget.Location.QUERY))) {
+            return url;
+        }
         String method = data.getHttpMethod() == null ? "" : data.getHttpMethod().name();
         return wfcAuthProvider.applyQueryParams(url, okHttpClient, data.getRelativePath(), method);
     }
