@@ -243,10 +243,23 @@ public class OpenAPIModelGeneratorV2 {
         return Arrays.stream(currentProperty.split("#", -1)).noneMatch(entry -> entry.equalsIgnoreCase(propertyName));
     }
 
-    private static boolean isNullSchema(Schema innerType) {
-        return (innerType.getType() == null || "null".equalsIgnoreCase(innerType.getType()))
-                && innerType.get$ref() == null && !CatsModelUtils.isComposedSchema(innerType)
-                && innerType.getProperties() == null && CatsUtil.isEmpty(innerType.getTypes());
+    private boolean isNullSchema(Schema<?> innerType) {
+        if (innerType == null) {
+            return true;
+        }
+        Schema<?> resolved = innerType.get$ref() != null
+                ? globalContext.getSchemaFromReference(innerType.get$ref())
+                : innerType;
+        if (resolved == null) {
+            return false;
+        }
+        if (resolved.getEnum() != null && !resolved.getEnum().isEmpty()
+                && resolved.getEnum().stream().allMatch(Objects::isNull)) {
+            return true;
+        }
+        return (resolved.getType() == null || "null".equalsIgnoreCase(resolved.getType()))
+                && resolved.get$ref() == null && !CatsModelUtils.isComposedSchema(resolved)
+                && resolved.getProperties() == null && CatsUtil.isEmpty(resolved.getTypes());
     }
 
 
@@ -312,6 +325,9 @@ public class OpenAPIModelGeneratorV2 {
     private <T> Object getExampleFromStringSchema(String propertyName, Schema<T> property) {
         logger.trace("getExampleFromStringSchema. String property {}", propertyName);
 
+        if (Integer.valueOf(0).equals(property.getMaxLength())) {
+            return "";
+        }
         if (property.getMinLength() != null || property.getMaxLength() != null) {
             return generateAndRecordIfExceptionThrown(propertyName, property.getPattern(),
                     () -> StringGenerator.generateValueBasedOnMinMax(property));
@@ -906,11 +922,18 @@ public class OpenAPIModelGeneratorV2 {
 
     private Object unwrapArrayItem(String propertyName, Object itemExample, Schema<?> itemSchema) {
         Object toAdd = itemExample;
-        if (itemExample instanceof Map map) {
-            // Attempt to unwrap primitive value
+        if (itemExample instanceof Map<?, ?> map) {
             Object value = map.get(propertyName);
-            if (value == null && map.size() == 1 && !isObjectLikeArrayItem(itemSchema)) {
-                value = map.values().iterator().next(); // fallback for primitive map
+            if (value == null && map.size() == 1) {
+                Map.Entry<?, ?> onlyEntry = map.entrySet().iterator().next();
+                String key = onlyEntry.getKey() != null ? String.valueOf(onlyEntry.getKey()) : null;
+                boolean scalarWrapped = !CatsModelUtils.isObjectSchema(itemSchema)
+                        && !CatsModelUtils.isMapSchema(itemSchema)
+                        && !(onlyEntry.getValue() instanceof Map<?, ?>)
+                        && (key == null || !propertyDeclaresOwnField(itemSchema, key));
+                if (!isObjectLikeArrayItem(itemSchema) || scalarWrapped) {
+                    value = onlyEntry.getValue();
+                }
             }
             toAdd = value != null ? value : itemExample;
         }
@@ -1408,9 +1431,22 @@ public class OpenAPIModelGeneratorV2 {
                 }
             }
 
-            return formatExampleIfNeeded(schema, result);
+            Object formatted = formatExampleIfNeeded(schema, result);
+            if (formatted instanceof String str && StringUtils.isNotBlank(schema.getPattern())
+                    && !matchesDeclaredPattern(str, schema.getPattern())) {
+                return null;
+            }
+            return formatted;
         }
         return null;
+    }
+
+    private static boolean matchesDeclaredPattern(String value, String regex) {
+        try {
+            return Pattern.compile(regex).matcher(value).find();
+        } catch (PatternSyntaxException _) {
+            return true;
+        }
     }
 
     private <T> Object generateStringValue(String propertyName, Schema<T> propertySchema) {

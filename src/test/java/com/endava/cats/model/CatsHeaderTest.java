@@ -200,5 +200,15 @@ class CatsHeaderTest {
         Parameter uuidPatternHeader = new Parameter().name("x-ms-client-request-id")
                 .schema(new Schema<>().type("string").pattern(uuidPattern));
         Assertions.assertThat(CatsHeader.fromHeaderParameter(uuidPatternHeader).getValue()).matches(uuidPattern);
+
+        Parameter byteHeader = new Parameter().name("TPP-Signature-Certificate")
+                .schema(new Schema<>().type("string").format("byte"));
+        String byteVal = CatsHeader.fromHeaderParameter(byteHeader).getValue();
+        Assertions.assertThatNoException().isThrownBy(() -> java.util.Base64.getDecoder().decode(byteVal));
+
+        Parameter ipv4Header = new Parameter().name("PSU-IP-Address").schema(new Schema<>().type("string").format("ipv4"));
+        Assertions.assertThat(CatsHeader.fromHeaderParameter(ipv4Header).getValue()).isEqualTo("192.0.2.1");
+        Parameter ipv6Header = new Parameter().name("PSU-IP-V6").schema(new Schema<>().type("string").format("ipv6"));
+        Assertions.assertThat(CatsHeader.fromHeaderParameter(ipv6Header).getValue()).isEqualTo("2001:db8::1");
     }
 }

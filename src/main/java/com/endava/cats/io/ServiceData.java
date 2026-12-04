@@ -258,6 +258,14 @@ public class ServiceData {
                 && matchesExtendedRuntimeFormat(leaf.getFormat(), candidateStr);
     }
 
+    public static boolean isValidRuntimeFormat(String format, String value) {
+        if (StringUtils.isBlank(format) || value == null) {
+            return true;
+        }
+        return CatsModelUtils.isValueMatchingFormat(new Schema<>().format(format), value)
+                && matchesExtendedRuntimeFormat(format, value);
+    }
+
     private static boolean matchesExtendedRuntimeFormat(String format, String value) {
         if (format == null) {
             return true;

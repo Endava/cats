@@ -1877,5 +1877,23 @@ class FuzzingDataFactoryTest {
                 .responses(new ApiResponses().addApiResponse("200", new ApiResponse()));
         List<FuzzingData> roData = fuzzingDataFactory.fromPathItem("/ro-example", new PathItem().post(roOp), openAPI);
         Assertions.assertThat(roData.getFirst().getPayload()).contains("\"name\":\"kept-example\"");
+
+        Schema<?> emptyObj = new Schema<>().type("object");
+        Operation optionsWithBody = new Operation()
+                .requestBody(new RequestBody().required(true)
+                        .content(new Content().addMediaType("application/json", new MediaType().schema(emptyObj))))
+                .responses(new ApiResponses().addApiResponse("200", new ApiResponse()));
+        List<FuzzingData> optData = fuzzingDataFactory.fromPathItem("/appClients", new PathItem().options(optionsWithBody), openAPI);
+        Assertions.assertThat(optData).hasSize(1);
+        Assertions.assertThat(optData.getFirst().sendsRequestBody()).isTrue();
+
+        Schema<?> allOfObj = new Schema<>().allOf(List.of(new Schema<>().type("object")
+                .addProperty("title", new Schema<>().type("string"))));
+        MediaType pathStrExample = new MediaType().schema(allOfObj).example("/home-api/assets/example.json#requestBody");
+        Operation xtrfOp = new Operation()
+                .requestBody(new RequestBody().required(true).content(new Content().addMediaType("application/json", pathStrExample)))
+                .responses(new ApiResponses().addApiResponse("200", new ApiResponse()));
+        List<FuzzingData> xtrfData = fuzzingDataFactory.fromPathItem("/invoices", new PathItem().post(xtrfOp), openAPI);
+        Assertions.assertThat(JsonUtils.parseAsJsonElement(xtrfData.getFirst().getPayload()).isJsonObject()).isTrue();
     }
 }

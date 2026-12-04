@@ -4,6 +4,7 @@ import com.endava.cats.args.FilesArguments;
 import com.endava.cats.args.ProcessingArguments;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.io.ServiceData;
+import com.endava.cats.model.CatsHeader;
 import com.endava.cats.model.CatsRequest;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.CatsResultFactory;
@@ -3325,6 +3326,17 @@ class RuntimeResourcePoolTest {
         Assertions.assertThat(sd.isDiscriminatorOrConstantField("type", "type")).isFalse();
         Assertions.assertThat(sd.isAllowedFieldValue("type", RequestTarget.Location.PATH, "OTHER")).isFalse();
         Assertions.assertThat(sd.isAllowedFieldValue("type", RequestTarget.Location.PATH, "ONLY_PATH")).isTrue();
+
+        CatsHeader uuidHeader = CatsHeader.builder().name("ClientUndoRedoActionGroupId")
+                .value("11111111-1111-1111-1111-111111111111").format("uuid").build();
+        ServiceData headerData = ServiceData.builder()
+                .relativePath("/api/actions").contractPath("/api/actions")
+                .httpMethod(HttpMethod.POST).contentType("application/json")
+                .headers(Set.of(uuidHeader)).build();
+        var enrichedHeaders = resourcePool.enrichHeaders(headerData,
+                List.of(new KeyValuePair<>("ClientUndoRedoActionGroupId", uuidHeader.getValue())));
+        Assertions.assertThat(enrichedHeaders.headers().getFirst().getValue())
+                .isEqualTo("11111111-1111-1111-1111-111111111111");
     }
 
     private void enableResourceReuse() {

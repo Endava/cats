@@ -154,7 +154,7 @@ public class FuzzingDataFactory {
 
         if (item.getOptions() != null) {
             logger.debug("Identified OPTIONS method for path {}", path);
-            fuzzingDataList.addAll(this.getFuzzDataForNonBodyMethods(path, item, item.getOptions(), openAPI, HttpMethod.OPTIONS));
+            fuzzingDataList.addAll(this.getFuzzingDataForOptions(path, item, item.getOptions(), openAPI));
         }
 
         return fuzzingDataList;
@@ -307,6 +307,13 @@ public class FuzzingDataFactory {
             return this.getFuzzDataForHttpMethod(path, item, operation, HttpMethod.GET, openAPI);
         }
         return getFuzzDataForNonBodyMethods(path, item, operation, openAPI, HttpMethod.GET);
+    }
+
+    private List<FuzzingData> getFuzzingDataForOptions(String path, PathItem item, Operation operation, OpenAPI openAPI) {
+        if (hasDeclaredRequestBody(operation, openAPI)) {
+            return this.getFuzzDataForHttpMethod(path, item, operation, HttpMethod.OPTIONS, openAPI);
+        }
+        return getFuzzDataForNonBodyMethods(path, item, operation, openAPI, HttpMethod.OPTIONS);
     }
 
     private boolean hasDeclaredRequestBody(Operation operation, OpenAPI openAPI) {
@@ -992,14 +999,28 @@ public class FuzzingDataFactory {
     }
 
     private boolean isCompatibleWithRootSchema(String json, Schema<?> rootSchema, List<String> requiredFields) {
-        if (rootSchema == null || !JsonUtils.isValidJson(json)) {
+        if (rootSchema == null || StringUtils.isBlank(json)) {
             return true;
         }
-        JsonElement parsed = JsonUtils.parseAsJsonElement(json);
+        JsonElement parsed;
+        try {
+            parsed = JsonUtils.parseAsJsonElement(json);
+        } catch (RuntimeException _) {
+            return false;
+        }
         if (CatsModelUtils.isArraySchema(rootSchema)) {
             return !parsed.isJsonPrimitive();
         }
-        if (!CatsModelUtils.isObjectSchema(rootSchema) || CatsModelUtils.isComposedSchema(rootSchema)) {
+        boolean expectsObject = CatsModelUtils.isObjectSchema(rootSchema)
+                || !CatsUtil.isEmpty(rootSchema.getProperties())
+                || CatsModelUtils.isAllOf(rootSchema);
+        if (!expectsObject) {
+            return true;
+        }
+        if (parsed.isJsonPrimitive()) {
+            return false;
+        }
+        if (CatsModelUtils.isComposedSchema(rootSchema)) {
             return true;
         }
         if (!parsed.isJsonObject()) {

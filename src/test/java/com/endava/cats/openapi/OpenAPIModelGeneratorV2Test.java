@@ -1255,6 +1255,48 @@ class OpenAPIModelGeneratorV2Test {
                 .getAsJsonObject().get("step").getAsBigDecimal();
         Assertions.assertThat(stepVal).isGreaterThan(BigDecimal.ZERO);
         Assertions.assertThat(stepVal.remainder(BigDecimal.TEN)).isEqualByComparingTo(BigDecimal.ZERO);
+
+        Schema<?> badPatternExample = new Schema<>().type("object")
+                .addProperty("orderBy", new Schema<>().type("string")
+                        .pattern("^-?\\w+(,-?\\w+)*$").example("-companyName,address.houseNumber"));
+        globalContext.getSchemaMap().put("BadPatternEx", badPatternExample);
+        String orderBy = JsonUtils.parseAsJsonElement(generator.generate("BadPatternEx").getFirst())
+                .getAsJsonObject().get("orderBy").getAsString();
+        Assertions.assertThat(orderBy).matches("^-?\\w+(,-?\\w+)*$");
+
+        Schema<?> zeroMaxLen = new Schema<>().type("object")
+                .addProperty("emptyField", new Schema<>().type("string").maxLength(0));
+        globalContext.getSchemaMap().put("ZeroMaxLen", zeroMaxLen);
+        Assertions.assertThat(JsonUtils.parseAsJsonElement(generator.generate("ZeroMaxLen").getFirst())
+                .getAsJsonObject().get("emptyField").getAsString()).isEmpty();
+
+        globalContext.getSchemaMap().put("AwsString", new Schema<>().type("string"));
+        Schema<?> ec2Array = new Schema<>().type("object")
+                .addProperty("AddAllowedPrincipals", new Schema<>().type("array").items(
+                        new Schema<>().allOf(List.of(new Schema<>().$ref("#/components/schemas/AwsString"), new Schema<>()))));
+        globalContext.getSchemaMap().put("Ec2Req", ec2Array);
+        Assertions.assertThat(JsonUtils.parseAsJsonElement(generator.generate("Ec2Req").getFirst())
+                .getAsJsonObject().getAsJsonArray("AddAllowedPrincipals").get(0).isJsonPrimitive()).isTrue();
+
+        Schema<?> nullEnum = new Schema<>().type("object");
+        nullEnum.setEnum(java.util.Collections.singletonList(null));
+        globalContext.getSchemaMap().put("NullEnum", nullEnum);
+        globalContext.getSchemaMap().put("ThemeEnum", new Schema<>().type("string")._enum(List.of("light", "dark")));
+        Schema<?> patchedUser = new Schema<>().type("object")
+                .addProperty("theme_mode", new Schema<>().oneOf(List.of(
+                        new Schema<>().$ref("#/components/schemas/NullEnum"),
+                        new Schema<>().$ref("#/components/schemas/ThemeEnum"))));
+        globalContext.getSchemaMap().put("PatchedUser", patchedUser);
+        Assertions.assertThat(generator.generate("PatchedUser"))
+                .allSatisfy(p -> Assertions.assertThat(JsonUtils.parseAsJsonElement(p)
+                        .getAsJsonObject().get("theme_mode").isJsonPrimitive()).isTrue());
+
+        Schema<?> freeformMapArray = new Schema<>().type("object")
+                .addProperty("details", new Schema<>().type("array")
+                        .items(new Schema<>().additionalProperties(new Schema<>().type("string"))));
+        globalContext.getSchemaMap().put("ErrorDetails", freeformMapArray);
+        Assertions.assertThat(JsonUtils.parseAsJsonElement(generator.generate("ErrorDetails").getFirst())
+                .getAsJsonObject().getAsJsonArray("details").get(0).isJsonObject()).isTrue();
     }
 
     private OpenAPIModelGeneratorV2 generatorFor(String testResource) throws IOException {

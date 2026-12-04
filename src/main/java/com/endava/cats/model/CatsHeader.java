@@ -12,9 +12,11 @@ import lombok.EqualsAndHashCode;
 import lombok.Getter;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -179,6 +181,9 @@ public class CatsHeader {
             case "date" -> LocalDate.now(ZoneId.systemDefault()).toString();
             case "email", "idn-email" -> "cats@endava.com";
             case "uri", "url" -> "https://cats.example.com";
+            case "byte" -> Base64.getEncoder().encodeToString("cats".getBytes(StandardCharsets.UTF_8));
+            case "ipv4" -> "192.0.2.1";
+            case "ipv6" -> "2001:db8::1";
             default -> null;
         };
     }

@@ -5,6 +5,7 @@ import com.endava.cats.args.ProcessingArguments;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.http.ResponseCodeFamily;
 import com.endava.cats.io.ServiceData;
+import com.endava.cats.model.CatsHeader;
 import com.endava.cats.model.CatsRequest;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.RequestTarget;
@@ -213,7 +214,7 @@ public class RuntimeResourcePool {
         enricher.resolve(data.getRelativePath(), target, boundResource, pathResource != null).ifPresent(value -> {
             Object replacement = data.isFuzzedHeader(name)
                     ? FuzzingStrategy.mergeFuzzing(currentValue, value.value()) : value.value();
-            if (Objects.equals(currentValue, replacement)) {
+            if (Objects.equals(currentValue, replacement) || !matchesDeclaredHeaderFormat(data, name, replacement)) {
                 return;
             }
             for (int i = 0; i < enriched.size(); i++) {
@@ -231,6 +232,17 @@ public class RuntimeResourcePool {
                     .value(value.value())
                     .build());
         });
+    }
+
+    private static boolean matchesDeclaredHeaderFormat(ServiceData data, String headerName, Object candidate) {
+        if (data.getHeaders() == null || candidate == null) {
+            return true;
+        }
+        return data.getHeaders().stream()
+                .filter(header -> header.getName() != null && header.getName().equalsIgnoreCase(headerName))
+                .map(CatsHeader::getFormat)
+                .filter(StringUtils::isNotBlank)
+                .allMatch(format -> ServiceData.isValidRuntimeFormat(format, String.valueOf(candidate)));
     }
 
     private Optional<ResourceInstance> resolvedPathResource(ServiceData data, ResolvedRequest resolvedRequest) {
