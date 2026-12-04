@@ -31,6 +31,7 @@ public class CatsRequest {
     String httpMethod;
     String url;
     boolean sendBody;
+    boolean omitRequestBody;
     boolean preserveContentType;
     @Exclude
     boolean expectsRateLimit;
@@ -63,7 +64,7 @@ public class CatsRequest {
     }
 
     private String toCurlCommand(HttpMethod method) {
-        boolean hasBody = HttpMethod.requiresBody(method) || sendBody;
+        boolean hasBody = !omitRequestBody && (HttpMethod.requiresBody(method) || sendBody);
         boolean binaryBody = hasBody && StringUtils.isNotBlank(encodedBody);
         StringBuilder cmd = new StringBuilder();
         if (binaryBody) {

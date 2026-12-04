@@ -898,7 +898,7 @@ final class FuzzerWaveExecutor {
     private List<FuzzingData> filterFuzzingData(List<FuzzingData> fuzzingDataListWithHttpMethodsFiltered, Fuzzer fuzzer) {
         List<FuzzingData> methodCompatible = CatsUtil.filterAndPrintNotMatching(
                 fuzzingDataListWithHttpMethodsFiltered,
-                data -> !Fuzzer.skipsHttpMethod(fuzzer, data.getMethod()),
+                data -> !Fuzzer.skipsData(fuzzer, data),
                 logger,
                 "HTTP method {} is not supported by {}",
                 t -> t.getMethod().toString(), fuzzer.toString());

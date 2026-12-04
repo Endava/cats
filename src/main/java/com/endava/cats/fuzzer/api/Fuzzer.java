@@ -1,6 +1,7 @@
 package com.endava.cats.fuzzer.api;
 
 import com.endava.cats.annotations.FieldFuzzer;
+import com.endava.cats.annotations.Linter;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.util.AnnotationUtils;
@@ -62,6 +63,27 @@ public interface Fuzzer {
         boolean skipsDiscoveryPeers = skipped.contains(HttpMethod.HEAD) && skipped.contains(HttpMethod.TRACE);
         boolean bodyOnlyFuzzer = skipped.contains(HttpMethod.GET) && skipped.contains(HttpMethod.DELETE);
         return skipsDiscoveryPeers || bodyOnlyFuzzer;
+    }
+
+    /**
+     * Checks whether the given fuzzer should be skipped for the supplied {@link FuzzingData}, including
+     * skipping body-only fuzzers on body-less {@code POST}/{@code PUT}/{@code PATCH} operations that carry
+     * only URL path/query parameters.
+     *
+     * @param fuzzer the fuzzer to evaluate
+     * @param data   the fuzzing data being considered
+     * @return {@code true} if the fuzzer should be skipped for {@code data}
+     */
+    static boolean skipsData(Fuzzer fuzzer, FuzzingData data) {
+        if (skipsHttpMethod(fuzzer, data.getMethod())) {
+            return true;
+        }
+        if (HttpMethod.requiresBody(data.getMethod()) && !FuzzingData.sendsRequestBody(data)
+                && AnnotationUtils.findAnnotation(fuzzer.getClass(), Linter.class) == null) {
+            List<HttpMethod> skipped = fuzzer.skipForHttpMethods();
+            return skipped.contains(HttpMethod.GET) && skipped.contains(HttpMethod.DELETE);
+        }
+        return false;
     }
 
     default boolean isApplicableTo(FuzzingData data) {

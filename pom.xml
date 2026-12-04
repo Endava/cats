@@ -24,7 +24,7 @@
         <maven.compiler.target>25</maven.compiler.target>
         <maven.compiler.release>25</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <commons-lang3.version>3.21.0</commons-lang3.version>
+        <commons-lang3.version>3.22.0</commons-lang3.version>
         <commons-text.version>1.15.0</commons-text.version>
         <jansi.version>2.4.3</jansi.version>
         <lombok.version>1.18.48</lombok.version>
@@ -42,22 +42,22 @@
         <maven-site-plugin.version>4.0.0-M16</maven-site-plugin.version>
         <maven-project-info-reports-plugin.version>3.9.0</maven-project-info-reports-plugin.version>
         <spotbugs-maven-plugin.version>4.10.5.0</spotbugs-maven-plugin.version>
-        <sonar-maven-plugin.version>5.8.0.7211</sonar-maven-plugin.version>
+        <sonar-maven-plugin.version>5.9.0.7382</sonar-maven-plugin.version>
         <compiler.version>0.9.14</compiler.version>
         <json-path.version>3.0.0</json-path.version>
         <quarkus.platform.artifact-id>quarkus-bom</quarkus.platform.artifact-id>
         <quarkus.platform.group-id>io.quarkus</quarkus.platform.group-id>
-        <quarkus.platform.version>3.40.1</quarkus.platform.version>
-        <surefire-plugin.version>3.6.0</surefire-plugin.version>
+        <quarkus.platform.version>4.0.1</quarkus.platform.version>
+        <surefire-plugin.version>3.6.1</surefire-plugin.version>
         <compiler-plugin.version>3.16.0</compiler-plugin.version>
         <maven.compiler.parameters>true</maven.compiler.parameters>
-        <spring.version>7.0.8</spring.version>
+        <spring.version>7.1.0</spring.version>
         <assertj-core.version>4.0.0-M1</assertj-core.version>
         <maven-resources-plugin.version>3.5.0</maven-resources-plugin.version>
         <maven-install-plugin.version>3.2.0</maven-install-plugin.version>
         <error-prone.version>2.41.0</error-prone.version>
         <archunit-junit5.version>1.5.1</archunit-junit5.version>
-        <json-smart.version>2.6.0</json-smart.version>
+        <json-smart.version>2.6.1</json-smart.version>
         <snakeyaml.version>2.7</snakeyaml.version>
         <maven-source-plugin.version>3.4.0</maven-source-plugin.version>
         <maven-javadoc-plugin.version>3.12.0</maven-javadoc-plugin.version>
@@ -66,21 +66,21 @@
         <okhttp.version>5.5.0-CATS</okhttp.version>
         <swagger.parser.version>2.1.49-CATS</swagger.parser.version>
         <okio.version>3.18.2</okio.version>
-        <wiremock.version>3.12.1</wiremock.version>
+        <wiremock.version>3.13.2</wiremock.version>
         <wfc-commons.version>0.13.0</wfc-commons.version>
-        <maven-enforcer-plugin.version>3.6.3</maven-enforcer-plugin.version>
+        <maven-enforcer-plugin.version>3.7.0</maven-enforcer-plugin.version>
         <regexp-gen.version>3.0.0</regexp-gen.version>
-        <slf4j-ext.version>2.0.12</slf4j-ext.version>
+        <slf4j-ext.version>2.0.20</slf4j-ext.version>
         <kotlin-reflect.version>2.1.20</kotlin-reflect.version>
-        <jackson.version>2.22.4</jackson.version>
-        <pitest-maven.version>1.30.1</pitest-maven.version>
+        <jackson.version>2.23.0</jackson.version>
+        <pitest-maven.version>1.30.2</pitest-maven.version>
         <pitest-junit5-plugin.version>1.2.3</pitest-junit5-plugin.version>
         <snakeyaml-engine.version>3.2</snakeyaml-engine.version>
         <maven.build.timestamp.format>yyyy-MM-dd HH:mm:ss z</maven.build.timestamp.format>
         <timestamp>${maven.build.timestamp}</timestamp>
-        <swagger-parser-v2.version>2.1.48</swagger-parser-v2.version>
-        <tamboui.version>0.6.0</tamboui.version>
-        <json-schema-validator.version>3.0.8</json-schema-validator.version>
+        <swagger-parser-v2.version>2.1.49</swagger-parser-v2.version>
+        <tamboui.version>0.7.0</tamboui.version>
+        <json-schema-validator.version>3.0.9</json-schema-validator.version>
     </properties>
     <dependencyManagement>
         <dependencies>

@@ -111,9 +111,26 @@ public class DummyContentTypeHeadersFuzzer extends BaseSecurityChecksHeadersFuzz
         }
 
         Set<CatsHeader> unsupportedCharsetHeader = Cloner.cloneMe(data.getHeaders());
-        unsupportedCharsetHeader.add(CatsHeader.builder().name(HttpHeaders.CONTENT_TYPE).value("application/json; charset=UTF-7").build());
+        unsupportedCharsetHeader.add(CatsHeader.builder()
+                .name(HttpHeaders.CONTENT_TYPE)
+                .value(baseMediaType(data) + "; charset=UTF-7")
+                .build());
 
         return List.of(dummyHeader, malformedMultipartHeader, unsupportedCharsetHeader);
+    }
+
+    private static String baseMediaType(FuzzingData data) {
+        String contentType = data.getSelectedRequestContentType();
+        if ((contentType == null || contentType.isBlank())
+                && data.getRequestContentTypes() != null && !data.getRequestContentTypes().isEmpty()) {
+            contentType = data.getRequestContentTypes().getFirst();
+        }
+        if (contentType == null || contentType.isBlank()) {
+            return "application/json";
+        }
+        int semicolon = contentType.indexOf(';');
+        String base = (semicolon >= 0 ? contentType.substring(0, semicolon) : contentType).trim();
+        return base.isEmpty() ? "application/json" : base;
     }
 
     @Override

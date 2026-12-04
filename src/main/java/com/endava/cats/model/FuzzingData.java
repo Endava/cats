@@ -78,7 +78,11 @@ public class FuzzingData {
     private int limitNumberOfFields;
     private String pathParamsPayload;
     private boolean isRequestBodyRequired;
-    private boolean hasRequestBody;
+    private Boolean hasRequestBody;
+
+    public boolean isHasRequestBody() {
+        return Boolean.TRUE.equals(hasRequestBody);
+    }
 
     public boolean sendsRequestBody() {
         return sendsRequestBody(this);
@@ -88,8 +92,11 @@ public class FuzzingData {
         if (data == null) {
             return false;
         }
+        if (data.hasRequestBody != null) {
+            return data.hasRequestBody;
+        }
         HttpMethod currentMethod = data.getMethod();
-        return (currentMethod != null && HttpMethod.requiresBody(currentMethod)) || data.isHasRequestBody();
+        return currentMethod != null && HttpMethod.requiresBody(currentMethod);
     }
 
     @Builder.Default

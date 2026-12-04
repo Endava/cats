@@ -282,17 +282,30 @@ public class FuzzingDataFactory {
                 .toList();
     }
 
+    private static final int MAX_VENDOR_JSON_MEDIA_TYPES = 4;
+
     private List<FuzzingData> getFuzzDataForPost(String path, PathItem item, Operation operation, OpenAPI openAPI) {
-        return this.getFuzzDataForHttpMethod(path, item, operation, HttpMethod.POST, openAPI);
+        return this.getFuzzDataForBodyOrParamMethod(path, item, operation, HttpMethod.POST, openAPI);
     }
 
     private List<FuzzingData> getFuzzDataForPut(String path, PathItem item, Operation operation, OpenAPI openAPI) {
-        return this.getFuzzDataForHttpMethod(path, item, operation, HttpMethod.PUT, openAPI);
+        return this.getFuzzDataForBodyOrParamMethod(path, item, operation, HttpMethod.PUT, openAPI);
     }
 
-
     private List<FuzzingData> getFuzzDataForPatch(String path, PathItem item, Operation operation, OpenAPI openAPI) {
-        return this.getFuzzDataForHttpMethod(path, item, operation, HttpMethod.PATCH, openAPI);
+        return this.getFuzzDataForBodyOrParamMethod(path, item, operation, HttpMethod.PATCH, openAPI);
+    }
+
+    private List<FuzzingData> getFuzzDataForBodyOrParamMethod(String path, PathItem item, Operation operation, HttpMethod method, OpenAPI openAPI) {
+        if (resolveRequestBody(operation, openAPI) == null && hasFuzzableUrlParameters(item, operation)) {
+            return getFuzzDataForNonBodyMethods(path, item, operation, openAPI, method);
+        }
+        return this.getFuzzDataForHttpMethod(path, item, operation, method, openAPI);
+    }
+
+    private boolean hasFuzzableUrlParameters(PathItem item, Operation operation) {
+        return this.getResolvedParameters(mergeParameters(item, operation)).stream()
+                .anyMatch(this::isFuzzableGetParameter);
     }
 
     private List<FuzzingData> getFuzzingDataForDelete(String path, PathItem item, Operation operation, OpenAPI openAPI) {
@@ -377,20 +390,20 @@ public class FuzzingDataFactory {
         }
 
         List<FuzzingData> fuzzingDataList = new ArrayList<>();
-        SelectedMediaType selectedMediaType = this.getMediaType(operation, openAPI);
+        List<SelectedMediaType> selectedMediaTypes = this.getMediaTypes(operation, openAPI);
 
-        if (selectedMediaType == null) {
+        if (selectedMediaTypes.isEmpty()) {
             logger.warn("No supported request content type found for path {}, method {}. Supported payload formats are JSON, form, multipart, XML, plain text and NDJSON", path, method);
             return Collections.emptyList();
         }
-        if (!isSupportedRequestContentType(selectedMediaType.contentType())) {
+        List<SelectedMediaType> supportedMediaTypes = selectedMediaTypes.stream()
+                .filter(smt -> isSupportedRequestContentType(smt.contentType()))
+                .toList();
+        if (supportedMediaTypes.isEmpty()) {
             logger.warn("Request content type {} is not supported for path {}, method {}. Supported payload formats are JSON, form, multipart, XML, plain text and NDJSON",
-                    selectedMediaType.contentType(), path, method);
+                    selectedMediaTypes.getFirst().contentType(), path, method);
             return Collections.emptyList();
         }
-        MediaType mediaType = selectedMediaType.mediaType();
-        List<String> reqSchemaNames = this.getCurrentRequestSchemaName(mediaType);
-        logger.debug("Request schema names identified for path {}, method {}: {}", path, method, reqSchemaNames);
 
         KeyValuePair<String, Schema<?>> paramsSchema = this.createSyntheticSchemaForGet(item, operation, true);
         //we need this in order to be able to generate path params if not supplied by the user
@@ -402,7 +415,6 @@ public class FuzzingDataFactory {
                 this.extractQueryParameterSerializations(mergeParameters(item, operation));
         logger.debug("Query params for path {}, method {}: {}", path, method, queryParams);
 
-        Set<Object> examples = this.extractExamples(mediaType);
         Map<String, List<String>> responses = this.getResponsePayloads(operation);
         Map<String, Map<String, Schema<?>>> responseSchemaDefinitions = this.getResponseSchemaDefinitions(operation);
         Map<String, List<String>> responsesContentTypes = this.getResponseContentTypes(operation);
@@ -412,50 +424,57 @@ public class FuzzingDataFactory {
 
         boolean requestBodyRequired = this.isRequestBodyRequired(operation, openAPI);
         boolean declaredRequestBody = this.hasDeclaredRequestBody(operation, openAPI);
-        for (String reqSchemaName : reqSchemaNames) {
-            GenerationResult generationResult = this.getRequestPayloadsSamples(mediaType, reqSchemaName);
-            Map<String, Schema> requestPropertyTypes = new HashMap<>(generationResult.requestDataTypes());
-            if (PayloadFormat.from(selectedMediaType.contentType()) == PayloadFormat.TEXT && CatsModelUtils.isStringSchema(mediaType.getSchema())) {
-                requestPropertyTypes.put("$", mediaType.getSchema());
+        List<FieldCorrelationRule> correlationRules = loadConfiguredCorrelationRules();
+
+        for (SelectedMediaType selectedMediaType : supportedMediaTypes) {
+            MediaType mediaType = selectedMediaType.mediaType();
+            List<String> reqSchemaNames = this.getCurrentRequestSchemaName(mediaType);
+            logger.debug("Request schema names identified for path {}, method {}: {}", path, method, reqSchemaNames);
+            Set<Object> examples = this.extractExamples(mediaType);
+            for (String reqSchemaName : reqSchemaNames) {
+                GenerationResult generationResult = this.getRequestPayloadsSamples(mediaType, reqSchemaName);
+                Map<String, Schema> requestPropertyTypes = new HashMap<>(generationResult.requestDataTypes());
+                if (PayloadFormat.from(selectedMediaType.contentType()) == PayloadFormat.TEXT && CatsModelUtils.isStringSchema(mediaType.getSchema())) {
+                    requestPropertyTypes.put("$", mediaType.getSchema());
+                }
+                fuzzingDataList.addAll(generationResult.generatedPayloads().stream()
+                        .map(generatedPayload -> FuzzingData.builder()
+                                .method(method).path(path)
+                                .contractPath(path)
+                                .headers(this.extractHeaders(item, operation))
+                                .payload(generatedPayload.payload())
+                                .allRequiredFields(mergeCorrelationRequiredFields(
+                                        path, method, generatedPayload.payload(), generatedPayload.requiredFields(), correlationRules))
+                                .responseCodes(operation.getResponses().keySet())
+                                .reqSchema(Optional.ofNullable(globalContext.getSchemaFromReference(reqSchemaName)).orElseGet(Schema::new))
+                                .pathItem(item).responseContentTypes(responsesContentTypes)
+                                .requestContentTypes(requestContentTypes)
+                                .selectedRequestContentType(selectedMediaType.contentType())
+                                .isRequestBodyRequired(requestBodyRequired)
+                                .hasRequestBody(declaredRequestBody)
+                                .schemaMap(globalContext.getSchemaMap())
+                                .responses(responses)
+                                .responseSchemaDefinitions(responseSchemaDefinitions)
+                                .requestPropertyTypes(requestPropertyTypes)
+                                .parameterPropertyTypes(parameterPropertyTypes)
+                                .openApi(openAPI)
+                                .tags(operation.getTags())
+                                .reqSchemaName(reqSchemaName)
+                                .examples(examples)
+                                .selfReferenceDepth(processingArguments.getSelfReferenceDepth())
+                                .limitNumberOfFields(processingArguments.getLimitNumberOfFields())
+                                .includeFieldTypes(filterArguments.getFieldTypes())
+                                .skipFieldTypes(filterArguments.getSkipFieldTypes())
+                                .includeFieldFormats(filterArguments.getFieldFormats())
+                                .skipFieldFormats(filterArguments.getSkipFieldFormats())
+                                .skippedFieldsForAllFuzzers(filterArguments.getSkipFieldsToBeSkippedForAllFuzzers())
+                                .skippedFuzzersForPath(fuzzersToSkipForOperation(item, operation, method, path))
+                                .responseHeaders(responseHeaders)
+                                .pathParamsPayload(pathParamsExample)
+                                .queryParams(queryParams)
+                                .queryParameterSerializations(queryParameterSerializations)
+                                .build()).toList());
             }
-            List<FieldCorrelationRule> correlationRules = loadConfiguredCorrelationRules();
-            fuzzingDataList.addAll(generationResult.generatedPayloads().stream()
-                    .map(generatedPayload -> FuzzingData.builder()
-                            .method(method).path(path)
-                            .contractPath(path)
-                            .headers(this.extractHeaders(item, operation))
-                            .payload(generatedPayload.payload())
-                            .allRequiredFields(mergeCorrelationRequiredFields(
-                                    path, method, generatedPayload.payload(), generatedPayload.requiredFields(), correlationRules))
-                            .responseCodes(operation.getResponses().keySet())
-                            .reqSchema(Optional.ofNullable(globalContext.getSchemaFromReference(reqSchemaName)).orElseGet(Schema::new))
-                            .pathItem(item).responseContentTypes(responsesContentTypes)
-                            .requestContentTypes(requestContentTypes)
-                            .selectedRequestContentType(selectedMediaType.contentType())
-                            .isRequestBodyRequired(requestBodyRequired)
-                            .hasRequestBody(declaredRequestBody)
-                            .schemaMap(globalContext.getSchemaMap())
-                            .responses(responses)
-                            .responseSchemaDefinitions(responseSchemaDefinitions)
-                            .requestPropertyTypes(requestPropertyTypes)
-                            .parameterPropertyTypes(parameterPropertyTypes)
-                            .openApi(openAPI)
-                            .tags(operation.getTags())
-                            .reqSchemaName(reqSchemaName)
-                            .examples(examples)
-                            .selfReferenceDepth(processingArguments.getSelfReferenceDepth())
-                            .limitNumberOfFields(processingArguments.getLimitNumberOfFields())
-                            .includeFieldTypes(filterArguments.getFieldTypes())
-                            .skipFieldTypes(filterArguments.getSkipFieldTypes())
-                            .includeFieldFormats(filterArguments.getFieldFormats())
-                            .skipFieldFormats(filterArguments.getSkipFieldFormats())
-                            .skippedFieldsForAllFuzzers(filterArguments.getSkipFieldsToBeSkippedForAllFuzzers())
-                            .skippedFuzzersForPath(fuzzersToSkipForOperation(item, operation, method, path))
-                            .responseHeaders(responseHeaders)
-                            .pathParamsPayload(pathParamsExample)
-                            .queryParams(queryParams)
-                            .queryParameterSerializations(queryParameterSerializations)
-                            .build()).toList());
         }
 
         return List.copyOf(fuzzingDataList);
@@ -555,6 +574,7 @@ public class FuzzingDataFactory {
                         .responseContentTypes(responsesContentTypes)
                         .requestPropertyTypes(generationResult.requestDataTypes())
                         .requestContentTypes(requestContentTypes)
+                        .hasRequestBody(false)
                         .queryParams(queryParams)
                         .queryParameterSerializations(queryParameterSerializations)
                         .openApi(openAPI)
@@ -827,6 +847,27 @@ public class FuzzingDataFactory {
             return refForSchema;
         }
         return CatsModelUtils.getSimpleRef(innerSchema.get$ref());
+    }
+
+    private List<SelectedMediaType> getMediaTypes(Operation operation, OpenAPI openAPI) {
+        RequestBody requestBody = resolveRequestBody(operation, openAPI);
+        if (requestBody == null || requestBody.getContent() == null) {
+            SelectedMediaType single = this.getMediaType(operation, openAPI);
+            return single == null ? List.of() : List.of(single);
+        }
+        Content content = requestBody.getContent();
+        if (!processingArguments.isCustomContentTypeSupplied()) {
+            List<SelectedMediaType> jsonMediaTypes = content.entrySet().stream()
+                    .filter(entry -> ContentTypeUtils.matchesContentType(entry.getKey(), JsonUtils.JSON_WILDCARD))
+                    .limit(MAX_VENDOR_JSON_MEDIA_TYPES)
+                    .map(entry -> new SelectedMediaType(entry.getKey(), entry.getValue()))
+                    .toList();
+            if (!jsonMediaTypes.isEmpty()) {
+                return jsonMediaTypes;
+            }
+        }
+        SelectedMediaType single = this.getMediaType(operation, openAPI);
+        return single == null ? List.of() : List.of(single);
     }
 
     private SelectedMediaType getMediaType(Operation operation, OpenAPI openAPI) {

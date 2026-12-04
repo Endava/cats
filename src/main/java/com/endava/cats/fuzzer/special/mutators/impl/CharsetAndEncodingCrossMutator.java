@@ -17,10 +17,10 @@ import java.util.List;
  */
 @Singleton
 public class CharsetAndEncodingCrossMutator implements CrossLayerMutator {
-    private static final List<String> CONTENT_TYPE_CHARSETS = List.of(
-            "application/json; charset=utf-8; charset=utf-16be",
-            "application/json; charset=iso-8859-1; charset=utf-8",
-            "application/json; charset*=UTF-8''utf-8; charset=ibm500");
+    private static final List<String> CHARSET_SUFFIXES = List.of(
+            "; charset=utf-8; charset=utf-16be",
+            "; charset=iso-8859-1; charset=utf-8",
+            "; charset*=UTF-8''utf-8; charset=ibm500");
     private static final List<String> ENCODING_PREFIXES = List.of(
             "\uFEFF\uFDFA\u0130\u00DF",
             "\uFF07\uFE64\u00A5\u2024\u2024\uFF0F",
@@ -36,8 +36,26 @@ public class CharsetAndEncodingCrossMutator implements CrossLayerMutator {
 
     @Override
     public Collection<CatsHeader> mutate(Collection<CatsHeader> headers) {
-        String contentType = CONTENT_TYPE_CHARSETS.get(CatsRandom.instance().nextInt(CONTENT_TYPE_CHARSETS.size()));
-        return CrossLayerMutator.replaceHeader(headers, HttpHeaders.CONTENT_TYPE, contentType);
+        String baseMediaType = resolveBaseContentType(headers);
+        String suffix = CHARSET_SUFFIXES.get(CatsRandom.instance().nextInt(CHARSET_SUFFIXES.size()));
+        return CrossLayerMutator.replaceHeader(headers, HttpHeaders.CONTENT_TYPE, baseMediaType + suffix);
+    }
+
+    private static String resolveBaseContentType(Collection<CatsHeader> headers) {
+        if (headers == null) {
+            return "application/json";
+        }
+        return headers.stream()
+                .filter(h -> h.getName() != null && HttpHeaders.CONTENT_TYPE.equalsIgnoreCase(h.getName()))
+                .map(CatsHeader::getValue)
+                .filter(value -> value != null && !value.isBlank())
+                .findFirst()
+                .map(value -> {
+                    int semicolon = value.indexOf(';');
+                    String base = (semicolon >= 0 ? value.substring(0, semicolon) : value).trim();
+                    return base.isEmpty() ? "application/json" : base;
+                })
+                .orElse("application/json");
     }
 
     @Override

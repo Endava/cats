@@ -1671,6 +1671,65 @@ class FuzzingDataFactoryTest {
     }
 
     @Test
+    void shouldGenerateQueryParamFuzzingDataForBodylessPostAndPutOperations() {
+        Parameter bidTypeId = new Parameter().name("bidTypeId").in("query").required(false)
+                .schema(new Schema<>().type("array").items(new Schema<>().type("string").example("OPEN")));
+        Parameter year = new Parameter().name("year").in("query").required(false)
+                .schema(new Schema<>().type("integer").example(2025));
+        ApiResponses responses = new ApiResponses().addApiResponse("200", new ApiResponse());
+        Operation postOp = new Operation().operationId("activeAwardsPost")
+                .parameters(List.of(bidTypeId, year)).responses(responses);
+        Operation putOp = new Operation().operationId("activeAwardsPut")
+                .parameters(List.of(year)).responses(responses);
+        PathItem pathItem = new PathItem().post(postOp).put(putOp);
+        OpenAPI openAPI = new OpenAPI();
+        catsGlobalContext.getSchemaMap().clear();
+        catsGlobalContext.getSchemaMap().put(NoMediaType.EMPTY_BODY, NoMediaType.EMPTY_BODY_SCHEMA);
+        catsGlobalContext.setOpenAPI(openAPI);
+        Mockito.when(filesArguments.isNotUrlParam(Mockito.anyString())).thenReturn(true);
+
+        List<FuzzingData> dataList = fuzzingDataFactory.fromPathItem("/api/activeAwardsCount", pathItem, openAPI);
+
+        Assertions.assertThat(dataList).hasSize(2);
+        FuzzingData postData = dataList.stream().filter(d -> d.getMethod() == HttpMethod.POST).findFirst().orElseThrow();
+        Assertions.assertThat(FuzzingData.sendsRequestBody(postData)).isFalse();
+        Assertions.assertThat(postData.getQueryParams()).containsExactlyInAnyOrder("bidTypeId", "year");
+        Assertions.assertThat(postData.getRequestPropertyTypes()).containsKeys("bidTypeId", "year");
+        Assertions.assertThat(postData.getPayload()).contains("bidTypeId").contains("year");
+
+        FuzzingData putData = dataList.stream().filter(d -> d.getMethod() == HttpMethod.PUT).findFirst().orElseThrow();
+        Assertions.assertThat(FuzzingData.sendsRequestBody(putData)).isFalse();
+        Assertions.assertThat(putData.getQueryParams()).containsExactly("year");
+    }
+
+    @Test
+    void shouldGenerateFuzzingDataForMultipleVendorJsonMediaTypes() {
+        Schema<?> recordSchema = new Schema<>().type("object").addProperty("records", new Schema<>().type("string").example("ok"));
+        Content content = new Content();
+        content.addMediaType("application/vnd.kafka.json.v2+json", new MediaType().schema(recordSchema));
+        content.addMediaType("application/vnd.kafka.avro.v2+json", new MediaType().schema(recordSchema));
+        content.addMediaType("application/vnd.kafka.binary.v2+json", new MediaType().schema(recordSchema));
+        RequestBody requestBody = new RequestBody().content(content).required(true);
+        Operation postOp = new Operation().operationId("produceRecords").requestBody(requestBody)
+                .responses(new ApiResponses().addApiResponse("200", new ApiResponse()));
+        PathItem pathItem = new PathItem().post(postOp);
+        OpenAPI openAPI = new OpenAPI();
+        catsGlobalContext.getSchemaMap().clear();
+        catsGlobalContext.getSchemaMap().put(NoMediaType.EMPTY_BODY, NoMediaType.EMPTY_BODY_SCHEMA);
+        catsGlobalContext.setOpenAPI(openAPI);
+        Mockito.when(filesArguments.isNotUrlParam(Mockito.anyString())).thenReturn(true);
+
+        List<FuzzingData> dataList = fuzzingDataFactory.fromPathItem("/topics/test", pathItem, openAPI);
+
+        Assertions.assertThat(dataList)
+                .extracting(FuzzingData::getSelectedRequestContentType)
+                .containsExactly(
+                        "application/vnd.kafka.json.v2+json",
+                        "application/vnd.kafka.avro.v2+json",
+                        "application/vnd.kafka.binary.v2+json");
+    }
+
+    @Test
     void shouldGenerateFlatStringArraysForOpenApi31ArrayQueryParameters() throws Exception {
         String openApiJson = """
                 {

@@ -104,9 +104,12 @@ public class ServiceData {
     /** Set when the test explicitly expects an HTTP 429 response and must not retry on rate limiting. */
     @Builder.Default
     private final boolean expectsRateLimit = false;
-    /** Set when the operation declares a request body even on methods like GET or DELETE. */
-    @Builder.Default
-    private final boolean sendsRequestBody = false;
+    /** Explicit override for whether the operation sends a request body (supports body-carrying GET/DELETE and body-less POST/PUT/PATCH). */
+    private final Boolean sendsRequestBody;
+
+    public boolean isSendsRequestBody() {
+        return Boolean.TRUE.equals(sendsRequestBody);
+    }
 
     public boolean hasRequestBody() {
         return hasRequestBody(this);
@@ -116,8 +119,11 @@ public class ServiceData {
         if (data == null) {
             return false;
         }
+        if (data.sendsRequestBody != null) {
+            return data.sendsRequestBody;
+        }
         HttpMethod currentMethod = data.getHttpMethod();
-        return data.isSendsRequestBody() || (currentMethod != null && HttpMethod.requiresBody(currentMethod));
+        return currentMethod != null && HttpMethod.requiresBody(currentMethod);
     }
 
     /**

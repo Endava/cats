@@ -8,7 +8,6 @@ import com.google.common.base.Splitter;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import io.swagger.v3.oas.models.media.Schema;
 
 import java.util.ArrayList;
@@ -47,7 +46,7 @@ record JsonPayloadTarget(String path, boolean root, Schema<?> schema) {
         if (!JsonUtils.isValidJson(payload)) {
             return Optional.empty();
         }
-        return valueFrom(JsonParser.parseString(payload));
+        return valueFrom(JsonUtils.parseAsJsonElement(payload));
     }
 
     Optional<JsonElement> valueFrom(JsonElement parsedRoot) {
@@ -100,7 +99,7 @@ record JsonPayloadTarget(String path, boolean root, Schema<?> schema) {
     }
 
     String replaceValueIn(String payload, JsonElement value) {
-        return root ? value.toString() : CatsUtil.justReplaceField(payload, path, value.toString()).json();
+        return root ? value.toString() : CatsUtil.justReplaceField(payload, path, value).json();
     }
 
     String displayName() {

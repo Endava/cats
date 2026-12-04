@@ -284,11 +284,13 @@ public class ServiceCaller {
         boolean preserveContentType = data.getAllMutationTargets().stream()
                 .anyMatch(t -> t.location() == RequestTarget.Location.HEADER
                         && HttpHeaders.CONTENT_TYPE.equalsIgnoreCase(t.name()));
+        boolean sendBody = data.hasRequestBody() || data.getAllMutationTargets().contains(RequestTarget.requestBody());
         CatsRequest catsRequest = CatsRequest.builder()
                 .headers(headers).payload(processedPayload)
                 .encodedBody(encodedBody.body() == null ? null : Base64.getEncoder().encodeToString(encodedBody.body()))
                 .httpMethod(data.getHttpMethod().name())
-                .sendBody(data.hasRequestBody() || data.getAllMutationTargets().contains(RequestTarget.requestBody()))
+                .sendBody(sendBody)
+                .omitRequestBody(!sendBody)
                 .preserveContentType(preserveContentType)
                 .expectsRateLimit(data.isExpectsRateLimit())
                 .build();
@@ -381,6 +383,7 @@ public class ServiceCaller {
                 .headers(unauthenticatedHeaders).payload(catsRequest.getPayload())
                 .encodedBody(catsRequest.getEncodedBody())
                 .httpMethod(catsRequest.getHttpMethod()).sendBody(catsRequest.isSendBody())
+                .omitRequestBody(catsRequest.isOmitRequestBody())
                 .preserveContentType(catsRequest.isPreserveContentType())
                 .expectsRateLimit(catsRequest.isExpectsRateLimit())
                 .build();
@@ -792,13 +795,18 @@ public class ServiceCaller {
         Headers.Builder headers = new Headers.Builder();
         catsRequest.getHeaders().forEach(header -> headers.addUnsafeNonAscii(header.getKey(), String.valueOf(header.getValue())));
 
-        if (HttpMethod.requiresBody(catsRequest.getHttpMethod()) || catsRequest.isSendBody()) {
+        boolean sendActualBody = !catsRequest.isOmitRequestBody()
+                && (HttpMethod.requiresBody(catsRequest.getHttpMethod()) || catsRequest.isSendBody());
+        if (sendActualBody) {
             String contentType = headers.get(HttpHeaders.CONTENT_TYPE);
             byte[] bodyBytes = catsRequest.getEncodedBody() == null
                     ? catsRequest.getPayload().getBytes(StandardCharsets.UTF_8)
                     : Base64.getDecoder().decode(catsRequest.getEncodedBody());
             requestBody = RequestBody.create(bodyBytes, contentType == null ? null : MediaType.parse(contentType));
         } else {
+            if (HttpMethod.requiresBody(catsRequest.getHttpMethod())) {
+                requestBody = RequestBody.create(new byte[0], null);
+            }
             String currentContentType = headers.get(HttpHeaders.CONTENT_TYPE);
             if (shouldStripBodylessContentType(catsRequest, currentContentType)) {
                 headers.removeAll("Content-Type");

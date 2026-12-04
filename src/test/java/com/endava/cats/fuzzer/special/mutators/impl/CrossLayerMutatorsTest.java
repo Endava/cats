@@ -44,5 +44,12 @@ class CrossLayerMutatorsTest {
                 .requestPropertyTypes(Map.of("name", new Schema<String>().type("string").maxLength(16)))
                 .build();
         Assertions.assertThat(localeMutator.mutate(inputJson, "name", data)).isNotEqualTo(inputJson);
+
+        Collection<CatsHeader> vendorHeaders = Set.of(
+                CatsHeader.from("Content-Type", "application/vnd.kafka.json.v2+json; charset=utf-8", true, null));
+        Collection<CatsHeader> mutatedVendor = charsetMutator.mutate(vendorHeaders);
+        Assertions.assertThat(mutatedVendor)
+                .anyMatch(h -> "Content-Type".equalsIgnoreCase(h.getName())
+                        && h.getValue().startsWith("application/vnd.kafka.json.v2+json; charset"));
     }
 }

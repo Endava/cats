@@ -1,5 +1,6 @@
 package com.endava.cats.fuzzer.executor;
 
+import com.endava.cats.http.HttpMethod;
 import com.endava.cats.http.ResponseCodeFamily;
 import com.endava.cats.io.ServiceCaller;
 import com.endava.cats.io.ServiceData;
@@ -140,6 +141,7 @@ public class SimpleExecutor {
                         ? context.getPathParamsPayload()
                         : context.getFuzzingData().getPathParamsPayload())
                 .httpMethod(context.getHttpMethod())
+                .sendsRequestBody(resolveSendsRequestBody(context))
                 .replaceRefData(context.isReplaceRefData())
                 .skippedHeaders(context.getSkippedHeaders())
                 .addUserHeaders(context.isAddUserHeaders())
@@ -148,6 +150,14 @@ public class SimpleExecutor {
                 .mutationTargets(context.getMutationTargets())
                 .multipartMutation(context.getMultipartMutation())
                 .build();
+    }
+
+    private static boolean resolveSendsRequestBody(SimpleExecutorContext context) {
+        HttpMethod effectiveMethod = context.getHttpMethod();
+        boolean sourceSendsBody = FuzzingData.sendsRequestBody(context.getFuzzingData());
+        return effectiveMethod == context.getFuzzingData().getMethod()
+                ? sourceSendsBody
+                : sourceSendsBody && HttpMethod.requiresBody(effectiveMethod);
     }
 
     public void reportDefaultResult(PrettyLogger logger, FuzzingData data, CatsResponse response,

@@ -2428,6 +2428,140 @@ class ServiceCallerTest {
         }
     }
 
+    @Test
+    void shouldSendQueryParamsWithEmptyBodyForBodylessPostOperation() throws Exception {
+        ServiceData bodylessPost = ServiceData.builder()
+                .relativePath("/api/activeAwardsCount")
+                .payload("{\"year\":2025}")
+                .queryParams(Set.of("year"))
+                .httpMethod(HttpMethod.POST)
+                .sendsRequestBody(false)
+                .build();
+
+        String url = serviceCaller.constructUrl(bodylessPost, bodylessPost.getPayload());
+        Assertions.assertThat(url).endsWith("/api/activeAwardsCount?year=2025");
+
+        CatsRequest request = CatsRequest.builder()
+                .httpMethod("POST")
+                .url(url)
+                .payload(bodylessPost.getPayload())
+                .headers(List.of(new KeyValuePair<>("Content-Type", "application/json")))
+                .sendBody(false)
+                .omitRequestBody(true)
+                .build();
+        okhttp3.Request okHttpRequest = ReflectionTestUtils.invokeMethod(serviceCaller, "buildHttpRequest", request);
+        Assertions.assertThat(okHttpRequest).isNotNull();
+        Assertions.assertThat(okHttpRequest.body()).isNotNull();
+        Assertions.assertThat(okHttpRequest.body().contentLength()).isZero();
+        Assertions.assertThat(okHttpRequest.header("Content-Type")).isNull();
+        Assertions.assertThat(request.toCurlCommand()).doesNotContain(" -d ");
+    }
+
+    @Test
+    void shouldAllowSendingHeadRequestWithExplicitBody() {
+        initializeParserProbeClient();
+        wireMockServer.stubFor(WireMock.head(WireMock.urlEqualTo("/watchlists/wl_1/entries"))
+                .willReturn(WireMock.aResponse().withStatus(405)));
+
+        CatsResponse response = serviceCaller.call(ServiceData.builder()
+                .relativePath("/watchlists/{watchlistId}/entries")
+                .contractPath("/watchlists/{watchlistId}/entries")
+                .httpMethod(HttpMethod.HEAD)
+                .sendsRequestBody(true)
+                .payload("{\"probe\":true}")
+                .pathParamsPayload("{\"watchlistId\":\"wl_1\"}")
+                .headers(Set.of())
+                .contentType("application/json")
+                .mutationTarget(RequestTarget.requestBody())
+                .build());
+
+        Assertions.assertThat(response.getResponseCode()).isEqualTo(405);
+        wireMockServer.verify(WireMock.headRequestedFor(WireMock.urlEqualTo("/watchlists/wl_1/entries"))
+                .withRequestBody(WireMock.equalTo("{\"probe\":true}")));
+    }
+
+    @Test
+    void shouldSupportRelaxedOkHttpWireCapabilities() throws Exception {
+        serviceCaller.initHttpClient();
+        okhttp3.OkHttpClient client = (okhttp3.OkHttpClient) ReflectionTestUtils.getField(serviceCaller, "okHttpClient");
+        Assertions.assertThat(client).isNotNull();
+
+        List<String> rawRequests = Collections.synchronizedList(new ArrayList<>());
+        try (java.net.ServerSocket server = new java.net.ServerSocket(0)) {
+            Thread listener = Thread.ofVirtual().start(() -> {
+                for (int i = 0; i < 3; i++) {
+                    try (java.net.Socket socket = server.accept()) {
+                        java.io.BufferedReader reader = new java.io.BufferedReader(
+                                new java.io.InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+                        StringBuilder sb = new StringBuilder();
+                        String line;
+                        while ((line = reader.readLine()) != null && !line.isEmpty()) {
+                            sb.append(line).append("\r\n");
+                        }
+                        rawRequests.add(sb.toString());
+                        String httpResp = i == 2
+                                ? "HTTP/1.1 204 No Content\r\nContent-Length: 5\r\nConnection: close\r\n\r\n"
+                                : "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
+                        socket.getOutputStream().write(httpResp.getBytes(StandardCharsets.UTF_8));
+                        socket.getOutputStream().flush();
+                    } catch (IOException _) {
+                        return;
+                    }
+                }
+            });
+
+            String baseUrl = "http://127.0.0.1:" + server.getLocalPort() + "/api/items";
+
+            Request rawTargetAndVersion = new Request.Builder()
+                    .url(baseUrl)
+                    .rawRequestTarget("/public/../admin")
+                    .httpVersion("HTTP/1.0")
+                    .omitHostHeader(true)
+                    .method("GET", null)
+                    .build();
+            try (Response resp = client.newCall(rawTargetAndVersion).execute()) {
+                Assertions.assertThat(resp.code()).isEqualTo(200);
+            }
+
+            Request bodylessPost = new Request.Builder()
+                    .url(baseUrl)
+                    .method("POST", null)
+                    .build();
+            try (Response resp = client.newCall(bodylessPost).execute()) {
+                Assertions.assertThat(resp.code()).isEqualTo(200);
+            }
+
+            okhttp3.Headers dupContentType = new okhttp3.Headers.Builder()
+                    .addUnsafeNonAscii("Content-Type", "text/plain")
+                    .addUnsafeNonAscii("Content-Type", "application/json")
+                    .build();
+            Request dupCtAnd204 = new Request.Builder()
+                    .url(baseUrl)
+                    .headers(dupContentType)
+                    .method("POST", okhttp3.RequestBody.create("{}".getBytes(StandardCharsets.UTF_8),
+                            okhttp3.MediaType.parse("application/json")))
+                    .build();
+            try (Response resp = client.newCall(dupCtAnd204).execute()) {
+                Assertions.assertThat(resp.code()).isEqualTo(204);
+                Assertions.assertThat(resp.header("Content-Length")).isEqualTo("5");
+            }
+
+            listener.join(5000);
+        }
+
+        Assertions.assertThat(rawRequests).hasSize(3);
+        Assertions.assertThat(rawRequests.get(0))
+                .startsWith("GET /public/../admin HTTP/1.0\r\n")
+                .doesNotContain("Host:");
+        Assertions.assertThat(rawRequests.get(1))
+                .startsWith("POST /api/items HTTP/1.1\r\n")
+                .doesNotContain("Content-Length:")
+                .doesNotContain("Transfer-Encoding:");
+        Assertions.assertThat(rawRequests.get(2))
+                .contains("Content-Type: text/plain\r\n")
+                .contains("Content-Type: application/json\r\n");
+    }
+
     private List<Long> configureInstantRetryPolicy() {
         serviceCaller.initHttpClient();
         AtomicLong clockMillis = new AtomicLong(1_000_000L);

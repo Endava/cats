@@ -194,4 +194,55 @@ class SimpleExecutorTest {
         Assertions.assertThat(executor.resolvePayloadWithRefData(validObject, logger, ResponseCodeFamilyPredefined.FOURXX))
                 .isEqualTo("{\"apiKey\":\"RANDOM\"}");
     }
+
+    @Test
+    void shouldOmitRequestBodyWhenOverridingBodyMethodToNonBodyMethod() {
+        TestCaseListener testCaseListener = Mockito.mock(TestCaseListener.class);
+        ServiceCaller serviceCaller = Mockito.mock(ServiceCaller.class);
+        PrettyLogger logger = Mockito.mock(PrettyLogger.class);
+        Fuzzer fuzzer = Mockito.mock(Fuzzer.class);
+        FuzzingData postData = FuzzingData.builder()
+                .path("/watchlists/{watchlistId}/entries")
+                .contractPath("/watchlists/{watchlistId}/entries")
+                .method(HttpMethod.POST)
+                .hasRequestBody(true)
+                .payload("{\"value\":\"RO\"}")
+                .pathParamsPayload("{\"watchlistId\":\"wl_1\"}")
+                .headers(Set.of())
+                .queryParams(Set.of())
+                .queryParameterSerializations(Map.of())
+                .requestContentTypes(List.of("application/json"))
+                .build();
+        Mockito.when(testCaseListener.shouldContinueExecution(logger, ResponseCodeFamilyPredefined.FOURXX))
+                .thenReturn(true);
+        Mockito.doAnswer(invocation -> {
+            invocation.getArgument(2, Runnable.class).run();
+            return null;
+        }).when(testCaseListener).createAndExecuteTest(Mockito.eq(logger), Mockito.eq(fuzzer),
+                Mockito.any(Runnable.class), Mockito.eq(postData));
+        Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(CatsResponse.empty());
+
+        SimpleExecutor executor = new SimpleExecutor(testCaseListener, serviceCaller);
+        executor.execute(SimpleExecutorContext.builder()
+                .logger(logger)
+                .fuzzer(fuzzer)
+                .fuzzingData(postData)
+                .httpMethod(HttpMethod.HEAD)
+                .payload("")
+                .expectedResponseCode(ResponseCodeFamilyPredefined.FOURXX)
+                .build());
+        executor.execute(SimpleExecutorContext.builder()
+                .logger(logger)
+                .fuzzer(fuzzer)
+                .fuzzingData(postData)
+                .httpMethod(HttpMethod.PUT)
+                .payload("{\"value\":\"RO\"}")
+                .expectedResponseCode(ResponseCodeFamilyPredefined.FOURXX)
+                .build());
+
+        ArgumentCaptor<ServiceData> serviceData = ArgumentCaptor.forClass(ServiceData.class);
+        Mockito.verify(serviceCaller, Mockito.times(2)).call(serviceData.capture());
+        Assertions.assertThat(serviceData.getAllValues().getFirst().hasRequestBody()).isFalse();
+        Assertions.assertThat(serviceData.getAllValues().get(1).hasRequestBody()).isTrue();
+    }
 }

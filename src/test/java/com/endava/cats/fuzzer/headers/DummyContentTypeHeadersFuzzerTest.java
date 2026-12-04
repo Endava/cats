@@ -118,6 +118,18 @@ class DummyContentTypeHeadersFuzzerTest {
     }
 
     @Test
+    void shouldPreserveVendorJsonMediaTypeForUnsupportedCharsetHeader() {
+        FuzzingData vendorData = payloadData(HttpMethod.POST, "application/vnd.kafka.json.v2+json");
+
+        List<Set<CatsHeader>> headers = dummyContentTypeHeadersFuzzer.getHeaders(vendorData);
+
+        Assertions.assertThat(headers).hasSize(3);
+        Assertions.assertThat(headers.getLast())
+                .anyMatch(h -> "Content-Type".equalsIgnoreCase(h.getName())
+                        && "application/vnd.kafka.json.v2+json; charset=UTF-7".equals(h.getValue()));
+    }
+
+    @Test
     void shouldExpect2XXOr4XXForAllContentTypesOnBodylessOperations() {
         List<SimpleExecutorContext> contexts = executedContexts(payloadData(HttpMethod.GET, "multipart/form-data"));
 
