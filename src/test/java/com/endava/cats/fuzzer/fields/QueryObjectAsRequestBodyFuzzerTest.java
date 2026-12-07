@@ -8,6 +8,8 @@ import io.quarkus.test.junit.QuarkusTest;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.Mockito;
 
 import java.util.List;
@@ -26,14 +28,23 @@ class QueryObjectAsRequestBodyFuzzerTest {
         fuzzer = new QueryObjectAsRequestBodyFuzzer(simpleExecutor, processingArguments);
     }
 
-    @Test
-    void shouldSkipForBodyMethodsOrPrimitiveQueryParams() {
-        FuzzingData postData = Mockito.mock(FuzzingData.class);
-        Mockito.when(postData.getMethod()).thenReturn(HttpMethod.POST);
-        Mockito.when(postData.getPayload()).thenReturn("{\"a\":1}");
-        fuzzer.fuzz(postData);
-        Mockito.verifyNoInteractions(simpleExecutor);
+    @ParameterizedTest
+    @EnumSource(value = HttpMethod.class, names = {"POST", "GET"})
+    void shouldSkipComplexQueryParamsWhenOperationSendsABody(HttpMethod method) {
+        FuzzingData data = FuzzingData.builder()
+                .method(method)
+                .hasRequestBody(method == HttpMethod.GET ? Boolean.TRUE : null)
+                .payload("{\"page\":{\"limit\":1}}")
+                .queryParams(Set.of("page"))
+                .allRequiredFields(List.of())
+                .build();
 
+        fuzzer.fuzz(data);
+        Mockito.verifyNoInteractions(simpleExecutor);
+    }
+
+    @Test
+    void shouldSkipPrimitiveQueryParams() {
         FuzzingData getPrimitive = Mockito.mock(FuzzingData.class);
         Mockito.when(getPrimitive.getMethod()).thenReturn(HttpMethod.GET);
         Mockito.when(getPrimitive.getPayload()).thenReturn("{\"page\":1}");

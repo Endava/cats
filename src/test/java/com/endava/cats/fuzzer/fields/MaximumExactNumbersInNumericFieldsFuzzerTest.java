@@ -133,10 +133,8 @@ class MaximumExactNumbersInNumericFieldsFuzzerTest {
         Object fromScientific = maximumExactNumbersInNumericFieldsFuzzer.getBoundaryValue(scientificSchema);
         Object fromTrailingZero = maximumExactNumbersInNumericFieldsFuzzer.getBoundaryValue(trailingZeroSchema);
 
-        Assertions.assertThat(fromScientific).isEqualTo(new BigDecimal("1000"));
-        Assertions.assertThat(fromScientific.toString()).isEqualTo("1000");
-        Assertions.assertThat(fromTrailingZero).isEqualTo(new BigDecimal("1000"));
-        Assertions.assertThat(fromTrailingZero.toString()).isEqualTo("1000");
+        Assertions.assertThat(fromScientific).isEqualTo(new BigDecimal("1000")).hasToString("1000");
+        Assertions.assertThat(fromTrailingZero).isEqualTo(new BigDecimal("1000")).hasToString("1000");
         Assertions.assertThat(com.endava.cats.util.CatsUtil.justReplaceField("{\"priority\":50}", "priority", fromScientific).json())
                 .isEqualTo("{\"priority\":1000}");
     }

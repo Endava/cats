@@ -113,7 +113,6 @@ class MinimumExactNumbersInNumericFieldsFuzzerTest {
 
         Object generated = minimumExactNumbersInNumericFieldsFuzzer.getBoundaryValue(schema);
 
-        Assertions.assertThat(generated).isEqualTo(new BigDecimal("100"));
-        Assertions.assertThat(generated.toString()).isEqualTo("100");
+        Assertions.assertThat(generated).isEqualTo(new BigDecimal("100")).hasToString("100");
     }
 }

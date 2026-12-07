@@ -5,7 +5,6 @@ import com.endava.cats.args.FilesArguments;
 import com.endava.cats.args.FilterArguments;
 import com.endava.cats.args.ProcessingArguments;
 import com.endava.cats.fuzzer.fields.base.Expect4XXForRequiredBaseFieldsFuzzer;
-import com.endava.cats.http.HttpMethod;
 import com.endava.cats.http.ResponseCodeFamily;
 import com.endava.cats.http.ResponseCodeFamilyPredefined;
 import com.endava.cats.io.ServiceCaller;
@@ -122,7 +121,7 @@ public class EmptyStringsInFieldsFuzzer extends Expect4XXForRequiredBaseFieldsFu
 
     @Override
     public boolean isFuzzerWillingToFuzz(FuzzingData data, String fuzzedField) {
-        return FuzzingData.sendsRequestBody(data) || data.isQueryParam(fuzzedField);
+        return data.sendsRequestBody() || data.isQueryParam(fuzzedField);
     }
 
     @Override

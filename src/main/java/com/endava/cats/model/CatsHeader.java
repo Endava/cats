@@ -130,19 +130,24 @@ public class CatsHeader {
             return formatted;
         }
         if (CatsModelUtils.isStringSchema(schema)) {
-            if (schema.getPattern() != null) {
-                int minLength = schema.getMinLength() != null ? schema.getMinLength() : -1;
-                int maxLength = schema.getMaxLength() != null ? schema.getMaxLength() : -1;
-                return StringGenerator.generate(schema.getPattern(), minLength, maxLength);
-            }
-            int minLength = schema.getMinLength() != null ? schema.getMinLength() : 1;
-            int maxLength = schema.getMaxLength() != null ? schema.getMaxLength() : 30;
-            return StringGenerator.generate(StringGenerator.ALPHANUMERIC_PLUS, minLength, maxLength);
+            return generateStringHeaderValue(schema);
         }
         if (schema.getPattern() != null) {
             return StringGenerator.generate(schema.getPattern(), -1, -1);
         }
         return this.name;
+    }
+
+    private static String generateStringHeaderValue(Schema<?> schema) {
+        String pattern = schema.getPattern();
+        if (pattern != null) {
+            int minLength = schema.getMinLength() != null ? schema.getMinLength() : -1;
+            int maxLength = schema.getMaxLength() != null ? schema.getMaxLength() : -1;
+            return StringGenerator.generate(pattern, minLength, maxLength);
+        }
+        int minLength = schema.getMinLength() != null ? schema.getMinLength() : 1;
+        int maxLength = schema.getMaxLength() != null ? schema.getMaxLength() : 30;
+        return StringGenerator.generate(StringGenerator.ALPHANUMERIC_PLUS, minLength, maxLength);
     }
 
     private static String pickDeclaredHeaderValue(Schema<?> schema) {

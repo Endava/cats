@@ -90,28 +90,24 @@ public final class CatsProjectConfigLoader {
                 extractStringList(root.get("pathsRunOrder")));
     }
 
-    private static Schema getCompiledSchema() {
-        return SchemaHolder.INSTANCE;
-    }
-
     private static final class SchemaHolder {
         private static final Schema INSTANCE = loadCompiledSchema();
-    }
 
-    private static Schema loadCompiledSchema() {
-        try (InputStream in = CatsProjectConfigLoader.class.getClassLoader().getResourceAsStream(SCHEMA_RESOURCE)) {
-            if (in == null) {
-                throw new IllegalStateException("Bundled CATS config schema resource not found: " + SCHEMA_RESOURCE);
+        private static Schema loadCompiledSchema() {
+            try (InputStream in = CatsProjectConfigLoader.class.getClassLoader().getResourceAsStream(SCHEMA_RESOURCE)) {
+                if (in == null) {
+                    throw new IllegalStateException("Bundled CATS config schema resource not found: " + SCHEMA_RESOURCE);
+                }
+                String schemaJson = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+                SchemaRegistry registry = SchemaRegistry.withDialect(
+                        Dialects.getDraft202012(),
+                        builder -> builder.schemaLoader(loader -> loader.fetchRemoteResources(false)));
+                Schema schema = registry.getSchema(schemaJson);
+                schema.initializeValidators();
+                return schema;
+            } catch (IOException e) {
+                throw new IllegalStateException("Unable to load CATS config schema resource: " + SCHEMA_RESOURCE, e);
             }
-            String schemaJson = new String(in.readAllBytes(), StandardCharsets.UTF_8);
-            SchemaRegistry registry = SchemaRegistry.withDialect(
-                    Dialects.getDraft202012(),
-                    builder -> builder.schemaLoader(loader -> loader.fetchRemoteResources(false)));
-            Schema schema = registry.getSchema(schemaJson);
-            schema.initializeValidators();
-            return schema;
-        } catch (IOException e) {
-            throw new IllegalStateException("Unable to load CATS config schema resource: " + SCHEMA_RESOURCE, e);
         }
     }
 
@@ -132,7 +128,7 @@ public final class CatsProjectConfigLoader {
     private static void validateAgainstSchema(JsonNode root, Path configPath) {
         try {
             String jsonPayload = JSON_MAPPER.writeValueAsString(root);
-            List<String> errors = getCompiledSchema().validate(jsonPayload, InputFormat.JSON,
+            List<String> errors = SchemaHolder.INSTANCE.validate(jsonPayload, InputFormat.JSON,
                             ctx -> ctx.executionConfig(cfg -> cfg.formatAssertionsEnabled(false)))
                     .stream()
                     .map(CatsProjectConfigLoader::formatValidationError)

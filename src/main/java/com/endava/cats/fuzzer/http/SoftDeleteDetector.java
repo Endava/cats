@@ -43,8 +43,10 @@ final class SoftDeleteDetector {
     private static final Set<String> GENERAL_INACTIVE_STATUS_VALUES = Set.of(
             "inactive", "archived", "disabled", "deactivated", "revoked",
             "cancelled", "canceled", "terminated", "closed", "void", "voided", "removed", "expired");
-    private static final Pattern SOFT_DELETE_DOC_PATTERN = Pattern.compile(
-            "(?i)\\b(?:soft[- ]?delet\\w*|inactivat\\w*|deactivat\\w*|archiv\\w*|disabl\\w*|revok\\w*|cancel\\w*|tombston\\w*|mark(?:s|ed|ing)?\\s+(?:as\\s+)?(?:deleted|inactive|disabled|archived))\\b");
+    private static final Pattern SOFT_DELETE_ACTION_PATTERN = Pattern.compile(
+            "(?i)\\b(?:soft[- ]?delet|inactivat|deactivat|archiv|disabl|revok|cancel|tombston)\\w*\\b");
+    private static final Pattern MARK_INACTIVE_PATTERN = Pattern.compile(
+            "(?i)\\bmark(?:s|ed|ing)?\\s+(?:as\\s+)?(?:deleted|inactive|disabled|archived)\\b");
 
     record InactiveMarker(String normalizedKey, String displayValue, boolean strongTombstone) {
     }
@@ -171,7 +173,8 @@ final class SoftDeleteDetector {
     }
 
     private static boolean matchesSoftDeleteDoc(String text) {
-        return StringUtils.isNotBlank(text) && SOFT_DELETE_DOC_PATTERN.matcher(text).find();
+        return StringUtils.isNotBlank(text)
+                && (SOFT_DELETE_ACTION_PATTERN.matcher(text).find() || MARK_INACTIVE_PATTERN.matcher(text).find());
     }
 
     private static Optional<String> findPreDeleteBody(RuntimeResourcePool pool, ApiArguments apiArguments,

@@ -3297,8 +3297,8 @@ class RuntimeResourcePoolTest {
                 .contractPath("/api/brevmottaker/{behandlingId}/{mottakerId}")
                 .payload("{\"behandlingId\":9,\"mottakerId\":8}")
                 .httpMethod(HttpMethod.DELETE).contentType("application/json").build();
-        Assertions.assertThat(resourcePool.resolvePathParameters(deleteMottaker).get("mottakerId"))
-                .isNotEqualTo("e)h##15G<=2");
+        Assertions.assertThat(resourcePool.resolvePathParameters(deleteMottaker))
+                .doesNotContainEntry("mottakerId", "e)h##15G<=2");
 
         ServiceData formatChecked = ServiceData.builder()
                 .relativePath("/messages").contractPath("/messages")

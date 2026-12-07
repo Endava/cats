@@ -531,10 +531,7 @@ final class ResourceRequestEnricher {
                 return true;
             }
         }
-        if (target.shape() == ValueShape.DECIMAL_NUMBER && !value.shape().isNumeric() && fromRequest) {
-            return true;
-        }
-        return false;
+        return target.shape() == ValueShape.DECIMAL_NUMBER && !value.shape().isNumeric() && fromRequest;
     }
 
     private RankedCandidate evaluateChildPathFallbacks(ResolutionQuery query, RankedCandidate currentBest) {
@@ -542,11 +539,9 @@ final class ResourceRequestEnricher {
         int targetLevel = targetParameterLevel(query.targetPath(), query.target().name());
         for (ResolvedValue candidate : childPathFallbackCandidates(
                 query.matchCtx().targetPathSegments(), targetLevel, query.boundResource())) {
-            if (isIncompatiblePrimitiveType(query.target(), candidate.storedValue())) {
-                continue;
-            }
-            if (query.data() != null && !query.data().isAllowedFieldValue(
-                    query.target().path(), query.target().location(), candidate.value())) {
+            if (isIncompatiblePrimitiveType(query.target(), candidate.storedValue())
+                    || (query.data() != null && !query.data().isAllowedFieldValue(
+                    query.target().path(), query.target().location(), candidate.value()))) {
                 continue;
             }
             int similarity = ResourceSemanticNaming.nameSimilarity(candidate.storedValue(), query.matchCtx());

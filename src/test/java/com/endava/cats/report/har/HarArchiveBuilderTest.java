@@ -24,7 +24,7 @@ import java.util.stream.Stream;
 class HarArchiveBuilderTest {
 
     @Test
-    void shouldBuildSpecCompliantHar12WithMaskedRequestAndResponseDetails() {
+    void shouldBuildHar12WithMaskedRequestDetails() {
         CatsTestCase postTest = createSamplePostTest();
         HarArchive archive = HarArchiveBuilder.build(List.of(postTest), "15.1.0", new ReportingArguments());
 
@@ -34,8 +34,6 @@ class HarArchiveBuilderTest {
         Assertions.assertThat(archive.log().entries()).hasSize(1);
 
         HarEntry first = archive.log().entries().getFirst();
-        Assertions.assertThat(first.startedDateTime()).isEqualTo("2025-01-01T12:00:00Z");
-        Assertions.assertThat(first.time()).isEqualTo(42L);
         Assertions.assertThat(first.request().method()).isEqualTo("POST");
         Assertions.assertThat(first.request().url()).doesNotContain("secret123").contains("apiKey=$$APIKEY");
         Assertions.assertThat(first.request().headers())
@@ -48,7 +46,15 @@ class HarArchiveBuilderTest {
         Assertions.assertThat(first.request().postData().text()).isEqualTo("{\"name\":\"Rex\"}");
         Assertions.assertThat(first.request().bodySize()).isEqualTo("{\"name\":\"Rex\"}".length());
         Assertions.assertThat(first.request().headersSize()).isEqualTo(-1);
+    }
 
+    @Test
+    void shouldBuildHarEntryWithMaskedResponseDetailsAndTimings() {
+        HarArchive archive = HarArchiveBuilder.build(List.of(createSamplePostTest()), "15.1.0", new ReportingArguments());
+        HarEntry first = archive.log().entries().getFirst();
+
+        Assertions.assertThat(first.startedDateTime()).isEqualTo("2025-01-01T12:00:00Z");
+        Assertions.assertThat(first.time()).isEqualTo(42L);
         Assertions.assertThat(first.response().status()).isEqualTo(302);
         Assertions.assertThat(first.response().statusText()).isEqualTo("Found");
         Assertions.assertThat(first.response().redirectURL()).isEqualTo("https://api.example.com/pets/1");

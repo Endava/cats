@@ -222,7 +222,6 @@ final class FuzzerWaveExecutor {
         }
 
         boolean unparameterizedBinaryRan = false;
-        boolean deferredDisruptiveRan = false;
         try {
             runPhasedWavesAcrossPaths(preparedPaths);
             runBinaryStreamPaths(preparedPaths, true);
@@ -231,11 +230,9 @@ final class FuzzerWaveExecutor {
             unparameterizedBinaryRan = true;
             runContinuousRandomUntilTimeLimit(preparedPaths);
             runDeferredDisruptiveOperations(preparedPaths);
-            deferredDisruptiveRan = true;
         } catch (CatsExecutionLimitReachedException e) {
             boolean binaryAlreadyRan = unparameterizedBinaryRan;
-            boolean disruptiveAlreadyRan = deferredDisruptiveRan;
-            runWithinCleanupGrace(() -> runLimitReachedCleanup(preparedPaths, binaryAlreadyRan, disruptiveAlreadyRan));
+            runWithinCleanupGrace(() -> runLimitReachedCleanup(preparedPaths, binaryAlreadyRan));
             throw e;
         } finally {
             if (command.randomFuzzer != null) {
@@ -244,15 +241,12 @@ final class FuzzerWaveExecutor {
         }
     }
 
-    private void runLimitReachedCleanup(List<PreparedPath> preparedPaths, boolean unparameterizedBinaryRan,
-                                        boolean deferredDisruptiveRan) {
+    private void runLimitReachedCleanup(List<PreparedPath> preparedPaths, boolean unparameterizedBinaryRan) {
         runDeferredHappyPathDeletes();
         if (!unparameterizedBinaryRan) {
             runBinaryStreamHappyPathOnly(preparedPaths);
         }
-        if (!deferredDisruptiveRan) {
-            runDeferredDisruptiveHappyPathOnly(preparedPaths);
-        }
+        runDeferredDisruptiveHappyPathOnly(preparedPaths);
     }
 
     private boolean hasMultipleOperationsInScope(List<PreparedPath> preparedPaths) {

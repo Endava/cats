@@ -41,7 +41,7 @@ public class OnlyRequiredFieldsFuzzer implements Fuzzer {
 
     @Override
     public void fuzz(FuzzingData data) {
-        boolean bodyMethod = FuzzingData.sendsRequestBody(data);
+        boolean bodyMethod = data.sendsRequestBody();
         String payload = RequiredOnlyPayloadGenerator.generate(
                 data.getPayload(), data.getAllRequiredFields(), RequiredOnlyPayloadGenerator.GenerationContext.from(data));
         RequestTarget target = bodyMethod

@@ -282,8 +282,8 @@ class CatsModelUtilsTest {
         original30.setSpecVersion(SpecVersion.V30);
 
         Schema<?> copied30 = CatsModelUtils.copySchema(original30);
-        Assertions.assertThat(copied30.getMinimum().toString()).isEqualTo("100");
-        Assertions.assertThat(copied30.getMaximum().toString()).isEqualTo("1000");
+        Assertions.assertThat(copied30.getMinimum()).hasToString("100");
+        Assertions.assertThat(copied30.getMaximum()).hasToString("1000");
 
         JsonSchema original31 = new JsonSchema();
         original31.setSpecVersion(SpecVersion.V31);
@@ -292,8 +292,8 @@ class CatsModelUtilsTest {
         original31.setMaximum(new java.math.BigDecimal("10000"));
 
         Schema<?> copied31 = CatsModelUtils.copySchema(original31);
-        Assertions.assertThat(copied31.getMinimum().toString()).isEqualTo("10");
-        Assertions.assertThat(copied31.getMaximum().toString()).isEqualTo("10000");
+        Assertions.assertThat(copied31.getMinimum()).hasToString("10");
+        Assertions.assertThat(copied31.getMaximum()).hasToString("10000");
     }
 
     @ParameterizedTest

@@ -1,6 +1,5 @@
 package com.endava.cats.model;
 
-import com.endava.cats.http.HttpMethod;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.KeyValuePair;
 
@@ -42,6 +41,10 @@ public final class RequestTargetResolver {
      * @return every request location affected by mutating the generated payload
      */
     public static List<RequestTarget> resolvePayloadFields(FuzzingData data, Collection<String> fields) {
+        if (fields.isEmpty()) {
+            return List.of();
+        }
+        Objects.requireNonNull(data, "operation data");
         if (FuzzingData.sendsRequestBody(data)) {
             return fields.stream()
                     .map(RequestTarget::body)

@@ -38,6 +38,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -221,7 +222,7 @@ public class InsecureDirectObjectReferencesFuzzer implements Fuzzer {
                 .map(param -> resolveParameter(data, param))
                 .filter(param -> param != null && paramName.equals(param.getName()))
                 .map(Parameter::getSchema)
-                .filter(schema -> schema != null)
+                .filter(Objects::nonNull)
                 .findFirst()
                 .orElse(null);
     }

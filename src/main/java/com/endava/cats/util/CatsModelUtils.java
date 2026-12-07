@@ -596,17 +596,11 @@ public abstract class CatsModelUtils {
         return schemaCopy;
     }
 
-    @SuppressWarnings({"unchecked", "rawtypes"})
     private static void preserveDroppedExamplesAndDefaults(Schema<?> original, Schema<?> copy, Set<Schema<?>> visited) {
         if (original == null || copy == null || !visited.add(original)) {
             return;
         }
-        if (original.getExample() != null && copy.getExample() == null) {
-            copy.setExample(original.getExample());
-        }
-        if (original.getDefault() != null && copy.getDefault() == null) {
-            ((Schema) copy).setDefault(original.getDefault());
-        }
+        preserveSchemaExampleAndDefault(original, copy);
         if (original.getItems() != null && copy.getItems() != null) {
             preserveDroppedExamplesAndDefaults(original.getItems(), copy.getItems(), visited);
         }
@@ -624,6 +618,15 @@ public abstract class CatsModelUtils {
                     preserveDroppedExamplesAndDefaults(origSchema, copySchema, visited);
                 }
             });
+        }
+    }
+
+    private static void preserveSchemaExampleAndDefault(Schema<?> original, Schema<?> copy) {
+        if (original.getExample() != null && copy.getExample() == null) {
+            copy.setExample(original.getExample());
+        }
+        if (original.getDefault() != null && copy.getDefault() == null) {
+            copy.setDefault(original.getDefault());
         }
     }
 

@@ -921,25 +921,12 @@ public class OpenAPIModelGeneratorV2 {
     }
 
     private Object unwrapArrayItem(String propertyName, Object itemExample, Schema<?> itemSchema) {
-        Object toAdd = itemExample;
         if (itemExample instanceof Map<?, ?> map) {
-            Object value = map.get(propertyName);
-            if (value == null && map.size() == 1) {
-                Map.Entry<?, ?> onlyEntry = map.entrySet().iterator().next();
-                String key = onlyEntry.getKey() != null ? String.valueOf(onlyEntry.getKey()) : null;
-                boolean scalarWrapped = !CatsModelUtils.isObjectSchema(itemSchema)
-                        && !CatsModelUtils.isMapSchema(itemSchema)
-                        && !(onlyEntry.getValue() instanceof Map<?, ?>)
-                        && (key == null || !propertyDeclaresOwnField(itemSchema, key));
-                if (!isObjectLikeArrayItem(itemSchema) || scalarWrapped) {
-                    value = onlyEntry.getValue();
-                }
-            }
-            toAdd = value != null ? value : itemExample;
+            return unwrapMappedArrayItem(propertyName, map, itemSchema);
         }
 
         if (itemExample instanceof List<?> list) {
-            toAdd = list.stream().map(innerObj -> {
+            return list.stream().map(innerObj -> {
                 if (innerObj instanceof Map map) {
                     return Optional.ofNullable(map.get(propertyName)).orElse(Optional.ofNullable(map.get(null)).orElse(innerObj));
                 }
@@ -947,7 +934,23 @@ public class OpenAPIModelGeneratorV2 {
             }).toList();
         }
 
-        return toAdd;
+        return itemExample;
+    }
+
+    private Object unwrapMappedArrayItem(String propertyName, Map<?, ?> map, Schema<?> itemSchema) {
+        Object value = map.get(propertyName);
+        if (value == null && map.size() == 1) {
+            Map.Entry<?, ?> onlyEntry = map.entrySet().iterator().next();
+            String key = onlyEntry.getKey() != null ? String.valueOf(onlyEntry.getKey()) : null;
+            boolean scalarWrapped = !CatsModelUtils.isObjectSchema(itemSchema)
+                    && !CatsModelUtils.isMapSchema(itemSchema)
+                    && !(onlyEntry.getValue() instanceof Map<?, ?>)
+                    && (key == null || !propertyDeclaresOwnField(itemSchema, key));
+            if (!isObjectLikeArrayItem(itemSchema) || scalarWrapped) {
+                value = onlyEntry.getValue();
+            }
+        }
+        return value != null ? value : map;
     }
 
     private boolean isObjectLikeArrayItem(Schema<?> itemSchema) {
@@ -1578,11 +1581,7 @@ public class OpenAPIModelGeneratorV2 {
         }
         if ((CatsModelUtils.isObjectSchema(property) || CatsModelUtils.isMapSchema(property))
                 && !(example instanceof Map<?, ?>) && !(example instanceof JsonNode n && n.isObject())) {
-            Object parsed = parseJsonExample(example, Map.class);
-            if (parsed != null) {
-                return parsed;
-            }
-            return hasNonEmptyProperties(property) || CatsModelUtils.isMapSchema(property) ? null : example;
+            return coerceObjectExample(property, example);
         }
         if (CatsModelUtils.isIntegerSchema(property) && example instanceof String s) {
             return parseLongOrNull(s);
@@ -1594,6 +1593,14 @@ public class OpenAPIModelGeneratorV2 {
             return parseBooleanOrNull(s);
         }
         return example;
+    }
+
+    private static Object coerceObjectExample(Schema<?> property, Object example) {
+        Object parsed = parseJsonExample(example, Map.class);
+        if (parsed != null) {
+            return parsed;
+        }
+        return hasNonEmptyProperties(property) || CatsModelUtils.isMapSchema(property) ? null : example;
     }
 
     private static Object parseJsonExample(Object example, Class<?> expectedType) {
@@ -1629,7 +1636,7 @@ public class OpenAPIModelGeneratorV2 {
         }
     }
 
-    private static Boolean parseBooleanOrNull(String s) {
+    private static @Nullable Boolean parseBooleanOrNull(String s) {
         String trimmed = s.trim();
         if ("true".equalsIgnoreCase(trimmed)) {
             return Boolean.TRUE;
@@ -2333,20 +2340,36 @@ public class OpenAPIModelGeneratorV2 {
                 ? property.getExclusiveMinimumValue()
                 : (min != null ? BigDecimal.valueOf(min) : null);
         boolean exclusiveMin = property.getExclusiveMinimumValue() != null || Boolean.TRUE.equals(property.getExclusiveMinimum());
-        if (lower != null && (exclusiveMin ? candidate.compareTo(lower) <= 0 : candidate.compareTo(lower) < 0)) {
+        if (isBelowMinimum(candidate, lower, exclusiveMin)) {
             candidate = candidate.add(step);
         }
         BigDecimal upper = property.getExclusiveMaximumValue() != null
                 ? property.getExclusiveMaximumValue()
                 : (max != null ? BigDecimal.valueOf(max) : null);
         boolean exclusiveMax = property.getExclusiveMaximumValue() != null || Boolean.TRUE.equals(property.getExclusiveMaximum());
-        if (upper != null && (exclusiveMax ? candidate.compareTo(upper) >= 0 : candidate.compareTo(upper) > 0)) {
+        if (isAboveMaximum(candidate, upper, exclusiveMax)) {
             BigDecimal below = candidate.subtract(step);
-            if (lower == null || (exclusiveMin ? below.compareTo(lower) > 0 : below.compareTo(lower) >= 0)) {
+            if (!isBelowMinimum(below, lower, exclusiveMin)) {
                 candidate = below;
             }
         }
         return candidate;
+    }
+
+    private static boolean isBelowMinimum(BigDecimal value, BigDecimal minimum, boolean exclusive) {
+        if (minimum == null) {
+            return false;
+        }
+        int comparison = value.compareTo(minimum);
+        return comparison < 0 || (exclusive && comparison == 0);
+    }
+
+    private static boolean isAboveMaximum(BigDecimal value, BigDecimal maximum, boolean exclusive) {
+        if (maximum == null) {
+            return false;
+        }
+        int comparison = value.compareTo(maximum);
+        return comparison > 0 || (exclusive && comparison == 0);
     }
 
     Map<String, Object> getExampleFromAdditionalPropertiesSchema(String propertyName, Schema property) {

@@ -344,24 +344,23 @@ public class FuzzingDataFactory {
             return null;
         }
         RequestBody requestBody = operation.getRequestBody();
-        if (requestBody.get$ref() != null) {
-            RequestBody resolved = openAPI != null && openAPI.getComponents() != null && openAPI.getComponents().getRequestBodies() != null
-                    ? openAPI.getComponents().getRequestBodies().get(CatsModelUtils.getSimpleRef(requestBody.get$ref()))
-                    : null;
-            if (resolved == null) {
-                Object fromPath = globalContext.getObjectFromPathsReference(requestBody.get$ref());
-                if (fromPath instanceof RequestBody rb) {
-                    resolved = rb;
-                }
-            }
-            if (resolved != null) {
-                requestBody = resolved;
-                if (requestBody.get$ref() != null && globalContext.getObjectFromPathsReference(requestBody.get$ref()) instanceof RequestBody rb) {
-                    requestBody = rb;
-                }
-            }
+        String ref = requestBody.get$ref();
+        if (ref == null) {
+            return requestBody;
         }
-        return requestBody;
+        RequestBody resolved = openAPI != null && openAPI.getComponents() != null && openAPI.getComponents().getRequestBodies() != null
+                ? openAPI.getComponents().getRequestBodies().get(CatsModelUtils.getSimpleRef(ref))
+                : null;
+        if (resolved == null && globalContext.getObjectFromPathsReference(ref) instanceof RequestBody fromPath) {
+            resolved = fromPath;
+        }
+        if (resolved == null) {
+            return requestBody;
+        }
+        if (resolved.get$ref() != null && globalContext.getObjectFromPathsReference(resolved.get$ref()) instanceof RequestBody fromPath) {
+            return fromPath;
+        }
+        return resolved;
     }
 
     /**
@@ -773,30 +772,35 @@ public class FuzzingDataFactory {
                 ? ref.substring(0, ref.length() - "/value".length())
                 : ref;
         Example exampleFromSchemaMap = globalContext.getExampleMap().get(CatsModelUtils.getSimpleRef(normalizedRef));
-
-        if (exampleFromSchemaMap == null && normalizedRef.contains("/value/")) {
-            String[] exampleKeys = normalizedRef.replace("#/components/examples/", "")
-                    .replace("value/", "")
-                    .split("/", -1);
-            if (exampleKeys.length >= 2) {
-                Example parent = globalContext.getExampleMap().get(exampleKeys[0]);
-                if (parent != null && parent.getValue() instanceof ObjectNode obj && obj.has(exampleKeys[1])
-                        && obj.get(exampleKeys[1]).has("value")) {
-                    return obj.get(exampleKeys[1]).get("value").toString();
-                }
-            }
+        if (exampleFromSchemaMap != null) {
+            return exampleFromSchemaMap.getValue();
         }
 
-        if (exampleFromSchemaMap == null) {
-            Object resolved = globalContext.getObjectFromPathsReference(normalizedRef);
-            if (resolved instanceof Example ex) {
-                exampleFromSchemaMap = ex;
-            } else if (resolved != null) {
-                return resolved;
-            }
+        String nestedExample = resolveNestedExampleValue(normalizedRef);
+        if (nestedExample != null) {
+            return nestedExample;
         }
 
-        return exampleFromSchemaMap != null ? exampleFromSchemaMap.getValue() : null;
+        Object resolved = globalContext.getObjectFromPathsReference(normalizedRef);
+        return resolved instanceof Example example ? example.getValue() : resolved;
+    }
+
+    private String resolveNestedExampleValue(String ref) {
+        if (!ref.contains("/value/")) {
+            return null;
+        }
+        String[] exampleKeys = ref.replace("#/components/examples/", "")
+                .replace("value/", "")
+                .split("/", -1);
+        if (exampleKeys.length < 2) {
+            return null;
+        }
+        Example parent = globalContext.getExampleMap().get(exampleKeys[0]);
+        if (parent != null && parent.getValue() instanceof ObjectNode obj && obj.has(exampleKeys[1])
+                && obj.get(exampleKeys[1]).has("value")) {
+            return obj.get(exampleKeys[1]).get("value").toString();
+        }
+        return null;
     }
 
 
@@ -1088,7 +1092,7 @@ public class FuzzingDataFactory {
         if (rootSchema.getProperties() == null) {
             return false;
         }
-        Schema<?> prop = (Schema<?>) rootSchema.getProperties().get(propertyName);
+        Schema<?> prop = rootSchema.getProperties().get(propertyName);
         if (prop == null) {
             return false;
         }

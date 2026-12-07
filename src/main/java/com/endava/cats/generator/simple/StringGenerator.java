@@ -383,20 +383,20 @@ public class StringGenerator {
         int i = 0;
         while (i < regex.length()) {
             char c = regex.charAt(i);
+            int next = i + 1;
             if (c == '\\' && i + 1 < regex.length()) {
-                i += 2;
-                continue;
-            }
-            inCharClass = updateCharClassState(c, inCharClass);
-            if (!inCharClass && matchesLookaroundStart(regex, i, positiveOnly)) {
-                int end = findMatchingParen(regex, i);
-                if (end > i) {
-                    spans.add(new int[]{i, end});
-                    i = end + 1;
-                    continue;
+                next++;
+            } else {
+                inCharClass = updateCharClassState(c, inCharClass);
+                if (!inCharClass && matchesLookaroundStart(regex, i, positiveOnly)) {
+                    int end = findMatchingParen(regex, i);
+                    if (end > i) {
+                        spans.add(new int[]{i, end});
+                        next = end + 1;
+                    }
                 }
             }
-            i++;
+            i = next;
         }
         return spans;
     }
@@ -421,10 +421,11 @@ public class StringGenerator {
     private static int findMatchingParen(String regex, int openIndex) {
         int depth = 0;
         boolean inCharClass = false;
-        for (int i = openIndex; i < regex.length(); i++) {
+        int i = openIndex;
+        while (i < regex.length()) {
             char c = regex.charAt(i);
             if (c == '\\') {
-                i++;
+                i += 2;
                 continue;
             }
             inCharClass = updateCharClassState(c, inCharClass);
@@ -434,6 +435,7 @@ public class StringGenerator {
                     return i;
                 }
             }
+            i++;
         }
         return -1;
     }
