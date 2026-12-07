@@ -3,6 +3,7 @@ package com.endava.cats.fuzzer.headers;
 import com.endava.cats.fuzzer.executor.SimpleExecutor;
 import com.endava.cats.fuzzer.executor.SimpleExecutorContext;
 import com.endava.cats.http.HttpMethod;
+import com.endava.cats.http.ResponseCodeFamily;
 import com.endava.cats.http.ResponseCodeFamilyDynamic;
 import com.endava.cats.http.ResponseCodeFamilyPredefined;
 import com.endava.cats.model.CatsHeader;
@@ -85,7 +86,8 @@ class DummyContentTypeHeadersFuzzerTest {
                 .containsExactlyInAnyOrder("multipart/form-data", "multipart/form-data; charset=UTF-7");
         Assertions.assertThat(contexts).filteredOn(context -> contentType(context).startsWith("multipart/form-data"))
                 .hasSize(2).allSatisfy(context -> {
-                    Assertions.assertThat(context.getExpectedResponseCode()).isEqualTo(ResponseCodeFamilyPredefined.FOURXX);
+                    Assertions.assertThat(context.getExpectedResponseCode()).isEqualTo(ResponseCodeFamilyPredefined.FOURXX_GENERIC);
+                    assertAccepts(context.getExpectedResponseCode(), "400", "406", "413", "415", "422");
                     Assertions.assertThat(context.getExpectedSpecificResponseCode()).isEqualTo("4XX");
                 });
         Assertions.assertThat(contexts).filteredOn(context -> !contentType(context).startsWith("multipart/form-data"))
@@ -108,7 +110,9 @@ class DummyContentTypeHeadersFuzzerTest {
         FuzzingData jsonData = payloadData(HttpMethod.POST, "application/json");
 
         Assertions.assertThat(dummyContentTypeHeadersFuzzer.getResponseCodeFamily(multipartData, headerValue))
-                .isEqualTo(ResponseCodeFamilyPredefined.FOURXX);
+                .isEqualTo(ResponseCodeFamilyPredefined.FOURXX_GENERIC);
+        assertAccepts(dummyContentTypeHeadersFuzzer.getResponseCodeFamily(multipartData, headerValue), "400", "406", "415");
+        assertAccepts(dummyContentTypeHeadersFuzzer.getResponseCodeFamily(jsonData, headerValue), "400", "406", "415");
         Assertions.assertThat(dummyContentTypeHeadersFuzzer.getExpectedResponseCode(multipartData, headerValue))
                 .isEqualTo("4XX");
         Assertions.assertThat(dummyContentTypeHeadersFuzzer.getResponseCodeFamily(jsonData, headerValue))
@@ -133,6 +137,7 @@ class DummyContentTypeHeadersFuzzerTest {
                 .isEqualTo(ResponseCodeFamilyPredefined.FOURXX_MT);
         Assertions.assertThat(dummyContentTypeHeadersFuzzer.getExpectedResponseCode(multipartData, headerValue))
                 .isEqualTo("415");
+        assertAccepts(dummyContentTypeHeadersFuzzer.getResponseCodeFamily(multipartData, headerValue), "406", "415");
     }
 
     @Test
@@ -190,6 +195,11 @@ class DummyContentTypeHeadersFuzzerTest {
         ArgumentCaptor<SimpleExecutorContext> captor = ArgumentCaptor.forClass(SimpleExecutorContext.class);
         Mockito.verify(simpleExecutor, Mockito.atLeastOnce()).execute(captor.capture());
         return captor.getAllValues();
+    }
+
+    private static void assertAccepts(ResponseCodeFamily family, String... codes) {
+        Assertions.assertThat(codes).allSatisfy(code -> Assertions.assertThat(family.matchesAllowedResponseCodes(code))
+                .as("%s accepts %s", family.asString(), code).isTrue());
     }
 
     private static String contentType(SimpleExecutorContext context) {

@@ -77,7 +77,7 @@ public class DummyContentTypeHeadersFuzzer extends BaseSecurityChecksHeadersFuzz
     public ResponseCodeFamily getResponseCodeFamily(FuzzingData data, String headerValue) {
         if (isMultipartWithoutBoundaryOnBodyOperation(data, headerValue)) {
             return data.getPayloadFormat() == PayloadFormat.MULTIPART
-                    ? ResponseCodeFamilyPredefined.FOURXX : MULTIPART_WITHOUT_BOUNDARY_ON_NON_MULTIPART;
+                    ? ResponseCodeFamilyPredefined.FOURXX_GENERIC : MULTIPART_WITHOUT_BOUNDARY_ON_NON_MULTIPART;
         }
         return this.getResponseCodeFamily(data);
     }
