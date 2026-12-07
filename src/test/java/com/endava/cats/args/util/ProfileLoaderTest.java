@@ -39,6 +39,20 @@ class ProfileLoaderTest {
     }
 
     @Test
+    void shouldIncludeAccessPolicyOraclesInSecurityComplianceAndCiOnly() {
+        Assertions.assertThat(profileLoader.getProfile("security").orElseThrow().fuzzers())
+                .contains("AuthenticatedRejectedAsAnonymous", "ResourceExistenceLeakage", "AnonymousAccessWhereDenied");
+        Assertions.assertThat(profileLoader.getProfile("compliance").orElseThrow().fuzzers())
+                .contains("AuthenticatedRejectedAsAnonymous", "ResourceExistenceLeakage", "AnonymousAccessWhereDenied");
+        Assertions.assertThat(profileLoader.getProfile("ci").orElseThrow().fuzzers())
+                .contains("AuthenticatedRejectedAsAnonymous");
+        Assertions.assertThat(profileLoader.getProfile("crash").orElseThrow().fuzzers())
+                .doesNotContain("AuthenticatedRejectedAsAnonymous", "ResourceExistenceLeakage", "AnonymousAccessWhereDenied");
+        Assertions.assertThat(profileLoader.getProfile("coverage").orElseThrow().fuzzers())
+                .doesNotContain("AuthenticatedRejectedAsAnonymous", "ResourceExistenceLeakage", "AnonymousAccessWhereDenied");
+    }
+
+    @Test
     void shouldAppendDecoderAndParserChecksAfterExistingCrashFuzzers() {
         Assertions.assertThat(profileLoader.getProfile("crash").orElseThrow().fuzzers()).endsWith(
                 "Base64DecoderBoundaryFields", "EncodedAuthenticationHeaders", "JsonNestingDepth", "NumericParserBoundaryFields",

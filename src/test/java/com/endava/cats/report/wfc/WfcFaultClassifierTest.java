@@ -47,6 +47,9 @@ class WfcFaultClassifierTest {
             "PathTraversal injection vulnerability detected|CONFIRMED|915",
             "Path normalization ACL bypass|CONFIRMED|927",
             "HEAD bypassed GET authentication|CONFIRMED|928",
+            "Protected endpoint accessible anonymously|CONFIRMED|307",
+            "Resource existence leaked via 403 vs 404|FIRM|304",
+            "Authenticated user rejected as anonymous|FIRM|305",
             "XSS injection vulnerability detected|CONFIRMED|301",
             "Potential SSTI vulnerability detected|TENTATIVE|0",
             "XXE vulnerability detected|TENTATIVE|0"

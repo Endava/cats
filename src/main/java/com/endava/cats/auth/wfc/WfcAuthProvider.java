@@ -63,8 +63,10 @@ public class WfcAuthProvider {
     private final ApiArguments apiArguments;
     private File loadedFile;
     private String loadedAuthName;
+    private List<String> loadedAuthUsers = List.of();
     private AuthenticationInfo selectedAuth;
     private List<AuthenticationInfo> authEntries = List.of();
+    private List<AuthenticationInfo> activeUserEntries = List.of();
     private final Map<String, WfcCredentials> cachedCredentialsByName = new HashMap<>();
     private final Map<String, Long> lastRefreshByName = new HashMap<>();
     private final Map<String, Integer> activeIndexByOperation = new HashMap<>();
@@ -103,6 +105,112 @@ public class WfcAuthProvider {
      */
     public boolean isEnabled() {
         return authArguments.isWfcAuthSupplied();
+    }
+
+    /**
+     * Checks if concurrent multi-identity WFC auth is active ({@code --wfcAuthUsers}).
+     *
+     * @return true when multi-identity mode is enabled
+     */
+    public boolean isMultiIdentityEnabled() {
+        return isEnabled() && authArguments.isWfcAuthUsersSupplied();
+    }
+
+    /**
+     * Returns all active WFC identity names in order (primary first, followed by secondaries).
+     *
+     * @return active identity names, or an empty list when WFC Auth is disabled
+     */
+    public synchronized List<String> getActiveIdentityNames() {
+        if (!isEnabled()) {
+            return List.of();
+        }
+        selectedAuth("");
+        return activeUserEntries.stream().map(AuthenticationInfo::getName).toList();
+    }
+
+    /**
+     * Returns the primary WFC identity name.
+     *
+     * @return primary entry name, or empty string when WFC Auth is disabled
+     */
+    public synchronized String getPrimaryIdentityName() {
+        return getSelectedAuthenticationName();
+    }
+
+    /**
+     * Returns secondary WFC identity names activated for access-policy oracles and probes.
+     *
+     * @return secondary identity names (empty in single-identity mode)
+     */
+    public synchronized List<String> getSecondaryIdentityNames() {
+        if (!isMultiIdentityEnabled()) {
+            return List.of();
+        }
+        List<String> names = getActiveIdentityNames();
+        return names.size() <= 1 ? List.of() : List.copyOf(names.subList(1, names.size()));
+    }
+
+    /**
+     * Checks whether more than one WFC identity is active in this run (either automatically from a multi-entry
+     * {@code --wfcAuth} file without {@code --wfcAuthName}, or explicitly via {@code --wfcAuthUsers}).
+     *
+     * @return true when at least two identities are active
+     */
+    public synchronized boolean hasMultipleActiveIdentities() {
+        return getActiveIdentityNames().size() > 1;
+    }
+
+    /**
+     * Returns active WFC identity names other than the supplied identity, preserving configuration order.
+     *
+     * @param excludedIdentity identity name to exclude (e.g. the resource creator)
+     * @return alternative active identity names
+     */
+    public synchronized List<String> getAlternativeIdentityNames(String excludedIdentity) {
+        return getActiveIdentityNames().stream()
+                .filter(name -> !name.equals(excludedIdentity))
+                .toList();
+    }
+
+    /**
+     * Checks whether the given WFC entry was marked dead after unrecoverable session loss.
+     *
+     * @param entryName WFC entry name
+     * @return true when the entry is dead
+     */
+    public synchronized boolean isEntryDead(String entryName) {
+        return StringUtils.isNotBlank(entryName) && health(entryName) == EntryHealth.DEAD;
+    }
+
+    /**
+     * Checks whether the given contract path and HTTP method correspond to any configured WFC login endpoint.
+     *
+     * @param path   contract path
+     * @param method HTTP method
+     * @return true when any WFC auth entry uses this operation for dynamic login
+     */
+    public synchronized boolean isLoginEndpoint(String path, HttpMethod method) {
+        if (!isEnabled() || StringUtils.isBlank(path) || method == null) {
+            return false;
+        }
+        selectedAuth("");
+        return authEntries.stream()
+                .map(AuthenticationInfo::getLoginEndpointAuth)
+                .filter(Objects::nonNull)
+                .anyMatch(login -> matchesLoginEndpoint(login, path, method));
+    }
+
+    private static boolean matchesLoginEndpoint(LoginEndpoint login, String path, HttpMethod method) {
+        if (login.getVerb() == null || !login.getVerb().value().equalsIgnoreCase(method.name())) {
+            return false;
+        }
+        String endpoint = login.getEndpoint();
+        if (StringUtils.isBlank(endpoint)) {
+            return false;
+        }
+        String normalizedEndpoint = endpoint.startsWith("/") ? endpoint : "/" + endpoint;
+        return normalizedEndpoint.equalsIgnoreCase(path) || path.endsWith(normalizedEndpoint);
     }
 
     /**
@@ -162,6 +270,41 @@ public class WfcAuthProvider {
     }
 
     /**
+     * Resolves WFC auth headers for a specific named entry (primary or secondary), reusing caching,
+     * dynamic login, refresh intervals, and per-entry health tracking.
+     *
+     * @param entryName    WFC auth entry name
+     * @param okHttpClient HTTP client to use for dynamic login
+     * @return headers resolved for the named entry
+     */
+    public synchronized Map<String, String> headersFor(String entryName, OkHttpClient okHttpClient) {
+        return resolveCredentialsForEntry(entryName, okHttpClient).headers();
+    }
+
+    /**
+     * Resolves WFC auth query parameters for a specific named entry (primary or secondary).
+     *
+     * @param entryName    WFC auth entry name
+     * @param okHttpClient HTTP client to use for dynamic login
+     * @return query parameters resolved for the named entry
+     */
+    public synchronized Map<String, String> queryParamsFor(String entryName, OkHttpClient okHttpClient) {
+        return resolveCredentialsForEntry(entryName, okHttpClient).queryParams();
+    }
+
+    /**
+     * Applies WFC auth query parameters for a specific named entry to the supplied URL.
+     *
+     * @param entryName    WFC auth entry name
+     * @param url          starting URL
+     * @param okHttpClient HTTP client to use for dynamic login
+     * @return URL with the entry's auth query parameters applied
+     */
+    public String applyQueryParamsFor(String entryName, String url, OkHttpClient okHttpClient) {
+        return applyQueryParamsToUrl(url, queryParamsFor(entryName, okHttpClient));
+    }
+
+    /**
      * WFC auth header names across all candidate entries when entry switching is active,
      * or for the pinned entry when {@code --wfcAuthName} is specified, without triggering a login request.
      *
@@ -212,6 +355,9 @@ public class WfcAuthProvider {
 
     private List<AuthenticationInfo> candidateEntries() {
         AuthenticationInfo primary = selectedAuth("");
+        if (isMultiIdentityEnabled()) {
+            return activeUserEntries;
+        }
         if (StringUtils.isBlank(authArguments.getWfcAuthName()) && authEntries.size() > 1) {
             return authEntries;
         }
@@ -243,7 +389,7 @@ public class WfcAuthProvider {
         String opKey = operationKey(path, method);
         selectedAuth(opKey);
         recordInitialAuthProgress(statusCode);
-        if (StringUtils.isNotBlank(authArguments.getWfcAuthName()) || authEntries.size() <= 1) {
+        if (isMultiIdentityEnabled() || StringUtils.isNotBlank(authArguments.getWfcAuthName()) || authEntries.size() <= 1) {
             return;
         }
         int currentIdx = activeIndexByOperation.getOrDefault(opKey, lastSuccessfulIndex);
@@ -400,7 +546,7 @@ public class WfcAuthProvider {
         healthByName.put(entryName, EntryHealth.DEAD);
         int deadIndex = authEntries.indexOf(entry(entryName));
         int nextIndex = nextUsableIndex(deadIndex);
-        if (StringUtils.isNotBlank(authArguments.getWfcAuthName()) || nextIndex < 0) {
+        if (isMultiIdentityEnabled() || StringUtils.isNotBlank(authArguments.getWfcAuthName()) || nextIndex < 0) {
             logger.warning("WFC Auth entry {} is no longer usable and no other entry is available; later authenticated results may be unreliable", entryName);
             return;
         }
@@ -430,8 +576,25 @@ public class WfcAuthProvider {
         if (!isEnabled()) {
             return WfcCredentials.empty();
         }
+        return resolveCredentialsForAuth(selectedAuth(opKey), okHttpClient, true, opKey);
+    }
 
-        AuthenticationInfo auth = selectedAuth(opKey);
+    private WfcCredentials resolveCredentialsForEntry(String entryName, OkHttpClient okHttpClient) {
+        if (!isEnabled()) {
+            return WfcCredentials.empty();
+        }
+        if (StringUtils.isBlank(entryName)) {
+            return resolveCredentials(okHttpClient, "");
+        }
+        AuthenticationInfo auth = entry(entryName);
+        if (auth == null) {
+            throw new CatsException("No WFC auth entry named " + entryName);
+        }
+        return resolveCredentialsForAuth(auth, okHttpClient, false, "");
+    }
+
+    private WfcCredentials resolveCredentialsForAuth(AuthenticationInfo auth, OkHttpClient okHttpClient,
+                                                     boolean allowRotation, String opKey) {
         if (auth.getLoginEndpointAuth() == null) {
             return fixedCredentials(auth);
         }
@@ -453,7 +616,10 @@ public class WfcAuthProvider {
         try {
             resolved = login(auth, okHttpClient);
         } catch (CatsException e) {
-            if (!anyLoginSucceeded) {
+            if (!anyLoginSucceeded || !allowRotation) {
+                if (!allowRotation) {
+                    healthByName.put(entryName, EntryHealth.DEAD);
+                }
                 throw e;
             }
             logger.warning("WFC Auth re-login failed for entry {}: {}", entryName, e.getMessage());
@@ -470,28 +636,50 @@ public class WfcAuthProvider {
     private AuthenticationInfo selectedAuth(String opKey) {
         File currentFile = authArguments.getWfcAuthFile();
         String currentAuthName = authArguments.getWfcAuthName();
-        if (selectedAuth == null || !Objects.equals(loadedFile, currentFile) || !Objects.equals(loadedAuthName, currentAuthName)) {
-            Auth config = loader.load(currentFile);
-            authEntries = config.getAuth() == null ? List.of() : List.copyOf(config.getAuth());
-            selectedAuth = loader.select(config, currentAuthName);
-            loadedFile = currentFile;
-            loadedAuthName = currentAuthName;
-            cachedCredentialsByName.clear();
-            lastRefreshByName.clear();
-            activeIndexByOperation.clear();
-            lockedOperations.clear();
-            healthByName.clear();
-            lastSuccessfulIndex = 0;
-            anyLoginSucceeded = false;
-            anyRequestSucceeded = false;
-            anyRequestRejectedBeforeSuccess = false;
-            unauthenticatedBootstrapSucceeded = false;
+        List<String> currentAuthUsers = authArguments.isWfcAuthUsersSupplied()
+                ? authArguments.getNormalizedWfcAuthUsers() : List.of();
+        if (selectedAuth == null || !Objects.equals(loadedFile, currentFile)
+                || !Objects.equals(loadedAuthName, currentAuthName)
+                || !Objects.equals(loadedAuthUsers, currentAuthUsers)) {
+            reloadAuthConfig(currentFile, currentAuthName, currentAuthUsers);
         }
-        if (StringUtils.isBlank(currentAuthName) && authEntries.size() > 1 && StringUtils.isNotBlank(opKey) && !":".equals(opKey)) {
+        if (!isMultiIdentityEnabled() && StringUtils.isBlank(currentAuthName) && authEntries.size() > 1
+                && StringUtils.isNotBlank(opKey) && !":".equals(opKey)) {
             int idx = activeIndexByOperation.getOrDefault(opKey, lastSuccessfulIndex);
             return authEntries.get(Math.floorMod(idx, authEntries.size()));
         }
         return selectedAuth;
+    }
+
+    private void reloadAuthConfig(File currentFile, String currentAuthName, List<String> currentAuthUsers) {
+        Auth config = loader.load(currentFile);
+        authEntries = config.getAuth() == null ? List.of() : List.copyOf(config.getAuth());
+        if (authArguments.isWfcAuthUsersSupplied()) {
+            activeUserEntries = authArguments.isWfcAuthUsersAll()
+                    ? authEntries
+                    : currentAuthUsers.stream().map(name -> loader.select(config, name)).toList();
+            selectedAuth = activeUserEntries.getFirst();
+        } else {
+            selectedAuth = loader.select(config, currentAuthName);
+            activeUserEntries = StringUtils.isBlank(currentAuthName) ? authEntries : List.of(selectedAuth);
+        }
+        loadedFile = currentFile;
+        loadedAuthName = currentAuthName;
+        loadedAuthUsers = currentAuthUsers;
+        resetCachedState();
+    }
+
+    private void resetCachedState() {
+        cachedCredentialsByName.clear();
+        lastRefreshByName.clear();
+        activeIndexByOperation.clear();
+        lockedOperations.clear();
+        healthByName.clear();
+        lastSuccessfulIndex = 0;
+        anyLoginSucceeded = false;
+        anyRequestSucceeded = false;
+        anyRequestRejectedBeforeSuccess = false;
+        unauthenticatedBootstrapSucceeded = false;
     }
 
     private WfcCredentials fixedCredentials(AuthenticationInfo auth) {
@@ -703,7 +891,10 @@ public class WfcAuthProvider {
      * @return URL with WFC auth query params applied
      */
     public String applyQueryParams(String url, OkHttpClient okHttpClient, String path, String method) {
-        Map<String, String> queryParams = getQueryParams(okHttpClient, path, method);
+        return applyQueryParamsToUrl(url, getQueryParams(okHttpClient, path, method));
+    }
+
+    private static String applyQueryParamsToUrl(String url, Map<String, String> queryParams) {
         if (queryParams.isEmpty()) {
             return url;
         }

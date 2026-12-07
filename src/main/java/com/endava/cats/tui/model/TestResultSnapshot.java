@@ -18,7 +18,18 @@ public record TestResultSnapshot(String id, String traceId, String scenario, Str
                                  String path, String contractPath, String fullRequestPath, String server,
                                  boolean validJson, RequestSnapshot request, ResponseSnapshot response,
                                  String replayCommand, String curlCommand,
-                                 List<String> mutationTargets, List<String> resourceCorrelations) {
+                                 List<String> mutationTargets, List<String> resourceCorrelations, String identity) {
+
+    public TestResultSnapshot(String id, String traceId, String scenario, String expectedResult, String result,
+                              String resultReason, String resultDetails, String resultIgnoreDetails, String fuzzer,
+                              String path, String contractPath, String fullRequestPath, String server,
+                              boolean validJson, RequestSnapshot request, ResponseSnapshot response,
+                              String replayCommand, String curlCommand,
+                              List<String> mutationTargets, List<String> resourceCorrelations) {
+        this(id, traceId, scenario, expectedResult, result, resultReason, resultDetails, resultIgnoreDetails,
+                fuzzer, path, contractPath, fullRequestPath, server, validJson, request, response,
+                replayCommand, curlCommand, mutationTargets, resourceCorrelations, null);
+    }
 
     public TestResultSnapshot(String id, String traceId, String scenario, String expectedResult, String result,
                               String resultReason, String resultDetails, String resultIgnoreDetails, String fuzzer,
@@ -27,7 +38,7 @@ public record TestResultSnapshot(String id, String traceId, String scenario, Str
                               String replayCommand) {
         this(id, traceId, scenario, expectedResult, result, resultReason, resultDetails, resultIgnoreDetails,
                 fuzzer, path, contractPath, fullRequestPath, server, validJson, request, response,
-                replayCommand, null, List.of(), List.of());
+                replayCommand, null, List.of(), List.of(), null);
     }
 
     /**
@@ -54,7 +65,7 @@ public record TestResultSnapshot(String id, String traceId, String scenario, Str
                 testCase.getPath(), testCase.getContractPath(), testCase.getFullRequestPath(), testCase.getServer(),
                 testCase.isValidJson(), reqSnapshot,
                 ResponseSnapshot.from(testCase.getResponse(), headers), testCase.getCatsReplay(),
-                headers.curl(testCase), targets, correlations);
+                headers.curl(testCase), targets, correlations, testCase.getIdentity());
     }
 
     /**

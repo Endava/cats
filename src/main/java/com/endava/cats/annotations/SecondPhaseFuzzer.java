@@ -28,7 +28,12 @@ public @interface SecondPhaseFuzzer {
          * After the happy path DELETE requests of a path ran. These are postponed until all paths are fuzzed,
          * so that parent resources remain available while their child paths are fuzzed.
          */
-        PATH_RESOURCES_DELETED
+        PATH_RESOURCES_DELETED,
+        /**
+         * Once after all paths completed first-phase fuzzing and before postponed happy-path DELETEs run,
+         * so cross-operation oracles can inspect outcomes from the full run while created resources still exist.
+         */
+        RUN_COMPLETED
     }
 
     /**

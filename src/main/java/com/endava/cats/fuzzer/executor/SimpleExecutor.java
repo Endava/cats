@@ -12,7 +12,9 @@ import com.google.gson.JsonElement;
 import com.endava.cats.logging.PrettyLogger;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
+import org.apache.commons.lang3.StringUtils;
 
+import java.util.Objects;
 import java.util.Optional;
 
 /**
@@ -150,15 +152,19 @@ public class SimpleExecutor {
                 .validJson(context.isValidJson())
                 .mutationTargets(context.getMutationTargets())
                 .multipartMutation(context.getMultipartMutation())
+                .identity(context.getIdentity())
                 .build();
     }
 
     private static boolean resolveSendsRequestBody(SimpleExecutorContext context) {
         HttpMethod effectiveMethod = context.getHttpMethod();
         boolean sourceSendsBody = FuzzingData.sendsRequestBody(context.getFuzzingData());
-        return effectiveMethod == context.getFuzzingData().getMethod()
-                ? sourceSendsBody
-                : sourceSendsBody && HttpMethod.requiresBody(effectiveMethod);
+        if (effectiveMethod == context.getFuzzingData().getMethod()) {
+            return sourceSendsBody;
+        }
+        boolean crossPathBody = !Objects.equals(context.getPath(), context.getFuzzingData().getPath())
+                && StringUtils.isNotBlank(context.getPayload());
+        return (sourceSendsBody || crossPathBody) && HttpMethod.requiresBody(effectiveMethod);
     }
 
     public void reportDefaultResult(PrettyLogger logger, FuzzingData data, CatsResponse response,

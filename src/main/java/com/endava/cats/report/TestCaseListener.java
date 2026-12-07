@@ -467,6 +467,15 @@ public class TestCaseListener {
     }
 
     /**
+     * Records the authentication identity used for the current test case.
+     *
+     * @param identity identity name (WFC entry name, {@code "headers"}, or {@code "anonymous"})
+     */
+    public void addIdentity(String identity) {
+        currentTestCase().setIdentity(identity);
+    }
+
+    /**
      * Runs an additional service call (e.g. a confirmation replay) without replacing the request, response
      * and detected error leaks already recorded for the current test case.
      *
@@ -478,6 +487,7 @@ public class TestCaseListener {
         CatsRequest request = testCase.getRequest();
         CatsResponse response = testCase.getResponse();
         String fullRequestPath = testCase.getFullRequestPath();
+        String identity = testCase.getIdentity();
         List<String> errorLeaks = testCase.getErrorLeaks();
         try {
             return call.get();
@@ -485,6 +495,7 @@ public class TestCaseListener {
             testCase.setRequest(request);
             testCase.setResponse(response);
             testCase.setFullRequestPath(fullRequestPath);
+            testCase.setIdentity(identity);
             testCase.setErrorLeaks(errorLeaks);
         }
     }

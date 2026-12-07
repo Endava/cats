@@ -34,6 +34,7 @@ public class SessionHealthMonitor {
     private final PrettyLogger logger = PrettyLoggerFactory.getLogger(SessionHealthMonitor.class);
     private final WfcAuthProvider wfcAuthProvider;
     private final Map<String, CredentialHealth> healthByCredential = new HashMap<>();
+    private final Set<String> lostSessions = new HashSet<>();
 
     private record Operation(String path, HttpMethod method) {
         @Override
@@ -77,10 +78,26 @@ public class SessionHealthMonitor {
      * @param credentialsIntact true when the request carried the configured credentials unmodified
      */
     public synchronized void recordOutcome(String path, HttpMethod method, int statusCode, boolean credentialsIntact) {
+        recordOutcome(path, method, statusCode, credentialsIntact, null);
+    }
+
+    /**
+     * Records the outcome of a completed request for an explicit or active identity.
+     *
+     * @param path              contract path
+     * @param method            HTTP method
+     * @param statusCode        HTTP response code
+     * @param credentialsIntact true when the request carried the configured credentials unmodified
+     * @param explicitIdentity  optional explicit identity name when executing multi-identity probes
+     */
+    public synchronized void recordOutcome(String path, HttpMethod method, int statusCode, boolean credentialsIntact,
+                                           String explicitIdentity) {
         if (!credentialsIntact || method == null || method == HttpMethod.OPTIONS) {
             return;
         }
-        String credential = wfcAuthProvider.getActiveEntryName(path, method.name());
+        String credential = explicitIdentity != null && !explicitIdentity.isBlank()
+                ? explicitIdentity
+                : wfcAuthProvider.getActiveEntryName(path, method.name());
         CredentialHealth health = healthByCredential.computeIfAbsent(credential, _ -> new CredentialHealth());
         Operation operation = new Operation(path, method);
         if (ResponseCodeFamily.is2xxCode(statusCode)) {
@@ -91,15 +108,31 @@ public class SessionHealthMonitor {
     }
 
     /**
+     * Checks whether the session for the supplied identity was reported lost without a subsequent recovery.
+     *
+     * @param identity identity name (WFC entry name or {@code "headers"})
+     * @return true when session loss was reported for this identity
+     */
+    public synchronized boolean isSessionLost(String identity) {
+        if (identity == null || identity.isBlank()) {
+            return lostSessions.contains("");
+        }
+        return lostSessions.contains(identity)
+                || ("headers".equals(identity) && lostSessions.contains(""));
+    }
+
+    /**
      * Forgets all observations from a previous run.
      */
     public synchronized void reset() {
         healthByCredential.clear();
+        lostSessions.clear();
     }
 
     private void recordSuccess(String credential, CredentialHealth health, Operation operation) {
         health.knownGoodOperations.add(operation);
         health.resetFailures();
+        lostSessions.remove(credential);
         wfcAuthProvider.recordSessionHealthy(credential);
         health.lastSuccessfulMutation = SAFE_METHODS.contains(operation.method()) ? null : operation;
     }
@@ -136,6 +169,7 @@ public class SessionHealthMonitor {
                 suspect == null ? "" : " after " + suspect + " succeeded");
         health.lastSuccessfulMutation = null;
         health.resetFailures();
+        lostSessions.add(credential);
         if (suspect != null) {
             wfcAuthProvider.reportSessionLost(credential, suspect.path(), suspect.method().name());
         } else {

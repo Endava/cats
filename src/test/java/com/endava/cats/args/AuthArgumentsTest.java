@@ -147,4 +147,74 @@ class AuthArgumentsTest {
         Assertions.assertThat(args.isProxySupplied()).isTrue();
         Assertions.assertThat(args.getProxy().type()).isEqualTo(Proxy.Type.HTTP);
     }
+
+    @Test
+    void shouldParseAndValidateWfcAuthUsers(@TempDir Path tempDir) throws Exception {
+        Path wfcFile = tempDir.resolve("auth.yml");
+        Files.writeString(wfcFile, "auth: []\n");
+        AuthArguments args = new AuthArguments();
+        CommandLine cmd = new CommandLine(args);
+        cmd.parseArgs("--wfcAuth", wfcFile.toString(), "--wfcAuthUsers", "alice, bob, alice");
+
+        Assertions.assertThat(args.isWfcAuthUsersSupplied()).isTrue();
+        Assertions.assertThat(args.isWfcAuthUsersAll()).isFalse();
+        Assertions.assertThat(args.getNormalizedWfcAuthUsers()).containsExactly("alice", "bob");
+        Assertions.assertThatCode(() -> args.validateWfcAuth(cmd.getCommandSpec())).doesNotThrowAnyException();
+
+        AuthArguments allArgs = new AuthArguments();
+        CommandLine allCmd = new CommandLine(allArgs);
+        allCmd.parseArgs("--wfcAuth", wfcFile.toString(), "--wfcAuthUsers", "all");
+        Assertions.assertThat(allArgs.isWfcAuthUsersAll()).isTrue();
+        Assertions.assertThatCode(() -> allArgs.validateWfcAuth(allCmd.getCommandSpec())).doesNotThrowAnyException();
+    }
+
+    @Test
+    void shouldRejectInvalidWfcAuthUsersCombinations(@TempDir Path tempDir) throws Exception {
+        Path wfcFile = tempDir.resolve("auth.yml");
+        Files.writeString(wfcFile, "auth: []\n");
+
+        AuthArguments both = new AuthArguments();
+        CommandLine bothCmd = new CommandLine(both);
+        bothCmd.parseArgs("--wfcAuth", wfcFile.toString(), "--wfcAuthName", "alice", "--wfcAuthUsers", "alice,bob");
+        Assertions.assertThatThrownBy(() -> both.validateWfcAuth(bothCmd.getCommandSpec()))
+                .isInstanceOf(CommandLine.ParameterException.class)
+                .hasMessageContaining("--wfcAuthName", "--wfcAuthUsers");
+
+        AuthArguments missingFile = new AuthArguments();
+        CommandLine missingFileCmd = new CommandLine(missingFile);
+        missingFileCmd.parseArgs("--wfcAuthUsers", "alice,bob");
+        Assertions.assertThatThrownBy(() -> missingFile.validateWfcAuth(missingFileCmd.getCommandSpec()))
+                .isInstanceOf(CommandLine.ParameterException.class)
+                .hasMessageContaining("--wfcAuth");
+
+        AuthArguments mixedAll = new AuthArguments();
+        CommandLine mixedAllCmd = new CommandLine(mixedAll);
+        mixedAllCmd.parseArgs("--wfcAuth", wfcFile.toString(), "--wfcAuthUsers", "all,bob");
+        Assertions.assertThatThrownBy(() -> mixedAll.validateWfcAuth(mixedAllCmd.getCommandSpec()))
+                .isInstanceOf(CommandLine.ParameterException.class)
+                .hasMessageContaining("all");
+    }
+
+    @Test
+    void shouldLoadWfcAuthUsersFromCatsProjectConfig(@TempDir Path tempDir) throws Exception {
+        Path wfcFile = tempDir.resolve("wfc-auth.yml");
+        Files.writeString(wfcFile, "auth: []\n");
+        Path configFile = tempDir.resolve("cats.yml");
+        Files.writeString(configFile, """
+                options:
+                  wfcAuth: wfc-auth.yml
+                  wfcAuthUsers:
+                    - alice
+                    - bob
+                """);
+        var projectConfig = com.endava.cats.config.CatsProjectConfigLoader.load(configFile, true);
+        AuthArguments args = new AuthArguments();
+        CommandLine cmd = new CommandLine(args);
+        cmd.setDefaultValueProvider(new com.endava.cats.config.CatsConfigDefaultProvider(projectConfig));
+        cmd.parseArgs();
+
+        Assertions.assertThat(args.isWfcAuthSupplied()).isTrue();
+        Assertions.assertThat(args.getNormalizedWfcAuthUsers()).containsExactly("alice", "bob");
+        Assertions.assertThatCode(() -> args.validateWfcAuth(cmd.getCommandSpec())).doesNotThrowAnyException();
+    }
 }

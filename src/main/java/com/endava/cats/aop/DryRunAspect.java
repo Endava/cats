@@ -137,11 +137,15 @@ public class DryRunAspect {
             return VersionChecker.CheckResult.builder().build();
         }
         if (declaringClass == WfcAuthProvider.class) {
-            if ("getHeaders".equals(methodName) || "getQueryParams".equals(methodName)) {
+            if ("getHeaders".equals(methodName) || "getQueryParams".equals(methodName)
+                    || "headersFor".equals(methodName) || "queryParamsFor".equals(methodName)) {
                 return Map.of();
             }
             if ("applyQueryParams".equals(methodName)) {
                 return context.getParameters()[0];
+            }
+            if ("applyQueryParamsFor".equals(methodName)) {
+                return context.getParameters()[1];
             }
         }
         return PROCEED;

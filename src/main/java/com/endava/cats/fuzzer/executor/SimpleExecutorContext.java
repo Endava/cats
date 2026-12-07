@@ -130,6 +130,11 @@ public class SimpleExecutorContext {
      */
     String rawRequestTarget;
 
+    /**
+     * Optional WFC auth identity name to use for this call instead of the primary identity.
+     */
+    String identity;
+
     @Builder.Default
     boolean matchResponseResult = true;
 

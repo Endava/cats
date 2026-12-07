@@ -7,6 +7,7 @@ import com.endava.cats.args.FilesArguments;
 import com.endava.cats.args.FilterArguments;
 import com.endava.cats.args.ProcessingArguments;
 import com.endava.cats.args.ReportingArguments;
+import com.endava.cats.auth.session.AccessOutcomeLedger;
 import com.endava.cats.auth.session.SessionHealthMonitor;
 import com.endava.cats.auth.wfc.WfcAuthProvider;
 import com.endava.cats.dsl.DynamicValueResolver;
@@ -80,6 +81,7 @@ import java.util.Base64;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -116,10 +118,18 @@ public class ServiceCaller {
     private final RuntimeResourcePool runtimeResourcePool;
     private final FilterArguments filterArguments;
     private final SessionHealthMonitor sessionHealthMonitor;
+    private final AccessOutcomeLedger accessOutcomeLedger;
     OkHttpClient okHttpClient;
 
     private RateLimiter rateLimiter;
     private RateLimitRetryPolicy rateLimitRetryPolicy;
+
+    public ServiceCaller(TestCaseListener lr, FilesArguments filesArguments, AuthArguments authArguments, ApiArguments apiArguments, ProcessingArguments processingArguments,
+                         ReportingArguments reportingArguments, WfcAuthProvider wfcAuthProvider, RuntimeResourcePool runtimeResourcePool, FilterArguments filterArguments,
+                         SessionHealthMonitor sessionHealthMonitor) {
+        this(lr, filesArguments, authArguments, apiArguments, processingArguments, reportingArguments,
+                wfcAuthProvider, runtimeResourcePool, filterArguments, sessionHealthMonitor, new AccessOutcomeLedger());
+    }
 
     /**
      * Constructs a new {@code ServiceCaller} with the specified parameters.
@@ -130,11 +140,12 @@ public class ServiceCaller {
      * @param apiArguments        The API arguments.
      * @param processingArguments The processing arguments.
      * @param sessionHealthMonitor Detects mid-run session loss from response codes.
+     * @param accessOutcomeLedger Records per-(operation, identity) access outcomes for policy oracles.
      */
     @Inject
     public ServiceCaller(TestCaseListener lr, FilesArguments filesArguments, AuthArguments authArguments, ApiArguments apiArguments, ProcessingArguments processingArguments,
                          ReportingArguments reportingArguments, WfcAuthProvider wfcAuthProvider, RuntimeResourcePool runtimeResourcePool, FilterArguments filterArguments,
-                         SessionHealthMonitor sessionHealthMonitor) {
+                         SessionHealthMonitor sessionHealthMonitor, AccessOutcomeLedger accessOutcomeLedger) {
         this.testCaseListener = lr;
         this.filesArguments = filesArguments;
         this.authArguments = authArguments;
@@ -145,6 +156,7 @@ public class ServiceCaller {
         this.runtimeResourcePool = runtimeResourcePool;
         this.filterArguments = filterArguments;
         this.sessionHealthMonitor = sessionHealthMonitor;
+        this.accessOutcomeLedger = accessOutcomeLedger;
         if (apiArguments != null && apiArguments.getMaxRequestsPerMinute() > 0) {
             this.initRateLimiter();
         }
@@ -304,6 +316,8 @@ public class ServiceCaller {
             catsRequest.setUrl(url);
             catsRequest.setRawRequestTarget(rawRequestTarget);
             this.recordRequest(catsRequest);
+            AccessOutcomeLedger.Identity requestIdentity = classifyRequestIdentity(data, catsRequest);
+            this.recordRequestIdentity(data, requestIdentity);
 
             logger.note("Final list of request headers: {}", SensitiveDataPolicy.maskHeadersForDisplay(headers, reportingArguments));
             logger.note("Final payload: {}", SensitiveDataPolicy.maskPayloadForDisplay(processedPayload, reportingArguments));
@@ -311,13 +325,19 @@ public class ServiceCaller {
 
             startTime = System.currentTimeMillis();
             CatsResponse response = this.callService(catsRequest, data.getResponseValidationFields());
-            if (!data.hasDeclaredMutation()) {
+            if (!data.hasDeclaredMutation() && !isExplicitSecondaryIdentity(data)) {
                 wfcAuthProvider.recordOutcome(
                         data.getRelativePath(), data.getHttpMethod() == null ? "" : data.getHttpMethod().name(),
                         response.getResponseCode());
             }
-            sessionHealthMonitor.recordOutcome(data.getRelativePath(), data.getHttpMethod(), response.getResponseCode(),
-                    hasIntactCredentials(data));
+            if (StringUtils.isNotBlank(data.getIdentity())) {
+                sessionHealthMonitor.recordOutcome(data.getRelativePath(), data.getHttpMethod(), response.getResponseCode(),
+                        hasIntactCredentials(data), data.getIdentity());
+            } else {
+                sessionHealthMonitor.recordOutcome(data.getRelativePath(), data.getHttpMethod(), response.getResponseCode(),
+                        hasIntactCredentials(data));
+            }
+            this.recordAccessOutcome(data, catsRequest, response, requestIdentity, resolvedRequest.pathParamsPayload());
             if (shouldRetryWithoutAuthentication(data, catsRequest, response)) {
                 response = retryWithoutAuthentication(catsRequest, data, response);
             }
@@ -402,9 +422,159 @@ public class ServiceCaller {
         return switch (target.location()) {
             case HTTP_METHOD, PATH -> true;
             case HEADER -> isAuthenticationHeader(target.name());
-            case QUERY -> wfcAuthProvider.getAuthenticationQueryParamNames().contains(target.name());
+            case QUERY -> wfcAuthProvider != null && wfcAuthProvider.getAuthenticationQueryParamNames().contains(target.name());
             default -> false;
         };
+    }
+
+    AccessOutcomeLedger.Identity classifyRequestIdentity(ServiceData data, CatsRequest catsRequest) {
+        if (StringUtils.isNotBlank(data.getRawRequestTarget()) || hasHttpMethodMutation(data)) {
+            return AccessOutcomeLedger.Identity.tampered();
+        }
+        boolean hasAuth = hasRequestAuthenticationHeaders(catsRequest) || hasRequestAuthenticationQueryParams(catsRequest);
+        if (!hasAuth) {
+            return AccessOutcomeLedger.Identity.anonymous();
+        }
+        if (!hasIntactAuthCredentials(data)) {
+            return AccessOutcomeLedger.Identity.tampered();
+        }
+        return AccessOutcomeLedger.Identity.identified(resolveIdentityName(data));
+    }
+
+    private void recordRequestIdentity(ServiceData data, AccessOutcomeLedger.Identity identity) {
+        if (identity instanceof AccessOutcomeLedger.Identity.Identified identified) {
+            testCaseListener.addIdentity(identified.name());
+        } else if (identity.isAnonymous() && hasConfiguredAuthentication(data)) {
+            testCaseListener.addIdentity(identity.label());
+        }
+    }
+
+    private boolean hasConfiguredAuthentication(ServiceData data) {
+        if ((wfcAuthProvider != null && wfcAuthProvider.isEnabled())
+                || (authArguments != null && authArguments.isBasicAuthSupplied())) {
+            return true;
+        }
+        Map<String, Object> suppliedHeaders = Objects.requireNonNullElse(resolveHeadersForOperation(data), Map.of());
+        return suppliedHeaders.keySet().stream().anyMatch(this::isAuthenticationHeader)
+                || data.getHeaders().stream().anyMatch(h -> isAuthenticationHeader(h.getName()));
+    }
+
+    private boolean isExplicitSecondaryIdentity(ServiceData data) {
+        if (StringUtils.isBlank(data.getIdentity()) || wfcAuthProvider == null || !wfcAuthProvider.isEnabled()) {
+            return false;
+        }
+        return !data.getIdentity().equals(wfcAuthProvider.getPrimaryIdentityName());
+    }
+
+    private boolean hasHttpMethodMutation(ServiceData data) {
+        return data.getAllMutationTargets().stream()
+                .anyMatch(target -> target.location() == RequestTarget.Location.HTTP_METHOD);
+    }
+
+    private boolean hasIntactAuthCredentials(ServiceData data) {
+        return data.isAddUserHeaders()
+                && data.getSkippedHeaders().stream().noneMatch(this::isAuthenticationHeader)
+                && data.getAllMutationTargets().stream().noneMatch(this::isAuthCredentialMutation);
+    }
+
+    private boolean isAuthCredentialMutation(RequestTarget target) {
+        return switch (target.location()) {
+            case HTTP_METHOD -> true;
+            case HEADER -> isAuthenticationHeader(target.name());
+            case QUERY -> wfcAuthProvider != null && wfcAuthProvider.getAuthenticationQueryParamNames().contains(target.name());
+            default -> false;
+        };
+    }
+
+    private boolean hasRequestAuthenticationQueryParams(CatsRequest catsRequest) {
+        if (wfcAuthProvider == null || StringUtils.isBlank(catsRequest.getUrl())) {
+            return false;
+        }
+        Set<String> authQueryParams = wfcAuthProvider.getAuthenticationQueryParamNames();
+        if (authQueryParams.isEmpty()) {
+            return false;
+        }
+        HttpUrl parsed = HttpUrl.parse(catsRequest.getUrl());
+        return parsed != null && authQueryParams.stream().anyMatch(name -> parsed.queryParameter(name) != null);
+    }
+
+    private String resolveIdentityName(ServiceData data) {
+        if (StringUtils.isNotBlank(data.getIdentity())) {
+            return data.getIdentity().trim();
+        }
+        if (wfcAuthProvider != null && wfcAuthProvider.isEnabled()) {
+            String method = data.getHttpMethod() == null ? "" : data.getHttpMethod().name();
+            String active = wfcAuthProvider.getActiveEntryName(data.getRelativePath(), method);
+            if (StringUtils.isNotBlank(active)) {
+                return active;
+            }
+        }
+        return "headers";
+    }
+
+    private void recordAccessOutcome(ServiceData data, CatsRequest catsRequest, CatsResponse response,
+                                     AccessOutcomeLedger.Identity identity, String pathParamsPayload) {
+        if (accessOutcomeLedger == null || isWfcAuthBootstrapInProgress()) {
+            return;
+        }
+        String contractPath = StringUtils.defaultIfBlank(data.getContractPath(), data.getRelativePath());
+        List<KeyValuePair<String, Object>> strippedHeaders = catsRequest.getHeaders() == null ? List.of()
+                : catsRequest.getHeaders().stream()
+                        .filter(header -> !this.isAuthenticationHeader(header.getKey()))
+                        .toList();
+        Map<String, String> pathParamValues = extractPathParamValues(contractPath, catsRequest.getUrl());
+        boolean unmodified = !data.hasDeclaredMutation() && data.isAddUserHeaders() && data.getSkippedHeaders().isEmpty();
+        accessOutcomeLedger.record(new AccessOutcomeLedger.Observation(
+                new AccessOutcomeLedger.Operation(contractPath, data.getHttpMethod()),
+                identity,
+                response.getResponseCode(),
+                catsRequest.getUrl(),
+                strippedHeaders,
+                catsRequest.getPayload(),
+                pathParamsPayload,
+                pathParamValues,
+                unmodified,
+                System.currentTimeMillis()));
+    }
+
+    private boolean isWfcAuthBootstrapInProgress() {
+        return wfcAuthProvider != null && wfcAuthProvider.isEnabled() && !wfcAuthProvider.hasAnyRequestSucceeded();
+    }
+
+    private Map<String, String> extractPathParamValues(String contractPath, String requestUrl) {
+        if (StringUtils.isAnyBlank(contractPath, requestUrl) || !contractPath.contains("{")) {
+            return Map.of();
+        }
+        try {
+            String rawPath = URI.create(requestUrl).getRawPath();
+            if (StringUtils.isBlank(rawPath)) {
+                return Map.of();
+            }
+            String basePath = extractServerBasePath(apiArguments.getServer());
+            String relativePath = !basePath.isEmpty() && rawPath.startsWith(basePath + "/")
+                    ? rawPath.substring(basePath.length()) : rawPath;
+            return matchPathTemplateValues(contractPath, relativePath);
+        } catch (IllegalArgumentException _) {
+            return Map.of();
+        }
+    }
+
+    private static Map<String, String> matchPathTemplateValues(String template, String actualPath) {
+        String[] templateSegments = template.split("/", -1);
+        String[] actualSegments = actualPath.split("/", -1);
+        if (templateSegments.length != actualSegments.length) {
+            return Map.of();
+        }
+        Map<String, String> values = new LinkedHashMap<>();
+        for (int i = 0; i < templateSegments.length; i++) {
+            String seg = templateSegments[i];
+            if (seg.startsWith("{") && seg.endsWith("}") && seg.length() > 2) {
+                values.put(seg.substring(1, seg.length() - 1), actualSegments[i]);
+            } else if (!seg.equals(actualSegments[i])) {
+                return Map.of();
+            }
+        }
+        return values.isEmpty() ? Map.of() : Map.copyOf(values);
     }
 
     private RuntimeResourcePool.ResolvedHeaders enrichHeadersWithRuntimeResources(
@@ -1239,9 +1409,17 @@ public class ServiceCaller {
     }
 
     private void addWfcAuthHeaders(ServiceData data, List<KeyValuePair<String, Object>> headers) {
-        String method = data.getHttpMethod() == null ? "" : data.getHttpMethod().name();
-        wfcAuthProvider.getHeaders(okHttpClient, data.getRelativePath(), method)
-                .entrySet().stream().filter(entry -> !data.isFuzzedHeader(entry.getKey()))
+        if (wfcAuthProvider == null) {
+            return;
+        }
+        Map<String, String> wfcHeaders;
+        if (StringUtils.isNotBlank(data.getIdentity()) && wfcAuthProvider.isEnabled()) {
+            wfcHeaders = wfcAuthProvider.headersFor(data.getIdentity(), okHttpClient);
+        } else {
+            String method = data.getHttpMethod() == null ? "" : data.getHttpMethod().name();
+            wfcHeaders = wfcAuthProvider.getHeaders(okHttpClient, data.getRelativePath(), method);
+        }
+        wfcHeaders.entrySet().stream().filter(entry -> !data.isFuzzedHeader(entry.getKey()))
                 .forEach(entry -> replaceHeaderWithUserSuppliedHeader(headers, entry.getKey(), entry.getValue()));
     }
 
@@ -1249,6 +1427,9 @@ public class ServiceCaller {
         if (wfcAuthProvider == null || wfcAuthProvider.getAuthenticationQueryParamNames().stream()
                 .anyMatch(param -> data.isFuzzedField(param, RequestTarget.Location.QUERY))) {
             return url;
+        }
+        if (StringUtils.isNotBlank(data.getIdentity()) && wfcAuthProvider.isEnabled()) {
+            return wfcAuthProvider.applyQueryParamsFor(data.getIdentity(), url, okHttpClient);
         }
         String method = data.getHttpMethod() == null ? "" : data.getHttpMethod().name();
         return wfcAuthProvider.applyQueryParams(url, okHttpClient, data.getRelativePath(), method);

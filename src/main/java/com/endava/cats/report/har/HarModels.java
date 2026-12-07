@@ -66,6 +66,9 @@ public final class HarModels {
     public record HarTimings(long send, @SerializedName("wait") long waitTime, long receive) {
     }
 
-    public record HarCatsMetadata(String testId, String fuzzer, String result, String resultReason) {
+    public record HarCatsMetadata(String testId, String fuzzer, String result, String resultReason, String identity) {
+        public HarCatsMetadata(String testId, String fuzzer, String result, String resultReason) {
+            this(testId, fuzzer, result, resultReason, null);
+        }
     }
 }

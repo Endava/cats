@@ -14,6 +14,8 @@ import com.endava.cats.args.ReportingArguments;
 import com.endava.cats.args.SecurityFuzzerArguments;
 import com.endava.cats.args.StopArguments;
 import com.endava.cats.args.UserArguments;
+import com.endava.cats.auth.session.AccessOutcomeLedger;
+import com.endava.cats.auth.session.SessionHealthMonitor;
 import com.endava.cats.auth.wfc.WfcAuthProvider;
 import com.endava.cats.command.model.CatsRunJsonOutput;
 import com.endava.cats.command.model.CommandContext;
@@ -236,6 +238,12 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
 
     @Inject
     WfcAuthProvider wfcAuthProvider;
+
+    @Inject
+    AccessOutcomeLedger accessOutcomeLedger;
+
+    @Inject
+    SessionHealthMonitor sessionHealthMonitor;
 
     @Inject
     RandomFuzzer randomFuzzer;
@@ -549,8 +557,10 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
         }
         globalContext.init(openAPI, processingArguments.getContentType(), filesArguments.getFuzzConfigProperties(), catsConfiguration,
                 filesArguments.getErrorLeaksKeywordsList(), refs);
+        List<String> activeIdentities = wfcAuthProvider != null && wfcAuthProvider.isEnabled()
+                ? wfcAuthProvider.getActiveIdentityNames() : List.of();
         executionEventPublisher.publish(new CatsExecutionEvent.ConfigurationLoaded(Instant.now(),
-                RunConfigurationSnapshot.from(catsConfiguration, ignoreArguments != null && ignoreArguments.isBlackbox())));
+                RunConfigurationSnapshot.from(catsConfiguration, ignoreArguments != null && ignoreArguments.isBlackbox(), activeIdentities)));
 
         logger.debug("Fuzzers custom configuration: {}", globalContext.getFuzzersConfiguration());
         logger.debug("Schemas: {}", globalContext.getSchemaMap().keySet());
@@ -590,10 +600,18 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
         // just for getting the terminal width
         CatsRandom.initRandom(processingArguments.getSeed());
         runtimeResourcePool.clear();
+        if (accessOutcomeLedger != null) {
+            accessOutcomeLedger.clear();
+        }
+        if (sessionHealthMonitor != null) {
+            sessionHealthMonitor.reset();
+        }
         filterArguments.clearCaches();
         ConsoleUtils.initTerminalWidth(spec);
         reportingArguments.processLogData();
         authArguments.getEnvironmentVariables();
+        authArguments.validateWfcAuth(spec);
+        validateWfcAuthUsersEntries();
         apiArguments.validateRequired(spec);
         processingArguments.validatePreseedCollectionGets(spec);
         processingArguments.validateInteractionStrength(spec);
@@ -627,6 +645,18 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
         filterArguments.applyProfile(spec);
     }
 
+    private void validateWfcAuthUsersEntries() {
+        if (wfcAuthProvider == null || !wfcAuthProvider.isMultiIdentityEnabled()) {
+            return;
+        }
+        try {
+            wfcAuthProvider.getActiveIdentityNames();
+        } catch (CatsException e) {
+            CommandLine commandLine = spec != null ? spec.commandLine() : new CommandLine(this);
+            throw new CommandLine.ParameterException(commandLine, e.getMessage(), e);
+        }
+    }
+
     private void printConfiguration(OpenAPI openAPI) {
         logger.config("OpenAPI specs: {}", AnsiUtils.blue(apiArguments.getContract()));
         logger.config("API base url: {}", AnsiUtils.blue(apiArguments.getServer()));
@@ -645,7 +675,16 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
         }
         if (wfcAuthProvider.isEnabled()) {
             logger.config("WFC Auth file: {}", AnsiUtils.blue(authArguments.getWfcAuthFile()));
-            logger.config("WFC Auth entry: {}", AnsiUtils.blue(wfcAuthProvider.getSelectedAuthenticationName()));
+            if (wfcAuthProvider.isMultiIdentityEnabled()) {
+                logger.config("WFC Auth identities: {} (primary: {})",
+                        AnsiUtils.blue(wfcAuthProvider.getActiveIdentityNames()),
+                        AnsiUtils.blue(wfcAuthProvider.getPrimaryIdentityName()));
+            } else if (wfcAuthProvider.hasMultipleActiveIdentities()) {
+                logger.config("WFC Auth entries: {} (fallback rotation; multi-identity oracles active)",
+                        AnsiUtils.blue(wfcAuthProvider.getActiveIdentityNames()));
+            } else {
+                logger.config("WFC Auth entry: {}", AnsiUtils.blue(wfcAuthProvider.getSelectedAuthenticationName()));
+            }
         }
         logger.config("{} configured fuzzers out of {} total fuzzers (profile: {})",
                 AnsiUtils.blue(filterArguments.getFirstPhaseFuzzersForPath().size() + filterArguments.getSecondPhaseFuzzers().size()),

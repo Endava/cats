@@ -34,7 +34,8 @@ public enum SecurityFindingType {
     XXE(true, "XXE vulnerability detected", "Potential XXE vulnerability detected",
             "Potential XXE DoS vulnerability detected", "XXE injection vulnerability detected"),
     PATH_NORMALIZATION_ACL_BYPASS(true, Reason.PATH_NORMALIZATION_ACL_BYPASS.value()),
-    HEAD_AUTH_BYPASS(true, Reason.HEAD_AUTH_BYPASS.value());
+    HEAD_AUTH_BYPASS(true, Reason.HEAD_AUTH_BYPASS.value()),
+    ANONYMOUS_ACCESS_WHERE_DENIED(true, Reason.ANONYMOUS_ACCESS_WHERE_DENIED.value());
 
     private static final Map<String, SecurityFindingType> BY_REASON = Arrays.stream(values())
             .flatMap(type -> type.reasons.stream().map(reason -> Map.entry(reason, type)))

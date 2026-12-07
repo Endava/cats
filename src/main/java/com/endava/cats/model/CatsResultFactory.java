@@ -339,6 +339,9 @@ public interface CatsResultFactory {
         HEAD_GET_CONTENT_TYPE_MISMATCH("HEAD and GET Content-Type mismatch", "A 2xx HEAD response returned a different media type than a 2xx GET on the same endpoint (RFC 9110 section 9.3.2)"),
         HEAD_AUTH_BYPASS("HEAD bypassed GET authentication", "Unauthenticated HEAD returned 2xx while unauthenticated GET on the same endpoint was rejected with 401 or 403"),
         PATH_NORMALIZATION_ACL_BYPASS("Path normalization ACL bypass", "A non-canonical path variant (such as dot-segments, matrix parameters, or double slashes) returned 2xx while the canonical path was rejected with 401 or 403"),
+        AUTHENTICATED_REJECTED_AS_ANONYMOUS("Authenticated user rejected as anonymous", "A request carrying proven-valid credentials received 401 Unauthorized instead of 403 Forbidden, while the same credentials succeeded on another protected operation (RFC 9110 section 15.5.2)"),
+        RESOURCE_EXISTENCE_LEAKED("Resource existence leaked via 403 vs 404", "A GET item endpoint returned 403 Forbidden for one resource identifier and 404 Not Found for another, allowing callers to enumerate which resources exist (RFC 9110 section 15.5.4)"),
+        ANONYMOUS_ACCESS_WHERE_DENIED("Protected endpoint accessible anonymously", "An operation that returned 401 or 403 to proven-valid credentials returned 2xx when credentials were removed"),
         RATE_LIMITED("Rate limited", "The API kept answering 429 Too Many Requests after N retries; the test verdict is unknown");
 
 

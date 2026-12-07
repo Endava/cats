@@ -88,6 +88,7 @@ class TestCaseExporterSarifTest {
         tc2.setFuzzer("SqlInjectionInStringFieldsFuzzer");
         tc2.setContractPath("/pets");
         tc2.setPath("/pets");
+        tc2.setIdentity("alice");
         tc2.setRequest(CatsRequest.builder().httpMethod("POST").url("http://localhost:8080/pets").payload("{}").build());
         tc2.setResponse(CatsResponse.builder().responseCode(500).responseTimeInMs(33).body("{\"err\":\"fail\"}").build());
 
@@ -131,6 +132,8 @@ class TestCaseExporterSarifTest {
         JsonObject firstResult = results.get(0).getAsJsonObject();
         Assertions.assertThat(firstResult.getAsJsonObject("properties").get("problemId").getAsString())
                 .isEqualTo("a1b2c3d4");
+        Assertions.assertThat(firstResult.getAsJsonObject("properties").get("identity").getAsString())
+                .isEqualTo("alice");
         JsonObject region = firstResult
                 .getAsJsonArray("locations").get(0).getAsJsonObject()
                 .getAsJsonObject("physicalLocation")
@@ -138,5 +141,62 @@ class TestCaseExporterSarifTest {
         Assertions.assertThat(region.get("startLine").getAsInt()).isGreaterThan(1);
         Assertions.assertThat(sarifExporter.getSpecificHelperFiles()).isEmpty();
         Assertions.assertThat(sarifExporter.getSummaryReportTitle()).isEqualTo(TestCaseExporterSarif.SARIF_REPORT_FILE);
+    }
+
+    @Test
+    void shouldExportWfc304305307AndIdentityIntoSarifAndSupportBlackboxFor307() throws Exception {
+        ReportingArguments reportingArguments = new ReportingArguments();
+        CatsGlobalContext globalContext = new CatsGlobalContext();
+        CatsConfiguration config = new CatsConfiguration("15.1.0", "src/test/resources/petstore.yml",
+                "http://localhost:8080", List.of(HttpMethod.GET), 10, 100, 1, 1);
+        globalContext.init(OpenApiUtils.readOpenApi("src/test/resources/petstore.yml"),
+                List.of("application/json"), new Properties(), config, Set.of(), Set.of());
+
+        CatsTestCase tc304 = accessPolicyTestCase("Test 1", "warn",
+                com.endava.cats.model.CatsResultFactory.Reason.RESOURCE_EXISTENCE_LEAKED.value(),
+                "ResourceExistenceLeakageFuzzer", 403, "bob", null);
+        CatsTestCase tc305 = accessPolicyTestCase("Test 2", "warn",
+                com.endava.cats.model.CatsResultFactory.Reason.AUTHENTICATED_REJECTED_AS_ANONYMOUS.value(),
+                "AuthenticatedRejectedAsAnonymousFuzzer", 401, "alice", null);
+        CatsTestCase tc307 = accessPolicyTestCase("Test 3", "error",
+                com.endava.cats.model.CatsResultFactory.Reason.ANONYMOUS_ACCESS_WHERE_DENIED.value(),
+                "AnonymousAccessWhereDeniedFuzzer", 200, "anonymous", com.endava.cats.model.FindingConfidence.CONFIRMED);
+
+        List<CatsTestCaseSummary> summaries = List.of(
+                CatsTestCaseSummary.fromCatsTestCase(tc304),
+                CatsTestCaseSummary.fromCatsTestCase(tc305),
+                CatsTestCaseSummary.fromCatsTestCase(tc307));
+
+        var sarifLog = com.endava.cats.report.sarif.SarifReportBuilder.build(
+                summaries,
+                new com.endava.cats.report.sarif.SarifReportBuilder.SarifBuildContext(
+                        "15.1.0", "src/test/resources/petstore.yml", null, reportingArguments));
+
+        var results = sarifLog.runs().getFirst().results();
+        Assertions.assertThat(results).hasSize(3);
+        Assertions.assertThat(results).extracting(r -> r.properties().get("wfcFaultCode"))
+                .containsExactlyInAnyOrder(304, 305, 307);
+        Assertions.assertThat(results).extracting(r -> r.properties().get("identity"))
+                .containsExactlyInAnyOrder("bob", "alice", "anonymous");
+        Assertions.assertThat(com.endava.cats.report.security.SecurityFindingClassifier.isHighSeverity(
+                com.endava.cats.model.FindingEvidence.from(CatsTestCaseSummary.fromCatsTestCase(tc307)))).isTrue();
+    }
+
+    private static CatsTestCase accessPolicyTestCase(String id, String result, String reason, String fuzzer,
+                                                     int status, String identity,
+                                                     com.endava.cats.model.FindingConfidence confidence) {
+        CatsTestCase tc = new CatsTestCase();
+        tc.setTestId(id);
+        tc.setScenario(reason);
+        tc.setResult(result);
+        tc.setResultReason(reason);
+        tc.setFuzzer(fuzzer);
+        tc.setContractPath("/pets/{id}");
+        tc.setPath("/pets/{id}");
+        tc.setIdentity(identity);
+        tc.setConfidence(confidence);
+        tc.setRequest(CatsRequest.builder().httpMethod("GET").url("http://localhost:8080/pets/1").build());
+        tc.setResponse(CatsResponse.builder().responseCode(status).responseTimeInMs(5).body("{}").build());
+        return tc;
     }
 }

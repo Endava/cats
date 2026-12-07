@@ -60,6 +60,7 @@ public class CatsTestCase {
     private String fullRequestPath;
     private String contractPath;
     private String server;
+    private String identity;
     private final RequestProvenance requestProvenance = new RequestProvenance();
 
     @Exclude
@@ -169,6 +170,10 @@ public class CatsTestCase {
      */
     public boolean hasConfidence() {
         return confidence != null;
+    }
+
+    public boolean hasIdentity() {
+        return StringUtils.isNotBlank(identity);
     }
 
     /**

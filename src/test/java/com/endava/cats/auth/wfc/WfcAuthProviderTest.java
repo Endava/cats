@@ -554,6 +554,123 @@ class WfcAuthProviderTest {
         Assertions.assertThat(provider.shouldRetryUnresolvedSeeds()).isTrue();
     }
 
+    @Test
+    void shouldResolveMultipleIdentitiesWithoutFallbackRotation() throws IOException {
+        File cfg = config("""
+                auth:
+                  - name: alice
+                    fixedHeaders:
+                      - name: Authorization
+                        value: Bearer alice-token
+                  - name: bob
+                    fixedHeaders:
+                      - name: Authorization
+                        value: Bearer bob-token
+                  - name: queryUser
+                    loginEndpointAuth:
+                      externalEndpointURL: https://login.example.com/token
+                      verb: GET
+                      token:
+                        extractFrom: header
+                        extractSelector: X-Access-Token
+                        sendIn: query
+                        sendName: api_key
+                """);
+        enableMultiUsers(cfg, List.of("alice", "bob", "queryUser"), false);
+
+        Assertions.assertThat(provider.isMultiIdentityEnabled()).isTrue();
+        Assertions.assertThat(provider.getPrimaryIdentityName()).isEqualTo("alice");
+        Assertions.assertThat(provider.getSecondaryIdentityNames()).containsExactly("bob", "queryUser");
+        Assertions.assertThat(provider.getActiveIdentityNames()).containsExactly("alice", "bob", "queryUser");
+        Assertions.assertThat(provider.getAuthenticationHeaderNames()).containsExactly("Authorization");
+        Assertions.assertThat(provider.getAuthenticationQueryParamNames()).containsExactly("api_key");
+
+        provider.recordOutcome("/admin", "GET", 403);
+        provider.recordOutcome("/admin", "GET", 401);
+        Assertions.assertThat(provider.getActiveEntryName("/admin", "GET")).isEqualTo("alice");
+        Assertions.assertThat(provider.getHeaders(null, "/admin", "GET")).containsEntry("Authorization", "Bearer alice-token");
+
+        Assertions.assertThat(provider.headersFor("bob", null)).containsEntry("Authorization", "Bearer bob-token");
+        OkHttpClient client = successfulClient("", Map.of("X-Access-Token", "q-secret"));
+        Assertions.assertThat(provider.queryParamsFor("queryUser", client)).containsEntry("api_key", "q-secret");
+        Assertions.assertThat(provider.applyQueryParamsFor("queryUser", "https://api.example.com/orders", client))
+                .isEqualTo("https://api.example.com/orders?api_key=q-secret");
+    }
+
+    @Test
+    void shouldSupportWfcAuthUsersAllAndDynamicLoginForSecondaryIdentity() throws IOException {
+        File cfg = multiUserConfig();
+        enableMultiUsers(cfg, List.of("all"), true);
+        Mockito.when(apiArguments.getServer()).thenReturn("https://example.com");
+
+        Assertions.assertThat(provider.getActiveIdentityNames()).containsExactly("user1", "user2", "static", "external");
+        Assertions.assertThat(provider.hasMultipleActiveIdentities()).isTrue();
+        Assertions.assertThat(provider.getAlternativeIdentityNames("user1")).containsExactly("user2", "static", "external");
+        Assertions.assertThat(provider.getPrimaryIdentityName()).isEqualTo("user1");
+        Assertions.assertThat(provider.getSecondaryIdentityNames()).containsExactly("user2", "static", "external");
+
+        OkHttpClient client = Mockito.mock(OkHttpClient.class);
+        Call call1 = Mockito.mock(Call.class);
+        Call call2 = Mockito.mock(Call.class);
+        Response resp1 = response("{\"accessToken\":\"tok-u1\"}", Map.of());
+        Response resp2 = response("{\"accessToken\":\"tok-u2\"}", Map.of());
+        Mockito.when(resp1.isSuccessful()).thenReturn(true);
+        Mockito.when(resp1.code()).thenReturn(200);
+        Mockito.when(resp2.isSuccessful()).thenReturn(true);
+        Mockito.when(resp2.code()).thenReturn(200);
+        Mockito.when(call1.execute()).thenReturn(resp1);
+        Mockito.when(call2.execute()).thenReturn(resp2);
+        Mockito.when(client.newCall(Mockito.any())).thenReturn(call1, call2);
+
+        Assertions.assertThat(provider.headersFor("user1", client)).containsEntry("Authorization", "Bearer tok-u1");
+        Assertions.assertThat(provider.headersFor("user2", client)).containsEntry("Authorization", "Bearer tok-u2");
+        Assertions.assertThat(provider.headersFor("static", null)).containsEntry("X-Api-Key", "static-key");
+        Assertions.assertThatThrownBy(() -> provider.headersFor("missing", client))
+                .isInstanceOf(CatsException.class)
+                .hasMessageContaining("missing");
+    }
+
+    @Test
+    void shouldExposeMultipleActiveIdentitiesByDefaultUnlessPinnedWithWfcAuthName() throws IOException {
+        File cfg = multiUserConfig();
+        enable(cfg, null);
+        Assertions.assertThat(provider.isMultiIdentityEnabled()).isFalse();
+        Assertions.assertThat(provider.hasMultipleActiveIdentities()).isTrue();
+        Assertions.assertThat(provider.getAlternativeIdentityNames("user2")).containsExactly("user1", "static", "external");
+
+        enable(cfg, "user1");
+        Assertions.assertThat(provider.hasMultipleActiveIdentities()).isFalse();
+        Assertions.assertThat(provider.getAlternativeIdentityNames("user1")).isEmpty();
+    }
+
+    @Test
+    void shouldSuppressHeadersForAndApplyQueryParamsForDuringDryRun() {
+        ReflectionTestUtils.setField(interceptedAuthArguments, "wfcAuthFile", new File("src/test/resources/wfc-token-auth.yml"));
+        ReflectionTestUtils.setField(interceptedAuthArguments, "wfcAuthUsers", List.of("cats"));
+        ReflectionTestUtils.setField(filterArguments, "dryRun", true);
+        OkHttpClient client = Mockito.mock(OkHttpClient.class);
+        try {
+            Assertions.assertThat(interceptedProvider.headersFor("cats", client)).isEmpty();
+            Assertions.assertThat(interceptedProvider.queryParamsFor("cats", client)).isEmpty();
+            Assertions.assertThat(interceptedProvider.applyQueryParamsFor("cats", "https://example.com/a", client))
+                    .isEqualTo("https://example.com/a");
+            Mockito.verifyNoInteractions(client);
+        } finally {
+            ReflectionTestUtils.setField(filterArguments, "dryRun", false);
+            ReflectionTestUtils.setField(interceptedAuthArguments, "wfcAuthFile", null);
+            ReflectionTestUtils.setField(interceptedAuthArguments, "wfcAuthUsers", List.of());
+        }
+    }
+
+    private void enableMultiUsers(File file, List<String> users, boolean all) {
+        Mockito.when(authArguments.isWfcAuthSupplied()).thenReturn(true);
+        Mockito.when(authArguments.getWfcAuthFile()).thenReturn(file);
+        Mockito.when(authArguments.getWfcAuthName()).thenReturn(null);
+        Mockito.when(authArguments.isWfcAuthUsersSupplied()).thenReturn(true);
+        Mockito.when(authArguments.getNormalizedWfcAuthUsers()).thenReturn(users);
+        Mockito.when(authArguments.isWfcAuthUsersAll()).thenReturn(all);
+    }
+
     private File multiUserConfig() throws IOException {
         return config("""
                 auth:

@@ -211,6 +211,7 @@ final class FuzzerWaveExecutor {
                     CatsExecutionCancelledException.check();
                     fuzzPreparedPath(path);
                 }
+                runRunCompletedSecondPhaseFuzzers(preparedPaths, false);
                 runDeferredHappyPathDeletes();
                 runContinuousRandomUntilTimeLimit(preparedPaths);
             } finally {
@@ -225,6 +226,7 @@ final class FuzzerWaveExecutor {
         try {
             runPhasedWavesAcrossPaths(preparedPaths);
             runBinaryStreamPaths(preparedPaths, true);
+            runRunCompletedSecondPhaseFuzzers(preparedPaths, true);
             runDeferredHappyPathDeletes();
             runBinaryStreamPaths(preparedPaths, false);
             unparameterizedBinaryRan = true;
@@ -751,6 +753,16 @@ final class FuzzerWaveExecutor {
                 .filter(fuzzer -> triggers(fuzzer).contains(trigger))
                 .toList();
         runFuzzers(fuzzingData, triggeredFuzzers);
+    }
+
+    private void runRunCompletedSecondPhaseFuzzers(List<PreparedPath> preparedPaths, boolean reuseResources) {
+        List<FuzzingData> allData = preparedPaths.stream()
+                .filter(path -> !path.binaryStreamOnly())
+                .flatMap(path -> (reuseResources ? path.primaryFuzzingData() : path.filteredFuzzingData()).stream())
+                .toList();
+        if (!allData.isEmpty()) {
+            runSecondPhaseFuzzers(allData, SecondPhaseFuzzer.Trigger.RUN_COMPLETED);
+        }
     }
 
     private static List<SecondPhaseFuzzer.Trigger> triggers(Fuzzer fuzzer) {

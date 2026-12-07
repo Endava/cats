@@ -31,6 +31,7 @@ final class WfcSecurityMapping {
             case PATH_TRAVERSAL -> CatsWfcFaultCategory.CATS_PATH_TRAVERSAL;
             case PATH_NORMALIZATION_ACL_BYPASS -> CatsWfcFaultCategory.CATS_PATH_NORMALIZATION_ACL_BYPASS;
             case HEAD_AUTH_BYPASS -> CatsWfcFaultCategory.CATS_HEAD_AUTH_BYPASS;
+            case ANONYMOUS_ACCESS_WHERE_DENIED -> DefinedFaultCategory.SECURITY_IGNORE_ANONYMOUS;
         };
     }
 }

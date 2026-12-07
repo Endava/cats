@@ -212,6 +212,9 @@ public final class SarifReportBuilder {
         if (StringUtils.isNotBlank(problemId)) {
             props.put("problemId", problemId);
         }
+        if (StringUtils.isNotBlank(summary.getIdentity())) {
+            props.put("identity", summary.getIdentity());
+        }
         return Map.copyOf(props);
     }
 

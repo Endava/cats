@@ -119,6 +119,11 @@
             <div class="t1-val span-3"><strong>{{confidence}}</strong></div>
             {{/hasConfidence}}
 
+            {{#hasIdentity}}
+            <div class="t1-lbl">Identity</div>
+            <div class="t1-val span-3"><strong>{{identity}}</strong></div>
+            {{/hasIdentity}}
+
             {{#hasResultSwitched}}
             <div class="t1-lbl result-warn">Warning</div>
             <div class="t1-val span-3 result-warn">{{resultIgnoreDetails}}</div>

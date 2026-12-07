@@ -125,7 +125,8 @@ public final class HarArchiveBuilder {
                 StringUtils.defaultString(testCase.getTestId()),
                 StringUtils.defaultString(testCase.getFuzzer()),
                 StringUtils.defaultString(testCase.getResult()),
-                StringUtils.defaultString(testCase.getResultReason()));
+                StringUtils.defaultString(testCase.getResultReason()),
+                StringUtils.isBlank(testCase.getIdentity()) ? null : testCase.getIdentity());
 
         return Optional.of(new HarEntry(startedDateTime, timeMs, harRequest, harResponse, Map.of(), timings, metadata));
     }

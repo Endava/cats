@@ -1,0 +1,192 @@
+package com.endava.cats.fuzzer.http;
+
+import com.endava.cats.args.ApiArguments;
+import com.endava.cats.args.FilesArguments;
+import com.endava.cats.auth.session.AccessOutcomeLedger;
+import com.endava.cats.auth.session.AccessOutcomeLedger.Identity;
+import com.endava.cats.auth.session.AccessOutcomeLedger.Observation;
+import com.endava.cats.auth.session.AccessOutcomeLedger.Operation;
+import com.endava.cats.auth.session.SessionHealthMonitor;
+import com.endava.cats.auth.wfc.WfcAuthProvider;
+import com.endava.cats.fuzzer.executor.SimpleExecutor;
+import com.endava.cats.fuzzer.executor.SimpleExecutorContext;
+import com.endava.cats.http.HttpMethod;
+import com.endava.cats.io.ServiceCaller;
+import com.endava.cats.model.CatsResponse;
+import com.endava.cats.model.CatsResultFactory.Reason;
+import com.endava.cats.model.FuzzingData;
+import com.endava.cats.pool.RuntimeResourcePool;
+import com.endava.cats.report.TestCaseListener;
+import io.quarkus.test.junit.QuarkusTest;
+import org.assertj.core.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mockito;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+@QuarkusTest
+class ResourceExistenceLeakageFuzzerTest {
+    private SimpleExecutor simpleExecutor;
+    private TestCaseListener testCaseListener;
+    private AccessOutcomeLedger ledger;
+    private WfcAuthProvider wfcAuthProvider;
+    private RuntimeResourcePool runtimeResourcePool;
+    private ResourceExistenceLeakageFuzzer fuzzer;
+
+    @BeforeEach
+    void setup() {
+        simpleExecutor = Mockito.mock(SimpleExecutor.class);
+        testCaseListener = Mockito.mock(TestCaseListener.class);
+        ledger = new AccessOutcomeLedger();
+        wfcAuthProvider = Mockito.mock(WfcAuthProvider.class);
+        Mockito.when(wfcAuthProvider.isEnabled()).thenReturn(true);
+        Mockito.when(wfcAuthProvider.getAuthenticationQueryParamNames()).thenReturn(Set.of());
+        SessionHealthMonitor sessionHealthMonitor = new SessionHealthMonitor(wfcAuthProvider);
+        ApiArguments apiArguments = new ApiArguments();
+        ReflectionTestUtils.setField(apiArguments, "server", "http://localhost:8080");
+        runtimeResourcePool = Mockito.mock(RuntimeResourcePool.class);
+        Mockito.when(runtimeResourcePool.successfulExchanges(Mockito.any(), Mockito.any())).thenReturn(List.of());
+        AccessPolicySupport support = new AccessPolicySupport(
+                ledger, sessionHealthMonitor, wfcAuthProvider, apiArguments, new FilesArguments(), Mockito.mock(ServiceCaller.class));
+        fuzzer = new ResourceExistenceLeakageFuzzer(simpleExecutor, testCaseListener, support, runtimeResourcePool);
+    }
+
+    @Test
+    void shouldSkipNonGetOrCollectionOrMissingPairOrUnsafeIds() {
+        fuzzer.fuzz(fuzzingData("/orders/{id}", HttpMethod.DELETE));
+        fuzzer.fuzz(fuzzingData("/orders", HttpMethod.GET));
+        ledger.record(obs("/orders/{id}", Identity.identified("alice"), 403, "http://localhost:8080/orders/'OR1=1", Map.of("id", "'OR1=1")));
+        ledger.record(obs("/orders/{id}", Identity.identified("alice"), 404, "http://localhost:8080/orders/77", Map.of("id", "77")));
+        fuzzer.fuzz(fuzzingData("/orders/{id}", HttpMethod.GET));
+
+        Mockito.verifyNoInteractions(simpleExecutor);
+    }
+
+    @Test
+    void shouldWarnWhen403And404ReproduceOnTopLevelItemEndpoint() {
+        ledger.record(obs("/orders/{id}", Identity.identified("alice"), 403, "http://localhost:8080/orders/42", Map.of("id", "42")));
+        ledger.record(obs("/orders/{id}", Identity.identified("alice"), 404, "http://localhost:8080/orders/77", Map.of("id", "77")));
+        Mockito.when(simpleExecutor.replay(Mockito.any())).thenReturn(CatsResponse.builder().responseCode(404).body("{}").build());
+
+        FuzzingData data = fuzzingData("/orders/{id}", HttpMethod.GET);
+        fuzzer.fuzz(data);
+
+        ArgumentCaptor<SimpleExecutorContext> captor = ArgumentCaptor.forClass(SimpleExecutorContext.class);
+        Mockito.verify(simpleExecutor).execute(captor.capture());
+        Assertions.assertThat(captor.getValue().getPath()).isEqualTo("/orders/42");
+        captor.getValue().getResponseProcessor().accept(CatsResponse.builder().responseCode(403).body("{}").build(), data);
+
+        Mockito.verify(testCaseListener).reportResultWarn(Mockito.any(), Mockito.eq(data),
+                Mockito.eq(Reason.RESOURCE_EXISTENCE_LEAKED.value()), Mockito.anyString(),
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
+    }
+
+    @Test
+    void shouldExcuse404WhenUserOwnsReachableAncestorResource() {
+        ledger.record(obs("/users/{uid}/orders/{id}", Identity.identified("alice"), 403, "http://localhost:8080/users/10/orders/42", Map.of("uid", "10", "id", "42")));
+        ledger.record(obs("/users/{uid}/orders/{id}", Identity.identified("alice"), 404, "http://localhost:8080/users/10/orders/77", Map.of("uid", "10", "id", "77")));
+        Mockito.when(simpleExecutor.replay(Mockito.any()))
+                .thenReturn(CatsResponse.builder().responseCode(404).body("{}").build())
+                .thenReturn(CatsResponse.builder().responseCode(200).body("{\"id\":10}").build());
+
+        FuzzingData data = fuzzingData("/users/{uid}/orders/{id}", HttpMethod.GET);
+        fuzzer.fuzz(data);
+
+        ArgumentCaptor<SimpleExecutorContext> captor = ArgumentCaptor.forClass(SimpleExecutorContext.class);
+        Mockito.verify(simpleExecutor).execute(captor.capture());
+        captor.getValue().getResponseProcessor().accept(CatsResponse.builder().responseCode(403).body("{}").build(), data);
+
+        Mockito.verify(testCaseListener).reportResultInfo(Mockito.any(), Mockito.eq(data), Mockito.contains("ancestor"), Mockito.any(), Mockito.any(), Mockito.any());
+        Mockito.verify(testCaseListener, Mockito.never()).reportResultWarn(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
+    }
+
+    @Test
+    void shouldUseSystematicSecondaryProbeForPrimaryCreatedResourceInMultiIdentityMode() {
+        Mockito.when(wfcAuthProvider.isMultiIdentityEnabled()).thenReturn(true);
+        Mockito.when(wfcAuthProvider.getSecondaryIdentityNames()).thenReturn(List.of("bob"));
+        Mockito.when(runtimeResourcePool.successfulExchanges("/orders", HttpMethod.POST)).thenReturn(List.of(
+                new RuntimeResourcePool.SuccessfulExchange("/orders", HttpMethod.POST, "http://localhost:8080/orders",
+                        "{}", 201, "{\"id\":42}", "http://localhost:8080/orders/42", null)));
+        Mockito.when(simpleExecutor.replay(Mockito.any())).thenReturn(CatsResponse.builder().responseCode(404).body("{}").build());
+
+        FuzzingData data = fuzzingData("/orders/{id}", HttpMethod.GET);
+        fuzzer.fuzz(data);
+
+        ArgumentCaptor<SimpleExecutorContext> captor = ArgumentCaptor.forClass(SimpleExecutorContext.class);
+        Mockito.verify(simpleExecutor).execute(captor.capture());
+        Assertions.assertThat(captor.getValue().getIdentity()).isEqualTo("bob");
+        Assertions.assertThat(captor.getValue().getPath()).isEqualTo("/orders/42");
+        captor.getValue().getResponseProcessor().accept(CatsResponse.builder().responseCode(403).body("{}").build(), data);
+
+        Mockito.verify(testCaseListener).reportResultWarn(Mockito.any(), Mockito.eq(data),
+                Mockito.eq(Reason.RESOURCE_EXISTENCE_LEAKED.value()), Mockito.anyString(),
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
+    }
+
+    @Test
+    void shouldProbeCreatedResourceWithNonCreatorIdentityOutOfTheBoxWhenWfcAuthHasMultipleEntries() {
+        Mockito.when(wfcAuthProvider.isMultiIdentityEnabled()).thenReturn(false);
+        Mockito.when(wfcAuthProvider.hasMultipleActiveIdentities()).thenReturn(true);
+        Mockito.when(wfcAuthProvider.getAlternativeIdentityNames("administrator")).thenReturn(List.of("user", "moderator"));
+        ledger.record(new Observation(new Operation("/categories", HttpMethod.POST), Identity.identified("administrator"),
+                201, "http://localhost:8080/categories", List.of(), "{}", null, Map.of(), true, 1L));
+        Mockito.when(runtimeResourcePool.successfulExchanges("/categories", HttpMethod.POST)).thenReturn(List.of(
+                new RuntimeResourcePool.SuccessfulExchange("/categories", HttpMethod.POST, "http://localhost:8080/categories",
+                        "{}", 201, "{\"id\":7}", "http://localhost:8080/categories/7", null)));
+        Mockito.when(simpleExecutor.replay(Mockito.any())).thenReturn(CatsResponse.builder().responseCode(404).body("{}").build());
+
+        FuzzingData data = fuzzingData("/categories/{id}", HttpMethod.GET);
+        fuzzer.fuzz(data);
+
+        ArgumentCaptor<SimpleExecutorContext> captor = ArgumentCaptor.forClass(SimpleExecutorContext.class);
+        Mockito.verify(simpleExecutor).execute(captor.capture());
+        Assertions.assertThat(captor.getValue().getIdentity()).isEqualTo("user");
+        Assertions.assertThat(captor.getValue().getPath()).isEqualTo("/categories/7");
+        captor.getValue().getResponseProcessor().accept(CatsResponse.builder().responseCode(403).body("{}").build(), data);
+
+        Mockito.verify(testCaseListener).reportResultWarn(Mockito.any(), Mockito.eq(data),
+                Mockito.eq(Reason.RESOURCE_EXISTENCE_LEAKED.value()), Mockito.anyString(),
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
+    }
+
+    @Test
+    void shouldReportInfoWhen403Or404DoesNotReproduceAndErrorOn5xx() {
+        ledger.record(obs("/orders/{id}", Identity.identified("alice"), 403, "http://localhost:8080/orders/42", Map.of("id", "42")));
+        ledger.record(obs("/orders/{id}", Identity.identified("alice"), 404, "http://localhost:8080/orders/77", Map.of("id", "77")));
+
+        FuzzingData data = fuzzingData("/orders/{id}", HttpMethod.GET);
+        fuzzer.fuzz(data);
+        ArgumentCaptor<SimpleExecutorContext> captor = ArgumentCaptor.forClass(SimpleExecutorContext.class);
+        Mockito.verify(simpleExecutor).execute(captor.capture());
+
+        captor.getValue().getResponseProcessor().accept(CatsResponse.builder().responseCode(404).body("{}").build(), data);
+        Mockito.verify(testCaseListener).reportResultInfo(Mockito.any(), Mockito.eq(data), Mockito.contains("instead of 403"), Mockito.any(), Mockito.any());
+
+        captor.getValue().getResponseProcessor().accept(CatsResponse.builder().responseCode(500).body("{}").build(), data);
+        Mockito.verify(testCaseListener).reportResultError(Mockito.any(), Mockito.eq(data),
+                Mockito.eq(Reason.SERVER_ERROR.value()), Mockito.anyString(), Mockito.any());
+    }
+
+    @Test
+    void shouldExposeMetadataAndResolveTopAncestor() {
+        Assertions.assertThat(ResourceExistenceLeakageFuzzer.topAncestorItemPath("/orders/{id}", "/orders/42")).isEmpty();
+        Assertions.assertThat(ResourceExistenceLeakageFuzzer.topAncestorItemPath("/users/{uid}/orders/{id}", "/users/10/orders/42"))
+                .contains("/users/10");
+        Assertions.assertThat(fuzzer.description()).contains("403");
+        Assertions.assertThat(fuzzer).hasToString("ResourceExistenceLeakageFuzzer");
+    }
+
+    private static Observation obs(String path, Identity identity, int status, String url, Map<String, String> params) {
+        return new Observation(new Operation(path, HttpMethod.GET), identity, status, url, List.of(), "", null, params, true, 1L);
+    }
+
+    private static FuzzingData fuzzingData(String path, HttpMethod method) {
+        return FuzzingData.builder().path(path).contractPath(path).method(method).payload("").build();
+    }
+}

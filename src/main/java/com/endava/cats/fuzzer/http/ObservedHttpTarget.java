@@ -92,6 +92,24 @@ final class ObservedHttpTarget {
                 .filter(target.get()::equals).findFirst();
     }
 
+    /**
+     * Lists concrete item paths created during this run for the supplied item template (e.g. {@code /orders/{id}}).
+     */
+    static List<String> ownedPaths(RuntimeResourcePool pool, ApiArguments arguments, String itemTemplate) {
+        int index = itemTemplate == null ? -1 : itemTemplate.lastIndexOf("/{");
+        if (pool == null || index < 1 || !itemTemplate.endsWith("}")) {
+            return List.of();
+        }
+        String collection = itemTemplate.substring(0, index);
+        String parameterName = itemTemplate.substring(index + 2, itemTemplate.length() - 1);
+        return pool.successfulExchanges(collection, HttpMethod.POST).stream()
+                .map(exchange -> createdItemPath(arguments, collection, parameterName, exchange))
+                .flatMap(Optional::stream)
+                .filter(path -> matchesTemplate(itemTemplate, path))
+                .distinct()
+                .toList();
+    }
+
     private static Optional<String> createdItemPath(ApiArguments arguments, String collectionTemplate,
                                                     String parameterName,
                                                     RuntimeResourcePool.SuccessfulExchange exchange) {

@@ -53,7 +53,8 @@ export API_TOKEN='eyJ...'
       X-Admin-Role: "SUPERUSER"
   ```
   *(In a standalone `--headers headers.yml`, omit the outer `headers:` key. `cats.yml` also unifies `contract`, `server`, `profile`, `options`, `refData`, `queryParams`, `urlParams`, `correlations`, `profiles`, `fuzzersConfig`, `errorLeaksKeywords`, `pathsRunOrder`, `qualityGate`, and per-subcommand sections like `lint:` / `triage:` — explicit CLI flags always override `cats.yml`.)*
-- **Login / token flows (`--wfcAuth auth.yml [--wfcAuthName <name>]`)** — Web Fuzzing Commons auth file: `auth: [{name, fixedHeaders: [{name, value}]}]` or `auth: [{name, loginEndpointAuth: {endpoint | externalEndpointURL, verb, payloadRaw | payloadUserPwd, token: {extractFrom, extractSelector, sendIn, sendName}, expectCookies}}]`. Without `--wfcAuthName`, CATS starts with the first entry and switches on `401`/`403`.
+- **Login / token flows (`--wfcAuth auth.yml [--wfcAuthName <name> | --wfcAuthUsers <u1,u2|all>]`)** — Web Fuzzing Commons auth file: `auth: [{name, fixedHeaders: [{name, value}]}]` or `auth: [{name, loginEndpointAuth: {endpoint | externalEndpointURL, verb, payloadRaw | payloadUserPwd, token: {extractFrom, extractSelector, sendIn, sendName}, expectCookies}}]`. Without `--wfcAuthName` or `--wfcAuthUsers`, CATS rotates entries per operation on `401`/`403` for maximum coverage **and** automatically runs multi-identity access-policy oracles (`ResourceExistenceLeakage` WFC 304, `AuthenticatedRejectedAsAnonymous` WFC 305, `AnonymousAccessWhereDenied` WFC 307) across all entries in the file.
+- **Explicit primary/secondary pinning (`--wfcAuth auth.yml --wfcAuthUsers alice,bob` or `--wfcAuthUsers all`)** — disables per-operation fallback rotation so the first listed entry is strictly pinned as the **primary** for all fuzzing and the remaining entries act strictly as **secondaries** for access-policy oracles (mutually exclusive with `--wfcAuthName`). Use `--wfcAuthName <name>` to restrict CATS to a single identity. Each test case records its `identity` in HTML, JSON summary, SARIF, HAR, and TUI. Can also be set under `options.wfcAuthUsers` in `cats.yml`.
 - **Basic auth**: `--basicAuth user:pass`.
 - **Refreshing tokens**: `--authRefreshScript ./get-token.sh [--authRefreshInterval 300]` replaces header values set to `auth_script`.
 
@@ -85,8 +86,8 @@ successful setup steps in `cats replay --stateful`. `--srw` (`--skipReportingFor
 | Profile | When to Use | Command |
 | :--- | :--- | :--- |
 | **`quick`** | Fast smoke + core boundary/required-field checks (27 fuzzers) | `cats -c <spec> -s <url> --profile quick` |
-| **`ci`** | Balanced functional, boundary, type-coercion & security suite (91 fuzzers) | `cats -c <spec> -s <url> --profile ci` |
-| **`security`** | OWASP API Top 10 and decoder robustness (SQLi, NoSQLi, XSS, Command/LDAP/XXE/SSTI injection, SSRF, IDOR, Mass Assignment, Auth Bypass, Security Headers) (69 fuzzers) | `cats -c <spec> -s <url> --profile security` |
+| **`ci`** | Balanced functional, boundary, type-coercion & security suite (92 fuzzers) | `cats -c <spec> -s <url> --profile ci` |
+| **`security`** | OWASP API Top 10 and decoder robustness (SQLi, NoSQLi, XSS, Command/LDAP/XXE/SSTI injection, SSRF, IDOR, Mass Assignment, Auth Bypass, Access-Policy Oracles, Security Headers) (74 fuzzers) | `cats -c <spec> -s <url> --profile security` |
 | **`coverage`** | Fast positive + field-removal fuzzers to maximize `2XX` operation & code coverage (10 fuzzers) | `cats -c <spec> -s <url> --profile coverage` |
 | **`crash`** | High-yield boundary, type-coercion, control-char & injection fuzzers targeting `5XX` server faults (76 fuzzers) | `cats -c <spec> -s <url> --profile crash` |
 

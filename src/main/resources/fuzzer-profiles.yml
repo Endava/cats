@@ -55,6 +55,9 @@ profiles:
       - BypassAuthentication
       - HeadGetParityAndAuthBypass
       - PathNormalizationAclBypass
+      - AuthenticatedRejectedAsAnonymous
+      - ResourceExistenceLeakage
+      - AnonymousAccessWhereDenied
       - InsecureDirectObjectReferences
       - PathBodyIdMismatch
 
@@ -200,6 +203,7 @@ profiles:
       - InsecureDirectObjectReferences
       - PathBodyIdMismatch
       - CrossParentResourceIsolation
+      - ResourceExistenceLeakage
       - RandomResources
       - InvalidReferencesFields
       - CheckDeletedResourcesNotAvailable
@@ -207,6 +211,8 @@ profiles:
 
       # API2:2023 - Broken Authentication
       - BypassAuthentication
+      - AuthenticatedRejectedAsAnonymous
+      - AnonymousAccessWhereDenied
       - RemoveHeaders
 
       # API3:2023 - Broken Object Property Level Authorization
@@ -355,6 +361,7 @@ profiles:
 
       # Security Essentials
       - BypassAuthentication
+      - AuthenticatedRejectedAsAnonymous
       - MassAssignment
       - ReadOnlyFieldsMassAssignment
       - SqlInjectionInStringFields

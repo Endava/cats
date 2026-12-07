@@ -101,6 +101,9 @@ public final class WfcFaultClassifier {
         map.put(Reason.STALE_IF_MATCH_ACCEPTED.value(), DefinedFaultCategory.HTTP_STALE_ETAG_ACCEPTED);
         map.put(Reason.HEAD_RESPONSE_WITH_BODY.value(), CatsWfcFaultCategory.CATS_HEAD_SEMANTICS_VIOLATION);
         map.put(Reason.HEAD_GET_CONTENT_TYPE_MISMATCH.value(), CatsWfcFaultCategory.CATS_HEAD_SEMANTICS_VIOLATION);
+        map.put(Reason.AUTHENTICATED_REJECTED_AS_ANONYMOUS.value(), DefinedFaultCategory.SECURITY_NOT_RECOGNIZED_AUTHENTICATED);
+        map.put(Reason.RESOURCE_EXISTENCE_LEAKED.value(), DefinedFaultCategory.SECURITY_EXISTENCE_LEAKAGE);
+        map.put(Reason.ANONYMOUS_ACCESS_WHERE_DENIED.value(), DefinedFaultCategory.SECURITY_IGNORE_ANONYMOUS);
         return Map.copyOf(map);
     }
 

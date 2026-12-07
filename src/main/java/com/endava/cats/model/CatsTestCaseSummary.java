@@ -30,6 +30,7 @@ public class CatsTestCaseSummary implements Comparable<CatsTestCaseSummary> {
     private boolean switchedResult;
     private int httpResponseCode;
     private FindingConfidence confidence;
+    private String identity;
     private String errorTemplateId;
     private String problemId;
     private String sameErrorAsBaselineTest;
@@ -69,6 +70,7 @@ public class CatsTestCaseSummary implements Comparable<CatsTestCaseSummary> {
         summary.switchedResult = testCase.getResultIgnoreDetails() != null;
         summary.httpResponseCode = testCase.getResponse().getResponseCode();
         summary.confidence = testCase.getConfidence();
+        summary.identity = testCase.getIdentity();
         summary.sameErrorAsBaselineTest = testCase.getSameErrorAsBaselineTest();
         summary.sameErrorAsBaselineFuzzer = testCase.getSameErrorAsBaselineFuzzer();
         String response = Optional.ofNullable(testCase.getResponse().getBody()).orElse("[Empty response body]");

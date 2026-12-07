@@ -177,7 +177,7 @@ class FilterArgumentsTest {
 
     @Test
     void shouldReturnAllRegisteredFuzzers() {
-        Assertions.assertThat(filterArguments.getAllRegisteredFuzzers()).hasSize(284);
+        Assertions.assertThat(filterArguments.getAllRegisteredFuzzers()).hasSize(287);
     }
 
     @Test
@@ -246,7 +246,9 @@ class FilterArgumentsTest {
                         "CrossParentResourceIsolationFuzzer", "CreatedResourceLocationFuzzer", "UpdateReadConsistencyFuzzer",
                         "ConditionalEtagFuzzer", "PutIdempotencyFuzzer", "MisleadingCreatePutFuzzer",
                         "PartialUpdatePutFuzzer", "PatchOmittedFieldsClobberFuzzer",
-                        "RejectedUpdateSideEffectsFuzzer", "FilterParameterHonoredFuzzer");
+                        "RejectedUpdateSideEffectsFuzzer", "FilterParameterHonoredFuzzer",
+                        "AuthenticatedRejectedAsAnonymousFuzzer", "ResourceExistenceLeakageFuzzer",
+                        "AnonymousAccessWhereDeniedFuzzer");
     }
 
     @ParameterizedTest
@@ -281,7 +283,7 @@ class FilterArgumentsTest {
         Assertions.assertThat(filterArguments.getSecondPhaseFuzzers()).isEmpty();
 
         checkArguments.setCheckHttp(true);
-        Assertions.assertThat(filterArguments.getSecondPhaseFuzzers()).hasSize(12);
+        Assertions.assertThat(filterArguments.getSecondPhaseFuzzers()).hasSize(15);
     }
 
     @Test
@@ -293,7 +295,7 @@ class FilterArgumentsTest {
 
     @Test
     void shouldReturnEmptySecondPhaseWhenSpecialFuzzer() {
-        Assertions.assertThat(filterArguments.getSecondPhaseFuzzers()).hasSize(12);
+        Assertions.assertThat(filterArguments.getSecondPhaseFuzzers()).hasSize(15);
         filterArguments.customFilter("FunctionalFlowFuzzer");
         Assertions.assertThat(filterArguments.getSecondPhaseFuzzers()).isEmpty();
     }
@@ -460,13 +462,13 @@ class FilterArgumentsTest {
 
     @Test
     void shouldCountTotalFuzzers() {
-        Assertions.assertThat(filterArguments.getTotalFuzzers()).isEqualTo(195);
+        Assertions.assertThat(filterArguments.getTotalFuzzers()).isEqualTo(198);
 
         ReflectionTestUtils.setField(checkArguments, "includeWhitespaces", true);
         ReflectionTestUtils.setField(checkArguments, "includeEmojis", true);
         ReflectionTestUtils.setField(checkArguments, "includeControlChars", true);
         try {
-            Assertions.assertThat(filterArguments.getTotalFuzzers()).isEqualTo(222);
+            Assertions.assertThat(filterArguments.getTotalFuzzers()).isEqualTo(225);
         } finally {
             ReflectionTestUtils.setField(checkArguments, "includeWhitespaces", false);
             ReflectionTestUtils.setField(checkArguments, "includeEmojis", false);
@@ -480,7 +482,7 @@ class FilterArgumentsTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"ALL,253", "FUZZERS,195", "LINTERS,58"})
+    @CsvSource({"ALL,256", "FUZZERS,198", "LINTERS,58"})
     void shouldCountBaseOnCountType(FilterArguments.TotalCountType countType, int expectedCount) {
         filterArguments.setTotalCountType(countType);
         Assertions.assertThat(filterArguments.getTotalFuzzersOrLinters()).isEqualTo(expectedCount);

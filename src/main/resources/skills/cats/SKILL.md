@@ -43,7 +43,7 @@ Never launch a full fuzzing run before verifying reachability, authentication, a
 cats smoke -c <spec> -s <server_url> -j
 ```
 - **`UNREACHABLE_SERVER`** / **`NO_OPERATIONS_EXECUTED`**: Start the target service, fix `-s <server_url>`, or check path/method filters.
-- **`AUTH_FAILURE_ALL_ENDPOINTS`**: Configure credentials and re-run `cats smoke`. `$$VAR` placeholders resolve both standalone and embedded (`"Bearer $$API_TOKEN"`), and must be single-quoted in the shell: `export API_TOKEN='eyJ...'` then `-H 'Authorization=Bearer $$API_TOKEN'` (or `headers:` in `cats.yml`, `--headers headers.yml`, `--wfcAuth auth.yml`, `--basicAuth user:pass`).
+- **`AUTH_FAILURE_ALL_ENDPOINTS`**: Configure credentials and re-run `cats smoke`. `$$VAR` placeholders resolve both standalone and embedded (`"Bearer $$API_TOKEN"`), and must be single-quoted in the shell: `export API_TOKEN='eyJ...'` then `-H 'Authorization=Bearer $$API_TOKEN'` (or `headers:` in `cats.yml`, `--headers headers.yml`, `--wfcAuth auth.yml [--wfcAuthName <entry> | --wfcAuthUsers <u1,u2|all>]`, `--basicAuth user:pass`).
 - **`NEEDS_SEED_OR_AUTH_CONFIG`**: Run `cats init -c <spec>` to scaffold a unified `cats.yml` (with detected security `headers:`, unresolved path params in `refData:`, and `profile: ci`) plus `functionalTests.yml`. CATS auto-discovers `cats.yml` / `cats.yaml` from the contract directory or walking upward to `.git` (CLI flags always take precedence).
 - **`READY`** only means at least one `2XX` and no `5XX`; still inspect `notFound404` and `validation4xx`.
 

@@ -108,6 +108,8 @@ public class ServiceData {
     private final boolean expectsRateLimit = false;
     /** Explicit override for whether the operation sends a request body (supports body-carrying GET/DELETE and body-less POST/PUT/PATCH). */
     private final Boolean sendsRequestBody;
+    /** Optional WFC auth identity name to use for this call instead of the primary identity. */
+    private final String identity;
 
     public boolean isSendsRequestBody() {
         return Boolean.TRUE.equals(sendsRequestBody);

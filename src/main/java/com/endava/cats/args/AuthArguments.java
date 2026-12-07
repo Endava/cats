@@ -16,8 +16,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Base64;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import org.apache.commons.lang3.StringUtils;
 
 /**
  * Holds all args related to Authentication details.
@@ -86,6 +90,11 @@ public class AuthArguments {
             description = "The name of the authentication entry to use from the Web Fuzzing Commons auth file. If omitted, CATS starts with the first entry and switches to subsequent entries on HTTP 401/403.")
     private String wfcAuthName;
 
+    @CommandLine.Option(names = {"--wfcAuthUsers"},
+            description = "Comma-separated WFC auth entry names to activate concurrently (first is primary for fuzzing; remaining entries are secondaries for access-policy oracles), or 'all' for every entry in the WFC auth file. Cannot be combined with --wfcAuthName.",
+            split = ",")
+    private List<String> wfcAuthUsers = List.of();
+
 
     /**
      * Checks if proxy details were supplied via the {@code --proxyXXX} arguments.
@@ -112,6 +121,71 @@ public class AuthArguments {
      */
     public boolean isWfcAuthSupplied() {
         return wfcAuthFile != null;
+    }
+
+    /**
+     * Checks if multi-identity WFC auth entries were requested via {@code --wfcAuthUsers}.
+     *
+     * @return true when {@code --wfcAuthUsers} was supplied
+     */
+    public boolean isWfcAuthUsersSupplied() {
+        return wfcAuthUsers != null && !wfcAuthUsers.isEmpty();
+    }
+
+    /**
+     * Returns trimmed, non-blank entry names supplied via {@code --wfcAuthUsers}, preserving order.
+     *
+     * @return normalized entry names
+     */
+    public List<String> getNormalizedWfcAuthUsers() {
+        if (wfcAuthUsers == null || wfcAuthUsers.isEmpty()) {
+            return List.of();
+        }
+        Set<String> normalized = new LinkedHashSet<>();
+        wfcAuthUsers.stream()
+                .filter(StringUtils::isNotBlank)
+                .map(String::trim)
+                .forEach(normalized::add);
+        return List.copyOf(normalized);
+    }
+
+    /**
+     * Checks whether {@code --wfcAuthUsers all} was supplied.
+     *
+     * @return true when all WFC entries should be activated concurrently
+     */
+    public boolean isWfcAuthUsersAll() {
+        List<String> users = getNormalizedWfcAuthUsers();
+        return users.size() == 1 && "all".equalsIgnoreCase(users.getFirst());
+    }
+
+    /**
+     * Validates WFC multi-identity CLI option combinations, throwing a Picocli usage error (exit code 2) on conflict.
+     *
+     * @param spec command spec used to construct usage errors
+     */
+    public void validateWfcAuth(CommandLine.Model.CommandSpec spec) {
+        if (!isWfcAuthUsersSupplied()) {
+            return;
+        }
+        if (StringUtils.isNotBlank(wfcAuthName)) {
+            throw parameterError(spec, "--wfcAuthName and --wfcAuthUsers cannot be used together");
+        }
+        if (!isWfcAuthSupplied()) {
+            throw parameterError(spec, "--wfcAuthUsers requires --wfcAuth");
+        }
+        List<String> users = getNormalizedWfcAuthUsers();
+        if (users.isEmpty()) {
+            throw parameterError(spec, "--wfcAuthUsers must specify at least one auth entry name or 'all'");
+        }
+        if (users.size() > 1 && users.stream().anyMatch("all"::equalsIgnoreCase)) {
+            throw parameterError(spec, "--wfcAuthUsers 'all' cannot be combined with explicit entry names");
+        }
+    }
+
+    private static CommandLine.ParameterException parameterError(CommandLine.Model.CommandSpec spec, String message) {
+        CommandLine commandLine = spec != null ? spec.commandLine() : new CommandLine(new AuthArguments());
+        return new CommandLine.ParameterException(commandLine, message);
     }
 
     /**

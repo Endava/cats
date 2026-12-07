@@ -26,6 +26,9 @@ final class CatsTuiDetailFormatter {
             add(lines, "Warning", test.resultIgnoreDetails(), terminalColumns);
         }
         add(lines, "Test Trace Id", test.traceId(), terminalColumns);
+        if (test.identity() != null && !test.identity().isBlank()) {
+            add(lines, "Identity", test.identity(), terminalColumns);
+        }
         add(lines, "Contract Path", test.contractPath(), terminalColumns);
         add(lines, "Full Request Path", test.fullRequestPath(), terminalColumns);
         add(lines, "Server", test.server(), terminalColumns);
