@@ -13,6 +13,12 @@ import java.util.Set;
 class RequestTargetResolverTest {
 
     @Test
+    void shouldUseCompactLabelsForWholeBodyAndMethodMutations() {
+        Assertions.assertThat(RequestTarget.requestBody().label()).isEqualTo("body");
+        Assertions.assertThat(RequestTarget.httpMethod().label()).isEqualTo("method");
+    }
+
+    @Test
     void shouldTreatBodyPayloadMutationAsBodyEvenWhenAQueryParameterHasTheSameName() {
         FuzzingData data = FuzzingData.builder()
                 .method(HttpMethod.POST)

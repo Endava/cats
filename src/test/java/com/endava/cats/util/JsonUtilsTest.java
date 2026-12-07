@@ -7,15 +7,60 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.api.parallel.Resources;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.stream.Stream;
 
 @QuarkusTest
 class JsonUtilsTest {
+
+    @ParameterizedTest
+    @MethodSource("typedJsonValues")
+    void shouldRoundTripTypedJsonValues(Class<?> type, Object value, String json) {
+        var gson = JsonUtils.GSON_NO_PRETTY_PRINTING;
+
+        Assertions.assertThat(gson.toJson(value, type)).isEqualTo(json);
+        Assertions.assertThat(gson.fromJson(json, type)).isEqualTo(value);
+    }
+
+    static Stream<Arguments> typedJsonValues() {
+        return Stream.of(
+                Arguments.of(BigDecimal.class, new BigDecimal("1000.0100"), "1000.0100"),
+                Arguments.of(Double.class, 2.5d, "2.5"),
+                Arguments.of(Float.class, 0.0f, "0.0"),
+                Arguments.of(Float.class, 1.0e-20f, "1.0E-20"),
+                Arguments.of(Date.class, Date.from(Instant.parse("2026-03-15T00:00:00Z")), "\"2026-03-15\""),
+                Arguments.of(Date.class, Date.from(Instant.parse("2026-03-15T00:12:34Z")), "\"2026-03-15T00:12:34Z\""),
+                Arguments.of(Date.class, Date.from(Instant.parse("2026-03-15T00:00:00.001Z")), "\"2026-03-15T00:00:00.001Z\""),
+                Arguments.of(LocalDate.class, LocalDate.of(2026, 3, 15), "\"2026-03-15\""));
+    }
+
+    @ParameterizedTest
+    @ValueSource(classes = {BigDecimal.class, Double.class, Float.class, Date.class, LocalDate.class})
+    void shouldPreserveExplicitNullForTypedJsonValues(Class<?> type) {
+        var gson = JsonUtils.GSON_NO_PRETTY_PRINTING;
+
+        Assertions.assertThat(gson.toJson(null, type)).isEqualTo("null");
+        Assertions.assertThat(gson.fromJson("null", type)).isNull();
+    }
+
+    @Test
+    void shouldPreserveFormKeysWithoutAValue() {
+        JsonElement converted = JsonUtils.parseOrConvertToJsonElement("flag&label=ready");
+
+        Assertions.assertThat(converted).isEqualTo(JsonUtils.parseAsJsonElement("{\"flag\":\"\",\"label\":\"ready\"}"));
+    }
 
     @ParameterizedTest
     @CsvSource({"key,CATS,kCATSey", "anotherKey#subKey,CATS,subCATSKey"})

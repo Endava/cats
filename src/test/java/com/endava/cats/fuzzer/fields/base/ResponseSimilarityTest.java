@@ -5,11 +5,31 @@ import com.endava.cats.util.KeyValuePair;
 import io.quarkus.test.junit.QuarkusTest;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.util.List;
 
 @QuarkusTest
 class ResponseSimilarityTest {
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "'' | '  ' | 1.0",
+            "'' | Ready | 0.0",
+            "Ready | '' | 0.0",
+            "Ready | Ready | 1.0",
+            "{\"traceId\":\"1\"} | {\"traceId\":\"2\"} | 1.0",
+            "{\"traceId\":\"1\"} | {\"ready\":true} | 0.0",
+            "{\"ready\":true} | {\"traceId\":\"1\"} | 0.0",
+            "{\"state\":null} | {\"state\":null} | 1.0"
+    })
+    void shouldCompareEmptyPlainAndMetadataOnlyBodies(String first, String second, double expected) {
+        double score = ResponseSimilarity.similarity(jsonResponse(200, first), jsonResponse(200, second),
+                inputs(null, null, null));
+
+        Assertions.assertThat(score).isEqualTo(expected);
+    }
 
     @Test
     void shouldReturnZeroWhenStatusCodesDiffer() {

@@ -9,6 +9,7 @@ import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.Mockito;
 
@@ -50,6 +51,19 @@ class QueryObjectAsRequestBodyFuzzerTest {
         Mockito.when(getPrimitive.getPayload()).thenReturn("{\"page\":1}");
         Mockito.when(getPrimitive.getQueryParams()).thenReturn(Set.of("page"));
         fuzzer.fuzz(getPrimitive);
+        Mockito.verifyNoInteractions(simpleExecutor);
+    }
+
+    @ParameterizedTest
+    @CsvSource(value = {"'' | page", "[] | page", "{\"page\":{\"limit\":1}} |"}, delimiter = '|')
+    void shouldSkipWhenPayloadContainsNoDeclaredQueryObject(String payload, String queryParam) {
+        FuzzingData data = FuzzingData.builder()
+                .method(HttpMethod.GET)
+                .payload(payload)
+                .queryParams(queryParam == null ? null : Set.of(queryParam))
+                .build();
+
+        fuzzer.fuzz(data);
         Mockito.verifyNoInteractions(simpleExecutor);
     }
 

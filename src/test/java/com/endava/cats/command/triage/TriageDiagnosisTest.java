@@ -29,11 +29,13 @@ class TriageDiagnosisTest {
             "500|Unexpected response code: 500|2XX|SERVER_CRASH_5XX|logs",
             "953|Connection refused|2XX|TRANSPORT_FAILURE|reachability",
             "959|Call timeout exceeded|2XX|TRANSPORT_FAILURE|reachability",
+            "99|Contract check failed|2XX|NON_HTTP_RESULT|reported check",
             "999|Contract check failed|2XX|NON_HTTP_RESULT|reported check",
             "429|Rate limited|2XX|RATE_LIMITED|--maxRequestsPerMinute",
             "503|Rate limited|2XX|RATE_LIMITED|Retry-After",
             "503|Unexpected response code: 503|2XX|SERVER_CRASH_5XX|logs",
             "200|Response body truncated|2XX|RESPONSE_TRUNCATED|--maxResponseBytes",
+            "200|Call timeout exceeded|2XX|CALL_TIMEOUT|--callTimeout",
             "401|Response content type not matching the contract|401|RESPONSE_CONTENT_TYPE_MISMATCH|Content-Type",
             "401|Unexpected response code: 401|401|CONTRACT_MISMATCH|matches the recorded status",
             "401|Unexpected response code: 401|2XX|AUTH_CONFIGURATION_GAP|permissions",
@@ -64,6 +66,16 @@ class TriageDiagnosisTest {
 
         assertThat(result.category()).isEqualTo("CONTRACT_MISMATCH");
         assertThat(result.remediation()).contains("matches the recorded status expectation");
+    }
+
+    @Test
+    void shouldPreferRecordedTruncationOverAStatusCodeMismatch() {
+        TriageTestCase test = sample(200, "Unexpected response code: 200", "4XX");
+        test.testCase().setResponse(test.testCase().getResponse().toBuilder().bodyTruncated(true).build());
+
+        ClusterClassification result = classifier().classify(candidate(test));
+
+        assertThat(result.category()).isEqualTo("RESPONSE_TRUNCATED");
     }
 
     @ParameterizedTest

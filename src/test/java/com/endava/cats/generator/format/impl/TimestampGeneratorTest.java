@@ -20,6 +20,7 @@ class TimestampGeneratorTest {
     @ParameterizedTest
     @CsvSource({
             "timestamp,,true", "other,,false", ",createdAt,true", ",updated_at,true", ",cat,false", ",format,false",
+            ",audit#eventTimestamp,true", ",At,false", ",updated3At,false",
             "date-time,createdAt,false", "date-time-local,createdAt,false", "time-local,createdAt,false",
             "http-date,modifiedAt,false", "unixtime,createdAt,false"
     })

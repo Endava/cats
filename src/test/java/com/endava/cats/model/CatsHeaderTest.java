@@ -1,6 +1,7 @@
 package com.endava.cats.model;
 
 import io.quarkus.test.junit.QuarkusTest;
+import io.swagger.v3.oas.models.media.IntegerSchema;
 import io.swagger.v3.oas.models.media.NumberSchema;
 import io.swagger.v3.oas.models.media.ObjectSchema;
 import io.swagger.v3.oas.models.media.Schema;
@@ -11,13 +12,49 @@ import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
+import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 
 @QuarkusTest
 class CatsHeaderTest {
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void shouldUseTheOnlyIntegerBetweenExclusiveHeaderBounds(boolean legacyBooleanBounds) {
+        IntegerSchema schema = new IntegerSchema();
+        if (legacyBooleanBounds) {
+            schema.setMinimum(BigDecimal.valueOf(40));
+            schema.setMaximum(BigDecimal.valueOf(42));
+            schema.setExclusiveMinimum(true);
+            schema.setExclusiveMaximum(true);
+        } else {
+            schema.setExclusiveMinimumValue(BigDecimal.valueOf(40));
+            schema.setExclusiveMaximumValue(BigDecimal.valueOf(42));
+        }
+
+        CatsHeader header = CatsHeader.fromHeaderParameter(new Parameter().name("X-Count").schema(schema));
+
+        Assertions.assertThat(header.getValue()).isEqualTo("41");
+    }
+
+    @Test
+    void shouldUseHeaderNameWhenSchemaIsMissing() {
+        CatsHeader header = CatsHeader.fromHeaderParameter(new Parameter().name("X-Label"));
+
+        Assertions.assertThat(header.getValue()).isEqualTo("X-Label");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"email,cats@endava.com", "uri,https://cats.example.com"})
+    void shouldUseValuesMatchingDeclaredHeaderFormats(String format, String expected) {
+        CatsHeader header = CatsHeader.fromHeaderParameter(new Parameter().name("X-Value").schema(new StringSchema().format(format)));
+
+        Assertions.assertThat(header.getValue()).isEqualTo(expected);
+    }
 
     @Test
     void givenAUUIDParameter_whenCreatingANewCatsHeaderInstance_thenTheCatsHeaderInstanceIsProperlyCreatedAccordingToTheParameterData() {

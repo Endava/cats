@@ -52,6 +52,15 @@ class Base64UrlGeneratorTest {
     }
 
     @Test
+    void shouldTreatZeroMinimumAsUnconstrainedAndZeroMaximumAsRequiringAnEmptyValue() {
+        Schema<?> minSchema = new Schema<>().minLength(0);
+        Schema<?> maxSchema = new Schema<>().maxLength(0);
+
+        Assertions.assertThat(Base64.getUrlDecoder().decode(generator.generate(minSchema).toString())).hasSize(12);
+        Assertions.assertThat(generator.generate(maxSchema)).isNull();
+    }
+
+    @Test
     void shouldReturnInvalidValuesAndFormats() {
         Assertions.assertThat(generator.getAlmostValidValue()).contains("+", "/", "=");
         Assertions.assertThat(generator.getTotallyWrongValue()).isEqualTo("$$$not-base64url$$$");
