@@ -16,6 +16,7 @@ import com.endava.cats.model.Problem;
 import com.endava.cats.model.ProcessingError;
 import com.endava.cats.model.TimeExecution;
 import com.endava.cats.model.TimeExecutionDetails;
+import com.endava.cats.pool.VolatileFieldRegistry;
 import com.endava.cats.util.AnsiUtils;
 import com.endava.cats.util.CatsRandom;
 import com.endava.cats.util.ConsoleUtils;
@@ -96,6 +97,13 @@ public abstract class TestCaseExporter {
     @Getter
     @ConfigProperty(name = "quarkus.application.version", defaultValue = "1.0.0")
     String appVersion;
+
+    private VolatileFieldRegistry volatileFieldRegistry;
+
+    @Inject
+    void setVolatileFieldRegistry(VolatileFieldRegistry volatileFieldRegistry) {
+        this.volatileFieldRegistry = volatileFieldRegistry;
+    }
 
     final String osDetails;
 
@@ -333,7 +341,7 @@ public abstract class TestCaseExporter {
 
         CatsConfiguration catsConfiguration = catsGlobalContext.getCatsConfiguration();
         SummaryReportContext context = SummaryReportContext.create(report, executionSummary, catsConfiguration,
-                this.isJavascript(), osDetails, averageResponseTime);
+                this.isJavascript(), osDetails, averageResponseTime, volatileFieldEntries());
         Writer writer = this.getSummaryTemplate().execute(new StringWriter(), context);
 
         try {
@@ -460,7 +468,18 @@ public abstract class TestCaseExporter {
                 .processingErrors(processingErrors)
                 .problemKeyVersion(Problem.KEY_VERSION)
                 .problems(problems)
+                .volatileFields(volatileFieldRegistry == null ? Map.of() : volatileFieldRegistry.volatileFieldsByOperation())
                 .build();
+    }
+
+    private List<SummaryReportContext.VolatileFieldEntry> volatileFieldEntries() {
+        if (volatileFieldRegistry == null) {
+            return List.of();
+        }
+        return volatileFieldRegistry.allVolatileFieldRecords().stream()
+                .map(record -> new SummaryReportContext.VolatileFieldEntry(
+                        record.operationPath(), record.jsonPath(), record.source().label()))
+                .toList();
     }
 
     /**

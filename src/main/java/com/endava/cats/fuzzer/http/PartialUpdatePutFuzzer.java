@@ -14,6 +14,7 @@ import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.CatsResultFactory.Reason;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.pool.RuntimeResourcePool;
+import com.endava.cats.pool.VolatileFieldRegistry;
 import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.ConsoleUtils;
@@ -29,6 +30,7 @@ import io.swagger.v3.oas.models.Operation;
 import io.swagger.v3.oas.models.media.MediaType;
 import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.responses.ApiResponse;
+import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 
 import java.math.BigDecimal;
@@ -65,6 +67,7 @@ public class PartialUpdatePutFuzzer implements Fuzzer {
     private final FilterArguments filterArguments;
     private final SimpleExecutor executor;
     private final TestCaseListener listener;
+    private final VolatileFieldRegistry volatileFieldRegistry;
 
     record OmittedField(String name, String baselineValue) {
     }
@@ -76,16 +79,30 @@ public class PartialUpdatePutFuzzer implements Fuzzer {
         }
     }
 
+    record FieldViolation(String field, String description) {
+    }
+
     /**
-     * Creates a full-replacement {@code PUT} check using resources created in the current run.
+     * Creates a full-replacement {@code PUT} check with an isolated volatile-field registry.
      */
     public PartialUpdatePutFuzzer(RuntimeResourcePool pool, ApiArguments arguments, FilterArguments filterArguments,
                                   SimpleExecutor executor, TestCaseListener listener) {
+        this(pool, arguments, filterArguments, executor, listener, new VolatileFieldRegistry());
+    }
+
+    /**
+     * Creates a full-replacement {@code PUT} check using resources created in the current run.
+     */
+    @Inject
+    public PartialUpdatePutFuzzer(RuntimeResourcePool pool, ApiArguments arguments, FilterArguments filterArguments,
+                                  SimpleExecutor executor, TestCaseListener listener,
+                                  VolatileFieldRegistry volatileFieldRegistry) {
         this.pool = pool;
         this.arguments = arguments;
         this.filterArguments = filterArguments;
         this.executor = executor;
         this.listener = listener;
+        this.volatileFieldRegistry = volatileFieldRegistry;
     }
 
     @Override
@@ -96,7 +113,7 @@ public class PartialUpdatePutFuzzer implements Fuzzer {
                     data.getMethod(), data.getPath());
             return;
         }
-        Map<String, Schema> candidateProps = candidateWritableProperties(data);
+        Map<String, Schema> candidateProps = candidateWritableProperties(data, volatileFieldRegistry);
         if (candidateProps.isEmpty()) {
             logger.skip("No shared writable fields declared in PUT request and GET response schemas on {}", data.getPath());
             return;
@@ -278,30 +295,65 @@ public class PartialUpdatePutFuzzer implements Fuzzer {
         if (reportedServerError(response, data, "GET after PUT full-replacement check returned {}")) {
             return;
         }
-        inspectableObject(response).ifPresentOrElse(afterObj -> reportVerdict(data, plan, afterObj),
+        inspectableObject(response).ifPresentOrElse(afterObj -> reportVerdict(data, plan, afterObj, response.getBody()),
                 () -> listener.reportResultInfo(logger, data, "Post-PUT GET inconclusive (status {})",
                         response.responseCodeAsString()));
     }
 
-    private void reportVerdict(FuzzingData data, PutReplacementPlan plan, JsonObject afterObj) {
-        List<String> violations = collectViolations(plan, afterObj);
-        if (violations.isEmpty()) {
+    private void reportVerdict(FuzzingData data, PutReplacementPlan plan, JsonObject afterObj, String rawBody) {
+        List<FieldViolation> rawViolations = collectFieldViolations(plan, afterObj);
+        if (rawViolations.isEmpty()) {
             listener.reportResultInfo(logger, data, "PUT full-replacement check passed on {}", plan.path());
             return;
         }
-        listener.reportResultWarn(logger, data, Reason.PARTIAL_UPDATE_PUT.value(),
-                "PUT did not perform a full resource replacement on {}: {}", plan.path(), violations);
+        String opPath = data.getPath();
+        if (rawViolations.stream().anyMatch(v -> !volatileFieldRegistry.isLearnedStable(opPath, "$." + v.field()))) {
+            volatileFieldRegistry.probe(opPath, rawBody, () -> replayGet(data, plan.path()));
+        }
+        List<String> ignoredVolatile = rawViolations.stream()
+                .map(FieldViolation::field)
+                .filter(field -> volatileFieldRegistry.isWriteVolatile(opPath, "$." + field))
+                .distinct().sorted().toList();
+        List<String> remaining = rawViolations.stream()
+                .filter(v -> !volatileFieldRegistry.isWriteVolatile(opPath, "$." + v.field()))
+                .map(FieldViolation::description).toList();
+        if (remaining.isEmpty()) {
+            listener.reportResultInfo(logger, data,
+                    "PUT full-replacement check passed on {} (ignored volatile fields: {})",
+                    plan.path(), String.join(", ", ignoredVolatile));
+            return;
+        }
+        String details = ignoredVolatile.isEmpty()
+                ? "PUT did not perform a full resource replacement on {}: {}"
+                : "PUT did not perform a full resource replacement on {}: {} (ignored volatile fields: %s)"
+                        .formatted(String.join(", ", ignoredVolatile));
+        listener.reportResultWarn(logger, data, Reason.PARTIAL_UPDATE_PUT.value(), details, plan.path(), remaining);
+    }
+
+    private CatsResponse replayGet(FuzzingData data, String targetPath) {
+        return executor.replay(SimpleExecutorContext.builder()
+                .fuzzer(this).logger(logger).fuzzingData(data)
+                .httpMethod(HttpMethod.GET).path(targetPath).payload("{}")
+                .replaceRefData(false).replaceUrlParams(false)
+                .expectedResponseCode(ResponseCodeFamilyPredefined.TWOXX)
+                .scenario("Probe GET volatility after PUT full-replacement check")
+                .build());
     }
 
     static List<String> collectViolations(PutReplacementPlan plan, JsonObject afterObj) {
-        List<String> violations = new ArrayList<>();
+        return collectFieldViolations(plan, afterObj).stream().map(FieldViolation::description).toList();
+    }
+
+    private static List<FieldViolation> collectFieldViolations(PutReplacementPlan plan, JsonObject afterObj) {
+        List<FieldViolation> violations = new ArrayList<>();
         if (retainedOmittedField(plan, afterObj)) {
-            violations.add("omitted optional field [%s] retained value [%s]"
-                    .formatted(plan.omitted().name(), plan.omitted().baselineValue()));
+            violations.add(new FieldViolation(plan.omitted().name(),
+                    "omitted optional field [%s] retained value [%s]"
+                            .formatted(plan.omitted().name(), plan.omitted().baselineValue())));
         }
         plan.sharedProps().forEach((field, schema) -> {
             if (sentFieldDiffers(plan.payloadObj(), afterObj, field, schema)) {
-                violations.add("sent field [%s] differs".formatted(field));
+                violations.add(new FieldViolation(field, "sent field [%s] differs".formatted(field)));
             }
         });
         return List.copyOf(violations);
@@ -351,12 +403,18 @@ public class PartialUpdatePutFuzzer implements Fuzzer {
      */
     @SuppressWarnings("rawtypes")
     static Map<String, Schema> candidateWritableProperties(FuzzingData data) {
+        return candidateWritableProperties(data, null);
+    }
+
+    @SuppressWarnings("rawtypes")
+    static Map<String, Schema> candidateWritableProperties(FuzzingData data, VolatileFieldRegistry registry) {
         Map<String, Schema> putProps = UpdateReadConsistencyFuzzer.requestProperties(data);
         Map<String, Schema> getProps = getResponseProperties(data);
+        String opPath = data.getPath();
         Map<String, Schema> shared = new LinkedHashMap<>();
         putProps.forEach((name, putSchema) -> {
             Schema<?> getSchema = getProps.isEmpty() ? putSchema : getProps.get(name);
-            if (isComparableSharedField(name, putSchema, getSchema)) {
+            if (isComparableSharedField(opPath, name, putSchema, getSchema, registry)) {
                 shared.put(name, putSchema);
             }
         });
@@ -368,10 +426,14 @@ public class PartialUpdatePutFuzzer implements Fuzzer {
         return getResponseProperties(data).isEmpty() ? Map.of() : candidateWritableProperties(data);
     }
 
-    private static boolean isComparableSharedField(String name, Schema<?> putSchema, Schema<?> getSchema) {
+    private static boolean isComparableSharedField(String opPath, String name, Schema<?> putSchema,
+                                                   Schema<?> getSchema, VolatileFieldRegistry registry) {
+        boolean volatileOrComputed = registry != null
+                ? registry.isWriteVolatile(opPath, "$." + name) || registry.isServerGenerated(opPath, "$." + name)
+                : VolatileFieldRegistry.isHeuristicVolatileField(name);
         return putSchema != null && getSchema != null
                 && isWritableAndReadable(putSchema) && isWritableAndReadable(getSchema)
-                && !PutIdempotencyFuzzer.isVolatileField(name)
+                && !volatileOrComputed
                 && !isIdentifierOrSensitive(name);
     }
 

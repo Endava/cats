@@ -10,6 +10,7 @@ import com.endava.cats.model.CatsResultFactory.Reason;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.model.RequestTarget;
 import com.endava.cats.pool.RuntimeResourcePool;
+import com.endava.cats.pool.VolatileFieldRegistry;
 import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.util.JsonUtils;
 import io.quarkus.test.junit.QuarkusTest;
@@ -218,6 +219,27 @@ class RejectedUpdateSideEffectsFuzzerTest {
     @CsvSource({"400,true", "401,true", "409,true", "422,true", "404,false", "410,false", "200,false", "500,false"})
     void shouldOnlyEvaluateClientRejectionsThatKeepTheResource(int code, boolean evaluable) {
         Assertions.assertThat(RejectedUpdateSideEffectsFuzzer.isEvaluableRejection(code)).isEqualTo(evaluable);
+    }
+
+    @Test
+    void shouldSkipLearnedVolatileFieldWhenSelectingCanaryField() {
+        VolatileFieldRegistry registry = new VolatileFieldRegistry();
+        registry.observeRead("https://api.example.com/items/1", "/items/{id}",
+                "{\"alphaSeen\":\"t1\",\"name\":\"Original\",\"quantity\":3}", 0L);
+        registry.observeRead("https://api.example.com/items/1", "/items/{id}",
+                "{\"alphaSeen\":\"t2\",\"name\":\"Original\",\"quantity\":3}", 0L);
+
+        FuzzingData data = data(HttpMethod.PATCH).toBuilder()
+                .requestPropertyTypes(Map.of(
+                        "alphaSeen", new StringSchema(),
+                        "name", new StringSchema(),
+                        "quantity", new IntegerSchema()))
+                .build();
+        var probe = RejectedUpdateSideEffectsFuzzer.buildProbe(data,
+                new ObservedHttpTarget.OwnedWrite("/items/1", "{\"alphaSeen\":\"t1\",\"name\":\"Original\",\"quantity\":3}"),
+                registry).orElseThrow();
+
+        Assertions.assertThat(probe.fields().canaryField()).isEqualTo("name");
     }
 
     @Test

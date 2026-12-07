@@ -7,6 +7,7 @@ import com.endava.cats.model.SecurityFinding;
 
 import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -32,12 +33,13 @@ public final class BooleanDifferentialOracle {
             return Optional.empty();
         }
         ProbeValues values = check.values();
+        Set<String> volatilePaths = check.volatilePaths();
         CatsResponse baselineFirst = check.transport().initialBaseline().get();
-        if (!is2xx(baselineFirst) || !differsFrom(baselineFirst, divergentFirst, values.originalValue(), values.divergentValue())) {
+        if (!is2xx(baselineFirst) || !differsFrom(baselineFirst, divergentFirst, values.originalValue(), values.divergentValue(), volatilePaths)) {
             return Optional.empty();
         }
         CatsResponse neutralFirst = check.transport().payloadSender().apply(values.neutralValue());
-        if (!matchesBaseline(baselineFirst, neutralFirst, values.originalValue(), values.neutralValue())) {
+        if (!matchesBaseline(baselineFirst, neutralFirst, values.originalValue(), values.neutralValue(), volatilePaths)) {
             return Optional.empty();
         }
         return confirmWithReplay(baselineFirst, divergentFirst, check);
@@ -46,12 +48,13 @@ public final class BooleanDifferentialOracle {
     private static Optional<SecurityFinding> confirmWithReplay(CatsResponse baselineFirst, CatsResponse divergentFirst,
                                                                DifferentialCheck check) {
         ProbeValues values = check.values();
+        Set<String> volatilePaths = check.volatilePaths();
         CatsResponse baselineSecond = check.transport().freshBaseline().get();
-        if (!matchesBaseline(baselineFirst, baselineSecond, values.originalValue(), values.originalValue())) {
+        if (!matchesBaseline(baselineFirst, baselineSecond, values.originalValue(), values.originalValue(), volatilePaths)) {
             return Optional.empty();
         }
         CatsResponse neutralSecond = check.transport().payloadSender().apply(values.neutralValue());
-        if (!matchesBaseline(baselineSecond, neutralSecond, values.originalValue(), values.neutralValue())) {
+        if (!matchesBaseline(baselineSecond, neutralSecond, values.originalValue(), values.neutralValue(), volatilePaths)) {
             return Optional.empty();
         }
         CatsResponse divergentSecond = check.transport().payloadSender().apply(values.divergentValue());
@@ -67,10 +70,12 @@ public final class BooleanDifferentialOracle {
             return false;
         }
         ProbeValues values = check.values();
+        Set<String> volatilePaths = check.volatilePaths();
         double replaySelfSim = ResponseSimilarity.similarity(divergentFirst, divergentSecond,
-                new ResponseSimilarity.ComparisonInputs(values.divergentValue(), values.divergentValue(), values.originalValue()));
+                new ResponseSimilarity.ComparisonInputs(values.divergentValue(), values.divergentValue(), values.originalValue()),
+                volatilePaths);
         return replaySelfSim >= ResponseSimilarity.SIMILAR_THRESHOLD
-                && differsFrom(baselineSecond, divergentSecond, values.originalValue(), values.divergentValue());
+                && differsFrom(baselineSecond, divergentSecond, values.originalValue(), values.divergentValue(), volatilePaths);
     }
 
     static boolean isEligibleDivergentStatus(CatsResponse response, boolean require2xx) {
@@ -88,28 +93,33 @@ public final class BooleanDifferentialOracle {
         return response != null && ResponseCodeFamily.is2xxCode(response.getResponseCode());
     }
 
-    private static boolean matchesBaseline(CatsResponse baseline, CatsResponse candidate, String origValue, String sentValue) {
+    private static boolean matchesBaseline(CatsResponse baseline, CatsResponse candidate, String origValue,
+                                           String sentValue, Set<String> volatilePaths) {
         if (!is2xx(candidate)) {
             return false;
         }
         double sim = ResponseSimilarity.similarity(baseline, candidate,
-                new ResponseSimilarity.ComparisonInputs(origValue, sentValue, origValue));
+                new ResponseSimilarity.ComparisonInputs(origValue, sentValue, origValue), volatilePaths);
         return sim >= ResponseSimilarity.SIMILAR_THRESHOLD;
     }
 
-    private static boolean differsFrom(CatsResponse baseline, CatsResponse candidate, String origValue, String sentValue) {
+    private static boolean differsFrom(CatsResponse baseline, CatsResponse candidate, String origValue,
+                                       String sentValue, Set<String> volatilePaths) {
         double sim = ResponseSimilarity.similarity(baseline, candidate,
-                new ResponseSimilarity.ComparisonInputs(origValue, sentValue, origValue));
+                new ResponseSimilarity.ComparisonInputs(origValue, sentValue, origValue), volatilePaths);
         return sim < ResponseSimilarity.DIFFERENT_THRESHOLD;
     }
 
     private static SecurityFinding buildFinding(CatsResponse baseline, CatsResponse neutral, CatsResponse divergent,
                                                 DifferentialCheck check) {
         ProbeValues values = check.values();
+        Set<String> volatilePaths = check.volatilePaths();
         double neutralSim = ResponseSimilarity.similarity(baseline, neutral,
-                new ResponseSimilarity.ComparisonInputs(values.originalValue(), values.neutralValue(), values.originalValue()));
+                new ResponseSimilarity.ComparisonInputs(values.originalValue(), values.neutralValue(), values.originalValue()),
+                volatilePaths);
         double divergentSim = ResponseSimilarity.similarity(baseline, divergent,
-                new ResponseSimilarity.ComparisonInputs(values.originalValue(), values.divergentValue(), values.originalValue()));
+                new ResponseSimilarity.ComparisonInputs(values.originalValue(), values.divergentValue(), values.originalValue()),
+                volatilePaths);
         String message = String.format(Locale.ROOT,
                 "Boolean-based blind %s injection confirmed (%s): neutral probe [%s] matched fresh baseline "
                         + "(HTTP %d, similarity=%.2f), whereas differential probe [%s] altered the response "
@@ -157,6 +167,15 @@ public final class BooleanDifferentialOracle {
      * Complete specification of a boolean differential verification attempt.
      */
     public record DifferentialCheck(BooleanInjectionPair pair, ProbeValues values,
-                                    ProbeTransport transport, FindingMeta meta) {
+                                    ProbeTransport transport, FindingMeta meta,
+                                    Set<String> volatilePaths) {
+        public DifferentialCheck {
+            volatilePaths = volatilePaths == null ? Set.of() : Set.copyOf(volatilePaths);
+        }
+
+        public DifferentialCheck(BooleanInjectionPair pair, ProbeValues values,
+                                 ProbeTransport transport, FindingMeta meta) {
+            this(pair, values, transport, meta, Set.of());
+        }
     }
 }

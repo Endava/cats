@@ -11,6 +11,7 @@ import com.endava.cats.model.CatsTestCaseSummary;
 import com.endava.cats.model.CatsTestReport;
 import com.endava.cats.model.ExecutionSummary;
 import com.endava.cats.model.Problem;
+import com.endava.cats.pool.VolatileFieldRegistry;
 import com.endava.cats.report.problem.ProblemCatalog;
 import com.endava.cats.report.problem.ResponseSchemaNames;
 import com.endava.cats.util.CatsRandom;
@@ -317,6 +318,48 @@ class TestCaseExporterHtmlOnlyTest {
                         "\"anchor\":\"problem-", "\"kind\":\"SERVER_ERROR\"")
                 .doesNotContain("\"Test1\":");
         Assertions.assertThat(summaryHtml).contains("1 of 2 also fail the same way on the unmodified request");
+    }
+
+    @Test
+    void shouldExportVolatileFieldsInSummaryJsonAndHtmlReport() throws Exception {
+        VolatileFieldRegistry registry = new VolatileFieldRegistry();
+        registry.observeRead("https://api.example.com/items/1", "/items/{id}",
+                "{\"name\":\"A\",\"lastSeen\":\"t1\"}", 0L);
+        registry.observeRead("https://api.example.com/items/1", "/items/{id}",
+                "{\"name\":\"A\",\"lastSeen\":\"t2\"}", 0L);
+        registry.probe("/items/{id}", "{\"name\":\"A\",\"seq\":1}",
+                () -> CatsResponse.builder().responseCode(200).body("{\"name\":\"A\",\"seq\":2}").build());
+        registry.isVolatile("/orders/{id}", "$.updatedAt");
+
+        TestCaseExporterHtmlOnly exporter = new TestCaseExporterHtmlOnly(new ReportingArguments(),
+                new CatsGlobalContext(), new ProcessingArguments(), new StopArguments());
+        exporter.appVersion = "test";
+        exporter.setVolatileFieldRegistry(registry);
+        exporter.initPath(reportDirectory.toString());
+
+        ProblemReportFixtures.writeSummary(exporter, List.of(summary()),
+                new ExecutionStatisticsListener().snapshot(false, "fail on errors"));
+
+        String summaryJson = Files.readString(reportDirectory.resolve("cats-summary-report.json"));
+        String summaryHtml = Files.readString(reportDirectory.resolve(TestCaseExporter.REPORT_HTML));
+
+        Assertions.assertThat(summaryJson).contains(
+                "\"volatileFields\"",
+                "\"/items/{id}\"",
+                "\"$.lastSeen\"",
+                "\"$.seq\"",
+                "\"/orders/{id}\"",
+                "\"$.updatedAt\"");
+        Assertions.assertThat(summaryHtml).contains(
+                "Volatile Fields",
+                "/items/{id}",
+                "<code>$.lastSeen</code>",
+                "passive",
+                "<code>$.seq</code>",
+                "probe",
+                "/orders/{id}",
+                "<code>$.updatedAt</code>",
+                "name");
     }
 
     private static CatsTestCaseSummary summary() {

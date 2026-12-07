@@ -11,19 +11,20 @@ import com.endava.cats.http.HttpMethod;
 import com.endava.cats.http.ResponseCodeFamily;
 import com.endava.cats.http.ResponseCodeFamilyPredefined;
 import com.endava.cats.pool.RuntimeResourcePool;
+import com.endava.cats.pool.VolatileFieldRegistry;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.CatsResultFactory.Reason;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.util.ConsoleUtils;
 import com.endava.cats.util.JsonUtils;
-import com.endava.cats.util.WordUtils;
 import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
+import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -38,23 +39,31 @@ import java.util.concurrent.atomic.AtomicReference;
 @SecondPhaseFuzzer
 @Singleton
 public class PutIdempotencyFuzzer implements Fuzzer {
-    private static final Set<String> VOLATILE_EXACT_FIELDS = Set.of(
-            "version", "revision", "etag", "timestamp");
     private final PrettyLogger logger = PrettyLoggerFactory.getLogger(PutIdempotencyFuzzer.class);
     private final RuntimeResourcePool pool;
     private final ApiArguments arguments;
     private final FilterArguments filterArguments;
     private final SimpleExecutor executor;
     private final TestCaseListener listener;
+    private final VolatileFieldRegistry volatileFieldRegistry;
 
-    /** Creates a bounded PUT replay check using only resources owned by the current run. */
+    /** Creates a bounded PUT replay check with an isolated volatile-field registry. */
     public PutIdempotencyFuzzer(RuntimeResourcePool pool, ApiArguments arguments, FilterArguments filterArguments,
                                 SimpleExecutor executor, TestCaseListener listener) {
+        this(pool, arguments, filterArguments, executor, listener, new VolatileFieldRegistry());
+    }
+
+    /** Creates a bounded PUT replay check using only resources owned by the current run. */
+    @Inject
+    public PutIdempotencyFuzzer(RuntimeResourcePool pool, ApiArguments arguments, FilterArguments filterArguments,
+                                SimpleExecutor executor, TestCaseListener listener,
+                                VolatileFieldRegistry volatileFieldRegistry) {
         this.pool = pool;
         this.arguments = arguments;
         this.filterArguments = filterArguments;
         this.executor = executor;
         this.listener = listener;
+        this.volatileFieldRegistry = volatileFieldRegistry;
     }
 
     @Override
@@ -84,7 +93,7 @@ public class PutIdempotencyFuzzer implements Fuzzer {
         if (!repeatPut(data, baseline)) {
             return;
         }
-        Optional<JsonObject> before = readAfterPut(data, baseline.path(), null);
+        Optional<String> before = readAfterPut(data, baseline.path(), null);
         if (before.isEmpty()) {
             return;
         }
@@ -124,20 +133,20 @@ public class PutIdempotencyFuzzer implements Fuzzer {
     }
 
     /** Returns a comparable state snapshot, if the GET response contains a complete JSON object. */
-    private Optional<JsonObject> readAfterPut(FuzzingData data, String path, JsonObject before) {
-        AtomicReference<JsonObject> snapshot = new AtomicReference<>();
+    private Optional<String> readAfterPut(FuzzingData data, String path, String beforeBody) {
+        AtomicReference<String> snapshot = new AtomicReference<>();
         executor.execute(SimpleExecutorContext.builder().fuzzer(this).logger(logger).fuzzingData(data)
                 .httpMethod(HttpMethod.GET).path(path).payload("{}").replaceRefData(false).replaceUrlParams(false)
                 .expectedResponseCode(ResponseCodeFamilyPredefined.TWOXX)
                 .scenario("Compare resource state after a repeated identical PUT")
-                .responseProcessor((response, context) -> reportReadResponse(response, context, before, snapshot))
+                .responseProcessor((response, context) -> reportReadResponse(response, context, path, beforeBody, snapshot))
                 .build());
         return Optional.ofNullable(snapshot.get());
     }
 
     /** Compares stable JSON fields from the GET after the first and second identical PUTs. */
-    private void reportReadResponse(CatsResponse response, FuzzingData data, JsonObject before,
-                                    AtomicReference<JsonObject> snapshot) {
+    private void reportReadResponse(CatsResponse response, FuzzingData data, String targetPath, String beforeBody,
+                                    AtomicReference<String> snapshot) {
         if (ResponseCodeFamily.is5xxCode(response.getResponseCode())) {
             listener.reportResultError(logger, data, Reason.PUT_RETRY_BROKE_READ.value(), "GET after PUT returned {}", response.responseCodeAsString());
             return;
@@ -151,42 +160,74 @@ public class PutIdempotencyFuzzer implements Fuzzer {
             listener.reportResultInfo(logger, data, "PUT state comparison requires an object response");
             return;
         }
-        JsonObject stable = state.getAsJsonObject().deepCopy();
-        stripVolatileFields(stable);
-        snapshot.set(stable);
-        if (before == null) {
+        String afterBody = response.getBody();
+        snapshot.set(afterBody);
+        if (beforeBody == null) {
             listener.reportResultInfo(logger, data, "Captured resource state after the first repeated PUT");
-        } else if (!before.equals(stable)) {
-            listener.reportResultWarn(logger, data, Reason.PUT_NOT_IDEMPOTENT.value(), "Resource state changed after repeating the identical PUT");
-        } else {
-            listener.reportResultInfo(logger, data, "Resource state did not change after repeating the identical PUT");
+            return;
         }
+        judgeStateDifference(data, targetPath, beforeBody, afterBody);
     }
 
-    private void stripVolatileFields(JsonElement element) {
-        if (element == null || element.isJsonNull()) {
-            return;
+    private void judgeStateDifference(FuzzingData data, String targetPath, String beforeBody, String afterBody) {
+        String operationPath = data.getPath();
+        Set<String> allDiffs = VolatileFieldRegistry.diffJsonBodies(beforeBody, afterBody).orElse(Set.of());
+        Set<String> ignoredVolatile = new LinkedHashSet<>();
+        List<String> remaining = filterNonVolatile(operationPath, allDiffs, ignoredVolatile);
+        if (!remaining.isEmpty() && needsVolatilityProbe(operationPath, remaining)) {
+            volatileFieldRegistry.probe(operationPath, afterBody, () -> replayGet(data, targetPath));
+            remaining = filterNonVolatile(operationPath, Set.copyOf(remaining), ignoredVolatile);
         }
-        if (element.isJsonArray()) {
-            element.getAsJsonArray().forEach(this::stripVolatileFields);
-            return;
-        }
-        if (!element.isJsonObject()) {
-            return;
-        }
-        JsonObject object = element.getAsJsonObject();
-        List<String> keysToRemove = object.keySet().stream()
-                .filter(PutIdempotencyFuzzer::isVolatileField)
+        reportDiffVerdict(data, operationPath, remaining, ignoredVolatile);
+    }
+
+    private List<String> filterNonVolatile(String operationPath, Set<String> paths, Set<String> ignoredVolatile) {
+        return paths.stream().sorted()
+                .filter(path -> {
+                    if (volatileFieldRegistry.isWriteVolatile(operationPath, path)) {
+                        ignoredVolatile.add(path);
+                        return false;
+                    }
+                    return true;
+                })
                 .toList();
-        keysToRemove.forEach(object::remove);
-        object.entrySet().forEach(entry -> stripVolatileFields(entry.getValue()));
+    }
+
+    private boolean needsVolatilityProbe(String operationPath, List<String> paths) {
+        return paths.stream().anyMatch(path -> !volatileFieldRegistry.isLearnedStable(operationPath, path));
+    }
+
+    private void reportDiffVerdict(FuzzingData data, String operationPath, List<String> remaining,
+                                   Set<String> ignoredVolatile) {
+        List<String> learnedIgnored = ignoredVolatile.stream()
+                .filter(path -> volatileFieldRegistry.volatilePaths(operationPath).contains(path))
+                .sorted().toList();
+        if (remaining.isEmpty()) {
+            if (learnedIgnored.isEmpty()) {
+                listener.reportResultInfo(logger, data, "Resource state did not change after repeating the identical PUT");
+            } else {
+                listener.reportResultInfo(logger, data,
+                        "Resource state did not change after repeating the identical PUT (ignored volatile fields: {})",
+                        String.join(", ", learnedIgnored));
+            }
+            return;
+        }
+        String suffix = learnedIgnored.isEmpty() ? "" : " (ignored volatile fields: %s)".formatted(String.join(", ", learnedIgnored));
+        listener.reportResultWarn(logger, data, Reason.PUT_NOT_IDEMPOTENT.value(),
+                "Resource state changed after repeating the identical PUT: %s%s".formatted(String.join(", ", remaining), suffix));
+    }
+
+    private CatsResponse replayGet(FuzzingData data, String targetPath) {
+        return executor.replay(SimpleExecutorContext.builder().fuzzer(this).logger(logger).fuzzingData(data)
+                .httpMethod(HttpMethod.GET).path(targetPath).payload("{}")
+                .replaceRefData(false).replaceUrlParams(false)
+                .expectedResponseCode(ResponseCodeFamilyPredefined.TWOXX)
+                .scenario("Probe GET volatility after repeated PUT")
+                .build());
     }
 
     static boolean isVolatileField(String key) {
-        if (key == null || key.isBlank()) {
-            return false;
-        }
-        return VOLATILE_EXACT_FIELDS.contains(WordUtils.normalizeAlphaNumeric(key)) || WordUtils.isAuditTimestampField(key);
+        return VolatileFieldRegistry.isHeuristicVolatileField(key);
     }
 
     private boolean isSuccessful(CatsResponse response) {

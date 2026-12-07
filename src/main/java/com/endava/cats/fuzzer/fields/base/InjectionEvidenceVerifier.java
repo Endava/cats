@@ -6,11 +6,14 @@ import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.FindingConfidence;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.pool.RuntimeResourcePool;
+import com.endava.cats.pool.VolatileFieldRegistry;
+import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -34,9 +37,27 @@ import java.util.function.Supplier;
 @Singleton
 public class InjectionEvidenceVerifier {
     private final RuntimeResourcePool runtimeResourcePool;
+    private final VolatileFieldRegistry volatileFieldRegistry;
 
     public InjectionEvidenceVerifier(RuntimeResourcePool runtimeResourcePool) {
+        this(runtimeResourcePool, new VolatileFieldRegistry());
+    }
+
+    @Inject
+    public InjectionEvidenceVerifier(RuntimeResourcePool runtimeResourcePool,
+                                     VolatileFieldRegistry volatileFieldRegistry) {
         this.runtimeResourcePool = runtimeResourcePool;
+        this.volatileFieldRegistry = volatileFieldRegistry;
+    }
+
+    /**
+     * Returns learned volatile JSON paths for the operation described by {@code data}.
+     *
+     * @param data the fuzzing data of the operation
+     * @return learned volatile JSON paths, or empty set
+     */
+    public Set<String> volatilePaths(FuzzingData data) {
+        return data == null ? Set.of() : volatileFieldRegistry.volatilePaths(data.getPath());
     }
 
     /**

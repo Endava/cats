@@ -1,6 +1,7 @@
 package com.endava.cats.fuzzer.fields.base;
 
 import com.endava.cats.model.CatsResponse;
+import com.endava.cats.pool.VolatileFieldRegistry;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.KeyValuePair;
 import com.google.common.base.Splitter;
@@ -34,8 +35,6 @@ public final class ResponseSimilarity {
     private static final double LINE_WEIGHT = 0.15;
     private static final double LENGTH_WEIGHT = 0.10;
 
-    private static final Set<String> VOLATILE_JSON_KEYS = Set.of(
-            "timestamp", "traceid", "requestid", "correlationid", "spanid", "x-request-id");
     private static final Pattern ISO_TIMESTAMP = Pattern.compile(
             "\\d{4}-\\d\\d-\\d\\d[T ]\\d\\d:\\d\\d:\\d\\d(?:\\.\\d+)?(?:Z|[+-]\\d\\d:?\\d\\d)?");
     private static final Splitter LINE_SPLITTER = Splitter.on(Pattern.compile("\r\n|\r|\n"));
@@ -53,6 +52,21 @@ public final class ResponseSimilarity {
      * @return {@code 1.0} when responses are equivalent, {@code 0.0} when completely different
      */
     public static double similarity(CatsResponse first, CatsResponse second, ComparisonInputs inputs) {
+        return similarity(first, second, inputs, Set.of());
+    }
+
+    /**
+     * Computes similarity in {@code [0.0, 1.0]} between {@code first} and {@code second}, skipping any
+     * learned {@code volatilePaths} in addition to fallback volatile key heuristics.
+     *
+     * @param first         first HTTP response
+     * @param second        second HTTP response
+     * @param inputs        values sent in each request and the unfuzzed original value to strip before comparison
+     * @param volatilePaths normalized JSON paths (e.g. {@code $.lastSeen}, {@code $.items[].seq}) learned to be volatile
+     * @return {@code 1.0} when responses are equivalent, {@code 0.0} when completely different
+     */
+    public static double similarity(CatsResponse first, CatsResponse second, ComparisonInputs inputs,
+                                    Set<String> volatilePaths) {
         if (first == null || second == null || first.getResponseCode() != second.getResponseCode()) {
             return 0.0;
         }
@@ -67,7 +81,8 @@ public final class ResponseSimilarity {
         if (bodyA.isEmpty() || bodyB.isEmpty()) {
             return 0.0;
         }
-        return jsonSimilarity(bodyA, bodyB).orElseGet(() -> textSimilarity(bodyA, bodyB));
+        Set<String> ignored = volatilePaths == null ? Set.of() : volatilePaths;
+        return jsonSimilarity(bodyA, bodyB, ignored).orElseGet(() -> textSimilarity(bodyA, bodyB));
     }
 
     private static boolean isRedirectMismatch(CatsResponse first, CatsResponse second) {
@@ -93,7 +108,7 @@ public final class ResponseSimilarity {
         return ISO_TIMESTAMP.matcher(raw).replaceAll("<TS>");
     }
 
-    private static Optional<Double> jsonSimilarity(String bodyA, String bodyB) {
+    private static Optional<Double> jsonSimilarity(String bodyA, String bodyB, Set<String> volatilePaths) {
         if (!looksLikeJsonContainer(bodyA) || !looksLikeJsonContainer(bodyB)) {
             return Optional.empty();
         }
@@ -105,8 +120,8 @@ public final class ResponseSimilarity {
             }
             Map<String, Integer> tokensA = new LinkedHashMap<>();
             Map<String, Integer> tokensB = new LinkedHashMap<>();
-            collectJsonTokens("$", elemA, tokensA);
-            collectJsonTokens("$", elemB, tokensB);
+            collectJsonTokens("$", elemA, tokensA, volatilePaths);
+            collectJsonTokens("$", elemB, tokensB, volatilePaths);
             return Optional.of(multisetDice(tokensA, tokensB));
         } catch (RuntimeException _) {
             return Optional.empty();
@@ -118,7 +133,8 @@ public final class ResponseSimilarity {
         return first == '{' || first == '[';
     }
 
-    private static void collectJsonTokens(String path, JsonElement element, Map<String, Integer> bag) {
+    private static void collectJsonTokens(String path, JsonElement element, Map<String, Integer> bag,
+                                          Set<String> volatilePaths) {
         if (element == null || element.isJsonNull()) {
             increment(bag, path + "=null");
         } else if (element instanceof JsonPrimitive primitive) {
@@ -126,22 +142,24 @@ public final class ResponseSimilarity {
         } else if (element instanceof JsonArray array) {
             increment(bag, path + "#len=" + array.size());
             for (JsonElement item : array) {
-                collectJsonTokens(path + "[]", item, bag);
+                collectJsonTokens(path + "[]", item, bag, volatilePaths);
             }
         } else if (element instanceof JsonObject object) {
-            collectObjectTokens(path, object, bag);
+            collectObjectTokens(path, object, bag, volatilePaths);
         }
     }
 
-    private static void collectObjectTokens(String path, JsonObject object, Map<String, Integer> bag) {
+    private static void collectObjectTokens(String path, JsonObject object, Map<String, Integer> bag,
+                                            Set<String> volatilePaths) {
         if (object.isEmpty()) {
             increment(bag, path + "={}");
             return;
         }
         for (Map.Entry<String, JsonElement> entry : object.entrySet()) {
-            String normalizedKey = entry.getKey().toLowerCase(Locale.ROOT).replace("_", "");
-            if (!VOLATILE_JSON_KEYS.contains(normalizedKey)) {
-                collectJsonTokens(path + "." + entry.getKey(), entry.getValue(), bag);
+            String childPath = path + "." + entry.getKey();
+            if (!volatilePaths.contains(childPath)
+                    && !VolatileFieldRegistry.isHeuristicVolatileField(entry.getKey())) {
+                collectJsonTokens(childPath, entry.getValue(), bag, volatilePaths);
             }
         }
     }

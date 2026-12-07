@@ -15,6 +15,7 @@ import com.endava.cats.model.CatsResultFactory.Reason;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.model.RequestTarget;
 import com.endava.cats.pool.RuntimeResourcePool;
+import com.endava.cats.pool.VolatileFieldRegistry;
 import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.ConsoleUtils;
@@ -26,6 +27,7 @@ import com.google.gson.JsonPrimitive;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
 import io.swagger.v3.oas.models.media.Schema;
+import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 
 import java.util.List;
@@ -59,6 +61,7 @@ public class RejectedUpdateSideEffectsFuzzer implements Fuzzer {
     private final FilterArguments filterArguments;
     private final SimpleExecutor executor;
     private final TestCaseListener listener;
+    private final VolatileFieldRegistry volatileFieldRegistry;
 
     record ProbeFields(String canaryField, String canaryValue, String invalidField, JsonElement invalidValue) {
         String applyTo(JsonObject body) {
@@ -79,15 +82,26 @@ public class RejectedUpdateSideEffectsFuzzer implements Fuzzer {
     }
 
     /**
-     * Creates a rejected-update side-effect check using only resources created in the current run.
+     * Creates a rejected-update side-effect check with an isolated volatile-field registry.
      */
     public RejectedUpdateSideEffectsFuzzer(RuntimeResourcePool pool, ApiArguments arguments, FilterArguments filterArguments,
                                            SimpleExecutor executor, TestCaseListener listener) {
+        this(pool, arguments, filterArguments, executor, listener, new VolatileFieldRegistry());
+    }
+
+    /**
+     * Creates a rejected-update side-effect check using only resources created in the current run.
+     */
+    @Inject
+    public RejectedUpdateSideEffectsFuzzer(RuntimeResourcePool pool, ApiArguments arguments, FilterArguments filterArguments,
+                                           SimpleExecutor executor, TestCaseListener listener,
+                                           VolatileFieldRegistry volatileFieldRegistry) {
         this.pool = pool;
         this.arguments = arguments;
         this.filterArguments = filterArguments;
         this.executor = executor;
         this.listener = listener;
+        this.volatileFieldRegistry = volatileFieldRegistry;
     }
 
     @Override
@@ -97,7 +111,7 @@ public class RejectedUpdateSideEffectsFuzzer implements Fuzzer {
             return;
         }
         ObservedHttpTarget.latestOwnedWrite(pool, arguments, data.getPath(), data.getMethod())
-                .flatMap(owned -> buildProbe(data, owned))
+                .flatMap(owned -> buildProbe(data, owned, volatileFieldRegistry))
                 .ifPresentOrElse(probe -> runProbe(data, probe), () -> logger.skip(
                         "No owned {} with a free-text string field and a typed field was observed for {}", data.getMethod(), data.getPath()));
     }
@@ -115,17 +129,22 @@ public class RejectedUpdateSideEffectsFuzzer implements Fuzzer {
     }
 
     static Optional<AtomicityProbe> buildProbe(FuzzingData data, ObservedHttpTarget.OwnedWrite owned) {
+        return buildProbe(data, owned, null);
+    }
+
+    static Optional<AtomicityProbe> buildProbe(FuzzingData data, ObservedHttpTarget.OwnedWrite owned,
+                                               VolatileFieldRegistry registry) {
         JsonElement parsed = JsonUtils.parseAsJsonElement(owned.body());
         if (!parsed.isJsonObject()) {
             return Optional.empty();
         }
         JsonObject body = parsed.getAsJsonObject();
-        return probeFields(data, body).map(fields -> new AtomicityProbe(owned.path(), fields.applyTo(body), fields));
+        return probeFields(data, body, registry).map(fields -> new AtomicityProbe(owned.path(), fields.applyTo(body), fields));
     }
 
-    private static Optional<ProbeFields> probeFields(FuzzingData data, JsonObject body) {
+    private static Optional<ProbeFields> probeFields(FuzzingData data, JsonObject body, VolatileFieldRegistry registry) {
         String canary = CANARY_PREFIX + data.getMethod().name().toLowerCase(Locale.ROOT);
-        Optional<String> canaryField = firstField(body, field -> isCanaryCandidate(data, field, body.get(field), canary));
+        Optional<String> canaryField = firstField(body, field -> isCanaryCandidate(data, field, body.get(field), canary, registry));
         return canaryField.flatMap(canaryName -> invalidField(data, body, canaryName).map(invalidName ->
                 new ProbeFields(canaryName, canary, invalidName, invalidValue(propertySchema(data, invalidName)))));
     }
@@ -142,11 +161,15 @@ public class RejectedUpdateSideEffectsFuzzer implements Fuzzer {
         return body.keySet().stream().sorted().filter(filter).findFirst();
     }
 
-    private static boolean isCanaryCandidate(FuzzingData data, String field, JsonElement value, String canary) {
+    private static boolean isCanaryCandidate(FuzzingData data, String field, JsonElement value, String canary,
+                                             VolatileFieldRegistry registry) {
         Schema<?> schema = propertySchema(data, field);
+        boolean volatileField = registry != null
+                ? registry.isWriteVolatile(data.getPath(), "$." + field)
+                : VolatileFieldRegistry.isHeuristicVolatileField(field);
         return value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()
                 && isWritable(schema) && isFreeTextString(schema) && fitsLength(schema, canary)
-                && !PutIdempotencyFuzzer.isVolatileField(field);
+                && !volatileField;
     }
 
     private static boolean isTypedField(FuzzingData data, String field) {
@@ -250,7 +273,7 @@ public class RejectedUpdateSideEffectsFuzzer implements Fuzzer {
     private void verifyNoSideEffects(FuzzingData data, AtomicityProbe probe) {
         readResource(data, probe.path(), "Read the resource back and verify the rejected %s did not persist [%s]"
                         .formatted(data.getMethod(), probe.fields().canaryField()),
-                (response, context) -> judgePersistedState(response, context, probe.fields()));
+                (response, context) -> judgePersistedState(response, context, probe));
     }
 
     private void readResource(FuzzingData data, String path, String scenario, BiConsumer<CatsResponse, FuzzingData> processor) {
@@ -271,18 +294,29 @@ public class RejectedUpdateSideEffectsFuzzer implements Fuzzer {
         return true;
     }
 
-    private void judgePersistedState(CatsResponse response, FuzzingData data, ProbeFields fields) {
+    private void judgePersistedState(CatsResponse response, FuzzingData data, AtomicityProbe probe) {
         if (reportedServerError(response, data)) {
             return;
         }
-        inspectableObject(response).ifPresentOrElse(state -> reportSideEffect(data, fields, state),
+        inspectableObject(response).ifPresentOrElse(state -> reportSideEffect(data, probe, state, response.getBody()),
                 () -> listener.reportResultInfo(logger, data, "Rejected update side-effect check inconclusive (GET returned {})",
                         response.responseCodeAsString()));
     }
 
-    private void reportSideEffect(FuzzingData data, ProbeFields fields, JsonObject state) {
+    private void reportSideEffect(FuzzingData data, AtomicityProbe probe, JsonObject state, String rawBody) {
+        ProbeFields fields = probe.fields();
         if (!fields.canaryPersisted(state)) {
             listener.reportResultInfo(logger, data, "Rejected update did not persist the change to [{}]", fields.canaryField());
+            return;
+        }
+        String canaryPath = "$." + fields.canaryField();
+        if (!volatileFieldRegistry.isLearnedStable(data.getPath(), canaryPath)) {
+            volatileFieldRegistry.probe(data.getPath(), rawBody, () -> replayGet(data, probe.path()));
+        }
+        if (volatileFieldRegistry.isWriteVolatile(data.getPath(), canaryPath)) {
+            listener.reportResultInfo(logger, data,
+                    "Rejected update side-effect check ignored volatile field [{}] (ignored volatile fields: {})",
+                    fields.canaryField(), canaryPath);
             return;
         }
         String message = "{} rejected because of an invalid [{}] still persisted [{}] = [{}]";
@@ -293,6 +327,15 @@ public class RejectedUpdateSideEffectsFuzzer implements Fuzzer {
         }
         listener.reportResultWarn(logger, data, Reason.REJECTED_UPDATE_PARTIALLY_APPLIED.value(), message,
                 data.getMethod(), fields.invalidField(), fields.canaryField(), fields.canaryValue());
+    }
+
+    private CatsResponse replayGet(FuzzingData data, String targetPath) {
+        return executor.replay(SimpleExecutorContext.builder().fuzzer(this).logger(logger).fuzzingData(data)
+                .httpMethod(HttpMethod.GET).path(targetPath).payload("{}")
+                .replaceRefData(false).replaceUrlParams(false)
+                .expectedResponseCode(ResponseCodeFamilyPredefined.TWOXX)
+                .scenario("Probe GET volatility during rejected update side-effect check")
+                .build());
     }
 
     private static Optional<JsonObject> inspectableObject(CatsResponse response) {

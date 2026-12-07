@@ -9,6 +9,7 @@ import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.CatsResultFactory.Reason;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.pool.RuntimeResourcePool;
+import com.endava.cats.pool.VolatileFieldRegistry;
 import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.util.JsonUtils;
 import io.quarkus.test.junit.QuarkusTest;
@@ -259,6 +260,55 @@ class PatchOmittedFieldsClobberFuzzerTest {
         Assertions.assertThat(plan.baselineValue()).isEqualTo("KeepMe");
         Assertions.assertThat(plan.partialPayload()).isEqualTo("{\"name\":\"Updated\"}");
         Assertions.assertThat(baseline.has("description")).isTrue();
+    }
+
+    @Test
+    void shouldSkipLearnedVolatileOptionalFieldAndSuppressVolatileClobberViaProbe() {
+        VolatileFieldRegistry registry = new VolatileFieldRegistry();
+        registry.observeRead("https://api.example.com/items/1", "/items/{id}",
+                "{\"alphaLastSeen\":\"t1\",\"description\":\"KeepMe\",\"name\":\"Updated\"}", 0L);
+        registry.observeRead("https://api.example.com/items/1", "/items/{id}",
+                "{\"alphaLastSeen\":\"t2\",\"description\":\"KeepMe\",\"name\":\"Updated\"}", 0L);
+
+        ObjectSchema schema = new ObjectSchema();
+        schema.addProperty("name", new StringSchema());
+        schema.addProperty("alphaLastSeen", new StringSchema());
+        schema.addProperty("description", new StringSchema());
+        schema.setRequired(List.of("name"));
+        FuzzingData data = patchData().toBuilder()
+                .reqSchema(schema)
+                .requestPropertyTypes(schema.getProperties())
+                .allRequiredFields(List.of("name"))
+                .build();
+        String body = "{\"alphaLastSeen\":\"t1\",\"description\":\"KeepMe\",\"name\":\"Updated\"}";
+        var plan = PatchOmittedFieldsClobberFuzzer.buildPartialPatchPlan(
+                data, new ObservedHttpTarget.OwnedWrite("/items/1", body),
+                JsonUtils.parseAsJsonElement(body).getAsJsonObject(), registry).orElseThrow();
+        Assertions.assertThat(plan.omittedField()).isEqualTo("description");
+
+        // Now verify active probe suppresses FP if an omitted field fluctuates on read
+        VolatileFieldRegistry probeRegistry = new VolatileFieldRegistry();
+        PatchOmittedFieldsClobberFuzzer probeFuzzer = new PatchOmittedFieldsClobberFuzzer(
+                pool, arguments, filters, executor, listener, probeRegistry);
+        ownedPatch();
+        int[] stage = {0};
+        Mockito.doAnswer(invocation -> {
+            SimpleExecutorContext ctx = invocation.getArgument(0);
+            int current = ++stage[0];
+            String respBody = current == 1
+                    ? "{\"name\":\"Updated\",\"description\":\"KeepMe\"}"
+                    : "{\"name\":\"Updated\",\"description\":null}";
+            ctx.getResponseProcessor().accept(CatsResponse.builder().responseCode(200).body(respBody).build(), patchData());
+            return null;
+        }).when(executor).execute(Mockito.any());
+        Mockito.when(executor.replay(Mockito.any())).thenReturn(CatsResponse.builder().responseCode(200)
+                .body("{\"name\":\"Updated\",\"description\":\"transient\"}").build());
+
+        probeFuzzer.fuzz(patchData());
+
+        Mockito.verify(listener, Mockito.never()).reportResultWarn(
+                Mockito.any(), Mockito.any(), Mockito.eq(Reason.PATCH_CLOBBERED_OMITTED_FIELDS.value()),
+                Mockito.anyString(), Mockito.<Object[]>any());
     }
 
 }

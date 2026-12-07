@@ -87,6 +87,8 @@ public final class SummaryReportContext {
     private final boolean hasThrottledRequests;
     private final String rateLimitedOperationsHint;
     private final boolean hasRateLimitedOperations;
+    private final List<VolatileFieldEntry> volatileFields;
+    private final boolean hasVolatileFields;
 
     /**
      * Returns compact data used only by the HTML_JS tests table.
@@ -120,10 +122,30 @@ public final class SummaryReportContext {
     public static SummaryReportContext create(CatsTestReport report, ExecutionSummary executionSummary,
                                               CatsConfiguration configuration, boolean javascript,
                                               String osDetails, double averageResponseTime) {
+        return create(report, executionSummary, configuration, javascript, osDetails, averageResponseTime, List.of());
+    }
+
+    /**
+     * Creates the view consumed by the HTML and JUnit summary templates, including learned volatile fields.
+     *
+     * @param report              JSON-compatible report model
+     * @param executionSummary    authoritative execution snapshot
+     * @param configuration       effective run configuration, if available
+     * @param javascript          whether the selected report uses JavaScript
+     * @param osDetails           operating-system description
+     * @param averageResponseTime average response time in milliseconds
+     * @param volatileFields      volatile fields detected during the run
+     * @return typed template context
+     */
+    public static SummaryReportContext create(CatsTestReport report, ExecutionSummary executionSummary,
+                                              CatsConfiguration configuration, boolean javascript,
+                                              String osDetails, double averageResponseTime,
+                                              List<VolatileFieldEntry> volatileFields) {
         List<StopLimit> stopLimits = stopLimits(report);
         List<ProcessingErrorEntry> processingErrors = report.getProcessingErrors().stream()
                 .map(SummaryReportContext::processingError)
                 .toList();
+        List<VolatileFieldEntry> resolvedVolatileFields = resolveVolatileFields(report, volatileFields);
         List<ResponseCodeEntry> responseCodes = responseCodes(reportedResponseCodes(report, executionSummary));
         List<FailingPathEntry> failingPaths = executionSummary.topFailingPaths().entrySet().stream()
                 .map(entry -> new FailingPathEntry(entry.getKey(), entry.getValue()))
@@ -180,6 +202,8 @@ public final class SummaryReportContext {
                 .hasThrottledRequests(StringUtils.isNotBlank(executionSummary.throttlingSummary()))
                 .rateLimitedOperationsHint(executionSummary.rateLimitedOperationsHint())
                 .hasRateLimitedOperations(StringUtils.isNotBlank(executionSummary.rateLimitedOperationsHint()))
+                .volatileFields(resolvedVolatileFields)
+                .hasVolatileFields(!resolvedVolatileFields.isEmpty())
                 .httpMethods(List.of());
 
         if (configuration != null) {
@@ -276,6 +300,23 @@ public final class SummaryReportContext {
         return "other";
     }
 
+    private static List<VolatileFieldEntry> resolveVolatileFields(CatsTestReport report,
+                                                                  List<VolatileFieldEntry> supplied) {
+        if (supplied != null && !supplied.isEmpty()) {
+            return List.copyOf(supplied);
+        }
+        Map<String, List<String>> fromReport = report.getVolatileFields();
+        if (fromReport == null || fromReport.isEmpty()) {
+            return List.of();
+        }
+        return fromReport.entrySet().stream()
+                .sorted(Map.Entry.comparingByKey())
+                .flatMap(entry -> Optional.ofNullable(entry.getValue()).orElse(List.of()).stream()
+                        .sorted()
+                        .map(path -> new VolatileFieldEntry(entry.getKey(), path, "observed")))
+                .toList();
+    }
+
     /** Configured execution limit rendered in the report. */
     public record StopLimit(String name, long value, String suffix) {
     }
@@ -290,5 +331,9 @@ public final class SummaryReportContext {
 
     /** Failing-path statistic rendered in the report. */
     public record FailingPathEntry(String path, long count) {
+    }
+
+    /** Volatile field detected for an operation, rendered in the summary report. */
+    public record VolatileFieldEntry(String operation, String path, String source) {
     }
 }

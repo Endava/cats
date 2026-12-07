@@ -9,6 +9,7 @@ import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.CatsResultFactory.Reason;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.pool.RuntimeResourcePool;
+import com.endava.cats.pool.VolatileFieldRegistry;
 import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.util.JsonUtils;
 import com.google.gson.JsonObject;
@@ -267,6 +268,42 @@ class PartialUpdatePutFuzzerTest {
                 .reqSchema(itemSchema).openApi(openApi).build();
 
         Assertions.assertThat(PartialUpdatePutFuzzer.sharedWritableProperties(data)).containsOnlyKeys("name");
+    }
+
+    @Test
+    void shouldSuppressVolatileLastSeenViaActiveProbeAndSkipServerGeneratedFields() {
+        VolatileFieldRegistry registry = new VolatileFieldRegistry();
+        for (int i = 1; i <= 3; i++) {
+            registry.observeWrite("/items/{id}", "{\"name\":\"Item\",\"total\":999}",
+                    "https://api.example.com/items/1", "{\"name\":\"Item\",\"total\":" + (40 + i) + "}");
+        }
+        PartialUpdatePutFuzzer registryFuzzer = new PartialUpdatePutFuzzer(pool, arguments, filters, executor, listener, registry);
+        ObjectSchema schema = new ObjectSchema();
+        schema.addProperty("name", new StringSchema());
+        schema.addProperty("lastSeen", new StringSchema());
+        schema.addProperty("total", new IntegerSchema());
+        schema.setRequired(List.of("name", "lastSeen", "total"));
+        FuzzingData data = putDataWithSchema(schema, schema, List.of("name", "lastSeen", "total"));
+
+        ownedPut("{\"name\":\"Updated\",\"lastSeen\":\"t1\",\"total\":999}");
+        Mockito.doAnswer(invocation -> {
+            SimpleExecutorContext ctx = invocation.getArgument(0);
+            ctx.getResponseProcessor().accept(CatsResponse.builder().responseCode(200)
+                    .body("{\"name\":\"Updated\",\"lastSeen\":\"t2\",\"total\":42}").build(), data);
+            return null;
+        }).when(executor).execute(Mockito.any());
+        Mockito.when(executor.replay(Mockito.any())).thenReturn(CatsResponse.builder().responseCode(200)
+                .body("{\"name\":\"Updated\",\"lastSeen\":\"t3\",\"total\":42}").build());
+
+        registryFuzzer.fuzz(data);
+
+        Mockito.verify(listener, Mockito.never()).reportResultWarn(
+                Mockito.any(), Mockito.eq(data), Mockito.eq(Reason.PARTIAL_UPDATE_PUT.value()),
+                Mockito.anyString(), Mockito.<Object[]>any());
+        Mockito.verify(listener).reportResultInfo(
+                Mockito.any(), Mockito.eq(data),
+                Mockito.eq("PUT full-replacement check passed on {} (ignored volatile fields: {})"),
+                Mockito.eq("/items/1"), Mockito.eq("lastSeen"));
     }
 
     @Test

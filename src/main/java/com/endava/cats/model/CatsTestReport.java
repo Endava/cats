@@ -59,6 +59,8 @@ public class CatsTestReport {
     private final int problemKeyVersion;
     /** The failing and warning tests grouped into ranked problems. */
     private final List<Problem> problems;
+    /** Volatile response JSON paths observed or detected per operation path. */
+    private final Map<String, List<String>> volatileFields;
 
     public List<JunitTestSuite> getTestSuites() {
         List<CatsTestCaseSummary> safeCases = safeTestCases();

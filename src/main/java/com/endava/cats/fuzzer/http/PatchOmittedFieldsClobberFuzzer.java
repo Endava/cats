@@ -14,6 +14,7 @@ import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.CatsResultFactory.Reason;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.pool.RuntimeResourcePool;
+import com.endava.cats.pool.VolatileFieldRegistry;
 import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.ConsoleUtils;
@@ -23,6 +24,7 @@ import com.google.gson.JsonObject;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
 import io.swagger.v3.oas.models.media.Schema;
+import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 
 import java.util.HashSet;
@@ -47,21 +49,33 @@ public class PatchOmittedFieldsClobberFuzzer implements Fuzzer {
     private final FilterArguments filterArguments;
     private final SimpleExecutor executor;
     private final TestCaseListener listener;
+    private final VolatileFieldRegistry volatileFieldRegistry;
 
     record PartialPatchPlan(String path, String partialPayload, String omittedField, String baselineValue) {
     }
 
     /**
-     * Creates a partial-PATCH persistence check using resources created in the current run.
+     * Creates a partial-PATCH persistence check with an isolated volatile-field registry.
      */
     public PatchOmittedFieldsClobberFuzzer(RuntimeResourcePool pool, ApiArguments arguments,
                                            FilterArguments filterArguments, SimpleExecutor executor,
                                            TestCaseListener listener) {
+        this(pool, arguments, filterArguments, executor, listener, new VolatileFieldRegistry());
+    }
+
+    /**
+     * Creates a partial-PATCH persistence check using resources created in the current run.
+     */
+    @Inject
+    public PatchOmittedFieldsClobberFuzzer(RuntimeResourcePool pool, ApiArguments arguments,
+                                           FilterArguments filterArguments, SimpleExecutor executor,
+                                           TestCaseListener listener, VolatileFieldRegistry volatileFieldRegistry) {
         this.pool = pool;
         this.arguments = arguments;
         this.filterArguments = filterArguments;
         this.executor = executor;
         this.listener = listener;
+        this.volatileFieldRegistry = volatileFieldRegistry;
     }
 
     @Override
@@ -83,7 +97,7 @@ public class PatchOmittedFieldsClobberFuzzer implements Fuzzer {
         if (baseline.isEmpty()) {
             return;
         }
-        Optional<PartialPatchPlan> plan = buildPartialPatchPlan(data, observed, baseline.get());
+        Optional<PartialPatchPlan> plan = buildPartialPatchPlan(data, observed, baseline.get(), volatileFieldRegistry);
         if (plan.isEmpty()) {
             logger.skip("No omittable populated optional field found for partial PATCH check on {}", data.getPath());
             return;
@@ -139,6 +153,13 @@ public class PatchOmittedFieldsClobberFuzzer implements Fuzzer {
     static Optional<PartialPatchPlan> buildPartialPatchPlan(FuzzingData data,
                                                             ObservedHttpTarget.OwnedWrite observed,
                                                             JsonObject baselineGet) {
+        return buildPartialPatchPlan(data, observed, baselineGet, null);
+    }
+
+    static Optional<PartialPatchPlan> buildPartialPatchPlan(FuzzingData data,
+                                                            ObservedHttpTarget.OwnedWrite observed,
+                                                            JsonObject baselineGet,
+                                                            VolatileFieldRegistry registry) {
         JsonElement sentElement = JsonUtils.parseAsJsonElement(observed.body());
         if (!sentElement.isJsonObject()) {
             return Optional.empty();
@@ -148,15 +169,15 @@ public class PatchOmittedFieldsClobberFuzzer implements Fuzzer {
             return Optional.empty();
         }
         Set<String> required = extractRequiredFields(data);
-        for (String field : sentObj.keySet().stream().sorted().toList()) {
-            if (isOmittablePopulatedField(data, field, required, sentObj, baselineGet)) {
-                JsonObject partial = sentObj.deepCopy();
-                partial.remove(field);
-                String baselineVal = baselineGet.get(field).getAsJsonPrimitive().getAsString();
-                return Optional.of(new PartialPatchPlan(observed.path(), partial.toString(), field, baselineVal));
-            }
-        }
-        return Optional.empty();
+        return sentObj.keySet().stream().sorted()
+                .filter(field -> isOmittablePopulatedField(data, field, required, sentObj, baselineGet, registry))
+                .findFirst()
+                .map(field -> {
+                    JsonObject partial = sentObj.deepCopy();
+                    partial.remove(field);
+                    String baselineVal = baselineGet.get(field).getAsJsonPrimitive().getAsString();
+                    return new PartialPatchPlan(observed.path(), partial.toString(), field, baselineVal);
+                });
     }
 
     private static Set<String> extractRequiredFields(FuzzingData data) {
@@ -172,8 +193,12 @@ public class PatchOmittedFieldsClobberFuzzer implements Fuzzer {
     }
 
     private static boolean isOmittablePopulatedField(FuzzingData data, String field, Set<String> required,
-                                                     JsonObject sentObj, JsonObject baselineGet) {
-        if (required.contains(field) || PutIdempotencyFuzzer.isVolatileField(field)) {
+                                                     JsonObject sentObj, JsonObject baselineGet,
+                                                     VolatileFieldRegistry registry) {
+        boolean volatileField = registry != null
+                ? registry.isWriteVolatile(data.getPath(), "$." + field)
+                : VolatileFieldRegistry.isHeuristicVolatileField(field);
+        if (required.contains(field) || volatileField) {
             return false;
         }
         Schema<?> propSchema = data.getRequestPropertyTypes() == null ? null : data.getRequestPropertyTypes().get(field);
@@ -240,15 +265,43 @@ public class PatchOmittedFieldsClobberFuzzer implements Fuzzer {
         }
         JsonObject afterObj = afterElement.getAsJsonObject();
         JsonElement fieldAfter = afterObj.get(plan.omittedField());
-        if (fieldAfter == null || fieldAfter.isJsonNull()
-                || (fieldAfter.isJsonPrimitive() && fieldAfter.getAsString().isBlank())) {
-            listener.reportResultWarn(logger, data, Reason.PATCH_CLOBBERED_OMITTED_FIELDS.value(),
-                    "Optional field [{}] had value [{}] before PATCH, but was wiped or set to null after a partial PATCH that omitted it",
-                    plan.omittedField(), plan.baselineValue());
+        if (isWiped(fieldAfter)) {
+            reportPossibleClobber(data, plan, response.getBody());
         } else {
             listener.reportResultInfo(logger, data,
                     "Omitted optional field [{}] was preserved after partial PATCH", plan.omittedField());
         }
+    }
+
+    private static boolean isWiped(JsonElement fieldAfter) {
+        return fieldAfter == null || fieldAfter.isJsonNull()
+                || (fieldAfter.isJsonPrimitive() && fieldAfter.getAsString().isBlank());
+    }
+
+    private void reportPossibleClobber(FuzzingData data, PartialPatchPlan plan, String rawBody) {
+        String omittedPath = "$." + plan.omittedField();
+        if (!volatileFieldRegistry.isLearnedStable(data.getPath(), omittedPath)) {
+            volatileFieldRegistry.probe(data.getPath(), rawBody, () -> replayGet(data, plan.path()));
+        }
+        if (volatileFieldRegistry.isWriteVolatile(data.getPath(), omittedPath)) {
+            listener.reportResultInfo(logger, data,
+                    "Omitted optional field [{}] changed across repeated reads and was ignored (ignored volatile fields: {})",
+                    plan.omittedField(), omittedPath);
+            return;
+        }
+        listener.reportResultWarn(logger, data, Reason.PATCH_CLOBBERED_OMITTED_FIELDS.value(),
+                "Optional field [{}] had value [{}] before PATCH, but was wiped or set to null after a partial PATCH that omitted it",
+                plan.omittedField(), plan.baselineValue());
+    }
+
+    private CatsResponse replayGet(FuzzingData data, String targetPath) {
+        return executor.replay(SimpleExecutorContext.builder()
+                .fuzzer(this).logger(logger).fuzzingData(data)
+                .httpMethod(HttpMethod.GET).path(targetPath).payload("{}")
+                .replaceRefData(false).replaceUrlParams(false)
+                .expectedResponseCode(ResponseCodeFamilyPredefined.TWOXX)
+                .scenario("Probe GET volatility after partial PATCH")
+                .build());
     }
 
     @Override

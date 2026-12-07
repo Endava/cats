@@ -10,6 +10,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
 @QuarkusTest
@@ -152,6 +153,31 @@ class BooleanDifferentialOracleTest {
                         SQL_META));
 
         Assertions.assertThat(finding).isEmpty();
+    }
+
+    @Test
+    void shouldConfirmDifferentialDespiteNonNameVolatileFieldsWhenLearnedPathsSupplied() {
+        BooleanInjectionPair pair = BooleanInjectionPair.andSuffix("SQL single-quote AND", "' AND '1'='1", "' AND '1'='2");
+        String neutral = pair.neutralPayload().apply("alice");
+        String divergent = pair.divergentPayload().apply("alice");
+        AtomicInteger seq = new AtomicInteger();
+
+        Optional<SecurityFinding> finding = BooleanDifferentialOracle.verify(
+                response(200, "{\"users\":[],\"lastSeen\":\"t0\",\"seq\":0}"),
+                new BooleanDifferentialOracle.DifferentialCheck(
+                        pair,
+                        new BooleanDifferentialOracle.ProbeValues("alice", neutral, divergent),
+                        new BooleanDifferentialOracle.ProbeTransport(
+                                () -> response(200, "{\"users\":[{\"id\":1}],\"lastSeen\":\"t" + seq.incrementAndGet() + "\",\"seq\":" + seq.get() + "}"),
+                                () -> response(200, "{\"users\":[{\"id\":1}],\"lastSeen\":\"t" + seq.incrementAndGet() + "\",\"seq\":" + seq.get() + "}"),
+                                payload -> payload.equals(neutral)
+                                        ? response(200, "{\"users\":[{\"id\":1}],\"lastSeen\":\"t" + seq.incrementAndGet() + "\",\"seq\":" + seq.get() + "}")
+                                        : response(200, "{\"users\":[],\"lastSeen\":\"t" + seq.incrementAndGet() + "\",\"seq\":" + seq.get() + "}")),
+                        SQL_META,
+                        Set.of("$.lastSeen", "$.seq")));
+
+        Assertions.assertThat(finding).isPresent();
+        Assertions.assertThat(finding.orElseThrow().confidence()).isEqualTo(FindingConfidence.CONFIRMED);
     }
 
     private static CatsResponse response(int status, String body) {

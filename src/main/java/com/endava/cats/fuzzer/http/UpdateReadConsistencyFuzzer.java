@@ -11,6 +11,7 @@ import com.endava.cats.http.HttpMethod;
 import com.endava.cats.http.ResponseCodeFamily;
 import com.endava.cats.http.ResponseCodeFamilyPredefined;
 import com.endava.cats.pool.RuntimeResourcePool;
+import com.endava.cats.pool.VolatileFieldRegistry;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.CatsResultFactory.Reason;
 import com.endava.cats.model.FuzzingData;
@@ -24,12 +25,12 @@ import com.google.gson.JsonPrimitive;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
 import io.swagger.v3.oas.models.media.Schema;
+import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
@@ -53,15 +54,25 @@ public class UpdateReadConsistencyFuzzer implements Fuzzer {
     private final FilterArguments filterArguments;
     private final SimpleExecutor executor;
     private final TestCaseListener listener;
+    private final VolatileFieldRegistry volatileFieldRegistry;
 
-    /** Creates a read-back check using the successful exchanges retained for this run. */
+    /** Creates a read-back check with an isolated volatile-field registry. */
     public UpdateReadConsistencyFuzzer(RuntimeResourcePool pool, ApiArguments arguments, FilterArguments filterArguments,
                                        SimpleExecutor executor, TestCaseListener listener) {
+        this(pool, arguments, filterArguments, executor, listener, new VolatileFieldRegistry());
+    }
+
+    /** Creates a read-back check using the successful exchanges retained for this run. */
+    @Inject
+    public UpdateReadConsistencyFuzzer(RuntimeResourcePool pool, ApiArguments arguments, FilterArguments filterArguments,
+                                       SimpleExecutor executor, TestCaseListener listener,
+                                       VolatileFieldRegistry volatileFieldRegistry) {
         this.pool = pool;
         this.arguments = arguments;
         this.filterArguments = filterArguments;
         this.executor = executor;
         this.listener = listener;
+        this.volatileFieldRegistry = volatileFieldRegistry;
     }
 
     @Override
@@ -83,7 +94,7 @@ public class UpdateReadConsistencyFuzzer implements Fuzzer {
                 .replaceRefData(false).replaceUrlParams(false)
                 .expectedResponseCode(ResponseCodeFamilyPredefined.TWOXX)
                 .scenario("Read a resource created and updated in this run, checking its persisted fields")
-                .responseProcessor((response, context) -> checkResponse(response, context, observed.body()))
+                .responseProcessor((response, context) -> checkResponse(response, context, observed.path(), observed.body()))
                 .build());
     }
 
@@ -93,7 +104,7 @@ public class UpdateReadConsistencyFuzzer implements Fuzzer {
                 filterArguments.isHttpMethodSupplied(HttpMethod.GET);
     }
 
-    private void checkResponse(CatsResponse response, FuzzingData data, String requestBody) {
+    private void checkResponse(CatsResponse response, FuzzingData data, String targetPath, String requestBody) {
         if (response.getResponseCode() == 404 || response.getResponseCode() == 410) {
             listener.reportResultInfo(logger, data, "Updated resource no longer available for read (status {})", response.responseCodeAsString());
             return;
@@ -108,7 +119,7 @@ public class UpdateReadConsistencyFuzzer implements Fuzzer {
             listener.reportResultInfo(logger, data, "Update/read comparison not possible for a non-object response");
             return;
         }
-        reportComparedFields(data, before.getAsJsonObject(), after.getAsJsonObject());
+        reportComparedFields(data, targetPath, before.getAsJsonObject(), after.getAsJsonObject(), response.getBody());
     }
 
     private boolean isCompleteSuccessfulJson(CatsResponse response) {
@@ -117,29 +128,56 @@ public class UpdateReadConsistencyFuzzer implements Fuzzer {
     }
 
     /** Compares only fields that may be both written and returned; absent fields prove nothing about persistence. */
-    private void reportComparedFields(FuzzingData data, JsonObject sent, JsonObject returned) {
-        Map<String, Schema> properties = requestProperties(data);
-        List<String> mismatched = new ArrayList<>();
-        int compared = 0;
-        for (Map.Entry<String, Schema> entry : properties.entrySet()) {
-            String name = entry.getKey();
-            if (!isComparableWritableField(entry, sent, returned)) {
-                continue;
-            }
-            compared++;
-            if (!samePrimitiveValue(sent.get(name).getAsJsonPrimitive(), returned.get(name).getAsJsonPrimitive(), entry.getValue())) {
-                mismatched.add(name);
-            }
+    @SuppressWarnings("rawtypes")
+    private void reportComparedFields(FuzzingData data, String targetPath, JsonObject sent, JsonObject returned,
+                                      String rawAfterBody) {
+        String opPath = data.getPath();
+        List<Map.Entry<String, Schema>> comparable = requestProperties(data).entrySet().stream()
+                .filter(entry -> isComparableWritableField(opPath, entry, sent, returned))
+                .toList();
+        List<String> mismatched = comparable.stream()
+                .filter(entry -> !samePrimitiveValue(sent.get(entry.getKey()).getAsJsonPrimitive(),
+                        returned.get(entry.getKey()).getAsJsonPrimitive(), entry.getValue()))
+                .map(Map.Entry::getKey)
+                .toList();
+        if (!mismatched.isEmpty() && mismatched.stream().anyMatch(f -> !volatileFieldRegistry.isLearnedStable(opPath, "$." + f))) {
+            volatileFieldRegistry.probe(opPath, rawAfterBody, () -> replayGet(data, targetPath));
         }
+        List<String> ignoredVolatile = mismatched.stream()
+                .filter(field -> volatileFieldRegistry.isWriteVolatile(opPath, "$." + field))
+                .toList();
+        List<String> remaining = mismatched.stream()
+                .filter(field -> !volatileFieldRegistry.isWriteVolatile(opPath, "$." + field))
+                .toList();
+        emitComparisonVerdict(data, comparable.size() - ignoredVolatile.size(), remaining, ignoredVolatile);
+    }
+
+    private void emitComparisonVerdict(FuzzingData data, int compared, List<String> mismatched,
+                                       List<String> ignoredVolatile) {
         if (!mismatched.isEmpty()) {
+            String suffix = ignoredVolatile.isEmpty() ? ""
+                    : " (ignored volatile fields: %s)".formatted(String.join(", ", ignoredVolatile));
             listener.reportResultWarn(logger, data, Reason.UPDATE_READ_INCONSISTENCY.value(),
-                    "Fields sent in a successful update differ from a subsequent read: {}. Another fuzzer may have modified the resource in between",
+                    "Fields sent in a successful update differ from a subsequent read: {}. Another fuzzer may have modified the resource in between" + suffix,
                     mismatched);
+        } else if (compared > 0 && !ignoredVolatile.isEmpty()) {
+            listener.reportResultInfo(logger, data,
+                    "Compared {} fields from a successful update with a later read (ignored volatile fields: {})",
+                    compared, String.join(", ", ignoredVolatile));
         } else if (compared > 0) {
             listener.reportResultInfo(logger, data, "Compared {} fields from a successful update with a later read", compared);
         } else {
             listener.reportResultInfo(logger, data, "No comparable writable fields were present in the read response");
         }
+    }
+
+    private CatsResponse replayGet(FuzzingData data, String targetPath) {
+        return executor.replay(SimpleExecutorContext.builder().fuzzer(this).logger(logger).fuzzingData(data)
+                .httpMethod(HttpMethod.GET).path(targetPath).payload("{}")
+                .replaceRefData(false).replaceUrlParams(false)
+                .expectedResponseCode(ResponseCodeFamilyPredefined.TWOXX)
+                .scenario("Probe GET volatility during update/read consistency check")
+                .build());
     }
 
     /** Resolves direct and composed (allOf/oneOf/anyOf) request schemas before choosing comparable fields. */
@@ -209,11 +247,17 @@ public class UpdateReadConsistencyFuzzer implements Fuzzer {
         }
     }
 
-    /** Ignores readOnly/writeOnly, missing, and non-primitive fields rather than assuming they were persisted. */
-    private boolean isComparableWritableField(Map.Entry<String, Schema> property, JsonObject sent, JsonObject returned) {
+    /** Ignores readOnly/writeOnly, volatile, server-generated, missing, and non-primitive fields rather than assuming they were persisted. */
+    @SuppressWarnings("rawtypes")
+    private boolean isComparableWritableField(String opPath, Map.Entry<String, Schema> property,
+                                              JsonObject sent, JsonObject returned) {
         String name = property.getKey();
+        String jsonPath = "$." + name;
         return property.getValue() != null && !Boolean.TRUE.equals(property.getValue().getReadOnly()) &&
-                !Boolean.TRUE.equals(property.getValue().getWriteOnly()) && sent.has(name) && returned.has(name) &&
+                !Boolean.TRUE.equals(property.getValue().getWriteOnly()) &&
+                !volatileFieldRegistry.isWriteVolatile(opPath, jsonPath) &&
+                !volatileFieldRegistry.isServerGenerated(opPath, jsonPath) &&
+                sent.has(name) && returned.has(name) &&
                 sent.get(name).isJsonPrimitive() && returned.get(name).isJsonPrimitive();
     }
 

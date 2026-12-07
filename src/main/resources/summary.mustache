@@ -172,6 +172,31 @@
     </div>
     {{/hasProcessingErrors}}
 
+    {{#hasVolatileFields}}
+    <h2 class="title-section">Volatile Fields</h2>
+    <div class="card-wrapper" style="margin-bottom: 12px;">
+        <p class="report-detail-note">Fields observed changing across identical reads or matching volatile naming patterns. Avoid asserting exact values for these paths in functional flows.</p>
+        <table class="report-details-table">
+            <thead>
+            <tr class="header">
+                <th>Operation</th>
+                <th>JSON Path</th>
+                <th>Detected By</th>
+            </tr>
+            </thead>
+            <tbody>
+            {{#volatileFields}}
+            <tr>
+                <td>{{operation}}</td>
+                <td><code>{{path}}</code></td>
+                <td>{{source}}</td>
+            </tr>
+            {{/volatileFields}}
+            </tbody>
+        </table>
+    </div>
+    {{/hasVolatileFields}}
+
     <!-- Row 2: Statistics (220px Chart.js Visuals so all bars and Y-axis path labels are crisp and readable) -->
     {{#hasResponseCodes}}
     <div class="stats-grid">

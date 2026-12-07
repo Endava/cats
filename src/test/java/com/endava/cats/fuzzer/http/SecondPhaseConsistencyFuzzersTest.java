@@ -7,6 +7,7 @@ import com.endava.cats.fuzzer.executor.SimpleExecutorContext;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.model.CatsHeader;
 import com.endava.cats.pool.RuntimeResourcePool;
+import com.endava.cats.pool.VolatileFieldRegistry;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.CatsResultFactory.Reason;
 import com.endava.cats.model.FuzzingData;
@@ -457,6 +458,100 @@ class SecondPhaseConsistencyFuzzersTest {
             return null;
         }).when(executor).execute(Mockito.any());
         updateFuzzer.fuzz(patchData);
+    }
+
+    @Test
+    void putIdempotencySuppressesNonNameVolatileFieldsViaProbeAndStillFlagsStringMutation() {
+        VolatileFieldRegistry registry = new VolatileFieldRegistry();
+        FuzzingData data = writeData(HttpMethod.PUT);
+        Mockito.when(pool.successfulExchanges(data.getPath(), HttpMethod.PUT)).thenReturn(List.of(put()));
+        Mockito.when(pool.successfulExchanges("/items", HttpMethod.POST)).thenReturn(List.of(post()));
+        java.util.concurrent.atomic.AtomicInteger seq = new java.util.concurrent.atomic.AtomicInteger();
+        Mockito.doAnswer(call -> {
+            SimpleExecutorContext step = call.getArgument(0);
+            int next = seq.incrementAndGet();
+            CatsResponse response = step.getHttpMethod() == HttpMethod.PUT
+                    ? CatsResponse.builder().responseCode(200).body("{}").build()
+                    : CatsResponse.builder().responseCode(200)
+                            .body("{\"name\":\"same\",\"lastSeen\":\"t" + next + "\",\"seq\":" + next + "}")
+                            .build();
+            step.getResponseProcessor().accept(response, data);
+            return null;
+        }).when(executor).execute(Mockito.any());
+        Mockito.when(executor.replay(Mockito.any())).thenAnswer(_ -> {
+            int next = seq.incrementAndGet();
+            return CatsResponse.builder().responseCode(200)
+                    .body("{\"name\":\"same\",\"lastSeen\":\"t" + next + "\",\"seq\":" + next + "}")
+                    .build();
+        });
+
+        new PutIdempotencyFuzzer(pool, arguments, filters, executor, listener, registry).fuzz(data);
+
+        Mockito.verify(listener, Mockito.never()).reportResultWarn(
+                Mockito.any(), Mockito.eq(data), Mockito.eq(Reason.PUT_NOT_IDEMPOTENT.value()), Mockito.anyString());
+        Mockito.verify(listener).reportResultInfo(
+                Mockito.any(), Mockito.eq(data),
+                Mockito.eq("Resource state did not change after repeating the identical PUT (ignored volatile fields: {})"),
+                Mockito.eq("$.lastSeen, $.seq"));
+
+        // Now verify a real string change on the same operation IS flagged while ignoring learned volatile fields
+        java.util.concurrent.atomic.AtomicInteger mutationRead = new java.util.concurrent.atomic.AtomicInteger();
+        Mockito.doAnswer(call -> {
+            SimpleExecutorContext step = call.getArgument(0);
+            CatsResponse response = step.getHttpMethod() == HttpMethod.PUT
+                    ? CatsResponse.builder().responseCode(200).body("{}").build()
+                    : CatsResponse.builder().responseCode(200)
+                            .body("{\"name\":\"mutated-" + mutationRead.incrementAndGet() + "\",\"lastSeen\":\"t99\",\"seq\":99}")
+                            .build();
+            step.getResponseProcessor().accept(response, data);
+            return null;
+        }).when(executor).execute(Mockito.any());
+
+        new PutIdempotencyFuzzer(pool, arguments, filters, executor, listener, registry).fuzz(data);
+
+        Mockito.verify(listener).reportResultWarn(
+                Mockito.any(), Mockito.eq(data), Mockito.eq(Reason.PUT_NOT_IDEMPOTENT.value()),
+                Mockito.contains("$.name"));
+    }
+
+    @Test
+    void updateReadConsistencyIgnoresLearnedVolatileFieldsAndCatchesStringTruncation() {
+        VolatileFieldRegistry registry = new VolatileFieldRegistry();
+        registry.observeRead("https://api.example.com/items/1", "/items/{id}",
+                "{\"name\":\"Widget\",\"lastSeen\":\"t1\",\"description\":\"LongDescription\"}", 0L);
+        registry.observeRead("https://api.example.com/items/1", "/items/{id}",
+                "{\"name\":\"Widget\",\"lastSeen\":\"t2\",\"description\":\"LongDescription\"}", 0L);
+
+        ObjectSchema schema = new ObjectSchema();
+        schema.addProperty("name", new StringSchema());
+        schema.addProperty("lastSeen", new StringSchema());
+        schema.addProperty("description", new StringSchema());
+        FuzzingData data = FuzzingData.builder().method(HttpMethod.PUT).path("/items/{id}").contractPath("/items/{id}")
+                .pathItem(new PathItem().get(new Operation()).put(new Operation())).headers(Set.of())
+                .reqSchema(schema).payload("{\"name\":\"Widget\",\"lastSeen\":\"sent\",\"description\":\"LongDescription\"}").build();
+        Mockito.when(pool.successfulExchanges("/items", HttpMethod.POST)).thenReturn(List.of(post()));
+        Mockito.when(pool.successfulExchanges("/items/{id}", HttpMethod.PUT)).thenReturn(List.of(
+                new RuntimeResourcePool.SuccessfulExchange("/items/{id}", HttpMethod.PUT,
+                        "https://api.example.com/items/1",
+                        "{\"name\":\"Widget\",\"lastSeen\":\"sent\",\"description\":\"LongDescription\"}", 200, "{}", null, null)));
+
+        new UpdateReadConsistencyFuzzer(pool, arguments, filters, executor, listener, registry).fuzz(data);
+
+        ArgumentCaptor<SimpleExecutorContext> captor = ArgumentCaptor.forClass(SimpleExecutorContext.class);
+        Mockito.verify(executor).execute(captor.capture());
+        // Only lastSeen differs -> ignored without warning
+        captor.getValue().getResponseProcessor().accept(CatsResponse.builder().responseCode(200)
+                .body("{\"name\":\"Widget\",\"lastSeen\":\"t3\",\"description\":\"LongDescription\"}").build(), data);
+        Mockito.verify(listener, Mockito.never()).reportResultWarn(
+                Mockito.any(), Mockito.eq(data), Mockito.eq(Reason.UPDATE_READ_INCONSISTENCY.value()),
+                Mockito.anyString(), Mockito.<Object[]>any());
+
+        // Real string truncation on description -> caught!
+        captor.getValue().getResponseProcessor().accept(CatsResponse.builder().responseCode(200)
+                .body("{\"name\":\"Widget\",\"lastSeen\":\"t4\",\"description\":\"LongDescri\"}").build(), data);
+        Mockito.verify(listener).reportResultWarn(
+                Mockito.any(), Mockito.eq(data), Mockito.eq(Reason.UPDATE_READ_INCONSISTENCY.value()),
+                Mockito.anyString(), Mockito.eq(List.of("description")));
     }
 
     private FuzzingData getData() {

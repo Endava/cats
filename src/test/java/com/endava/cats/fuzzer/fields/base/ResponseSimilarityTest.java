@@ -9,6 +9,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 import java.util.List;
+import java.util.Set;
 
 @QuarkusTest
 class ResponseSimilarityTest {
@@ -101,6 +102,21 @@ class ResponseSimilarityTest {
 
         Assertions.assertThat(countDiffScore).isLessThan(ResponseSimilarity.DIFFERENT_THRESHOLD);
         Assertions.assertThat(booleanDiffScore).isLessThan(ResponseSimilarity.DIFFERENT_THRESHOLD);
+    }
+
+    @Test
+    void shouldIgnoreLearnedVolatilePathsPassedByCaller() {
+        CatsResponse first = jsonResponse(200,
+                "{\"lastSeen\":\"t1\",\"items\":[{\"id\":1,\"seq\":10}]}");
+        CatsResponse second = jsonResponse(200,
+                "{\"lastSeen\":\"t2\",\"items\":[{\"id\":1,\"seq\":11}]}");
+
+        double withoutLearned = ResponseSimilarity.similarity(first, second, inputs("alice", "alice' AND '1'='1", "alice"));
+        double withLearned = ResponseSimilarity.similarity(first, second, inputs("alice", "alice' AND '1'='1", "alice"),
+                Set.of("$.lastSeen", "$.items[].seq"));
+
+        Assertions.assertThat(withoutLearned).isLessThan(1.0);
+        Assertions.assertThat(withLearned).isEqualTo(1.0);
     }
 
     private static CatsResponse jsonResponse(int status, String body) {

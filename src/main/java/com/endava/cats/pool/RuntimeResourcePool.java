@@ -54,6 +54,7 @@ public class RuntimeResourcePool {
     private static final int CONFLICT_PENALTY = -200;
 
     private final ProcessingArguments processingArguments;
+    private final VolatileFieldRegistry volatileFieldRegistry;
     private final List<ResourceInstance> resources = new ArrayList<>();
     private final SuccessfulBaselineStore baselineStore = new SuccessfulBaselineStore();
     private final SuccessfulExchangeRecorder exchangeRecorder = new SuccessfulExchangeRecorder();
@@ -65,14 +66,27 @@ public class RuntimeResourcePool {
     private final AtomicLong sequence = new AtomicLong();
 
     /**
-     * Creates a runtime resource pool.
+     * Creates a runtime resource pool with an isolated volatile field registry.
      *
      * @param processingArguments processing configuration
      * @param filesArguments      user supplied reference and URL data
      */
-    @Inject
     public RuntimeResourcePool(ProcessingArguments processingArguments, FilesArguments filesArguments) {
+        this(processingArguments, filesArguments, new VolatileFieldRegistry());
+    }
+
+    /**
+     * Creates a runtime resource pool.
+     *
+     * @param processingArguments   processing configuration
+     * @param filesArguments        user supplied reference and URL data
+     * @param volatileFieldRegistry shared registry for passive volatile-field learning
+     */
+    @Inject
+    public RuntimeResourcePool(ProcessingArguments processingArguments, FilesArguments filesArguments,
+                               VolatileFieldRegistry volatileFieldRegistry) {
         this.processingArguments = processingArguments;
+        this.volatileFieldRegistry = volatileFieldRegistry;
         this.enricher = new ResourceRequestEnricher(filesArguments, resources,
                 (resource, lookup) -> correlationFeedbackScore(
                         resource, lookup.sourceLocation(), lookup.targetPath(), lookup.target()));
@@ -301,6 +315,7 @@ public class RuntimeResourcePool {
 
     public synchronized void observe(ServiceData data, CatsRequest request, CatsResponse response,
                                      ResolvedRequest resolvedRequest) {
+        volatileFieldRegistry.observeExchange(data, request, response);
         if (!processingArguments.isReuseSuccessfulResources()) {
             return;
         }
@@ -873,6 +888,7 @@ public class RuntimeResourcePool {
         observedProducers.clear();
         pendingCorrelationSources.clear();
         exchangeRecorder.clear();
+        volatileFieldRegistry.clear();
         sequence.set(0);
     }
 

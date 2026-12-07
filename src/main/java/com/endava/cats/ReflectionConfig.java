@@ -350,7 +350,7 @@ import java.util.UUID;
         RequestTarget.class, RequestTarget.Location.class, FindingConfidence.class, FindingEvidence.class, SecurityFindingType.class, ExecutionSummary.class, RunOutcome.class, RunOutcome.Status.class,
         ProcessingError.class, SummaryReportContext.class, SummaryReportContext.StopLimit.class,
         SummaryReportContext.ProcessingErrorEntry.class, SummaryReportContext.ResponseCodeEntry.class,
-        SummaryReportContext.FailingPathEntry.class,
+        SummaryReportContext.FailingPathEntry.class, SummaryReportContext.VolatileFieldEntry.class,
         Problem.class, Problem.Occurrence.class, Problem.FieldCount.class, Problem.Evidence.class, Problem.Variant.class, ProblemKind.class,
         ProblemPage.class, ProblemPage.TestRow.class, ProblemPage.PivotGroup.class, ProblemPage.PivotEntry.class,
         ProblemCard.class, ProblemCard.OperationRow.class, ProblemCard.TestLink.class, ProblemCard.VariantRow.class, ProblemCard.CrossLink.class,

@@ -194,7 +194,8 @@ public abstract class BaseSecurityInjectionFuzzer implements Fuzzer {
                         state.baseline()::firstBaseline,
                         () -> simpleExecutor.replayOriginal(data),
                         val -> simpleExecutor.replay(requestContext(new InjectionAttempt(data, attempt.field(), val), null))),
-                new BooleanDifferentialOracle.FindingMeta(getConfirmableFindingReason(), getInjectionType()));
+                new BooleanDifferentialOracle.FindingMeta(getConfirmableFindingReason(), getInjectionType()),
+                evidenceVerifier.volatilePaths(data));
         BooleanDifferentialOracle.verify(response, check).ifPresentOrElse(
                 finding -> {
                     state.fieldConfirmed().set(true);
