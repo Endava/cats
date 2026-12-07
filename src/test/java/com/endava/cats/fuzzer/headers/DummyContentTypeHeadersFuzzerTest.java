@@ -11,6 +11,8 @@ import io.quarkus.test.junit.QuarkusTest;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -78,16 +80,59 @@ class DummyContentTypeHeadersFuzzerTest {
         List<SimpleExecutorContext> contexts = executedContexts(data);
 
         Assertions.assertThat(contexts).hasSize(3);
-        Assertions.assertThat(contexts).filteredOn(context -> contentType(context).equals("multipart/form-data"))
-                .singleElement().satisfies(context -> {
+        Assertions.assertThat(contexts).filteredOn(context -> contentType(context).startsWith("multipart/form-data"))
+                .extracting(DummyContentTypeHeadersFuzzerTest::contentType)
+                .containsExactlyInAnyOrder("multipart/form-data", "multipart/form-data; charset=UTF-7");
+        Assertions.assertThat(contexts).filteredOn(context -> contentType(context).startsWith("multipart/form-data"))
+                .hasSize(2).allSatisfy(context -> {
                     Assertions.assertThat(context.getExpectedResponseCode()).isEqualTo(ResponseCodeFamilyPredefined.FOURXX);
                     Assertions.assertThat(context.getExpectedSpecificResponseCode()).isEqualTo("4XX");
                 });
-        Assertions.assertThat(contexts).filteredOn(context -> !contentType(context).equals("multipart/form-data"))
-                .hasSize(2).allSatisfy(context -> {
+        Assertions.assertThat(contexts).filteredOn(context -> !contentType(context).startsWith("multipart/form-data"))
+                .singleElement().satisfies(context -> {
                     Assertions.assertThat(context.getExpectedResponseCode()).isEqualTo(ResponseCodeFamilyPredefined.FOURXX_MT);
                     Assertions.assertThat(context.getExpectedSpecificResponseCode()).isEqualTo("415");
                 });
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "multipart/form-data; charset=UTF-7",
+            "multipart/form-data;charset=UTF-7",
+            "Multipart/Form-Data; Charset=UTF-7",
+            "multipart/form-data; boundary=",
+            "multipart/form-data; boundary=\"\""
+    })
+    void shouldTreatMultipartWithParametersButNoBoundaryAsBoundaryLess(String headerValue) {
+        FuzzingData multipartData = payloadData(HttpMethod.POST, "multipart/form-data");
+        FuzzingData jsonData = payloadData(HttpMethod.POST, "application/json");
+
+        Assertions.assertThat(dummyContentTypeHeadersFuzzer.getResponseCodeFamily(multipartData, headerValue))
+                .isEqualTo(ResponseCodeFamilyPredefined.FOURXX);
+        Assertions.assertThat(dummyContentTypeHeadersFuzzer.getExpectedResponseCode(multipartData, headerValue))
+                .isEqualTo("4XX");
+        Assertions.assertThat(dummyContentTypeHeadersFuzzer.getResponseCodeFamily(jsonData, headerValue))
+                .isEqualTo(new ResponseCodeFamilyDynamic(List.of("400", "406", "415")));
+        Assertions.assertThat(dummyContentTypeHeadersFuzzer.getExpectedResponseCode(jsonData, headerValue))
+                .isEqualTo("400, 406 or 415");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "multipart/form-data; boundary=cats",
+            "multipart/form-data; charset=UTF-7; boundary=cats",
+            "multipart/form-data; BOUNDARY=\"cats boundary\"",
+            "multipart/mixed; charset=UTF-7",
+            "application/json; charset=UTF-7",
+            "application/x-www-form-urlencoded; charset=UTF-7"
+    })
+    void shouldKeepTheUnsupportedMediaTypeExpectationForOtherContentTypes(String headerValue) {
+        FuzzingData multipartData = payloadData(HttpMethod.POST, "multipart/form-data");
+
+        Assertions.assertThat(dummyContentTypeHeadersFuzzer.getResponseCodeFamily(multipartData, headerValue))
+                .isEqualTo(ResponseCodeFamilyPredefined.FOURXX_MT);
+        Assertions.assertThat(dummyContentTypeHeadersFuzzer.getExpectedResponseCode(multipartData, headerValue))
+                .isEqualTo("415");
     }
 
     @Test
