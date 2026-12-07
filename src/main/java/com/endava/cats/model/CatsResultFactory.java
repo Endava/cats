@@ -127,6 +127,16 @@ public interface CatsResultFactory {
         return new CatsResult("HTTP call exceeded --callTimeout after %d ms".formatted(responseTimeInMs), Reason.CALL_TIMEOUT_EXCEEDED.value());
     }
 
+    static CatsResult createNoContentResponseWithBody(int statusCode, long declaredContentLength, long capturedBodyBytes) {
+        String rfcSection = statusCode == 205 ? "RFC 9110 section 15.3.6" : "RFC 9110 section 15.3.5";
+        String detail = declaredContentLength > 0
+                ? "declared Content-Length %d".formatted(declaredContentLength)
+                : "response body of %d bytes".formatted(capturedBodyBytes);
+        String message = "HTTP %d response must not contain content (%s), violating %s"
+                .formatted(statusCode, detail, rfcSection);
+        return new CatsResult(message, Reason.NO_CONTENT_RESPONSE_WITH_BODY.value());
+    }
+
     static CatsResult createRateLimited(int retries) {
         String retryLabel = retries == 1 ? "1 retry" : retries + " retries";
         String message = "The API kept answering 429 Too Many Requests after %s; the test verdict is unknown".formatted(retryLabel);
@@ -324,6 +334,11 @@ public interface CatsResultFactory {
         OPTIONS_ALLOW_MISMATCH("OPTIONS Allow header not matching contract", "The Allow header returned for an OPTIONS request lists HTTP methods not documented in the contract for that path, or omits documented ones"),
         REJECTED_UPDATE_PARTIALLY_APPLIED("Rejected update partially applied", "A PUT or PATCH rejected with a 4xx response still persisted a valid change carried in the same request; RFC 5789 requires PATCH changes to be applied atomically or not at all"),
         FILTER_PARAMETER_IGNORED("Filter parameter ignored", "A GET collection request filtering by a query parameter returned items whose matching field holds a different value"),
+        NO_CONTENT_RESPONSE_WITH_BODY("204/205 response with content", "A 204 No Content or 205 Reset Content response declared a non-zero Content-Length or included a response body, violating RFC 9110 sections 15.3.5 and 15.3.6"),
+        HEAD_RESPONSE_WITH_BODY("HEAD response returned body", "A HEAD response included a non-empty message body, violating RFC 9110 section 9.3.2"),
+        HEAD_GET_CONTENT_TYPE_MISMATCH("HEAD and GET Content-Type mismatch", "A 2xx HEAD response returned a different media type than a 2xx GET on the same endpoint (RFC 9110 section 9.3.2)"),
+        HEAD_AUTH_BYPASS("HEAD bypassed GET authentication", "Unauthenticated HEAD returned 2xx while unauthenticated GET on the same endpoint was rejected with 401 or 403"),
+        PATH_NORMALIZATION_ACL_BYPASS("Path normalization ACL bypass", "A non-canonical path variant (such as dot-segments, matrix parameters, or double slashes) returned 2xx while the canonical path was rejected with 401 or 403"),
         RATE_LIMITED("Rate limited", "The API kept answering 429 Too Many Requests after N retries; the test verdict is unknown");
 
 

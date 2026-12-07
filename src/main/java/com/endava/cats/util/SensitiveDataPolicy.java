@@ -164,7 +164,11 @@ public final class SensitiveDataPolicy {
             sanitizeRequestPayload(testCase, request, reportingArguments);
             Set<String> mutatedQuery = mutatedQueryParams(testCase);
             request.setUrl(maskUrl(request.getUrl(), reportingArguments, mutatedQuery, true));
-            testCase.setFullRequestPath(maskUrl(testCase.getFullRequestPath(), reportingArguments, mutatedQuery, true));
+            request.setRawRequestTarget(maskRawRequestTarget(request.getRawRequestTarget(), reportingArguments, mutatedQuery, true));
+            String fullPath = testCase.getFullRequestPath();
+            testCase.setFullRequestPath(StringUtils.isNotBlank(request.getRawRequestTarget())
+                    ? maskUrlPreservingPath(fullPath, reportingArguments, mutatedQuery, true)
+                    : maskUrl(fullPath, reportingArguments, mutatedQuery, true));
             testCase.setPath(maskUrl(testCase.getPath(), reportingArguments, mutatedQuery, true));
             testCase.setContractPath(maskUrl(testCase.getContractPath(), reportingArguments, mutatedQuery, true));
         }
@@ -792,6 +796,31 @@ public final class SensitiveDataPolicy {
 
     public static String maskUrl(String url, ReportingArguments reportingArguments) {
         return maskUrl(url, reportingArguments, Set.of(), true);
+    }
+
+    public static String maskUrlPreservingPathForDisplay(String url, ReportingArguments reportingArguments) {
+        return maskUrlPreservingPath(url, reportingArguments, Set.of(), false);
+    }
+
+    private static String maskRawRequestTarget(String rawTarget, ReportingArguments reportingArguments,
+                                               Set<String> mutatedQueryParams, boolean registerReplayVars) {
+        return maskUrlPreservingPath(rawTarget, reportingArguments, mutatedQueryParams, registerReplayVars);
+    }
+
+    private static String maskUrlPreservingPath(String urlOrTarget, ReportingArguments reportingArguments,
+                                                Set<String> mutatedQueryParams, boolean registerReplayVars) {
+        if (StringUtils.isBlank(urlOrTarget)) {
+            return urlOrTarget;
+        }
+        int queryStart = urlOrTarget.indexOf('?');
+        if (queryStart < 0) {
+            return urlOrTarget;
+        }
+        String prefix = urlOrTarget.substring(0, queryStart);
+        String maskedSynthetic = maskUrl("http://cats.invalid/" + urlOrTarget.substring(queryStart),
+                reportingArguments, mutatedQueryParams, registerReplayVars);
+        int maskedQueryStart = maskedSynthetic.indexOf('?');
+        return maskedQueryStart >= 0 ? prefix + maskedSynthetic.substring(maskedQueryStart) : urlOrTarget;
     }
 
     private static String maskUrl(String url, ReportingArguments reportingArguments,

@@ -70,7 +70,11 @@ class BlackboxSeverityPolicyTest {
             "AnyOracle|GET|400|ERROR_LEAKS_DETECTED|CONFIRMED|true",
             "BypassAuthentication|GET|200|UNEXPECTED_RESPONSE_CODE|CONFIRMED|true",
             "CrossParentResourceIsolation|GET|200|CROSS_PARENT_RESOURCE_EXPOSURE|CONFIRMED|true",
-            "MassAssignment|POST|200|MASS_ASSIGNMENT_DETECTED|CONFIRMED|true"
+            "MassAssignment|POST|200|MASS_ASSIGNMENT_DETECTED|CONFIRMED|true",
+            "PathNormalizationAclBypass|GET|200|PATH_NORMALIZATION_ACL_BYPASS|CONFIRMED|true",
+            "HeadGetParityAndAuthBypass|HEAD|200|HEAD_AUTH_BYPASS|CONFIRMED|true",
+            "HeadGetParityAndAuthBypass|HEAD|200|HEAD_GET_CONTENT_TYPE_MISMATCH|NULL|false",
+            "HappyPath|DELETE|204|NO_CONTENT_RESPONSE_WITH_BODY|NULL|false"
     })
     void shouldKeepOnlyCrashesAndTrustworthyHighSeverityFindings(String fuzzer, String method, int status, Reason reason,
                                                                FindingConfidence confidence, boolean expected) {

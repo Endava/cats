@@ -123,7 +123,32 @@ public abstract class BaseSecurityInjectionFuzzer implements Fuzzer {
 
     private void fuzzField(FuzzingData data, String field, OperationBaseline baseline) {
         getPayloadsToUse().forEach(payload -> sendPayload(new InjectionAttempt(data, field, payload), baseline));
+        fuzzRawPathTargets(data, field, baseline);
         fuzzBooleanPairs(data, field, baseline);
+    }
+
+    private void fuzzRawPathTargets(FuzzingData data, String field, OperationBaseline baseline) {
+        List<String> rawPayloads = getRawPathTargetPayloads();
+        if (rawPayloads.isEmpty() || data.getPath() == null || !isPathParameterTarget(data, field)) {
+            return;
+        }
+        rawPayloads.forEach(rawPayload -> buildRawPathTarget(data.getPath(), field, rawPayload)
+                .ifPresent(rawTarget -> sendPayload(new InjectionAttempt(data, field, rawPayload, rawTarget), baseline)));
+    }
+
+    private static boolean isPathParameterTarget(FuzzingData data, String field) {
+        return RequestTargetResolver.resolvePayloadField(data, field).stream()
+                .anyMatch(target -> target.location() == RequestTarget.Location.PATH);
+    }
+
+    static Optional<String> buildRawPathTarget(String path, String field, String rawPayload) {
+        String leaf = field.substring(field.lastIndexOf('#') + 1);
+        String placeholder = "{" + leaf + "}";
+        int idx = path.toLowerCase(java.util.Locale.ROOT).indexOf(placeholder.toLowerCase(java.util.Locale.ROOT));
+        if (idx < 0) {
+            return Optional.empty();
+        }
+        return Optional.of(path.substring(0, idx) + rawPayload + path.substring(idx + placeholder.length()));
     }
 
     private void sendPayload(InjectionAttempt attempt, OperationBaseline baseline) {
@@ -202,8 +227,11 @@ public abstract class BaseSecurityInjectionFuzzer implements Fuzzer {
     }
 
     private SimpleExecutorContext requestContext(InjectionAttempt attempt, BiConsumer<CatsResponse, FuzzingData> responseProcessor) {
-        String scenario = "Send %s injection payload in field [%s]: [%s]"
-                .formatted(getInjectionType(), attempt.field(), truncatePayload(attempt.payload()));
+        String scenario = attempt.rawRequestTarget() != null
+                ? "Send %s raw-target injection payload in path parameter [%s]: [%s]"
+                        .formatted(getInjectionType(), attempt.field(), truncatePayload(attempt.payload()))
+                : "Send %s injection payload in field [%s]: [%s]"
+                        .formatted(getInjectionType(), attempt.field(), truncatePayload(attempt.payload()));
         return requestContextWithScenario(attempt, scenario, responseProcessor);
     }
 
@@ -217,6 +245,7 @@ public abstract class BaseSecurityInjectionFuzzer implements Fuzzer {
                 .scenario(scenario)
                 .fuzzer(this)
                 .payload(fuzzedPayload(attempt))
+                .rawRequestTarget(attempt.rawRequestTarget())
                 .mutationTargets(mutationTargets(attempt))
                 .build();
     }
@@ -368,6 +397,14 @@ public abstract class BaseSecurityInjectionFuzzer implements Fuzzer {
         return getTopBooleanInjectionPairs();
     }
 
+    /**
+     * Optional raw path-parameter payloads sent verbatim via {@code rawRequestTarget} (bypassing URL encoding and
+     * dot-segment collapsing) whenever the mutated target resolves to {@link RequestTarget.Location#PATH}.
+     */
+    protected List<String> getRawPathTargetPayloads() {
+        return List.of();
+    }
+
     // The payload is consumed by payload-aware overrides; keep this hook forwarding to the two-argument detector.
     @SuppressWarnings("java:S1172")
     protected InjectionDetectionResult detectInjectionEvidence(CatsResponse response, FuzzingData data, String ignoredPayload) {
@@ -380,7 +417,11 @@ public abstract class BaseSecurityInjectionFuzzer implements Fuzzer {
         return InjectionDetectionResult.notVulnerable();
     }
 
-    private record InjectionAttempt(FuzzingData data, String field, String payload) {
+    private record InjectionAttempt(FuzzingData data, String field, String payload, String rawRequestTarget) {
+        InjectionAttempt(FuzzingData data, String field, String payload) {
+            this(data, field, payload, null);
+        }
+
         boolean isRootField() {
             return data.isRootTextPayload() && ROOT_FIELD.equals(field);
         }

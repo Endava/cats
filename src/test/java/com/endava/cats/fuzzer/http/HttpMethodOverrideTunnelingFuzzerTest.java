@@ -3,9 +3,12 @@ package com.endava.cats.fuzzer.http;
 import com.endava.cats.fuzzer.executor.SimpleExecutor;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.io.ServiceCaller;
+import com.endava.cats.io.ServiceData;
 import com.endava.cats.model.CatsHeader;
 import com.endava.cats.model.CatsResponse;
+import com.endava.cats.model.CatsResultFactory;
 import com.endava.cats.model.FuzzingData;
+import com.endava.cats.model.RequestTarget;
 import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.report.TestReportsGenerator;
 import io.quarkus.test.junit.QuarkusTest;
@@ -17,6 +20,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -43,7 +47,21 @@ class HttpMethodOverrideTunnelingFuzzerTest {
         Assertions.assertThat(fuzzer.description()).isNotBlank();
         Assertions.assertThat(fuzzer).hasToString("HttpMethodOverrideTunnelingFuzzer");
         Assertions.assertThat(fuzzer.skipForHttpMethods())
-                .containsExactly(HttpMethod.GET, HttpMethod.PUT, HttpMethod.PATCH, HttpMethod.DELETE, HttpMethod.HEAD, HttpMethod.TRACE);
+                .containsExactly(HttpMethod.PUT, HttpMethod.PATCH, HttpMethod.DELETE, HttpMethod.TRACE);
+    }
+
+    @Test
+    void shouldSelectDocumentedMutatingVerbInPriorityOrder() {
+        Assertions.assertThat(HttpMethodOverrideTunnelingFuzzer.selectDocumentedMutatingVerb(null)).isEmpty();
+        Assertions.assertThat(HttpMethodOverrideTunnelingFuzzer.selectDocumentedMutatingVerb(new PathItem().get(new Operation()))).isEmpty();
+        Assertions.assertThat(HttpMethodOverrideTunnelingFuzzer.selectDocumentedMutatingVerb(
+                new PathItem().get(new Operation()).patch(new Operation()))).contains("PATCH");
+        Assertions.assertThat(HttpMethodOverrideTunnelingFuzzer.selectDocumentedMutatingVerb(
+                new PathItem().get(new Operation()).put(new Operation()).patch(new Operation()))).contains("PUT");
+        Assertions.assertThat(HttpMethodOverrideTunnelingFuzzer.selectDocumentedMutatingVerb(
+                new PathItem().get(new Operation()).post(new Operation()).put(new Operation()))).contains("POST");
+        Assertions.assertThat(HttpMethodOverrideTunnelingFuzzer.selectDocumentedMutatingVerb(
+                new PathItem().get(new Operation()).delete(new Operation()).post(new Operation()))).contains("DELETE");
     }
 
     @Test
@@ -92,5 +110,63 @@ class HttpMethodOverrideTunnelingFuzzerTest {
             Mockito.verify(testCaseListener, Mockito.times(3)).reportResult(
                     Mockito.any(), Mockito.eq(data), Mockito.any(), Mockito.any());
         }
+    }
+
+    @Test
+    void shouldTunnelMutatingVerbFromDocumentedGetAndHeadWithJsonBody() {
+        FuzzingData headData = FuzzingData.builder()
+                .path("/orders/{id}")
+                .method(HttpMethod.HEAD)
+                .payload("{\"id\":\"42\"}")
+                .pathItem(new PathItem().head(new Operation()).post(new Operation()))
+                .requestContentTypes(List.of("application/json"))
+                .headers(Set.of())
+                .build();
+
+        Mockito.when(serviceCaller.call(Mockito.any()))
+                .thenAnswer(inv -> {
+                    ServiceData sd = inv.getArgument(0);
+                    int code = sd.getAllMutationTargets().contains(RequestTarget.requestBody()) ? 201 : 200;
+                    return CatsResponse.builder().responseCode(code).body("{}").build();
+                });
+
+        fuzzer.fuzz(headData);
+
+        ArgumentCaptor<ServiceData> captor = ArgumentCaptor.forClass(ServiceData.class);
+        Mockito.verify(serviceCaller, Mockito.times(6)).call(captor.capture());
+        List<ServiceData> probeCalls = captor.getAllValues().stream()
+                .filter(sd -> sd.getAllMutationTargets().contains(RequestTarget.requestBody()))
+                .toList();
+        Assertions.assertThat(probeCalls).hasSize(3);
+        Assertions.assertThat(probeCalls).allSatisfy(sd -> {
+            Assertions.assertThat(sd.getHttpMethod()).isEqualTo(HttpMethod.HEAD);
+            Assertions.assertThat(sd.getPayload()).isEqualTo(HttpMethodOverrideTunnelingFuzzer.SAFE_METHOD_OVERRIDE_BODY);
+            Assertions.assertThat(sd.getPathParamsPayload()).isEqualTo("{\"id\":\"42\"}");
+        });
+        Mockito.verify(testCaseListener, Mockito.times(3)).reportResultError(
+                Mockito.any(), Mockito.eq(headData),
+                Mockito.eq(CatsResultFactory.Reason.HTTP_METHOD_OVERRIDE_ACCEPTED.value()),
+                Mockito.anyString(), Mockito.any());
+    }
+
+    @Test
+    void shouldNotReportSafeMethodOverrideErrorWhenBaselineAlsoReturns204() {
+        FuzzingData getData = FuzzingData.builder()
+                .path("/orders/{id}")
+                .method(HttpMethod.GET)
+                .payload("{\"id\":\"42\"}")
+                .pathItem(new PathItem().get(new Operation()).delete(new Operation()))
+                .headers(Set.of())
+                .build();
+
+        Mockito.when(serviceCaller.call(Mockito.any()))
+                .thenReturn(CatsResponse.builder().responseCode(204).body("").build());
+
+        fuzzer.fuzz(getData);
+
+        Mockito.verify(testCaseListener, Mockito.never()).reportResultError(
+                Mockito.any(), Mockito.eq(getData),
+                Mockito.eq(CatsResultFactory.Reason.HTTP_METHOD_OVERRIDE_ACCEPTED.value()),
+                Mockito.anyString(), Mockito.any());
     }
 }

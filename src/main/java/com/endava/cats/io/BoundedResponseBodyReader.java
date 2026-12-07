@@ -14,13 +14,9 @@ public final class BoundedResponseBodyReader {
     }
 
     public static CapturedBody read(Response response, long maxResponseBytes) throws IOException {
-        long declaredContentLength = response.body().contentLength();
-        if (declaredContentLength < 0) {
-            try {
-                declaredContentLength = Long.parseLong(Optional.ofNullable(response.header("Content-Length")).orElse("-1"));
-            } catch (NumberFormatException _) {
-                declaredContentLength = -1;
-            }
+        long declaredContentLength = resolveDeclaredContentLength(response);
+        if ((response.code() == 204 || response.code() == 205) && declaredContentLength > 0) {
+            return new CapturedBody("", 0, declaredContentLength, false);
         }
         Charset charset = Optional.ofNullable(response.body().contentType())
                 .map(contentType -> contentType.charset(StandardCharsets.UTF_8))
@@ -42,6 +38,22 @@ public final class BoundedResponseBodyReader {
             boolean truncated = buffer.size() > maxResponseBytes;
             byte[] bytes = buffer.readByteArray(Math.min(buffer.size(), maxResponseBytes));
             return new CapturedBody(new String(bytes, charset), bytes.length, declaredContentLength, truncated);
+        }
+    }
+
+    private static long resolveDeclaredContentLength(Response response) {
+        long headerLength = parseContentLengthHeader(response.header("Content-Length"));
+        return headerLength >= 0 ? headerLength : response.body().contentLength();
+    }
+
+    private static long parseContentLengthHeader(String headerValue) {
+        if (headerValue == null || headerValue.isBlank()) {
+            return -1;
+        }
+        try {
+            return Long.parseLong(headerValue.trim());
+        } catch (NumberFormatException _) {
+            return -1;
         }
     }
 

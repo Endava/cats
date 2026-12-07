@@ -99,6 +99,8 @@ public final class WfcFaultClassifier {
         map.put(Reason.PUT_RETRY_REJECTED.value(), DefinedFaultCategory.HTTP_NON_IDEMPOTENT_PUT);
         map.put(Reason.CREATED_RESOURCE_UNAVAILABLE.value(), DefinedFaultCategory.HTTP_CREATED_RESOURCE_NOT_FOUND);
         map.put(Reason.STALE_IF_MATCH_ACCEPTED.value(), DefinedFaultCategory.HTTP_STALE_ETAG_ACCEPTED);
+        map.put(Reason.HEAD_RESPONSE_WITH_BODY.value(), CatsWfcFaultCategory.CATS_HEAD_SEMANTICS_VIOLATION);
+        map.put(Reason.HEAD_GET_CONTENT_TYPE_MISMATCH.value(), CatsWfcFaultCategory.CATS_HEAD_SEMANTICS_VIOLATION);
         return Map.copyOf(map);
     }
 
@@ -213,7 +215,8 @@ public final class WfcFaultClassifier {
                 faults.add(faultId(DefinedFaultCategory.HTTP_STATUS_NO_201_IF_PATCH, null));
             }
         }
-        boolean hasResponseBody = !EmptyBody.isEmpty(summary.getResponseBody());
+        boolean hasResponseBody = !EmptyBody.isEmpty(summary.getResponseBody())
+                || hasPositiveContentLength(fullTestCase);
         if (code == ResponseCodeFamily.STATUS_NO_CONTENT && hasResponseBody) {
             faults.add(faultId(DefinedFaultCategory.HTTP_STATUS_NO_204_IF_CONTENT, null));
         } else if (code == ResponseCodeFamily.STATUS_RESET_CONTENT && hasResponseBody) {
@@ -290,6 +293,34 @@ public final class WfcFaultClassifier {
         return headers.stream().anyMatch(h -> h.getKey() != null && h.getKey().equalsIgnoreCase(target));
     }
 
+    private static boolean hasPositiveContentLength(CatsTestCase fullTestCase) {
+        if (fullTestCase == null || fullTestCase.getResponse() == null) {
+            return false;
+        }
+        if (fullTestCase.getResponse().getDeclaredContentLength() > 0) {
+            return true;
+        }
+        List<KeyValuePair<String, String>> headers = fullTestCase.getResponse().getHeaders();
+        if (headers == null || headers.isEmpty()) {
+            return false;
+        }
+        return headers.stream()
+                .filter(h -> h.getKey() != null && HttpHeaders.CONTENT_LENGTH.equalsIgnoreCase(h.getKey()))
+                .map(KeyValuePair::getValue)
+                .anyMatch(WfcFaultClassifier::isPositiveLong);
+    }
+
+    private static boolean isPositiveLong(String value) {
+        if (StringUtils.isBlank(value)) {
+            return false;
+        }
+        try {
+            return Long.parseLong(value.trim()) > 0;
+        } catch (NumberFormatException _) {
+            return false;
+        }
+    }
+
     private static void classifySecondPhaseFuzzers(FindingEvidence evidence, int code, Set<FindingFault> faults) {
         String fuzzer = evidence.fuzzer();
         if (ConsoleUtils.matchesFuzzer(fuzzer, CheckDeletedResourcesNotAvailableFuzzer.class) && !ResponseCodeFamily.is5xxCode(code)) {
@@ -313,6 +344,13 @@ public final class WfcFaultClassifier {
     private static void classifyReasonBasedFaults(FindingEvidence evidence, int code, Set<FindingFault> faults) {
         String reason = evidence.reason();
         if (StringUtils.isBlank(reason)) {
+            return;
+        }
+        if (Reason.NO_CONTENT_RESPONSE_WITH_BODY.value().equals(reason.trim())) {
+            FaultCategory noContentCategory = code == ResponseCodeFamily.STATUS_RESET_CONTENT
+                    ? DefinedFaultCategory.HTTP_STATUS_NO_205_IF_CONTENT
+                    : DefinedFaultCategory.HTTP_STATUS_NO_204_IF_CONTENT;
+            faults.add(new FindingFault(noContentCategory, null));
             return;
         }
         FaultCategory exact = SecurityFindingType.fromReason(reason).map(WfcSecurityMapping::categoryOf)

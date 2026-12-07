@@ -30,6 +30,7 @@ public class CatsRequest {
     String encodedBody;
     String httpMethod;
     String url;
+    String rawRequestTarget;
     boolean sendBody;
     boolean omitRequestBody;
     boolean preserveContentType;
@@ -70,7 +71,11 @@ public class CatsRequest {
         if (binaryBody) {
             cmd.append("printf '%s' ").append(shellQuote(encodedBody)).append(" | base64 --decode | ");
         }
-        cmd.append("curl -i -X ").append(httpMethod);
+        cmd.append("curl -i");
+        if (StringUtils.isNotBlank(rawRequestTarget)) {
+            cmd.append(" --path-as-is");
+        }
+        cmd.append(" -X ").append(httpMethod);
         for (KeyValuePair<String, Object> header : Optional.ofNullable(headers).orElse(Collections.emptyList())) {
             if (StringUtils.isNotBlank(header.getKey())) {
                 cmd.append(" -H ").append(shellQuote(header.getKey() + ": " + header.getValue()));
@@ -81,8 +86,40 @@ public class CatsRequest {
         } else if (StringUtils.isNotBlank(payload) && hasBody) {
             cmd.append(" -d ").append(shellQuote(payload));
         }
-        cmd.append(" ").append(shellQuote(Optional.ofNullable(url).orElse("")));
+        cmd.append(" ").append(shellQuote(effectiveUrl()));
         return cmd.toString();
+    }
+
+    /**
+     * Returns the full wire-equivalent URL for display, HAR export, and curl reproducers, combining
+     * the scheme/authority of {@link #url} with {@link #rawRequestTarget} when present.
+     */
+    public String effectiveUrl() {
+        String fallbackUrl = Optional.ofNullable(url).orElse("");
+        if (StringUtils.isBlank(rawRequestTarget)) {
+            return fallbackUrl;
+        }
+        if (rawRequestTarget.startsWith("http://") || rawRequestTarget.startsWith("https://")) {
+            return rawRequestTarget;
+        }
+        String origin = extractOrigin(fallbackUrl);
+        if (origin.isEmpty()) {
+            return rawRequestTarget;
+        }
+        return rawRequestTarget.startsWith("/") ? origin + rawRequestTarget : origin + "/" + rawRequestTarget;
+    }
+
+    private static String extractOrigin(String fullUrl) {
+        int schemeEnd = fullUrl.indexOf("://");
+        if (schemeEnd < 0) {
+            return "";
+        }
+        int authorityStart = schemeEnd + 3;
+        int pathStart = fullUrl.indexOf('/', authorityStart);
+        int queryStart = fullUrl.indexOf('?', authorityStart);
+        int end = pathStart >= 0 && queryStart >= 0 ? Math.min(pathStart, queryStart)
+                : Math.max(pathStart, queryStart);
+        return end < 0 ? fullUrl : fullUrl.substring(0, end);
     }
 
     /**

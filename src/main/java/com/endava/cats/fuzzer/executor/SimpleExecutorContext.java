@@ -125,6 +125,11 @@ public class SimpleExecutorContext {
      */
     String path;
 
+    /**
+     * Optional raw HTTP request-target written verbatim on the wire (bypassing URL normalization and dot-segment collapsing).
+     */
+    String rawRequestTarget;
+
     @Builder.Default
     boolean matchResponseResult = true;
 

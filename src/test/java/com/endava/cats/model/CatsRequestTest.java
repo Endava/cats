@@ -1,6 +1,8 @@
 package com.endava.cats.model;
 
+import com.endava.cats.args.ReportingArguments;
 import com.endava.cats.util.KeyValuePair;
+import com.endava.cats.util.SensitiveDataPolicy;
 import io.quarkus.test.junit.QuarkusTest;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -83,5 +85,39 @@ class CatsRequestTest {
                 .build();
 
         Assertions.assertThat(request.toCurlCommand()).isEqualTo("curl -i -X GET 'http://localhost/pets'");
+    }
+
+    @Test
+    void shouldRenderCurlWithPathAsIsWhenRawRequestTargetIsSet() {
+        CatsRequest request = CatsRequest.builder()
+                .httpMethod("GET")
+                .url("http://localhost:8080/v1/admin/users")
+                .rawRequestTarget("/v1/cats-pub/../admin/users?role=admin")
+                .build();
+
+        Assertions.assertThat(request.toCurlCommand())
+                .isEqualTo("curl -i --path-as-is -X GET 'http://localhost:8080/v1/cats-pub/../admin/users?role=admin'");
+    }
+
+    @Test
+    void shouldMaskSensitiveQueryParamsInRawRequestTargetWithoutCollapsingDotSegments() {
+        CatsRequest request = CatsRequest.builder()
+                .httpMethod("GET")
+                .url("http://localhost:8080/v1/admin/users?api_key=SECRET123&role=admin")
+                .rawRequestTarget("/v1/cats-pub/../admin/users?api_key=SECRET123&role=admin")
+                .headers(List.of())
+                .build();
+        CatsTestCase testCase = new CatsTestCase();
+        testCase.setRequest(request);
+        testCase.setFullRequestPath(request.effectiveUrl());
+
+        SensitiveDataPolicy.sanitize(testCase, new ReportingArguments());
+
+        Assertions.assertThat(request.getRawRequestTarget())
+                .isEqualTo("/v1/cats-pub/../admin/users?role=admin&api_key=$$API_KEY");
+        Assertions.assertThat(testCase.getFullRequestPath())
+                .isEqualTo("http://localhost:8080/v1/cats-pub/../admin/users?role=admin&api_key=$$API_KEY");
+        Assertions.assertThat(request.toCurlCommand())
+                .isEqualTo("curl -i --path-as-is -X GET 'http://localhost:8080/v1/cats-pub/../admin/users?role=admin&api_key='\"${API_KEY}\"''");
     }
 }

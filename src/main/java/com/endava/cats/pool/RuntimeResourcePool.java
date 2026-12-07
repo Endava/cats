@@ -309,7 +309,8 @@ public class RuntimeResourcePool {
                 this::diagnosticTargets);
         updateCorrelationFeedback(data, response, resolvedRequest);
         evictBaselineOnConflict(data, response);
-        if (!ResponseCodeFamily.is2xxCode(response.getResponseCode())) {
+        if (!ResponseCodeFamily.is2xxCode(response.getResponseCode())
+                || StringUtils.isNotBlank(data.getRawRequestTarget())) {
             return;
         }
         exchangeRecorder.recordSuccessfulExchange(data, request, response);

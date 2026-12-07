@@ -47,6 +47,7 @@ import com.endava.cats.util.CatsUtil;
 import com.endava.cats.util.ConsoleUtils;
 import com.endava.cats.util.ContentTypeUtils;
 import com.endava.cats.util.CyclingCharIterator;
+import com.endava.cats.util.KeyValuePair;
 import com.endava.cats.util.SensitiveDataPolicy;
 import com.endava.cats.util.WordUtils;
 import com.google.gson.JsonArray;
@@ -1301,6 +1302,10 @@ public class TestCaseListener {
             reportUnexpectedResponseCode(logger, response, expectedResultCode, assertions);
         } else if (response.isBodyTruncated()) {
             reportTruncatedResponse(logger, data, response);
+        } else if (responseCodeExpected && hasForbiddenNoContentPayload(response)) {
+            CatsResultFactory.CatsResult noContentViolation = CatsResultFactory.createNoContentResponseWithBody(
+                    response.getResponseCode(), response.getDeclaredContentLength(), response.getCapturedBodyBytes());
+            this.reportResultWarn(logger, data, noContentViolation.reason(), noContentViolation.message());
         } else if (assertions.isNotMatchingContentType() && !ignoreArguments.isIgnoreResponseContentTypeCheck()) {
             this.logger.debug("Response content type not matching contract");
             CatsResultFactory.CatsResult contentTypeNotMatching = CatsResultFactory.createNotMatchingContentType(data.getContentTypesByResponseCode(response.responseCodeAsString()), response.getResponseContentType());
@@ -1338,6 +1343,37 @@ public class TestCaseListener {
         } else {
             this.logger.debug("Unexpected behaviour");
             this.reportError(logger, CatsResultFactory.createUnexpectedBehaviour(response.responseCodeAsString(), expectedResultCode.allowedResponseCodes().toString()));
+        }
+    }
+
+    private static boolean hasForbiddenNoContentPayload(CatsResponse response) {
+        int code = response.getResponseCode();
+        if (code != ResponseCodeFamily.STATUS_NO_CONTENT && code != ResponseCodeFamily.STATUS_RESET_CONTENT) {
+            return false;
+        }
+        return response.getDeclaredContentLength() > 0
+                || response.getCapturedBodyBytes() > 0
+                || hasPositiveContentLengthHeader(response.getHeaders());
+    }
+
+    private static boolean hasPositiveContentLengthHeader(List<KeyValuePair<String, String>> headers) {
+        if (headers == null || headers.isEmpty()) {
+            return false;
+        }
+        return headers.stream()
+                .filter(header -> header.getKey() != null && "Content-Length".equalsIgnoreCase(header.getKey()))
+                .map(KeyValuePair::getValue)
+                .anyMatch(TestCaseListener::isPositiveLong);
+    }
+
+    private static boolean isPositiveLong(String value) {
+        if (value == null || value.isBlank()) {
+            return false;
+        }
+        try {
+            return Long.parseLong(value.trim()) > 0;
+        } catch (NumberFormatException _) {
+            return false;
         }
     }
 

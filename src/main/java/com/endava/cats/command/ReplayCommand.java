@@ -284,13 +284,16 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
         this.loadHeadersIfSupplied(testCase);
         this.loadRefDataOverridesIfSupplied(testCase);
         testCase.getRequest().setUrl(resolveReplayUrl(testCase.getRequest().getUrl()));
+        if (StringUtils.isNotBlank(testCase.getRequest().getRawRequestTarget())) {
+            testCase.getRequest().setRawRequestTarget(resolveReplayUrl(testCase.getRequest().getRawRequestTarget()));
+        }
         this.resolveRequestPayload(testCase.getRequest());
         if (stateful) {
             Path reportDir = resolveReportDirForTest(testCaseFileName);
             List<ProducerLink> producers = findUpstreamProducerLinks(testCase, reportDir);
             executeStatefulProducersAndSubstitute(testCase, producers);
         }
-        logger.start("Calling service endpoint: {}", testCase.getRequest().getUrl());
+        logger.start("Calling service endpoint: {}", testCase.getRequest().effectiveUrl());
 
         CatsResponse response = invokeServiceSafely(testCase.getRequest());
         if (verbose) {
@@ -454,6 +457,9 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
         if (request.getUrl() != null) {
             request.setUrl(request.getUrl().replace(oldValue, newValue));
         }
+        if (request.getRawRequestTarget() != null) {
+            request.setRawRequestTarget(request.getRawRequestTarget().replace(oldValue, newValue));
+        }
         if (request.getPayload() != null) {
             request.setPayload(request.getPayload().replace(oldValue, newValue));
         }
@@ -498,7 +504,9 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
 
     private static void appendTargetFlowStep(StringBuilder sb, CatsTestCase target, List<ProducerLink> links) {
         String method = StringUtils.defaultIfBlank(target.getRequest().getHttpMethod(), "GET").toUpperCase(Locale.ROOT);
-        String urlPath = extractPathFromUrl(target.getRequest().getUrl());
+        String urlPath = StringUtils.isNotBlank(target.getRequest().getRawRequestTarget())
+                ? target.getRequest().getRawRequestTarget()
+                : extractPathFromUrl(target.getRequest().getUrl());
         String payload = Optional.ofNullable(target.getRequest().getPayload()).orElse("");
         for (ProducerLink link : links) {
             String placeholder = "${" + link.variableName() + "}";

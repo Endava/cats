@@ -252,6 +252,26 @@ class HarArchiveBuilderTest {
     }
 
     @Test
+    void shouldExportRawRequestTargetInHarWhileMaskingSensitiveQueryParams() {
+        CatsTestCase tc = new CatsTestCase();
+        tc.setTestId("Test 99");
+        tc.setFuzzer("PathNormalizationAclBypass");
+        tc.setResult("error");
+        tc.setRequest(CatsRequest.builder()
+                .httpMethod("GET")
+                .url("https://api.example.com/v1/admin/users?api_key=SECRET&role=admin")
+                .rawRequestTarget("/v1/cats-pub/..;/admin/users?api_key=SECRET&role=admin")
+                .build());
+        tc.setResponse(CatsResponse.builder().responseCode(200).responseTimeInMs(5).body("{}").build());
+
+        HarArchive archive = HarArchiveBuilder.build(List.of(tc), "15.6.1", new ReportingArguments());
+        HarEntry entry = archive.log().entries().getFirst();
+
+        Assertions.assertThat(entry.request().url())
+                .isEqualTo("https://api.example.com/v1/cats-pub/..;/admin/users?role=admin&api_key=$$API_KEY");
+    }
+
+    @Test
     void shouldHandleFormBodiesArraysMalformedJsonNullResponseAndShowSecrets() {
         CatsTestCase formCase = new CatsTestCase();
         formCase.setTestId("Test 10");

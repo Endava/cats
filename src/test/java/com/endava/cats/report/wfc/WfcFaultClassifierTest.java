@@ -45,6 +45,8 @@ class WfcFaultClassifierTest {
             "XXE injection vulnerability detected|CONFIRMED|914",
             "Path traversal vulnerability detected|CONFIRMED|915",
             "PathTraversal injection vulnerability detected|CONFIRMED|915",
+            "Path normalization ACL bypass|CONFIRMED|927",
+            "HEAD bypassed GET authentication|CONFIRMED|928",
             "XSS injection vulnerability detected|CONFIRMED|301",
             "Potential SSTI vulnerability detected|TENTATIVE|0",
             "XXE vulnerability detected|TENTATIVE|0"
@@ -192,7 +194,9 @@ class WfcFaultClassifierTest {
                 Arguments.of("GET", 201, "{}", "{}", nonAuthHeaders, DefinedFaultCategory.HTTP_STATUS_NO_201_IF_GET.getCode()),
                 Arguments.of("PATCH", 201, "{}", "{}", nonAuthHeaders, DefinedFaultCategory.HTTP_STATUS_NO_201_IF_PATCH.getCode()),
                 Arguments.of("DELETE", 204, "{}", "{\"unexpected\":\"body\"}", nonAuthHeaders, DefinedFaultCategory.HTTP_STATUS_NO_204_IF_CONTENT.getCode()),
+                Arguments.of("DELETE", 204, "{}", "", List.of(new KeyValuePair<>("Content-Length", "5")), DefinedFaultCategory.HTTP_STATUS_NO_204_IF_CONTENT.getCode()),
                 Arguments.of("PUT", 205, "{}", "{\"unexpected\":\"body\"}", nonAuthHeaders, DefinedFaultCategory.HTTP_STATUS_NO_205_IF_CONTENT.getCode()),
+                Arguments.of("PUT", 205, "{}", "", List.of(new KeyValuePair<>("Content-Length", "12")), DefinedFaultCategory.HTTP_STATUS_NO_205_IF_CONTENT.getCode()),
                 Arguments.of("POST", 304, "{}", "", nonAuthHeaders, DefinedFaultCategory.HTTP_STATUS_NO_304_IF_NO_GET_OR_HEAD.getCode()),
                 Arguments.of("GET", 413, "{}", "{}", nonAuthHeaders, DefinedFaultCategory.HTTP_STATUS_NO_413_IF_NO_PAYLOAD.getCode()),
                 Arguments.of("GET", 415, "{}", "{}", nonAuthHeaders, DefinedFaultCategory.HTTP_STATUS_NO_415_IF_NO_PAYLOAD.getCode()),

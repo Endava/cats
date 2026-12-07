@@ -29,6 +29,8 @@ final class WfcSecurityMapping {
             case SSTI -> CatsWfcFaultCategory.CATS_SSTI;
             case XXE -> CatsWfcFaultCategory.CATS_XXE;
             case PATH_TRAVERSAL -> CatsWfcFaultCategory.CATS_PATH_TRAVERSAL;
+            case PATH_NORMALIZATION_ACL_BYPASS -> CatsWfcFaultCategory.CATS_PATH_NORMALIZATION_ACL_BYPASS;
+            case HEAD_AUTH_BYPASS -> CatsWfcFaultCategory.CATS_HEAD_AUTH_BYPASS;
         };
     }
 }

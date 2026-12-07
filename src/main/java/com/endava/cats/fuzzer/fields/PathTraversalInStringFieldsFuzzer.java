@@ -55,6 +55,10 @@ public class PathTraversalInStringFieldsFuzzer extends BaseSecurityInjectionFuzz
             "C:\\Windows\\System32\\drivers\\etc\\hosts",
             "/etc/passwd");
 
+    static final List<String> RAW_PATH_TRAVERSAL_PAYLOADS = List.of(
+            "../../../../etc/passwd",
+            "%2e%2e/%2e%2e/%2e%2e/%2e%2e/etc/passwd");
+
     public PathTraversalInStringFieldsFuzzer(SimpleExecutor simpleExecutor, TestCaseListener testCaseListener,
                                              SecurityFuzzerArguments securityFuzzerArguments,
                                              InjectionEvidenceVerifier evidenceVerifier) {
@@ -74,6 +78,11 @@ public class PathTraversalInStringFieldsFuzzer extends BaseSecurityInjectionFuzz
     @Override
     protected List<String> getAllInjectionPayloads() {
         return ALL_PATH_TRAVERSAL_PAYLOADS;
+    }
+
+    @Override
+    protected List<String> getRawPathTargetPayloads() {
+        return RAW_PATH_TRAVERSAL_PAYLOADS;
     }
 
     @Override

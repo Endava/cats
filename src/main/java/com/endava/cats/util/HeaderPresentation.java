@@ -68,6 +68,7 @@ public final class HeaderPresentation {
                 .headers(requestHeaders(testCase))
                 .payload(maskedPayload)
                 .encodedBody(payloadMasked ? null : source.getEncodedBody())
+                .rawRequestTarget(SensitiveDataPolicy.maskUrlPreservingPathForDisplay(source.getRawRequestTarget(), arguments))
                 .url(Optional.ofNullable(testCase.getFullRequestPath()).orElse(source.getUrl()))
                 .build()
                 .toCurlCommand();

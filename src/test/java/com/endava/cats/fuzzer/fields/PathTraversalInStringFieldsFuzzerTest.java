@@ -5,6 +5,7 @@ import com.endava.cats.fuzzer.executor.SimpleExecutor;
 import com.endava.cats.fuzzer.fields.base.InjectionEvidenceVerifier;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.io.ServiceCaller;
+import com.endava.cats.io.ServiceData;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.pool.RuntimeResourcePool;
@@ -19,6 +20,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -98,5 +100,35 @@ class PathTraversalInStringFieldsFuzzerTest {
             Mockito.verify(testCaseListener, Mockito.atLeastOnce()).reportResultInfo(
                     Mockito.any(), Mockito.eq(data), Mockito.anyString(), Mockito.any());
         }
+    }
+
+    @Test
+    void shouldAlsoSendRawRequestTargetVariantsForPathParameters() {
+        Map<String, Schema> schemas = Map.of("fileName", new StringSchema());
+        FuzzingData data = FuzzingData.builder()
+                .path("/files/{fileName}")
+                .contractPath("/files/{fileName}")
+                .method(HttpMethod.GET)
+                .payload("{\"fileName\":\"report.pdf\"}")
+                .requestPropertyTypes(schemas)
+                .allFields(Set.of("fileName"))
+                .headers(Set.of())
+                .requestContentTypes(List.of("application/json"))
+                .build();
+
+        Mockito.when(serviceCaller.call(Mockito.any()))
+                .thenReturn(CatsResponse.builder().responseCode(400).body("{}").build());
+
+        fuzzer.fuzz(data);
+
+        ArgumentCaptor<ServiceData> captor = ArgumentCaptor.forClass(ServiceData.class);
+        Mockito.verify(serviceCaller, Mockito.times(12)).call(captor.capture());
+        List<String> rawTargets = captor.getAllValues().stream()
+                .map(ServiceData::getRawRequestTarget)
+                .filter(java.util.Objects::nonNull)
+                .toList();
+        Assertions.assertThat(rawTargets).containsExactly(
+                "/files/../../../../etc/passwd",
+                "/files/%2e%2e/%2e%2e/%2e%2e/%2e%2e/etc/passwd");
     }
 }

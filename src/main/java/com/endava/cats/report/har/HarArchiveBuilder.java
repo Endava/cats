@@ -159,7 +159,10 @@ public final class HarArchiveBuilder {
 
     private static HarRequest buildRequest(CatsRequest request, ReportingArguments reportingArguments) {
         String method = request.getHttpMethod().trim().toUpperCase(Locale.ROOT);
-        String maskedUrl = SensitiveDataPolicy.maskUrlForDisplay(request.getUrl().trim(), reportingArguments);
+        String effectiveUrl = request.effectiveUrl().trim();
+        String maskedUrl = StringUtils.isNotBlank(request.getRawRequestTarget())
+                ? SensitiveDataPolicy.maskUrlPreservingPathForDisplay(effectiveUrl, reportingArguments)
+                : SensitiveDataPolicy.maskUrlForDisplay(effectiveUrl, reportingArguments);
         List<HarNameValue> headers = maskRequestHeaders(request.getHeaders(), reportingArguments);
         List<HarNameValue> queryString = parseQueryString(maskedUrl);
         String rawPayload = extractRequestPayload(request, method);

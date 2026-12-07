@@ -53,7 +53,22 @@ public enum CatsWfcFaultCategory implements FaultCategory {
             915,
             "Path Traversal",
             "pathTraversal",
-            "A path traversal probe produced evidence of local file disclosure or filesystem path handling. The finding's confidence describes the strength of that evidence.");
+            "A path traversal probe produced evidence of local file disclosure or filesystem path handling. The finding's confidence describes the strength of that evidence."),
+    CATS_PATH_NORMALIZATION_ACL_BYPASS(
+            927,
+            "Path Normalization ACL Bypass",
+            "pathNormalizationAclBypass",
+            "A non-canonical path variant (such as dot-segments, encoded dots, matrix parameters, or double slashes) returned 2xx while the canonical path was rejected with 401 or 403."),
+    CATS_HEAD_AUTH_BYPASS(
+            928,
+            "HEAD Authentication Bypass",
+            "headAuthBypass",
+            "An unauthenticated HEAD request returned 2xx while an unauthenticated GET on the same endpoint was rejected with 401 or 403."),
+    CATS_HEAD_SEMANTICS_VIOLATION(
+            929,
+            "HEAD HTTP Semantics Violation",
+            "headSemanticsViolation",
+            "A HEAD response violated RFC 9110 section 9.3.2 by returning a non-empty message body or a media type inconsistent with GET on the same endpoint.");
 
     private final int code;
     private final String descriptiveName;

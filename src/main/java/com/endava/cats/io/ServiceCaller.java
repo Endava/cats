@@ -68,6 +68,7 @@ import javax.net.ssl.X509TrustManager;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
@@ -298,8 +299,10 @@ public class ServiceCaller {
         long startTime = System.currentTimeMillis();
         try {
             String url = this.constructUrl(data, processedPayload, resolvedRequest.pathParamsPayload());
+            String rawRequestTarget = this.resolveRawRequestTarget(data, processedPayload, resolvedRequest.pathParamsPayload(), url);
 
             catsRequest.setUrl(url);
+            catsRequest.setRawRequestTarget(rawRequestTarget);
             this.recordRequest(catsRequest);
 
             logger.note("Final list of request headers: {}", SensitiveDataPolicy.maskHeadersForDisplay(headers, reportingArguments));
@@ -379,15 +382,9 @@ public class ServiceCaller {
         List<KeyValuePair<String, Object>> unauthenticatedHeaders = catsRequest.getHeaders().stream()
                 .filter(header -> !this.isAuthenticationHeader(header.getKey()))
                 .toList();
-        CatsRequest retryRequest = CatsRequest.builder()
-                .headers(unauthenticatedHeaders).payload(catsRequest.getPayload())
-                .encodedBody(catsRequest.getEncodedBody())
-                .httpMethod(catsRequest.getHttpMethod()).sendBody(catsRequest.isSendBody())
-                .omitRequestBody(catsRequest.isOmitRequestBody())
-                .preserveContentType(catsRequest.isPreserveContentType())
-                .expectsRateLimit(catsRequest.isExpectsRateLimit())
+        CatsRequest retryRequest = catsRequest.toBuilder()
+                .headers(unauthenticatedHeaders)
                 .build();
-        retryRequest.setUrl(catsRequest.getUrl());
         CatsResponse retryResponse = this.callService(retryRequest, data.getResponseValidationFields());
         boolean recovered = ResponseCodeFamily.is2xxCode(retryResponse.getResponseCode())
                 || (data.getHttpMethod() == HttpMethod.OPTIONS && retryResponse.getHeader("Allow") != null);
@@ -536,8 +533,11 @@ public class ServiceCaller {
         String url = this.getPathWithRefDataReplacedForHttpEntityRequests(data, apiArguments.getServer() + data.getRelativePath());
 
         if (!data.hasRequestBody()) {
-            url = this.getPathWithRefDataReplacedForNonHttpEntityRequests(data, processedPayload, apiArguments.getServer() + data.getRelativePath());
-            if (!data.getAllMutationTargets().contains(RequestTarget.requestBody())) {
+            boolean mutatedBodyOnNonBodyMethod = data.getAllMutationTargets().contains(RequestTarget.requestBody());
+            String pathSourcePayload = mutatedBodyOnNonBodyMethod && StringUtils.isNotEmpty(pathParamsPayload)
+                    ? pathParamsPayload : processedPayload;
+            url = this.getPathWithRefDataReplacedForNonHttpEntityRequests(data, pathSourcePayload, apiArguments.getServer() + data.getRelativePath());
+            if (!mutatedBodyOnNonBodyMethod) {
                 url = this.addUriParams(processedPayload, data, url);
             }
         }
@@ -812,11 +812,67 @@ public class ServiceCaller {
                 headers.removeAll("Content-Type");
             }
         }
-        return new Request.Builder()
+        Request.Builder requestBuilder = new Request.Builder()
                 .url(catsRequest.getUrl())
                 .headers(headers.build())
-                .method(catsRequest.getHttpMethod(), requestBody)
-                .build();
+                .method(catsRequest.getHttpMethod(), requestBody);
+        if (StringUtils.isNotBlank(catsRequest.getRawRequestTarget())) {
+            requestBuilder.rawRequestTarget(catsRequest.getRawRequestTarget());
+        }
+        return requestBuilder.build();
+    }
+
+    private String resolveRawRequestTarget(ServiceData data, String processedPayload, String pathParamsPayload, String constructedUrl) {
+        String rawTarget = data.getRawRequestTarget();
+        if (StringUtils.isBlank(rawTarget)) {
+            return null;
+        }
+        if (rawTarget.startsWith("http://") || rawTarget.startsWith("https://")) {
+            return rawTarget;
+        }
+        String resolved = resolveRemainingPathPlaceholders(rawTarget, data, processedPayload, pathParamsPayload);
+        String basePath = extractServerBasePath(apiArguments.getServer());
+        if (!basePath.isEmpty() && !resolved.equals(basePath) && !resolved.startsWith(basePath + "/")) {
+            resolved = resolved.startsWith("/") ? basePath + resolved : basePath + "/" + resolved;
+        }
+        return appendConstructedQuery(resolved, constructedUrl);
+    }
+
+    private String resolveRemainingPathPlaceholders(String rawTarget, ServiceData data, String processedPayload, String pathParamsPayload) {
+        if (!rawTarget.contains("{")) {
+            return rawTarget;
+        }
+        String resolved = data.isReplaceUrlParams()
+                ? this.replacePathWithRefData(data, this.filesArguments.replacePathWithUrlParams(rawTarget))
+                : rawTarget;
+        if (!data.hasRequestBody() && StringUtils.isNotEmpty(processedPayload)) {
+            resolved = this.replacePathParams(resolved, processedPayload, data);
+        }
+        resolved = this.addPathParamsIfNotReplaced(resolved, pathParamsPayload);
+        return this.replaceRemovedParams(resolved);
+    }
+
+    private static String extractServerBasePath(String server) {
+        if (StringUtils.isBlank(server)) {
+            return "";
+        }
+        try {
+            String rawPath = URI.create(server).getRawPath();
+            if (StringUtils.isBlank(rawPath) || "/".equals(rawPath)) {
+                return "";
+            }
+            return rawPath.endsWith("/") ? rawPath.substring(0, rawPath.length() - 1) : rawPath;
+        } catch (IllegalArgumentException _) {
+            return "";
+        }
+    }
+
+    private static String appendConstructedQuery(String target, String constructedUrl) {
+        if (target.contains("?") || StringUtils.isBlank(constructedUrl)) {
+            return target;
+        }
+        int queryStart = constructedUrl.indexOf('?');
+        return queryStart >= 0 ? target + constructedUrl.substring(queryStart) : target;
     }
 
     private CatsResponse executeOnce(Request request, CatsRequest catsRequest, Set<String> responseValidationFields) throws IOException {
@@ -882,7 +938,10 @@ public class ServiceCaller {
 
     private String getResponseContentType(Response response) {
         MediaType defaultResponseMediaType = MediaType.parse(CatsResponse.unknownContentType());
-        return String.valueOf(Optional.ofNullable(response.body().contentType()).orElse(defaultResponseMediaType));
+        MediaType mediaType = Optional.ofNullable(response.body().contentType())
+                .or(() -> Optional.ofNullable(response.header(HttpHeaders.CONTENT_TYPE)).map(MediaType::parse))
+                .orElse(defaultResponseMediaType);
+        return String.valueOf(mediaType);
     }
 
     private void addBasicAuth(ServiceData data, List<KeyValuePair<String, Object>> headers) {
@@ -1077,7 +1136,7 @@ public class ServiceCaller {
 
     private void recordRequest(CatsRequest catsRequest) {
         testCaseListener.addRequest(catsRequest);
-        testCaseListener.addFullRequestPath(catsRequest.getUrl());
+        testCaseListener.addFullRequestPath(catsRequest.effectiveUrl());
     }
 
     private void recordResponse(CatsResponse catsResponse) {

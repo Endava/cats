@@ -43,6 +43,8 @@ public class ServiceData {
 
     private final String contractPath;
     private final String relativePath;
+    /** Optional raw HTTP request-target written verbatim on the wire, bypassing URL normalization. */
+    private final String rawRequestTarget;
     private final Collection<CatsHeader> headers;
     private final String payload;
     /** The generated payload before a fuzzer applied mutations. */

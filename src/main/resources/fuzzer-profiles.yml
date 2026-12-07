@@ -53,6 +53,8 @@ profiles:
 
       # Authentication & Authorization
       - BypassAuthentication
+      - HeadGetParityAndAuthBypass
+      - PathNormalizationAclBypass
       - InsecureDirectObjectReferences
       - PathBodyIdMismatch
 
@@ -231,6 +233,8 @@ profiles:
       # API5:2023 - Broken Function Level Authorization
       - HttpMethods
       - HttpMethodOverrideTunneling
+      - HeadGetParityAndAuthBypass
+      - PathNormalizationAclBypass
       - CustomHttpMethods
       - NonRestHttpMethods
 

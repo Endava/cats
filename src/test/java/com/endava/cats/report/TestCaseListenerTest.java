@@ -37,6 +37,7 @@ import com.endava.cats.model.RunOutcome;
 import com.endava.cats.model.SecurityFinding;
 import com.endava.cats.tui.event.CatsExecutionEvent;
 import com.endava.cats.tui.event.CatsExecutionEventPublisher;
+import com.endava.cats.util.KeyValuePair;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -1768,6 +1769,49 @@ class TestCaseListenerTest {
         ResponseCodeFamily resultCodeFromFile = testCaseListener.getExpectedResponseCodeConfiguredFor("Dummy", "test", "post", ResponseCodeFamilyPredefined.TWOXX);
 
         Assertions.assertThat(resultCodeFromFile).isEqualTo(ResponseCodeFamilyPredefined.TWOXX);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"204,5", "205,12"})
+    void shouldWarnPassivelyOn204Or205WithNonZeroContentLength(int statusCode, long declaredLength) {
+        Mockito.when(ignoreArguments.isNotIgnoredResponse(Mockito.any())).thenReturn(true);
+        CatsResponse response = CatsResponse.builder()
+                .responseCode(statusCode)
+                .body("")
+                .declaredContentLength(declaredLength)
+                .headers(List.of(new KeyValuePair<>("Content-Length", String.valueOf(declaredLength))))
+                .build();
+        FuzzingData data = FuzzingData.builder()
+                .path("/items/1").method(HttpMethod.DELETE).responseCodes(Set.of(String.valueOf(statusCode))).build();
+
+        prepareTestCaseListenerSimpleSetup(response,
+                () -> testCaseListener.reportResult(logger, data, response, ResponseCodeFamilyPredefined.TWOXX_GENERIC));
+
+        CatsTestCaseSummary summary = testCaseListener.testCaseSummaryDetails.getLast();
+        Assertions.assertThat(summary.getWarning()).isTrue();
+        Assertions.assertThat(summary.getResultReason()).isEqualTo(Reason.NO_CONTENT_RESPONSE_WITH_BODY.value());
+        Mockito.verify(executionStatisticsListener, Mockito.times(1)).increaseWarns(Mockito.any());
+        MDC.remove(TestCaseListener.ID);
+    }
+
+    @Test
+    void shouldNotWarnOnClean204WithZeroContentLength() {
+        Mockito.when(ignoreArguments.isNotIgnoredResponse(Mockito.any())).thenReturn(true);
+        CatsResponse response = CatsResponse.builder()
+                .responseCode(204)
+                .body("")
+                .declaredContentLength(0)
+                .headers(List.of(new KeyValuePair<>("Content-Length", "0")))
+                .build();
+        FuzzingData data = FuzzingData.builder()
+                .path("/items/1").method(HttpMethod.DELETE).responseCodes(Set.of("204")).build();
+
+        prepareTestCaseListenerSimpleSetup(response,
+                () -> testCaseListener.reportResult(logger, data, response, ResponseCodeFamilyPredefined.TWOXX));
+
+        Mockito.verify(executionStatisticsListener, Mockito.times(1)).increaseSuccess(Mockito.any());
+        Mockito.verify(executionStatisticsListener, Mockito.never()).increaseWarns(Mockito.any());
+        MDC.remove(TestCaseListener.ID);
     }
 
     @ParameterizedTest

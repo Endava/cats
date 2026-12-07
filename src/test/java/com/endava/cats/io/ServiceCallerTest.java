@@ -2562,6 +2562,54 @@ class ServiceCallerTest {
                 .contains("Content-Type: application/json\r\n");
     }
 
+    @Test
+    void shouldForwardRawRequestTargetThroughServiceCallerAndCaptureNoContentLength() throws Exception {
+        serviceCaller.initHttpClient();
+        List<String> rawRequests = Collections.synchronizedList(new ArrayList<>());
+        String previousServer = apiArguments.getServer();
+        try (java.net.ServerSocket server = new java.net.ServerSocket(0)) {
+            Thread listener = Thread.ofVirtual().start(() -> {
+                try (java.net.Socket socket = server.accept()) {
+                    java.io.BufferedReader reader = new java.io.BufferedReader(
+                            new java.io.InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+                    StringBuilder sb = new StringBuilder();
+                    String line;
+                    while ((line = reader.readLine()) != null && !line.isEmpty()) {
+                        sb.append(line).append("\r\n");
+                    }
+                    rawRequests.add(sb.toString());
+                    String httpResp = "HTTP/1.1 204 No Content\r\nContent-Type: application/json\r\nContent-Length: 5\r\nConnection: close\r\n\r\n";
+                    socket.getOutputStream().write(httpResp.getBytes(StandardCharsets.UTF_8));
+                    socket.getOutputStream().flush();
+                } catch (IOException _) {
+                    // test socket closed
+                }
+            });
+
+            ReflectionTestUtils.setField(apiArguments, "server", "http://127.0.0.1:" + server.getLocalPort() + "/api");
+            CatsResponse response = serviceCaller.call(ServiceData.builder()
+                    .relativePath("/admin/users/{id}")
+                    .contractPath("/admin/users/{id}")
+                    .rawRequestTarget("/cats-pub/../admin/users/{id}")
+                    .httpMethod(HttpMethod.GET)
+                    .payload("{\"id\":\"42\",\"filter\":\"active\"}")
+                    .queryParams(Set.of("filter"))
+                    .headers(Set.of())
+                    .contentType("application/json")
+                    .build());
+
+            listener.join(5000);
+            Assertions.assertThat(response.getResponseCode()).isEqualTo(204);
+            Assertions.assertThat(response.getDeclaredContentLength()).isEqualTo(5L);
+            Assertions.assertThat(response.getResponseContentType()).isEqualTo("application/json");
+            Assertions.assertThat(rawRequests).hasSize(1);
+            Assertions.assertThat(rawRequests.getFirst())
+                    .startsWith("GET /api/cats-pub/../admin/users/42?filter=active HTTP/1.1\r\n");
+        } finally {
+            ReflectionTestUtils.setField(apiArguments, "server", previousServer);
+        }
+    }
+
     private List<Long> configureInstantRetryPolicy() {
         serviceCaller.initHttpClient();
         AtomicLong clockMillis = new AtomicLong(1_000_000L);

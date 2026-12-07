@@ -103,12 +103,8 @@ final class OccurrenceTriage {
         if (request == null) {
             return "";
         }
-        return CatsRequest.builder()
-                .headers(request.getHeaders())
-                .payload(request.getPayload())
-                .httpMethod(request.getHttpMethod())
+        return request.toBuilder()
                 .url(StringUtils.defaultIfBlank(request.getUrl(), representative.testCase().getFullRequestPath()))
-                .sendBody(request.isSendBody())
                 .build()
                 .toCurlCommand();
     }

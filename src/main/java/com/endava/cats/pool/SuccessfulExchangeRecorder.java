@@ -207,6 +207,7 @@ final class SuccessfulExchangeRecorder {
         boolean contractPath = StringUtils.isBlank(data.getContractPath()) ||
                 data.getContractPath().equals(data.getRelativePath());
         return contractPath && data.getRelativePath() != null && data.getHttpMethod() != null &&
+                StringUtils.isBlank(data.getRawRequestTarget()) &&
                 data.isReplaceRefData() && data.isReplaceUrlParams() && data.isAddUserHeaders() &&
                 Optional.ofNullable(data.getSkippedHeaders()).orElse(Set.of()).isEmpty() &&
                 !ResourceValueExtractor.isFuzzedRequest(data);

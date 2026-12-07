@@ -135,6 +135,7 @@ public class SimpleExecutor {
     private static ServiceData toServiceData(SimpleExecutorContext context) {
         return ServiceData.from(context.getFuzzingData())
                 .relativePath(context.getPath())
+                .rawRequestTarget(context.getRawRequestTarget())
                 .headers(context.getHeaders())
                 .payload(context.getPayload())
                 .pathParamsPayload(context.getPathParamsPayload() != null
