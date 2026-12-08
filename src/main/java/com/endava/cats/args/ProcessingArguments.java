@@ -146,6 +146,16 @@ public class ProcessingArguments {
             description = "Maximum number of collection GET requests sent by --preseedCollectionGets. Use 0 to send none. Default: @|bold,underline ${DEFAULT-VALUE}|@")
     private int maxPreseedCollectionGets = 20;
 
+    @Setter
+    @CommandLine.Option(names = {"--inferUndocumentedPaths"}, negatable = true, defaultValue = "false", fallbackValue = "true",
+            description = "When set to @|bold true|@, runs Wave 5 to infer undocumented partial/ancestor and previous-version paths from the OpenAPI contract, probes them with soft-404 canary filtering, and runs targeted high-confidence security and HTTP fuzzers on confirmed live endpoints. Default: @|bold,underline ${DEFAULT-VALUE}|@")
+    private boolean inferUndocumentedPaths;
+
+    @Setter
+    @CommandLine.Option(names = {"--maxInferredPaths"}, defaultValue = "25",
+            description = "Maximum number of inferred undocumented paths probed by --inferUndocumentedPaths. Use 0 to probe none. Default: @|bold,underline ${DEFAULT-VALUE}|@")
+    private int maxInferredPaths = 25;
+
     @CommandLine.Option(names = {"--http2PriorKnowledge"},
             description = "If set to @|bold true|@, it will force a http2 connection, without fallback to HTTP 1.X . Default: @|bold,underline ${DEFAULT-VALUE}|@")
     private boolean http2PriorKnowledge;
@@ -168,6 +178,17 @@ public class ProcessingArguments {
     public void validatePreseedCollectionGets(CommandLine.Model.CommandSpec spec) {
         if (maxPreseedCollectionGets < 0) {
             throw new CommandLine.ParameterException(spec.commandLine(), "--maxPreseedCollectionGets must be 0 or greater");
+        }
+    }
+
+    /**
+     * Rejects a negative inferred-path budget before fuzzing begins.
+     *
+     * @param spec command specification used to produce a CLI usage error
+     */
+    public void validateMaxInferredPaths(CommandLine.Model.CommandSpec spec) {
+        if (maxInferredPaths < 0) {
+            throw new CommandLine.ParameterException(spec.commandLine(), "--maxInferredPaths must be 0 or greater");
         }
     }
 

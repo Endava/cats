@@ -79,6 +79,9 @@ public class FuzzingData {
     private String pathParamsPayload;
     private boolean isRequestBodyRequired;
     private Boolean hasRequestBody;
+    @Builder.Default
+    private final boolean inferredPath = false;
+    private final String sourceContractPath;
 
     public boolean isHasRequestBody() {
         return Boolean.TRUE.equals(hasRequestBody);

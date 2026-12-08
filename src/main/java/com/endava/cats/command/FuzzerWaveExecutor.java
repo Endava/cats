@@ -57,6 +57,7 @@ final class FuzzerWaveExecutor {
 
     private final CatsCommand command;
     private final PrettyLogger logger;
+    private final InferredPathWaveExecutor inferredPathWaveExecutor;
     private final List<DeferredHappyPathDelete> deferredHappyPathDeletes = new ArrayList<>();
     private final Set<String> pathsWithObservedLiveResources = new HashSet<>();
     private final Set<String> producersRefilledInWave = new HashSet<>();
@@ -160,6 +161,11 @@ final class FuzzerWaveExecutor {
     FuzzerWaveExecutor(CatsCommand command, PrettyLogger logger) {
         this.command = command;
         this.logger = logger;
+        this.inferredPathWaveExecutor = new InferredPathWaveExecutor(command, logger);
+    }
+
+    private int totalPhasedWaves() {
+        return inferredPathWaveExecutor.isEnabled() ? 5 : 4;
     }
 
     void setClock(LongSupplier clock) {
@@ -212,6 +218,7 @@ final class FuzzerWaveExecutor {
                     fuzzPreparedPath(path);
                 }
                 runRunCompletedSecondPhaseFuzzers(preparedPaths, false);
+                inferredPathWaveExecutor.runWave(openAPI, suppliedPaths, totalPhasedWaves());
                 runDeferredHappyPathDeletes();
                 runContinuousRandomUntilTimeLimit(preparedPaths);
             } finally {
@@ -227,6 +234,7 @@ final class FuzzerWaveExecutor {
             runPhasedWavesAcrossPaths(preparedPaths);
             runBinaryStreamPaths(preparedPaths, true);
             runRunCompletedSecondPhaseFuzzers(preparedPaths, true);
+            inferredPathWaveExecutor.runWave(openAPI, suppliedPaths, totalPhasedWaves());
             runDeferredHappyPathDeletes();
             runBinaryStreamPaths(preparedPaths, false);
             unparameterizedBinaryRan = true;
@@ -289,7 +297,7 @@ final class FuzzerWaveExecutor {
     }
 
     private void runSeedWave(List<PreparedPath> preparedPaths) {
-        command.executionEventPublisher.publish(new CatsExecutionEvent.WaveStarted(Instant.now(), 1, 4, "Seed"));
+        command.executionEventPublisher.publish(new CatsExecutionEvent.WaveStarted(Instant.now(), 1, totalPhasedWaves(), "Seed"));
         for (PreparedPath path : preparedPaths) {
             if (path.isRunnable()) {
                 CatsExecutionCancelledException.check();
@@ -317,7 +325,7 @@ final class FuzzerWaveExecutor {
 
     private void runCoverageWave(List<PreparedPath> preparedPaths, Set<String> coverageWaveFuzzers) {
         long resourcesBeforeCoverageWave = observedResourceCount();
-        command.executionEventPublisher.publish(new CatsExecutionEvent.WaveStarted(Instant.now(), 2, 4, "Coverage"));
+        command.executionEventPublisher.publish(new CatsExecutionEvent.WaveStarted(Instant.now(), 2, totalPhasedWaves(), "Coverage"));
         producersRefilledInWave.clear();
         for (String coverageFuzzerName : coverageWaveFuzzers) {
             Set<String> singleWave = Set.of(coverageFuzzerName);
@@ -330,7 +338,7 @@ final class FuzzerWaveExecutor {
     }
 
     private void runCrashWave(List<PreparedPath> preparedPaths, Set<String> coverageWaveFuzzers, Set<String> crashWaveFuzzers) {
-        command.executionEventPublisher.publish(new CatsExecutionEvent.WaveStarted(Instant.now(), 3, 4, "Crash"));
+        command.executionEventPublisher.publish(new CatsExecutionEvent.WaveStarted(Instant.now(), 3, totalPhasedWaves(), "Crash"));
         producersRefilledInWave.clear();
         for (String crashFuzzerName : crashWaveFuzzers) {
             if (!coverageWaveFuzzers.contains(crashFuzzerName)) {
@@ -343,7 +351,7 @@ final class FuzzerWaveExecutor {
 
     private void runRemainingWaveAndSecondPhase(List<PreparedPath> preparedPaths,
                                                 Set<String> coverageWaveFuzzers, Set<String> crashWaveFuzzers) {
-        command.executionEventPublisher.publish(new CatsExecutionEvent.WaveStarted(Instant.now(), 4, 4, "Full"));
+        command.executionEventPublisher.publish(new CatsExecutionEvent.WaveStarted(Instant.now(), 4, totalPhasedWaves(), "Full"));
         producersRefilledInWave.clear();
         Predicate<Fuzzer> remainingFilter =
                 fuzzer -> !isInWave(fuzzer, coverageWaveFuzzers) && !isInWave(fuzzer, crashWaveFuzzers);

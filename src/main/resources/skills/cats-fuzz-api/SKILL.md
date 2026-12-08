@@ -68,6 +68,7 @@ export API_TOKEN='eyJ...'
 - **Runtime resource reuse is ON by default** (`--reuseSuccessfulResources`; disable with `--no-reuseSuccessfulResources`): IDs and values from `2XX` responses are correlated into downstream `{path}` / query / body parameters.
 - **Breadth-first waves are ON by default**: seed, coverage and crash waves run across all paths before the full suite, and `HappyPath` `DELETE`s are deferred until consumers finish. No flag is needed.
 - **Collection GET preseeding is ON by default** (`--preseedCollectionGets`; disable with `--no-preseedCollectionGets`): runs collection `GET` endpoints first to harvest existing resource IDs (bounded by `--maxPreseedCollectionGets`).
+- **Wave 5 undocumented-path inference is opt-in** (`--inferUndocumentedPaths`, bounded by `--maxInferredPaths`, default `25`): infers undocumented partial/ancestor and previous-version (`v(N-1)`) paths from the OpenAPI contract, filters soft-404/HTML catch-alls against a sibling canary using live `RuntimeResourcePool` values, reports confirmed accessible shadow endpoints (`WFC 310`), and runs targeted high-confidence security and HTTP fuzzers on live endpoints before deferred `DELETE` teardown.
 - `-R "field=value"` / `--refData refData.yml` — pins existing resource IDs or domain-validated values (see `/cats-write-tests` Section 5 for key-notation rules).
 - `--correlations correlations.yml` — applies cross-field `when` $\rightarrow$ `set` / `omit` rules to every built-in fuzzer request (see `/cats-write-tests` Section 3).
 

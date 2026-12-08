@@ -176,8 +176,19 @@ public final class WfcFaultClassifier {
     }
 
     private static FaultCategoryId contextualFault(FindingFault fault, CatsTestCaseSummary summary) {
-        String context = fault.category() == DefinedFaultCategory.HTTP_STATUS_500 ? WfcFaultContext.of(summary) : fault.context();
+        String context = resolveFaultContext(fault, summary);
         return faultId(fault.category(), context);
+    }
+
+    private static String resolveFaultContext(FindingFault fault, CatsTestCaseSummary summary) {
+        if (fault.category() == DefinedFaultCategory.HTTP_STATUS_500) {
+            return WfcFaultContext.of(summary);
+        }
+        if (fault.category() == DefinedFaultCategory.SECURITY_HIDDEN_ACCESSIBLE_ENDPOINT
+                && Reason.UNDOCUMENTED_PATH_ACCESSIBLE.value().equals(summary.getResultReason())) {
+            return "%s %s".formatted(optionalUpper(summary.getHttpMethod()), StringUtils.defaultIfBlank(summary.getPath(), "/").trim());
+        }
+        return fault.context();
     }
 
     private record FindingFault(FaultCategory category, String context) {

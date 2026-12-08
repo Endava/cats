@@ -234,6 +234,43 @@ class WfcReportBuilderTest {
                 });
     }
 
+    @Test
+    void shouldAttributeInferredAncestorAndPreviousVersionHiddenEndpointsToDeclaredOperations() {
+        OpenAPI openAPI = parseOpenApi("""
+                openapi: 3.0.3
+                info: { title: Routes API, version: 2.0.0 }
+                paths:
+                  /api/v2/routes/{routeOwner}/rules/{ruleId}:
+                    get:
+                      responses: { '200': { description: ok } }
+                """);
+        CatsTestCase ancestorHit = buildTestCase("Test 1", "GET", "/api/v2/routes/{routeOwner}/rules", 200, "error",
+                Reason.UNDOCUMENTED_PATH_ACCESSIBLE.value(), "UndocumentedPathDiscovery");
+        ancestorHit.setConfidence(com.endava.cats.model.FindingConfidence.CONFIRMED);
+        CatsTestCase prevVersionHit = buildTestCase("Test 2", "GET", "/api/v1/routes/{routeOwner}/rules/{ruleId}", 200, "error",
+                Reason.UNDOCUMENTED_PATH_ACCESSIBLE.value(), "UndocumentedPathDiscovery");
+        prevVersionHit.setConfidence(com.endava.cats.model.FindingConfidence.CONFIRMED);
+
+        Report report = WfcReportBuilder.build(
+                List.of(CatsTestCaseSummary.fromCatsTestCase(ancestorHit), CatsTestCaseSummary.fromCatsTestCase(prevVersionHit)),
+                null, openAPI, List.of(), null, "1.0.0", 1L);
+
+        Assertions.assertThat(report.getProblemDetails().getRest().getEndpointIds())
+                .containsExactly("GET:/api/v2/routes/{routeOwner}/rules/{ruleId}");
+        Assertions.assertThat(report.getProblemDetails().getRest().getCoveredHttpStatus()).isEmpty();
+        Assertions.assertThat(report.getFaults().getTotalNumber()).isEqualTo(2);
+        Assertions.assertThat(report.getFaults().getFoundFaults())
+                .allSatisfy(ff -> Assertions.assertThat(ff.getOperationId())
+                        .isEqualTo("GET:/api/v2/routes/{routeOwner}/rules/{ruleId}"))
+                .flatMap(ff -> ff.getFaultCategories())
+                .extracting(FaultCategoryId::getCode, FaultCategoryId::getContext)
+                .containsExactlyInAnyOrder(
+                        Assertions.tuple(DefinedFaultCategory.SECURITY_HIDDEN_ACCESSIBLE_ENDPOINT.getCode(),
+                                "GET /api/v2/routes/{routeOwner}/rules"),
+                        Assertions.tuple(DefinedFaultCategory.SECURITY_HIDDEN_ACCESSIBLE_ENDPOINT.getCode(),
+                                "GET /api/v1/routes/{routeOwner}/rules/{ruleId}"));
+    }
+
     private static CatsTestCase buildTestCase(String testId, String method, String path, int statusCode,
                                               String result, String reason, String fuzzer) {
         CatsTestCase tc = new CatsTestCase();

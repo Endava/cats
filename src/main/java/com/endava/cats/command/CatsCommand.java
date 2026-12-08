@@ -27,6 +27,7 @@ import com.endava.cats.exception.CatsExecutionLimitReachedException;
 import com.endava.cats.execution.ExecutionStopController;
 import com.endava.cats.factory.FuzzingDataFactory;
 import com.endava.cats.fuzzer.api.Fuzzer;
+import com.endava.cats.fuzzer.executor.SimpleExecutor;
 import com.endava.cats.fuzzer.special.FunctionalFlowFuzzer;
 import com.endava.cats.fuzzer.special.FunctionalFlowParser;
 import com.endava.cats.fuzzer.special.RandomFuzzer;
@@ -156,6 +157,8 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
     CatsTuiLauncher tuiLauncher;
     @Inject
     ServiceCaller serviceCaller;
+    @Inject
+    SimpleExecutor simpleExecutor;
     @Inject
     ExecutionStopController executionStopController;
 
@@ -614,6 +617,7 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
         validateWfcAuthUsersEntries();
         apiArguments.validateRequired(spec);
         processingArguments.validatePreseedCollectionGets(spec);
+        processingArguments.validateMaxInferredPaths(spec);
         processingArguments.validateInteractionStrength(spec);
         if (filesArguments.getFunctionalFlowFile() != null) {
             if (!FunctionalFlowParser.isFunctionalFlowFile(filesArguments.getFunctionalFlowFile())) {

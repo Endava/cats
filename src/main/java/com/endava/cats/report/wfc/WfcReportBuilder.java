@@ -6,6 +6,7 @@ import com.endava.cats.model.CatsTestCase;
 import com.endava.cats.model.CatsTestCaseSummary;
 import com.endava.cats.model.ExecutionSummary;
 import com.endava.cats.model.ProcessingError;
+import com.google.common.base.Splitter;
 import com.webfuzzing.commons.VersionNumbers;
 import com.webfuzzing.commons.faults.DefinedFaultCategory;
 import com.webfuzzing.commons.report.Coverage;
@@ -218,7 +219,65 @@ public final class WfcReportBuilder {
             return operationId;
         }
         String path = StringUtils.defaultIfBlank(summary.getPath(), "/").trim();
-        return primaryOperationByPath.get(path);
+        String direct = primaryOperationByPath.get(path);
+        return direct != null ? direct : resolveInferredPathOperationId(path, primaryOperationByPath);
+    }
+
+    private static String resolveInferredPathOperationId(String inferredPath, Map<String, String> primaryOperationByPath) {
+        if ("/".equals(inferredPath) || primaryOperationByPath.isEmpty()) {
+            return null;
+        }
+        String normalizedInferred = normalizePathTemplate(inferredPath);
+        String ancestorPrefix = normalizedInferred + "/";
+        return primaryOperationByPath.entrySet().stream()
+                .filter(entry -> matchesInferredOrigin(normalizedInferred, ancestorPrefix, normalizePathTemplate(entry.getKey())))
+                .map(Map.Entry::getValue)
+                .findFirst()
+                .orElse(null);
+    }
+
+    private static boolean matchesInferredOrigin(String normalizedInferred, String ancestorPrefix, String normalizedDocumented) {
+        if (normalizedDocumented.startsWith(ancestorPrefix)) {
+            return true;
+        }
+        return matchesPreviousVersionOrigin(normalizedInferred, normalizedDocumented);
+    }
+
+    private static boolean matchesPreviousVersionOrigin(String normalizedInferred, String normalizedDocumented) {
+        List<String> inferredSegments = Splitter.on('/').splitToList(normalizedInferred);
+        List<String> documentedSegments = Splitter.on('/').splitToList(normalizedDocumented);
+        if (inferredSegments.size() != documentedSegments.size()) {
+            return false;
+        }
+        boolean foundVersionStep = false;
+        for (int i = 0; i < inferredSegments.size(); i++) {
+            if (inferredSegments.get(i).equals(documentedSegments.get(i))) {
+                continue;
+            }
+            if (foundVersionStep || !isPreviousVersionSegment(inferredSegments.get(i), documentedSegments.get(i))) {
+                return false;
+            }
+            foundVersionStep = true;
+        }
+        return foundVersionStep;
+    }
+
+    private static boolean isPreviousVersionSegment(String inferredSegment, String documentedSegment) {
+        if (!inferredSegment.matches("(?i)v\\d+") || !documentedSegment.matches("(?i)v\\d+")) {
+            return false;
+        }
+        try {
+            int inferredVersion = Integer.parseInt(inferredSegment.substring(1));
+            int documentedVersion = Integer.parseInt(documentedSegment.substring(1));
+            return documentedVersion >= 2 && inferredVersion == documentedVersion - 1;
+        } catch (NumberFormatException _) {
+            return false;
+        }
+    }
+
+    private static String normalizePathTemplate(String path) {
+        String trimmed = path.endsWith("/") && path.length() > 1 ? path.substring(0, path.length() - 1) : path;
+        return trimmed.replaceAll("\\{[^}]+}", "{}");
     }
 
     private static Set<FaultCategoryId> classifyForOperation(CatsTestCaseSummary summary, CatsTestCase parsedTestCase,

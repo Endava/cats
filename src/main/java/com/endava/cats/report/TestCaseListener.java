@@ -1287,12 +1287,13 @@ public class TestCaseListener {
         expectedResultCode = this.getExpectedResponseCodeConfiguredFor(MDC.get(FUZZER_KEY), data.getPath(), String.valueOf(data.getMethod()).toLowerCase(Locale.ROOT), expectedResultCode);
         recordExpectedResponse(expectedResultCode);
         boolean isHead = data.getMethod() == HttpMethod.HEAD;
-        ResponseSchemaValidator.ValidationResult schemaValidation = shouldMatchToResponseSchema && !isHead && !ignoreArguments.isIgnoreResponseBodyCheck()
+        boolean inferred = data.isInferredPath();
+        ResponseSchemaValidator.ValidationResult schemaValidation = shouldMatchToResponseSchema && !isHead && !inferred && !ignoreArguments.isIgnoreResponseBodyCheck()
                 ? this.validateResponseSchema(response, data) : ResponseSchemaValidator.ValidationResult.valid();
         boolean matchesResponseSchema = schemaValidation.isValid();
         boolean responseCodeExpected = this.isResponseCodeExpected(response, expectedResultCode);
-        boolean responseCodeDocumented = this.isResponseCodeDocumented(data, response);
-        boolean isResponseContentTypeMatching = isHead || !shouldMatchContentType || this.isResponseContentTypeMatching(response, data);
+        boolean responseCodeDocumented = inferred || this.isResponseCodeDocumented(data, response);
+        boolean isResponseContentTypeMatching = isHead || inferred || !shouldMatchContentType || this.isResponseContentTypeMatching(response, data);
 
         this.logger.debug("matchesResponseSchema {}, responseCodeExpected {}, responseCodeDocumented {}, schemaValidationErrors {}",
                 matchesResponseSchema, responseCodeExpected, responseCodeDocumented, schemaValidation.errors());

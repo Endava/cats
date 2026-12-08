@@ -515,6 +515,68 @@ public class FuzzingDataFactory {
     }
 
     /**
+     * Parameters required to construct a synthetic {@link FuzzingData} template for an inferred undocumented path.
+     */
+    public record InferredPathRequest(String path, String sourcePath, HttpMethod method, PathItem pathItem, OpenAPI openAPI) {
+    }
+
+    /**
+     * Builds a synthetic {@link FuzzingData} for an inferred undocumented path without recording it in
+     * {@link CatsGlobalContext} or applying tag/operationId filters.
+     *
+     * @param request inferred path specification carrying inherited path/header parameters
+     * @return synthetic {@link FuzzingData} ready for Wave 5 discovery and follow-up fuzzing
+     */
+    public FuzzingData forInferredPath(InferredPathRequest request) {
+        Operation operation = new Operation().responses(new io.swagger.v3.oas.models.responses.ApiResponses());
+        boolean bodyMethod = HttpMethod.requiresBody(request.method());
+        KeyValuePair<String, Schema<?>> syntheticSchema = createSyntheticSchemaForGet(request.pathItem(), operation, false);
+        GenerationResult generationResult = this.getRequestPayloadsSamples(null, syntheticSchema.getKey());
+        String pathParamsJson = generationResult.generatedPayloads().isEmpty()
+                ? "{}" : generationResult.generatedPayloads().getFirst().payload();
+        String payload = bodyMethod ? "{}" : pathParamsJson;
+        List<String> contentTypes = this.getRequestContentTypes(operation, request.openAPI());
+
+        return FuzzingData.builder()
+                .method(request.method())
+                .path(request.path())
+                .contractPath(request.path())
+                .sourceContractPath(request.sourcePath())
+                .inferredPath(true)
+                .headers(this.extractHeaders(request.pathItem(), operation))
+                .payload(payload)
+                .pathParamsPayload(pathParamsJson)
+                .allRequiredFields(Collections.emptyList())
+                .responseCodes(Collections.emptySet())
+                .reqSchema(syntheticSchema.getValue())
+                .pathItem(request.pathItem())
+                .schemaMap(globalContext.getSchemaMap())
+                .responses(Collections.emptyMap())
+                .responseSchemaDefinitions(Collections.emptyMap())
+                .responseContentTypes(Collections.emptyMap())
+                .requestPropertyTypes(generationResult.requestDataTypes())
+                .parameterPropertyTypes(generationResult.requestDataTypes())
+                .requestContentTypes(contentTypes)
+                .selectedRequestContentType(contentTypes.isEmpty() ? "application/json" : contentTypes.getFirst())
+                .hasRequestBody(bodyMethod)
+                .queryParams(Collections.emptySet())
+                .queryParameterSerializations(Collections.emptyMap())
+                .openApi(request.openAPI())
+                .tags(Collections.emptyList())
+                .reqSchemaName(syntheticSchema.getKey())
+                .selfReferenceDepth(processingArguments.getSelfReferenceDepth())
+                .limitNumberOfFields(processingArguments.getLimitNumberOfFields())
+                .includeFieldTypes(filterArguments.getFieldTypes())
+                .skipFieldTypes(filterArguments.getSkipFieldTypes())
+                .includeFieldFormats(filterArguments.getFieldFormats())
+                .skipFieldFormats(filterArguments.getSkipFieldFormats())
+                .skippedFieldsForAllFuzzers(filterArguments.getSkipFieldsToBeSkippedForAllFuzzers())
+                .skippedFuzzersForPath(filterArguments.getFuzzersToSkipForOperation(request.method(), request.path()))
+                .responseHeaders(Collections.emptyMap())
+                .build();
+    }
+
+    /**
      * A similar FuzzingData object will be created for GET or DELETE requests. The "payload" will be a JSON with all the query or path params.
      * In order to achieve this a synthetic object is created that will act as a root object holding all the query or path params as child schemas.
      * The method returns a list of FuzzingData as you might have oneOf operations which will create multiple payloads.
