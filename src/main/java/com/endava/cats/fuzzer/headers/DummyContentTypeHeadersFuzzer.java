@@ -77,7 +77,7 @@ public class DummyContentTypeHeadersFuzzer extends BaseSecurityChecksHeadersFuzz
     public ResponseCodeFamily getResponseCodeFamily(FuzzingData data, String headerValue) {
         if (isMultipartWithoutBoundaryOnBodyOperation(data, headerValue)) {
             return data.getPayloadFormat() == PayloadFormat.MULTIPART
-                    ? ResponseCodeFamilyPredefined.FOURXX : MULTIPART_WITHOUT_BOUNDARY_ON_NON_MULTIPART;
+                    ? ResponseCodeFamilyPredefined.FOURXX_GENERIC : MULTIPART_WITHOUT_BOUNDARY_ON_NON_MULTIPART;
         }
         return this.getResponseCodeFamily(data);
     }
@@ -92,7 +92,35 @@ public class DummyContentTypeHeadersFuzzer extends BaseSecurityChecksHeadersFuzz
 
     private static boolean isMultipartWithoutBoundaryOnBodyOperation(FuzzingData data, String headerValue) {
         return data != null && data.getMethod() != null && FuzzingData.sendsRequestBody(data)
-                && MULTIPART_WITHOUT_BOUNDARY.equals(headerValue);
+                && isMultipartWithoutBoundary(headerValue);
+    }
+
+    /**
+     * A {@code multipart/form-data} value without a usable {@code boundary} parameter cannot be parsed, whatever
+     * other parameters it carries (for example the unsupported-charset variant {@code multipart/form-data; charset=UTF-7}),
+     * so the service may reject it as malformed rather than as an unsupported media type.
+     */
+    private static boolean isMultipartWithoutBoundary(String headerValue) {
+        if (headerValue == null) {
+            return false;
+        }
+        String[] parts = headerValue.split(";");
+        if (!MULTIPART_WITHOUT_BOUNDARY.equalsIgnoreCase(parts[0].trim())) {
+            return false;
+        }
+        return Arrays.stream(parts).skip(1).noneMatch(DummyContentTypeHeadersFuzzer::isNonEmptyBoundary);
+    }
+
+    private static boolean isNonEmptyBoundary(String parameter) {
+        int equals = parameter.indexOf('=');
+        if (equals < 0 || !"boundary".equalsIgnoreCase(parameter.substring(0, equals).trim())) {
+            return false;
+        }
+        String value = parameter.substring(equals + 1).trim();
+        if (value.length() >= 2 && value.startsWith("\"") && value.endsWith("\"")) {
+            value = value.substring(1, value.length() - 1);
+        }
+        return !value.isEmpty();
     }
 
     @Override
