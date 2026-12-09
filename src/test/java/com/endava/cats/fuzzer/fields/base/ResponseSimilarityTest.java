@@ -119,6 +119,27 @@ class ResponseSimilarityTest {
         Assertions.assertThat(withLearned).isEqualTo(1.0);
     }
 
+    @Test
+    void shouldDistinguishLiteralDottedKeysFromNestedFieldsWhenFilteringVolatilePaths() {
+        CatsResponse first = jsonResponse(200,
+                "{\"customer.name\":\"Alice\",\"customer\":{\"name\":\"v1\"}}");
+        CatsResponse second = jsonResponse(200,
+                "{\"customer.name\":\"Bob\",\"customer\":{\"name\":\"v2\"}}");
+
+        double scoreWhenOnlyNestedVolatile = ResponseSimilarity.similarity(
+                first, second, inputs(null, null, null), Set.of("$.customer.name"));
+        double scoreWhenBothVolatile = ResponseSimilarity.similarity(
+                first, second, inputs(null, null, null), Set.of("$.customer.name", "$['customer.name']"));
+        double flatVsNestedScore = ResponseSimilarity.similarity(
+                jsonResponse(200, "{\"customer.name\":\"Alice\"}"),
+                jsonResponse(200, "{\"customer\":{\"name\":\"Alice\"}}"),
+                inputs(null, null, null));
+
+        Assertions.assertThat(scoreWhenOnlyNestedVolatile).isLessThan(1.0);
+        Assertions.assertThat(scoreWhenBothVolatile).isEqualTo(1.0);
+        Assertions.assertThat(flatVsNestedScore).isLessThan(1.0);
+    }
+
     private static CatsResponse jsonResponse(int status, String body) {
         return CatsResponse.builder().responseCode(status).body(body).build();
     }

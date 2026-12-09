@@ -4,6 +4,8 @@ import com.endava.cats.model.ExecutionSummary;
 import com.endava.cats.model.Problem;
 import com.endava.cats.model.ProblemKind;
 import com.endava.cats.model.RunOutcome;
+import com.endava.cats.openapi.diff.SpecDiffModels.BreakingChange;
+import com.endava.cats.openapi.diff.SpecDiffModels.SpecDiffSummary;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import io.quarkus.test.junit.QuarkusTest;
@@ -60,5 +62,15 @@ class CatsRunJsonOutputTest {
         Assertions.assertThat(json.get("errors").getAsLong()).isEqualTo(1L);
         Assertions.assertThat(json.get("warnings").getAsLong()).isEqualTo(2L);
         Assertions.assertThat(json.get("success").getAsLong()).isEqualTo(6L);
+        Assertions.assertThat(json.get("specDiff").isJsonNull()).isTrue();
+
+        SpecDiffSummary diff = new SpecDiffSummary("git:main:openapi.yml",
+                List.of("POST /orders"), List.of("PUT /orders/{id}"), List.of(),
+                List.of("/users"), List.of(new BreakingChange("DELETE", "/legacy", "OPERATION_REMOVED", "removed")), 2);
+        CatsRunJsonOutput withDiff = CatsRunJsonOutput.from(0, summary, "cats-report", List.of(), diff);
+        JsonObject diffJson = JsonParser.parseString(withDiff.toJson()).getAsJsonObject().getAsJsonObject("specDiff");
+        Assertions.assertThat(diffJson.get("base").getAsString()).isEqualTo("git:main:openapi.yml");
+        Assertions.assertThat(diffJson.get("changedOperations").getAsInt()).isEqualTo(2);
+        Assertions.assertThat(diffJson.getAsJsonArray("seedOnlyProducers").get(0).getAsString()).isEqualTo("/users");
     }
 }

@@ -149,6 +149,43 @@ class CompareCommandTest {
         Assertions.assertThat(new CommandLine(new CompareCommand()).execute("--compareScope", "operation")).isEqualTo(2);
     }
 
+    @Test
+    void shouldRenderMarkdownToStdoutAndFileAndRejectJsonPlusMarkdownStdout() throws Exception {
+        Problem a = problem("a", ProblemKind.SERVER_ERROR, 2);
+        Problem b = problem("b", ProblemKind.STATUS_CODE, 1).toBuilder().level("warn").build();
+        CompareCommand command = command(report(a), report(a, b));
+        PrettyLogger logger = Mockito.mock(PrettyLogger.class);
+        ReflectionTestUtils.setField(command, "logger", logger);
+        Path mdOut = directory.resolve("out/pr-comment.md");
+        command.markdown = true;
+        command.markdownOut = mdOut.toFile();
+        command.run();
+
+        Assertions.assertThat(command.getExitCode()).isZero();
+        ArgumentCaptor<String> output = ArgumentCaptor.forClass(String.class);
+        Mockito.verify(logger).noFormat(output.capture());
+        Assertions.assertThat(output.getValue())
+                .contains("## CATS Regression Comparison")
+                .contains("| New Errors | 0 |")
+                .contains("| New Warnings | 1 |")
+                .contains("| Unchanged | 1 |");
+        Assertions.assertThat(Files.readString(mdOut)).isEqualTo(output.getValue());
+
+        CompareCommand jsonAndFile = command(report(), report(a));
+        Path mdOut2 = directory.resolve("pr2.md");
+        jsonAndFile.json = true;
+        jsonAndFile.markdownOut = mdOut2.toFile();
+        jsonAndFile.run();
+        Assertions.assertThat(jsonAndFile.getExitCode()).isEqualTo(1);
+        Assertions.assertThat(Files.readString(mdOut2)).contains("| New Errors | 1 |");
+
+        CompareCommand conflict = command(report(), report());
+        conflict.json = true;
+        conflict.markdown = true;
+        conflict.run();
+        Assertions.assertThat(conflict.getExitCode()).isEqualTo(CatsExitCode.USAGE);
+    }
+
     private CompareCommand command(CatsTestReport baseline, CatsTestReport target) throws Exception {
         CompareCommand command = new CompareCommand();
         command.baseline = directory.resolve("base.json").toFile();

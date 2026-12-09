@@ -47,20 +47,20 @@ class AccessOutcomeLedgerTest {
         Operation orders = new Operation("/orders/{id}", HttpMethod.GET);
         Identity alice = Identity.identified("alice");
 
-        ledger.record(obs(accounts, Identity.tampered(), 401, "http://localhost/accounts", Map.of(), true));
+        ledger.recordObservation(obs(accounts, Identity.tampered(), 401, "http://localhost/accounts", Map.of(), true));
         Assertions.assertThat(ledger.isProvenProtected(accounts)).isFalse();
         Assertions.assertThat(ledger.identifiedUsers()).isEmpty();
 
-        ledger.record(obs(accounts, Identity.anonymous(), 401, "http://localhost/accounts", Map.of(), true));
-        ledger.record(obs(accounts, alice, 200, "http://localhost/accounts", Map.of(), true));
+        ledger.recordObservation(obs(accounts, Identity.anonymous(), 401, "http://localhost/accounts", Map.of(), true));
+        ledger.recordObservation(obs(accounts, alice, 200, "http://localhost/accounts", Map.of(), true));
         Assertions.assertThat(ledger.isProvenProtected(accounts)).isTrue();
         Assertions.assertThat(ledger.successfulFor(alice)).containsExactly(accounts);
         Assertions.assertThat(ledger.identifiedUsers()).containsExactly((Identity.Identified) alice);
         Assertions.assertThat(ledger.first(accounts, alice, StatusClass.TWO_XX)).isPresent();
 
-        ledger.record(obs(orders, alice, 403, "http://localhost/orders/42", Map.of("id", "42"), true));
-        ledger.record(obs(orders, alice, 404, "http://localhost/orders/42", Map.of("id", "42"), true));
-        ledger.record(obs(orders, alice, 404, "http://localhost/orders/77", Map.of("id", "77"), true));
+        ledger.recordObservation(obs(orders, alice, 403, "http://localhost/orders/42", Map.of("id", "42"), true));
+        ledger.recordObservation(obs(orders, alice, 404, "http://localhost/orders/42", Map.of("id", "42"), true));
+        ledger.recordObservation(obs(orders, alice, 404, "http://localhost/orders/77", Map.of("id", "77"), true));
         Assertions.assertThat(ledger.first(orders, alice, StatusClass.NOT_FOUND))
                 .get().extracting(AccessOutcomeLedger.Snapshot::url).isEqualTo("http://localhost/orders/77");
 
@@ -75,17 +75,21 @@ class AccessOutcomeLedgerTest {
         AccessOutcomeLedger ledger = new AccessOutcomeLedger();
         Operation op = new Operation("/items", HttpMethod.POST);
         String oversized = "x".repeat(AccessOutcomeLedger.MAX_BODY_LENGTH + 10);
-        ledger.record(new Observation(op, Identity.identified("u1"), 200, "http://localhost/items",
+        ledger.recordObservation(new Observation(op, Identity.identified("u1"), 200, "http://localhost/items",
                 List.of(), oversized, null, Map.of(), true, 1L));
         Assertions.assertThat(ledger.count(op, Identity.identified("u1"), StatusClass.TWO_XX)).isEqualTo(1);
         Assertions.assertThat(ledger.first(op, Identity.identified("u1"), StatusClass.TWO_XX)).isEmpty();
 
         for (int i = 0; i < AccessOutcomeLedger.MAX_OPERATIONS + 20; i++) {
-            ledger.record(obs(new Operation("/op/" + i, HttpMethod.GET), Identity.identified("u1"), 200,
+            ledger.recordObservation(obs(new Operation("/op/" + i, HttpMethod.GET), Identity.identified("u1"), 200,
                     "http://localhost/op/" + i, Map.of(), true));
         }
         Assertions.assertThat(ledger.successfulFor(Identity.identified("u1")))
                 .hasSize(AccessOutcomeLedger.MAX_OPERATIONS);
+
+        ledger.recordObservation(obs(op, Identity.identified("u1"), 200, "http://localhost/items", Map.of(), true));
+        Assertions.assertThat(ledger.count(op, Identity.identified("u1"), StatusClass.TWO_XX)).isEqualTo(2);
+        Assertions.assertThat(ledger.first(op, Identity.identified("u1"), StatusClass.TWO_XX)).isPresent();
     }
 
     @Test

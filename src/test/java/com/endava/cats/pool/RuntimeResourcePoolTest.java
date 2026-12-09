@@ -3339,6 +3339,36 @@ class RuntimeResourcePoolTest {
                 .isEqualTo("11111111-1111-1111-1111-111111111111");
     }
 
+    @Test
+    void shouldNotLetNestedRequestBodyIdOverridePathParameterOnEmptyResponsePut() {
+        enableResourceReuse();
+        ServiceData getOrg = getData("/organizations/{orgId}", "{\"orgId\":\"DEFAULT\"}");
+        resourcePool.observe(getOrg,
+                request("GET", "/management/organizations/DEFAULT", "{\"orgId\":\"DEFAULT\"}"),
+                response(200, "{\"id\":\"DEFAULT\",\"name\":\"Default organization\",\"flows\":[]}"),
+                null);
+
+        String putBody = "{\"name\":\"Updated\",\"flows\":[{\"id\":\"FLOW_CHILD_ID_123\",\"enabled\":false}]}";
+        ServiceData putOrg = ServiceData.builder()
+                .relativePath("/organizations/{orgId}")
+                .contractPath("/organizations/{orgId}")
+                .httpMethod(HttpMethod.PUT)
+                .payload(putBody)
+                .pathParamsPayload("{\"orgId\":\"DEFAULT\"}")
+                .queryParams(Set.of())
+                .contentType("application/json")
+                .build();
+        resourcePool.observe(putOrg,
+                request("PUT", "/management/organizations/DEFAULT", putBody),
+                response(204, ""),
+                null);
+
+        ServiceData auditGet = getData("/organizations/{orgId}/audit", "{\"orgId\":\"DEFAULT\"}");
+        var enriched = resourcePool.enrich(auditGet, "{\"orgId\":\"DEFAULT\"}");
+        Assertions.assertThat(enriched.payload()).contains("\"orgId\":\"DEFAULT\"")
+                .doesNotContain("FLOW_CHILD_ID_123");
+    }
+
     private void enableResourceReuse() {
         ReflectionTestUtils.setField(processingArguments, "reuseSuccessfulResources", true);
     }

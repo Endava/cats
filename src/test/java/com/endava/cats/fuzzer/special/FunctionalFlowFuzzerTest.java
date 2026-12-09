@@ -948,6 +948,52 @@ class FunctionalFlowFuzzerTest {
     }
 
     @Test
+    void shouldHonorCliSkipTagsOverDocumentSkipTags() {
+        TestCaseListener listener = flowListener();
+        filesArguments.setSkipStepTags(List.of("manual"));
+        FunctionalFlowFuzzer flow = new FunctionalFlowFuzzer(filesArguments, serviceCaller, listener);
+        FunctionalFlowDocument doc = FunctionalFlowParser.parseContent("""
+                skipStepTags: [slow]
+                steps:
+                  - name: manualStep
+                    tags: [manual]
+                    POST: /billing-plans
+                """);
+
+        flow.fuzz(flowData());
+        flow.executeDocument(doc, "cli-skip.yml", flow);
+
+        Mockito.verify(listener, Mockito.never()).createAndExecuteTest(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
+        Mockito.verify(serviceCaller, Mockito.never()).call(Mockito.any());
+    }
+
+    @Test
+    void shouldReportTheLastResponseWhenPollingExhaustsItsAttempts() {
+        TestCaseListener listener = flowListener();
+        Mockito.when(listener.shouldContinueExecution(Mockito.any(), Mockito.any())).thenReturn(true);
+        FunctionalFlowFuzzer flow = new FunctionalFlowFuzzer(filesArguments, serviceCaller, listener);
+        FuzzingData operation = flowData();
+        flow.fuzz(operation);
+        CatsResponse unavailable = CatsResponse.builder().responseCode(503).body("{}").build();
+        Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(unavailable);
+
+        FunctionalFlowDocument document = FunctionalFlowParser.parseContent("""
+                steps:
+                  - name: waitForBilling
+                    POST: /billing-plans
+                    poll:
+                      maxAttempts: 2
+                      intervalMs: 0
+                    expect:
+                      status: 201
+                """);
+        flow.executeDocument(document, "poll-exhausted.yml", flow);
+
+        Mockito.verify(serviceCaller, Mockito.times(2)).call(Mockito.any());
+        Assertions.assertThat(flow.getVariables()).containsEntry("steps.waitForBilling.status", "503");
+    }
+
+    @Test
     void shouldResolveChildSuppliedVariablesAliasesAndNestedMapsInImportedFlows(@TempDir Path tempDir) throws Exception {
         Files.writeString(tempDir.resolve("common.yml"), """
                 variables:

@@ -63,6 +63,7 @@ final class FuzzerWaveExecutor {
     private final Set<String> producersRefilledInWave = new HashSet<>();
     private Map<String, Set<String>> producersByConsumer = Map.of();
     private Map<String, PreparedPath> preparedPathsByKey = Map.of();
+    private SpecDiffScope specDiffScope;
     private LongSupplier clock = System::currentTimeMillis;
     private long cleanupDeadlineMillis = Long.MAX_VALUE;
     private boolean cleanupGraceExpiryLogged;
@@ -118,6 +119,7 @@ final class FuzzerWaveExecutor {
             this.filteredFuzzingData = fuzzingDataList.stream()
                     .filter(fuzzingData -> command.filterArguments.isHttpMethodSupplied(fuzzingData.getMethod()))
                     .filter(fuzzingData -> command.processingArguments.matchesXxxSelection(fuzzingData.getPayload()))
+                    .filter(fuzzingData -> isOperationInSpecDiffScope(fuzzingData, pathKey))
                     .toList();
             this.deferredDisruptiveData = deferDisruptiveOperations
                     ? filteredFuzzingData.stream().filter(DisruptiveOperationClassifier::isDisruptive).toList()
@@ -128,8 +130,7 @@ final class FuzzerWaveExecutor {
             Set<HttpMethod> allHttpMethodsFromFuzzingData = filteredFuzzingData.stream()
                     .map(FuzzingData::getMethod)
                     .collect(Collectors.toSet());
-            this.fuzzersToRun = command.filterArguments.filterOutFuzzersNotMatchingHttpMethodsAndPath(
-                    allHttpMethodsFromFuzzingData, pathKey);
+            this.fuzzersToRun = resolveFuzzersForPreparedPath(allHttpMethodsFromFuzzingData, pathKey);
         }
 
         List<FuzzingData> filteredFuzzingData() {
@@ -189,6 +190,19 @@ final class FuzzerWaveExecutor {
     }
 
     void startFuzzing(OpenAPI openAPI) {
+        startFuzzing(openAPI, null);
+    }
+
+    void startFuzzing(OpenAPI openAPI, SpecDiffScope diffScope) {
+        this.specDiffScope = diffScope;
+        try {
+            executeFuzzingPlan(openAPI);
+        } finally {
+            this.specDiffScope = null;
+        }
+    }
+
+    private void executeFuzzingPlan(OpenAPI openAPI) {
         List<String> suppliedPaths = command.filterArguments.getPathsToRun(openAPI);
         deferredHappyPathDeletes.clear();
         pathsWithObservedLiveResources.clear();
@@ -218,7 +232,9 @@ final class FuzzerWaveExecutor {
                     fuzzPreparedPath(path);
                 }
                 runRunCompletedSecondPhaseFuzzers(preparedPaths, false);
-                inferredPathWaveExecutor.runWave(openAPI, suppliedPaths, totalPhasedWaves());
+                if (specDiffScope == null) {
+                    inferredPathWaveExecutor.runWave(openAPI, suppliedPaths, totalPhasedWaves());
+                }
                 runDeferredHappyPathDeletes();
                 runContinuousRandomUntilTimeLimit(preparedPaths);
             } finally {
@@ -230,19 +246,24 @@ final class FuzzerWaveExecutor {
         }
 
         boolean unparameterizedBinaryRan = false;
+        boolean deferredDisruptiveRan = false;
         try {
             runPhasedWavesAcrossPaths(preparedPaths);
             runBinaryStreamPaths(preparedPaths, true);
             runRunCompletedSecondPhaseFuzzers(preparedPaths, true);
-            inferredPathWaveExecutor.runWave(openAPI, suppliedPaths, totalPhasedWaves());
+            if (specDiffScope == null) {
+                inferredPathWaveExecutor.runWave(openAPI, suppliedPaths, totalPhasedWaves());
+            }
             runDeferredHappyPathDeletes();
             runBinaryStreamPaths(preparedPaths, false);
             unparameterizedBinaryRan = true;
-            runContinuousRandomUntilTimeLimit(preparedPaths);
             runDeferredDisruptiveOperations(preparedPaths);
+            deferredDisruptiveRan = true;
+            runContinuousRandomUntilTimeLimit(preparedPaths);
         } catch (CatsExecutionLimitReachedException e) {
             boolean binaryAlreadyRan = unparameterizedBinaryRan;
-            runWithinCleanupGrace(() -> runLimitReachedCleanup(preparedPaths, binaryAlreadyRan));
+            boolean disruptiveAlreadyRan = deferredDisruptiveRan;
+            runWithinCleanupGrace(() -> runLimitReachedCleanup(preparedPaths, binaryAlreadyRan, disruptiveAlreadyRan));
             throw e;
         } finally {
             if (command.randomFuzzer != null) {
@@ -251,12 +272,15 @@ final class FuzzerWaveExecutor {
         }
     }
 
-    private void runLimitReachedCleanup(List<PreparedPath> preparedPaths, boolean unparameterizedBinaryRan) {
+    private void runLimitReachedCleanup(List<PreparedPath> preparedPaths, boolean unparameterizedBinaryRan,
+                                        boolean deferredDisruptiveRan) {
         runDeferredHappyPathDeletes();
         if (!unparameterizedBinaryRan) {
             runBinaryStreamHappyPathOnly(preparedPaths);
         }
-        runDeferredDisruptiveHappyPathOnly(preparedPaths);
+        if (!deferredDisruptiveRan) {
+            runDeferredDisruptiveHappyPathOnly(preparedPaths);
+        }
     }
 
     private boolean hasMultipleOperationsInScope(List<PreparedPath> preparedPaths) {
@@ -278,6 +302,10 @@ final class FuzzerWaveExecutor {
                 logger.skip("Skipping path {}", entry.getKey());
                 continue;
             }
+            if (specDiffScope != null && !specDiffScope.isPathInScope(entry.getKey())) {
+                logger.skip("Skipping unchanged path {} (--changedSince)", entry.getKey());
+                continue;
+            }
             boolean binaryStreamOnly = entry.getValue().getGet() != null &&
                     entry.getValue().readOperationsMap().size() == 1 &&
                     isBinaryStreamOnlyResponse(entry.getValue().getGet());
@@ -296,8 +324,17 @@ final class FuzzerWaveExecutor {
         runRemainingWaveAndSecondPhase(preparedPaths, coverageWaveFuzzers, crashWaveFuzzers);
     }
 
+    private void publishWaveStarted(int waveIndex, String waveName) {
+        int totalWaves = totalPhasedWaves();
+        command.executionEventPublisher.publish(new CatsExecutionEvent.WaveStarted(Instant.now(), waveIndex, totalWaves, waveName));
+        if (command.testCaseListener != null) {
+            command.testCaseListener.notifySummaryWaveStarted(waveIndex, totalWaves, waveName);
+        }
+        logger.start(AnsiUtils.bold("Starting Wave {}/{} ({})"), waveIndex, totalWaves, waveName);
+    }
+
     private void runSeedWave(List<PreparedPath> preparedPaths) {
-        command.executionEventPublisher.publish(new CatsExecutionEvent.WaveStarted(Instant.now(), 1, totalPhasedWaves(), "Seed"));
+        publishWaveStarted(1, "Seed");
         for (PreparedPath path : preparedPaths) {
             if (path.isRunnable()) {
                 CatsExecutionCancelledException.check();
@@ -325,7 +362,7 @@ final class FuzzerWaveExecutor {
 
     private void runCoverageWave(List<PreparedPath> preparedPaths, Set<String> coverageWaveFuzzers) {
         long resourcesBeforeCoverageWave = observedResourceCount();
-        command.executionEventPublisher.publish(new CatsExecutionEvent.WaveStarted(Instant.now(), 2, totalPhasedWaves(), "Coverage"));
+        publishWaveStarted(2, "Coverage");
         producersRefilledInWave.clear();
         for (String coverageFuzzerName : coverageWaveFuzzers) {
             Set<String> singleWave = Set.of(coverageFuzzerName);
@@ -338,7 +375,7 @@ final class FuzzerWaveExecutor {
     }
 
     private void runCrashWave(List<PreparedPath> preparedPaths, Set<String> coverageWaveFuzzers, Set<String> crashWaveFuzzers) {
-        command.executionEventPublisher.publish(new CatsExecutionEvent.WaveStarted(Instant.now(), 3, totalPhasedWaves(), "Crash"));
+        publishWaveStarted(3, "Crash");
         producersRefilledInWave.clear();
         for (String crashFuzzerName : crashWaveFuzzers) {
             if (!coverageWaveFuzzers.contains(crashFuzzerName)) {
@@ -351,7 +388,7 @@ final class FuzzerWaveExecutor {
 
     private void runRemainingWaveAndSecondPhase(List<PreparedPath> preparedPaths,
                                                 Set<String> coverageWaveFuzzers, Set<String> crashWaveFuzzers) {
-        command.executionEventPublisher.publish(new CatsExecutionEvent.WaveStarted(Instant.now(), 4, totalPhasedWaves(), "Full"));
+        publishWaveStarted(4, "Full");
         producersRefilledInWave.clear();
         Predicate<Fuzzer> remainingFilter =
                 fuzzer -> !isInWave(fuzzer, coverageWaveFuzzers) && !isInWave(fuzzer, crashWaveFuzzers);
@@ -378,14 +415,17 @@ final class FuzzerWaveExecutor {
         for (PreparedPath path : preparedPaths) {
             if (path.isRunnable()) {
                 CatsExecutionCancelledException.check();
-                runFuzzers(nonDeleteData(path.primaryFuzzingData()), waveFuzzers(path, waveFilter));
+                List<FuzzingData> targetData = excludeSeedOnlyOperations(nonDeleteData(path.primaryFuzzingData()));
+                if (!targetData.isEmpty()) {
+                    runFuzzers(targetData, waveFuzzers(path, waveFilter));
+                }
                 afterNonDeletePhase.accept(path);
             }
         }
         for (PreparedPath path : preparedPaths.reversed()) {
             if (path.isRunnable()) {
                 CatsExecutionCancelledException.check();
-                runDeleteOperations(deleteData(path.primaryFuzzingData()), waveFuzzers(path, waveFilter));
+                runDeleteOperations(excludeSeedOnlyOperations(deleteData(path.primaryFuzzingData())), waveFuzzers(path, waveFilter));
             }
         }
     }
@@ -562,8 +602,11 @@ final class FuzzerWaveExecutor {
 
     private void runDeferredRemainingPass(PreparedPath path) {
         CatsExecutionCancelledException.check();
-        runFuzzers(path.deferredDisruptiveData(), nonSeedFuzzers(path.fuzzersToRun()));
-        runSecondPhaseFuzzers(path.deferredDisruptiveData(), SecondPhaseFuzzer.Trigger.PATH_COMPLETED);
+        List<FuzzingData> targetData = excludeSeedOnlyOperations(path.deferredDisruptiveData());
+        if (!targetData.isEmpty()) {
+            runFuzzers(targetData, nonSeedFuzzers(path.fuzzersToRun()));
+            runSecondPhaseFuzzers(targetData, SecondPhaseFuzzer.Trigger.PATH_COMPLETED);
+        }
         if (!path.isRunnable()) {
             command.executionEventPublisher.publish(new CatsExecutionEvent.PathCompleted(Instant.now(), path.pathKey()));
         }
@@ -587,12 +630,12 @@ final class FuzzerWaveExecutor {
             return;
         }
         List<FuzzingData> nonEmptyData = preparedPaths.stream()
-                .flatMap(path -> path.primaryFuzzingData().stream())
+                .flatMap(path -> excludeSeedOnlyOperations(path.primaryFuzzingData()).stream())
                 .filter(data -> !JsonUtils.isEmptyPayload(data.getPayload()))
                 .toList();
         if (nonEmptyData.isEmpty()) {
             nonEmptyData = preparedPaths.stream()
-                    .flatMap(path -> path.filteredFuzzingData().stream())
+                    .flatMap(path -> excludeSeedOnlyOperations(path.filteredFuzzingData()).stream())
                     .filter(data -> !JsonUtils.isEmptyPayload(data.getPayload()))
                     .toList();
         }
@@ -688,7 +731,9 @@ final class FuzzerWaveExecutor {
     }
 
     private boolean isEligibleForPreseed(String path, PathItem item, List<String> suppliedPaths) {
-        return suppliedPaths.contains(path) && !path.contains("{") && item.getGet() != null &&
+        return suppliedPaths.contains(path)
+                && (specDiffScope == null || specDiffScope.isPathInScope(path))
+                && !path.contains("{") && item.getGet() != null &&
                 !hasRequiredQueryParameters(item) && !isBinaryStreamOnlyResponse(item.getGet());
     }
 
@@ -757,10 +802,14 @@ final class FuzzerWaveExecutor {
     }
 
     void runSecondPhaseFuzzers(List<FuzzingData> fuzzingData, SecondPhaseFuzzer.Trigger trigger) {
+        List<FuzzingData> eligibleData = excludeSeedOnlyOperations(fuzzingData);
+        if (eligibleData.isEmpty()) {
+            return;
+        }
         List<Fuzzer> triggeredFuzzers = command.filterArguments.getSecondPhaseFuzzers().stream()
                 .filter(fuzzer -> triggers(fuzzer).contains(trigger))
                 .toList();
-        runFuzzers(fuzzingData, triggeredFuzzers);
+        runFuzzers(eligibleData, triggeredFuzzers);
     }
 
     private void runRunCompletedSecondPhaseFuzzers(List<PreparedPath> preparedPaths, boolean reuseResources) {
@@ -791,8 +840,15 @@ final class FuzzerWaveExecutor {
         command.executionEventPublisher.publish(new CatsExecutionEvent.PathStarted(Instant.now(), path.pathKey()));
         logger.start(AnsiUtils.bold("Start fuzzing path {}"), path.pathKey());
         if (!path.filteredFuzzingData().isEmpty() || !path.fuzzersToRun().isEmpty()) {
-            runFirstPhaseFuzzers(path.filteredFuzzingData(), path.fuzzersToRun());
-            runSecondPhaseFuzzers(path.filteredFuzzingData(), SecondPhaseFuzzer.Trigger.PATH_COMPLETED);
+            List<FuzzingData> seedOnlyData = path.filteredFuzzingData().stream().filter(this::isSeedOnlyOperation).toList();
+            List<FuzzingData> fullTargetData = excludeSeedOnlyOperations(path.filteredFuzzingData());
+            if (!seedOnlyData.isEmpty()) {
+                runFuzzers(seedOnlyData, seedFuzzers(path.fuzzersToRun()));
+            }
+            if (!fullTargetData.isEmpty() || seedOnlyData.isEmpty()) {
+                runFirstPhaseFuzzers(fullTargetData, path.fuzzersToRun());
+                runSecondPhaseFuzzers(fullTargetData, SecondPhaseFuzzer.Trigger.PATH_COMPLETED);
+            }
         }
         command.executionEventPublisher.publish(new CatsExecutionEvent.PathCompleted(Instant.now(), path.pathKey()));
     }
@@ -883,6 +939,10 @@ final class FuzzerWaveExecutor {
 
         boolean reportsFuzzerLifecycle = !(fuzzer instanceof SecurityFuzzer)
                 && !(fuzzer instanceof FunctionalFlowFuzzer);
+        boolean seedOnly = isSeedOnlyOperation(data);
+        if (seedOnly && command.testCaseListener != null) {
+            command.testCaseListener.setDiagnosticOnlyMode(true);
+        }
         if (reportsFuzzerLifecycle) {
             command.testCaseListener.beforeFuzz(fuzzer.getClass(), data.getContractPath(), data.getMethod().name());
         }
@@ -892,6 +952,9 @@ final class FuzzerWaveExecutor {
         } finally {
             if (reportsFuzzerLifecycle) {
                 command.testCaseListener.afterFuzz(data.getContractPath());
+            }
+            if (seedOnly && command.testCaseListener != null) {
+                command.testCaseListener.setDiagnosticOnlyMode(false);
             }
         }
 
@@ -922,5 +985,34 @@ final class FuzzerWaveExecutor {
                 logger,
                 "Payload format {} is not supported by {}",
                 data -> data.getPayloadFormat().name(), fuzzer.toString());
+    }
+
+    private boolean isOperationInSpecDiffScope(FuzzingData data, String pathKey) {
+        return specDiffScope == null || specDiffScope.shouldIncludeOperation(data.getMethod(), pathKey);
+    }
+
+    private boolean isSeedOnlyOperation(FuzzingData data) {
+        return specDiffScope != null && data != null
+                && specDiffScope.isSeedOnlyOperation(data.getMethod(), data.getContractPath() != null ? data.getContractPath() : data.getPath());
+    }
+
+    private List<FuzzingData> excludeSeedOnlyOperations(List<FuzzingData> fuzzingData) {
+        if (specDiffScope == null || fuzzingData.isEmpty()) {
+            return fuzzingData;
+        }
+        return fuzzingData.stream().filter(data -> !isSeedOnlyOperation(data)).toList();
+    }
+
+    private List<Fuzzer> resolveFuzzersForPreparedPath(Set<HttpMethod> methods, String pathKey) {
+        List<Fuzzer> configured = command.filterArguments.filterOutFuzzersNotMatchingHttpMethodsAndPath(methods, pathKey);
+        if (specDiffScope == null || !specDiffScope.isSeedOnlyProducerPath(pathKey)) {
+            return configured;
+        }
+        List<Fuzzer> existingSeeds = seedFuzzers(configured);
+        if (!existingSeeds.isEmpty()) {
+            return configured;
+        }
+        List<Fuzzer> fallbackSeeds = seedFuzzers(command.filterArguments.getAllRegisteredFuzzers());
+        return fallbackSeeds.isEmpty() ? configured : fallbackSeeds;
     }
 }

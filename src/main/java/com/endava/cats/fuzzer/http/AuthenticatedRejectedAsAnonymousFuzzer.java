@@ -74,10 +74,11 @@ public class AuthenticatedRejectedAsAnonymousFuzzer implements Fuzzer {
         support.requestReauthenticationIfWfc(candidate.identity().name());
         SimpleExecutorContext context = support.authenticatedReplayContext(
                 this, logger, data, candidate.targetX(), candidate.identity().name(),
-                ResponseCodeFamilyPredefined.FOURXX_TWOXX,
-                "Replay %s %s as proven-valid identity '%s' to verify it does not return 401 Unauthorized"
-                        .formatted(data.getMethod(), data.getPath(), candidate.identity().name()),
-                (response, fuzzData) -> judgeReplay(response, fuzzData, candidate));
+                new AccessPolicySupport.ReplayReporting(
+                        ResponseCodeFamilyPredefined.FOURXX_TWOXX,
+                        "Replay %s %s as proven-valid identity '%s' to verify it does not return 401 Unauthorized"
+                                .formatted(data.getMethod(), data.getPath(), candidate.identity().name()),
+                        (response, fuzzData) -> judgeReplay(response, fuzzData, candidate)));
         simpleExecutor.execute(context);
     }
 

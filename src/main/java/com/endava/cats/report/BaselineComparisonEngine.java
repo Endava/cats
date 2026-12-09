@@ -20,7 +20,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -91,10 +93,11 @@ public final class BaselineComparisonEngine {
     }
 
     private static List<OccurrenceDelta> remaining(Reports reports, Map<OccurrenceKey, Side> baseline, Map<OccurrenceKey, Side> target) {
-        Set<String> baselineFuzzers = ran(reports.baseline());
-        Set<String> targetFuzzers = ran(reports.target());
-        return Stream.concat(baseline.values().stream().map(side -> unmatched(side, targetFuzzers, false)),
-                target.values().stream().map(side -> unmatched(side, baselineFuzzers, true))).toList();
+        CoverageIndex baselineCoverage = CoverageIndex.of(reports.baseline());
+        CoverageIndex targetCoverage = CoverageIndex.of(reports.target());
+        Set<String> targetAddedOperations = Set.copyOf(Optional.ofNullable(reports.target().getAddedOperations()).orElse(List.of()));
+        return Stream.concat(baseline.values().stream().map(side -> unmatched(side, targetCoverage, false, Set.of())),
+                target.values().stream().map(side -> unmatched(side, baselineCoverage, true, targetAddedOperations))).toList();
     }
 
     private static ComparisonResult result(Reports reports, List<OccurrenceDelta> deltas, boolean failOnNewWarnings) {
@@ -138,15 +141,48 @@ public final class BaselineComparisonEngine {
                 .map(entry -> delta(State.UNCHANGED, entry.getValue(), target.remove(entry.getKey()), MatchedBy.PATTERN)).toList();
     }
 
-    private static Set<String> ran(CatsTestReport report) {
-        return Optional.ofNullable(report.getTestCases()).orElse(List.of()).stream().filter(Objects::nonNull)
-                .map(CatsTestCaseSummary::getFuzzer).filter(Objects::nonNull).collect(Collectors.toSet());
-    }
-
-    private static OccurrenceDelta unmatched(Side side, Set<String> otherFuzzers, boolean target) {
-        State state = side.occurrence().fuzzers().stream().noneMatch(otherFuzzers::contains)
+    private static OccurrenceDelta unmatched(Side side, CoverageIndex otherCoverage, boolean target, Set<String> targetAddedOperations) {
+        boolean knownAdded = target && targetAddedOperations.contains(side.occurrence().operation());
+        State state = !knownAdded && !otherCoverage.covers(side.occurrence().operation(), side.occurrence().fuzzers())
                 ? State.NOT_COMPARABLE : target ? State.NEW : State.FIXED;
         return delta(state, target ? null : side, target ? side : null, null);
+    }
+
+    private record CoverageIndex(Set<String> operationFuzzers, Set<String> unscopedFuzzers) {
+        private static final String SEED_ONLY_DIAGNOSTIC_PREFIX = "[SEED_ONLY producer diagnostic]";
+
+        static CoverageIndex of(CatsTestReport report) {
+            Set<String> scoped = new LinkedHashSet<>();
+            Set<String> unscoped = new LinkedHashSet<>();
+            Optional.ofNullable(report.getTestCases()).orElse(List.of()).stream()
+                    .filter(tc -> tc != null && tc.getFuzzer() != null && !isDiagnosticSeedOnly(tc))
+                    .forEach(tc -> recordSummary(tc, scoped, unscoped));
+            return new CoverageIndex(Set.copyOf(scoped), Set.copyOf(unscoped));
+        }
+
+        private static boolean isDiagnosticSeedOnly(CatsTestCaseSummary tc) {
+            return tc.isDiagnosticOnly()
+                    || (tc.getResultDetails() != null && tc.getResultDetails().startsWith(SEED_ONLY_DIAGNOSTIC_PREFIX));
+        }
+
+        private static void recordSummary(CatsTestCaseSummary tc, Set<String> scoped, Set<String> unscoped) {
+            String method = tc.getHttpMethod();
+            String path = tc.getPath();
+            if (method != null && !method.isBlank() && path != null && !path.isBlank()) {
+                scoped.add(operationFuzzerKey(method.toUpperCase(Locale.ROOT) + " " + path, tc.getFuzzer()));
+            } else {
+                unscoped.add(tc.getFuzzer());
+            }
+        }
+
+        boolean covers(String operation, List<String> fuzzers) {
+            return fuzzers.stream().anyMatch(fuzzer -> unscopedFuzzers.contains(fuzzer)
+                    || operationFuzzers.contains(operationFuzzerKey(operation, fuzzer)));
+        }
+
+        private static String operationFuzzerKey(String operation, String fuzzer) {
+            return operation + "\0" + fuzzer;
+        }
     }
 
     private static OccurrenceDelta delta(State state, Side baseline, Side target, MatchedBy matchedBy) {
@@ -162,6 +198,10 @@ public final class BaselineComparisonEngine {
 
     public static void renderToConsole(PrettyLogger logger, ComparisonResult result, Reports reports) {
         ComparisonConsoleRenderer.render(logger, result, reports);
+    }
+
+    public static String renderToMarkdown(ComparisonResult result, Reports reports) {
+        return ComparisonMarkdownRenderer.render(result, reports);
     }
 
     /** Named inputs also appear verbatim in the JSON result. */

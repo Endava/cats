@@ -28,6 +28,7 @@ import java.util.stream.Stream;
  * Deterministically infers undocumented partial/ancestor and previous-version API paths from an OpenAPI contract.
  */
 final class UndocumentedPathInferrer {
+    private static final String URL_PATH_SEPARATOR = "/";
     private static final Pattern PATH_PARAM_PATTERN = Pattern.compile("\\{[^}]+}");
     private static final Pattern VERSION_SEGMENT = Pattern.compile("^v(\\d+)$", Pattern.CASE_INSENSITIVE);
     private static final Set<String> BOILERPLATE_SEGMENTS = Set.of(
@@ -83,11 +84,11 @@ final class UndocumentedPathInferrer {
 
     static String normalizeTemplate(String path) {
         if (StringUtils.isBlank(path)) {
-            return "/";
+            return URL_PATH_SEPARATOR;
         }
         String trimmed = path.trim();
-        String withSlash = trimmed.startsWith("/") ? trimmed : "/" + trimmed;
-        String withoutTrailing = withSlash.length() > 1 && withSlash.endsWith("/")
+        String withSlash = trimmed.startsWith(URL_PATH_SEPARATOR) ? trimmed : URL_PATH_SEPARATOR + trimmed;
+        String withoutTrailing = withSlash.length() > 1 && withSlash.endsWith(URL_PATH_SEPARATOR)
                 ? withSlash.substring(0, withSlash.length() - 1) : withSlash;
         return PATH_PARAM_PATTERN.matcher(withoutTrailing).replaceAll("{}");
     }
@@ -108,7 +109,7 @@ final class UndocumentedPathInferrer {
             if (len <= ignoredBasePrefixDepth || isBoilerplateOnly(prefix)) {
                 continue;
             }
-            String candidatePath = "/" + String.join("/", prefix);
+            String candidatePath = URL_PATH_SEPARATOR + String.join(URL_PATH_SEPARATOR, prefix);
             addIfUndocumented(openAPI, candidatePath, sourcePath, sourceItem, InferenceKind.ANCESTOR_PATH,
                     documentedNormalized, target);
         }
@@ -125,7 +126,7 @@ final class UndocumentedPathInferrer {
             }
             List<String> mutated = new ArrayList<>(segments);
             mutated.set(i, previousSegment.get());
-            String candidatePath = "/" + String.join("/", mutated);
+            String candidatePath = URL_PATH_SEPARATOR + String.join(URL_PATH_SEPARATOR, mutated);
             addIfUndocumented(openAPI, candidatePath, sourcePath, sourceItem, InferenceKind.PREVIOUS_VERSION,
                     documentedNormalized, target);
             return;
@@ -210,12 +211,8 @@ final class UndocumentedPathInferrer {
         List<String> prefix = new ArrayList<>();
         for (int i = 0; i < maxLen; i++) {
             String segment = first.get(i);
-            if (segment.contains("{")) {
-                break;
-            }
             int index = i;
-            boolean shared = segmentedPaths.stream().allMatch(segs -> segment.equals(segs.get(index)));
-            if (!shared) {
+            if (segment.contains("{") || !segmentedPaths.stream().allMatch(segs -> segment.equals(segs.get(index)))) {
                 break;
             }
             prefix.add(segment);
@@ -256,7 +253,7 @@ final class UndocumentedPathInferrer {
         if (StringUtils.isBlank(path)) {
             return List.of();
         }
-        return Arrays.stream(path.trim().split("/"))
+        return Arrays.stream(path.trim().split(URL_PATH_SEPARATOR))
                 .filter(StringUtils::isNotBlank)
                 .toList();
     }

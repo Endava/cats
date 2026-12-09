@@ -335,14 +335,62 @@ public class CatsTestCase {
     /**
      * Updates the fullRequest path and request#url with the new server.
      *
-     * @param server the url where the service is deployed
+     * @param targetServer the url where the service is deployed
      */
-    public void updateServer(String server) {
-        if (StringUtils.isBlank(server)) {
+    public void updateServer(String targetServer) {
+        if (StringUtils.isBlank(targetServer)) {
             return;
         }
-        this.fullRequestPath = this.fullRequestPath.replace(this.server, server);
-        request.setUrl(request.getUrl().replace(this.server, server));
+        String normalizedNew = CatsRequest.stripTrailingSlashes(targetServer);
+        String normalizedOld = resolvePreviousServer();
+        updateRequestUrls(normalizedOld, normalizedNew);
+        updateFullRequestPath(normalizedOld, normalizedNew);
+        this.server = normalizedNew;
+    }
+
+    private String resolvePreviousServer() {
+        if (StringUtils.isNotBlank(this.server)) {
+            return CatsRequest.stripTrailingSlashes(this.server);
+        }
+        String candidate = request != null && StringUtils.isNotBlank(request.getUrl())
+                ? request.getUrl() : this.fullRequestPath;
+        return CatsRequest.extractOrigin(candidate);
+    }
+
+    private void updateRequestUrls(String normalizedOld, String normalizedNew) {
+        if (request == null) {
+            return;
+        }
+        if (StringUtils.isNotBlank(request.getUrl())) {
+            request.setUrl(rewriteServerUrl(request.getUrl(), normalizedOld, normalizedNew));
+        }
+        if (StringUtils.isNotBlank(request.getRawRequestTarget())) {
+            request.setRawRequestTarget(CatsRequest.rewriteRawRequestTarget(
+                    request.getRawRequestTarget(), normalizedOld, normalizedNew));
+        }
+    }
+
+    private void updateFullRequestPath(String normalizedOld, String normalizedNew) {
+        if (request != null && StringUtils.isNotBlank(request.getRawRequestTarget())) {
+            this.fullRequestPath = request.effectiveUrl();
+        } else if (StringUtils.isNotBlank(this.fullRequestPath)) {
+            this.fullRequestPath = rewriteServerUrl(this.fullRequestPath, normalizedOld, normalizedNew);
+        }
+    }
+
+    private static String rewriteServerUrl(String url, String oldServer, String newServer) {
+        if (!oldServer.isEmpty() && CatsRequest.matchesServerPrefix(url, oldServer)) {
+            return CatsRequest.formatAbsoluteResult(
+                    newServer, CatsRequest.extractBasePath(newServer), url.substring(oldServer.length()));
+        }
+        String urlOrigin = CatsRequest.extractOrigin(url);
+        String newOrigin = CatsRequest.extractOrigin(newServer);
+        if (urlOrigin.isEmpty() || newOrigin.isEmpty()) {
+            return url;
+        }
+        String tail = url.substring(urlOrigin.length());
+        return newOrigin + CatsRequest.rewriteTargetPath(tail,
+                CatsRequest.extractBasePath(oldServer), CatsRequest.extractBasePath(newServer));
     }
 
     public String getResultDetailsForHtml() {

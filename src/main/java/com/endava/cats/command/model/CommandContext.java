@@ -42,6 +42,8 @@ public class CommandContext {
     private Boolean includeContract;
     private String contract;
     private String server;
+    private List<File> overlays;
+    private Boolean strictOverlay;
     private Integer limitXxxOfCombinations;
     private FilesArguments filesArguments;
     private FilterArguments.TotalCountType totalCountType;
@@ -124,6 +126,14 @@ public class CommandContext {
 
     public Optional<String> getServer() {
         return Optional.ofNullable(server);
+    }
+
+    public Optional<List<File>> getOverlays() {
+        return Optional.ofNullable(overlays);
+    }
+
+    public Optional<Boolean> getStrictOverlay() {
+        return Optional.ofNullable(strictOverlay);
     }
 
     public Optional<Integer> getLimitXxxOfCombinations() {

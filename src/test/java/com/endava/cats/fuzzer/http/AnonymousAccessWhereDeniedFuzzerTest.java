@@ -59,8 +59,8 @@ class AnonymousAccessWhereDeniedFuzzerTest {
 
     @Test
     void shouldSkipOptionalAuthEndpointWhenCredentialsAreNotProvenValid() {
-        ledger.record(obs("/public", HttpMethod.GET, Identity.identified("invalid"), 401, "http://localhost:8080/public", ""));
-        ledger.record(obs("/public", HttpMethod.GET, Identity.anonymous(), 200, "http://localhost:8080/public", ""));
+        ledger.recordObservation(obs("/public", HttpMethod.GET, Identity.identified("invalid"), 401, "http://localhost:8080/public", ""));
+        ledger.recordObservation(obs("/public", HttpMethod.GET, Identity.anonymous(), 200, "http://localhost:8080/public", ""));
 
         fuzzer.fuzz(fuzzingData("/public", HttpMethod.GET));
 
@@ -92,7 +92,7 @@ class AnonymousAccessWhereDeniedFuzzerTest {
     @Test
     void shouldUseOtherUserValidRequestAsFallbackWhenInitialAnonymousReplayReturns400() {
         seedProvenDenied("bob", "/admin/items", HttpMethod.POST, 403, "{\"bad\":true}");
-        ledger.record(obs("/admin/items", HttpMethod.POST, Identity.identified("alice"), 201,
+        ledger.recordObservation(obs("/admin/items", HttpMethod.POST, Identity.identified("alice"), 201,
                 "http://localhost:8080/admin/items", "{\"name\":\"valid\"}"));
 
         CatsResponse fallbackAnon201 = CatsResponse.builder().responseCode(201).body("{\"id\":1}").build();
@@ -151,9 +151,9 @@ class AnonymousAccessWhereDeniedFuzzerTest {
     }
 
     private void seedProvenDenied(String user, String path, HttpMethod method, int status, String body) {
-        ledger.record(obs(path, method, Identity.identified(user), status, "http://localhost:8080" + path, body));
-        ledger.record(obs("/accounts", HttpMethod.GET, Identity.identified(user), 200, "http://localhost:8080/accounts", ""));
-        ledger.record(obs("/accounts", HttpMethod.GET, Identity.anonymous(), 401, "http://localhost:8080/accounts", ""));
+        ledger.recordObservation(obs(path, method, Identity.identified(user), status, "http://localhost:8080" + path, body));
+        ledger.recordObservation(obs("/accounts", HttpMethod.GET, Identity.identified(user), 200, "http://localhost:8080/accounts", ""));
+        ledger.recordObservation(obs("/accounts", HttpMethod.GET, Identity.anonymous(), 401, "http://localhost:8080/accounts", ""));
     }
 
     private static Observation obs(String path, HttpMethod method, Identity identity, int status, String url, String body) {

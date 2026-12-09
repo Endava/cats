@@ -185,23 +185,24 @@ public class AccessOutcomeLedger {
         }
     }
 
-    public synchronized void record(Observation observation) {
+    public synchronized void recordObservation(Observation observation) {
         if (!isRecordable(observation)) {
             return;
         }
-        Map<Identity, IdentityRecord> byIdentity = operationBucket(observation.operation());
-        if (byIdentity == null) {
+        Operation operation = observation.operation();
+        if (ledger.size() >= MAX_OPERATIONS && !ledger.containsKey(operation)) {
             return;
         }
-        IdentityRecord record = identityBucket(byIdentity, observation.identity());
-        if (record == null) {
+        Map<Identity, IdentityRecord> byIdentity = ledger.computeIfAbsent(operation, _ -> new LinkedHashMap<>());
+        IdentityRecord identityRecord = identityBucket(byIdentity, observation.identity());
+        if (identityRecord == null) {
             return;
         }
         StatusClass statusClass = StatusClass.of(observation.statusCode());
-        record.increment(statusClass);
+        identityRecord.increment(statusClass);
         if (withinSnapshotBounds(observation)) {
             Map<String, String> forbiddenPathValues = forbiddenPathValues(byIdentity, observation.identity());
-            record.storeSnapshotIfEligible(statusClass, toSnapshot(observation), forbiddenPathValues);
+            identityRecord.storeSnapshotIfEligible(statusClass, toSnapshot(observation), forbiddenPathValues);
         }
     }
 
@@ -211,7 +212,7 @@ public class AccessOutcomeLedger {
         }
         return Optional.ofNullable(ledger.get(op))
                 .map(byIdentity -> byIdentity.get(identity))
-                .flatMap(record -> record.snapshot(statusClass));
+                .flatMap(identityRecord -> identityRecord.snapshot(statusClass));
     }
 
     public synchronized boolean isProvenProtected(Operation op) {
@@ -228,8 +229,8 @@ public class AccessOutcomeLedger {
         }
         Set<Operation> ops = new LinkedHashSet<>();
         ledger.forEach((op, byIdentity) -> {
-            IdentityRecord record = byIdentity.get(identity);
-            if (record != null && record.hasSuccess()) {
+            IdentityRecord identityRecord = byIdentity.get(identity);
+            if (identityRecord != null && identityRecord.hasSuccess()) {
                 ops.add(op);
             }
         });
@@ -254,7 +255,7 @@ public class AccessOutcomeLedger {
             return List.of();
         }
         return byIdentity.values().stream()
-                .map(record -> record.snapshot(statusClass))
+                .map(identityRecord -> identityRecord.snapshot(statusClass))
                 .flatMap(Optional::stream)
                 .toList();
     }
@@ -265,7 +266,7 @@ public class AccessOutcomeLedger {
         }
         return Optional.ofNullable(ledger.get(op))
                 .map(byIdentity -> byIdentity.get(identity))
-                .map(record -> record.count(statusClass))
+                .map(identityRecord -> identityRecord.count(statusClass))
                 .orElse(0);
     }
 
@@ -276,19 +277,6 @@ public class AccessOutcomeLedger {
     public synchronized void clear() {
         ledger.clear();
         generation++;
-    }
-
-    private Map<Identity, IdentityRecord> operationBucket(Operation operation) {
-        Map<Identity, IdentityRecord> existing = ledger.get(operation);
-        if (existing != null) {
-            return existing;
-        }
-        if (ledger.size() >= MAX_OPERATIONS) {
-            return null;
-        }
-        Map<Identity, IdentityRecord> created = new LinkedHashMap<>();
-        ledger.put(operation, created);
-        return created;
     }
 
     private static IdentityRecord identityBucket(Map<Identity, IdentityRecord> byIdentity, Identity identity) {
@@ -306,7 +294,7 @@ public class AccessOutcomeLedger {
 
     private static Map<String, String> forbiddenPathValues(Map<Identity, IdentityRecord> byIdentity, Identity identity) {
         return Optional.ofNullable(byIdentity.get(identity))
-                .flatMap(record -> record.snapshot(StatusClass.FORBIDDEN))
+                .flatMap(identityRecord -> identityRecord.snapshot(StatusClass.FORBIDDEN))
                 .map(Snapshot::pathParamValues)
                 .orElse(null);
     }

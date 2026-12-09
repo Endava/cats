@@ -3,6 +3,9 @@ package com.endava.cats.command.triage;
 import com.endava.cats.model.CatsRequest;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.CatsTestCase;
+import com.endava.cats.openapi.overlay.OpenApiOverlayApplier;
+import com.endava.cats.openapi.overlay.OverlayApplyResult;
+import com.endava.cats.util.OpenApiUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
@@ -15,6 +18,11 @@ import io.swagger.v3.oas.models.responses.ApiResponse;
 import io.swagger.v3.oas.models.responses.ApiResponses;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
 
 @QuarkusTest
 class ContractDriftDetectorTest {
@@ -31,6 +39,7 @@ class ContractDriftDetectorTest {
         detector.observe(testCase("/pets", "GET", 422, "Undocumented response code"));
         detector.observe(testCase("/pets", "GET", 200, "All good"));
         detector.observe(testCase("/pets", "GET", 500, "Server crash"));
+        detector.observe(testCase("/pets", "DIFF", 405, "Method not allowed"));
 
         String rendered = detector.renderPatch();
         Assertions.assertThat(rendered).contains("overlay: \"1.0.0\"", "version: \"1.0.0\"");
@@ -79,6 +88,194 @@ class ContractDriftDetectorTest {
         Assertions.assertThat(action.get("target").asText())
                 .isEqualTo("$.paths['/o\\'hara\\\\v1/\"items\"\\r\\n/{id}'].post.responses");
         Assertions.assertThat(action.get("update").get("409").get("description").asText()).isEqualTo("Conflict");
+    }
+
+    @Test
+    void shouldEmitContentTypeAndResponseFieldOverlayAndRoundTripCleanly(@TempDir Path tempDir) throws Exception {
+        String specYaml = """
+                openapi: 3.0.3
+                info: { title: Pets, version: "1.0.0" }
+                paths:
+                  /pets:
+                    get:
+                      responses:
+                        '200':
+                          description: OK
+                          content:
+                            application/json:
+                              schema:
+                                $ref: '#/components/schemas/Pet'
+                        '400':
+                          description: Bad Request
+                components:
+                  schemas:
+                    Pet:
+                      type: object
+                      properties:
+                        id: { type: integer }
+                """;
+        Path specFile = tempDir.resolve("openapi.yml");
+        Files.writeString(specFile, specYaml);
+        OpenAPI spec = OpenApiUtils.readOpenApi(specFile.toString());
+
+        ContractDriftDetector detector = new ContractDriftDetector(spec, true);
+        detector.observe(testCaseWithResponse("/pets", "GET", 200, "application/json; charset=UTF-8",
+                "{\"id\":1,\"nickname\":\"Rex\",\"vaccinated\":true}"));
+        detector.observe(testCaseWithResponse("/pets", "GET", 200, "application/vnd.pets+json", "{}"));
+        detector.observe(testCaseWithResponse("/pets", "GET", 400, "application/problem+json", "{\"title\":\"Bad\"}"));
+        detector.observe(testCaseWithResponse("/pets", "GET", 422, "application/json", "{\"error\":\"invalid\"}"));
+
+        String patchYaml = detector.renderPatch();
+        Path patchFile = tempDir.resolve("drift.overlay.yml");
+        Files.writeString(patchFile, patchYaml);
+
+        JsonNode patchRoot = YAML_MAPPER.readTree(patchYaml);
+        Assertions.assertThat(patchRoot.get("actions")).hasSize(4);
+
+        OverlayApplyResult applied = OpenApiOverlayApplier.apply(YAML_MAPPER.readTree(specYaml), List.of(patchFile.toFile()), true);
+        Assertions.assertThat(applied.zeroMatchWarnings()).isEmpty();
+        Assertions.assertThat(applied.targetsMatched()).isEqualTo(4);
+
+        OpenAPI overlaid = OpenApiUtils.readOpenApi(specFile.toString(), List.of(patchFile.toFile()), true);
+        Assertions.assertThat(overlaid.getPaths().get("/pets").getGet().getResponses()).containsKeys("200", "400", "422");
+        Assertions.assertThat(overlaid.getPaths().get("/pets").getGet().getResponses().get("200").getContent())
+                .containsKeys("application/json", "application/vnd.pets+json");
+        Assertions.assertThat(overlaid.getPaths().get("/pets").getGet().getResponses().get("400").getContent())
+                .containsKey("application/problem+json");
+        Assertions.assertThat(overlaid.getComponents().getSchemas().get("Pet").getProperties())
+                .containsKeys("id", "nickname", "vaccinated");
+
+        ContractDriftDetector recheck = new ContractDriftDetector(overlaid, true);
+        recheck.observe(testCaseWithResponse("/pets", "GET", 200, "application/vnd.pets+json", "{}"));
+        recheck.observe(testCaseWithResponse("/pets", "GET", 400, "application/problem+json", "{}"));
+        recheck.observe(testCaseWithResponse("/pets", "GET", 422, "application/json", "{}"));
+        recheck.observe(testCaseWithResponse("/pets", "GET", 200, "application/json", "{\"id\":1,\"nickname\":\"Rex\",\"vaccinated\":true}"));
+        Assertions.assertThat(YAML_MAPPER.readTree(recheck.renderPatch()).get("actions")).isEmpty();
+    }
+
+    @Test
+    void shouldTargetComponentResponseRefAndNotMisassignUnmatchedMediaTypeFields(@TempDir Path tempDir) throws Exception {
+        String specYaml = """
+                openapi: 3.0.3
+                info: { title: Reusable, version: "1.0.0" }
+                paths:
+                  /pets:
+                    get:
+                      responses:
+                        '200':
+                          description: OK
+                          content:
+                            application/json:
+                              schema:
+                                $ref: '#/components/schemas/Pet'
+                        '400':
+                          $ref: '#/components/responses/BadRequest'
+                components:
+                  responses:
+                    BadRequest:
+                      description: Bad Request
+                      content:
+                        application/json:
+                          schema:
+                            type: object
+                  schemas:
+                    Pet:
+                      type: object
+                      properties:
+                        id: { type: integer }
+                """;
+        Path specFile = tempDir.resolve("reusable.yml");
+        Files.writeString(specFile, specYaml);
+        OpenAPI spec = OpenApiUtils.readOpenApi(specFile.toString());
+        var responseRefs = OpenApiUtils.readComponentResponseRefs(specFile.toString());
+
+        ContractDriftDetector detector = new ContractDriftDetector(spec, true, responseRefs);
+        detector.observe(testCaseWithResponse("/pets", "GET", 400, "application/problem+json", "{\"title\":\"Bad\"}"));
+        detector.observe(testCaseWithResponse("/pets", "GET", 200, "application/vnd.v2+json", "{\"v2OnlyField\":\"x\"}"));
+
+        String patchYaml = detector.renderPatch();
+        Path patchFile = tempDir.resolve("reusable-drift.overlay.yml");
+        Files.writeString(patchFile, patchYaml);
+
+        JsonNode patchRoot = YAML_MAPPER.readTree(patchYaml);
+        List<String> targets = new java.util.ArrayList<>();
+        patchRoot.get("actions").forEach(a -> targets.add(a.get("target").asText()));
+        Assertions.assertThat(targets)
+                .contains("$.components.responses['BadRequest'].content")
+                .doesNotContain("$.components.schemas['Pet'].properties");
+
+        OpenAPI overlaid = OpenApiUtils.readOpenApi(specFile.toString(), List.of(patchFile.toFile()), true);
+        Assertions.assertThat(overlaid.getComponents().getResponses().get("BadRequest").getContent())
+                .containsKeys("application/json", "application/problem+json");
+        Assertions.assertThat(overlaid.getComponents().getSchemas().get("Pet").getProperties())
+                .doesNotContainKey("v2OnlyField");
+
+        ContractDriftDetector recheck = new ContractDriftDetector(overlaid, true, responseRefs);
+        recheck.observe(testCaseWithResponse("/pets", "GET", 400, "application/problem+json", "{\"title\":\"Bad\"}"));
+        Assertions.assertThat(YAML_MAPPER.readTree(recheck.renderPatch()).get("actions")).isEmpty();
+    }
+
+    @Test
+    void shouldRoundTripInlineResponseSchemaFieldsWithoutSyntheticInlineComponentRef(@TempDir Path tempDir) throws Exception {
+        String specYaml = """
+                openapi: 3.0.3
+                info: { title: InlineResp, version: "1.0.0" }
+                paths:
+                  /items:
+                    get:
+                      responses:
+                        '200':
+                          description: OK
+                          content:
+                            application/json:
+                              schema:
+                                type: object
+                                properties:
+                                  id: { type: integer }
+                """;
+        Path specFile = tempDir.resolve("inline.yml");
+        Files.writeString(specFile, specYaml);
+        OpenAPI spec = OpenApiUtils.readOpenApi(specFile.toString());
+        var responseRefs = OpenApiUtils.readComponentResponseRefs(specFile.toString());
+        var declaredSchemas = OpenApiUtils.readDeclaredComponentSchemas(specFile.toString());
+
+        ContractDriftDetector detector = new ContractDriftDetector(spec, true, responseRefs, declaredSchemas);
+        detector.observe(testCaseWithResponse("/items", "GET", 200, "application/json",
+                "{\"id\":1,\"extraTag\":\"gold\",\"labels\":[\"a\",\"b\"],\"optional\":null}"));
+
+        String patchYaml = detector.renderPatch();
+        Path patchFile = tempDir.resolve("inline-drift.overlay.yml");
+        Files.writeString(patchFile, patchYaml);
+
+        JsonNode patchRoot = YAML_MAPPER.readTree(patchYaml);
+        Assertions.assertThat(patchRoot.get("actions")).hasSize(1);
+        JsonNode updateNode = patchRoot.get("actions").get(0).get("update");
+        Assertions.assertThat(patchRoot.get("actions").get(0).get("target").asText())
+                .isEqualTo("$.paths['/items'].get.responses['200'].content['application/json'].schema.properties");
+        Assertions.assertThat(updateNode.get("labels").has("items")).isTrue();
+        Assertions.assertThat(updateNode.get("optional").isObject()).isTrue();
+        Assertions.assertThat(updateNode.get("optional").has("type")).isFalse();
+
+        var parseResult = OpenApiUtils.readAsParseResult(specFile.toString(), List.of(patchFile.toFile()), true);
+        Assertions.assertThat(parseResult.getSwaggerParseResult().getMessages()).isEmpty();
+
+        OpenAPI overlaid = parseResult.getSwaggerParseResult().getOpenAPI();
+        ContractDriftDetector recheck = new ContractDriftDetector(overlaid, true, responseRefs, declaredSchemas);
+        recheck.observe(testCaseWithResponse("/items", "GET", 200, "application/json",
+                "{\"id\":1,\"extraTag\":\"gold\",\"labels\":[\"a\",\"b\"],\"optional\":null}"));
+        Assertions.assertThat(YAML_MAPPER.readTree(recheck.renderPatch()).get("actions")).isEmpty();
+    }
+
+    private static TriageTestCase testCaseWithResponse(String path, String method, int status, String contentType, String body) {
+        CatsTestCase tc = new CatsTestCase();
+        tc.setTestId("Test 1");
+        tc.setContractPath(path);
+        tc.setPath(path);
+        tc.setResult("warn");
+        tc.setResultReason("Undocumented response code");
+        tc.setRequest(CatsRequest.builder().httpMethod(method).url("http://localhost:8080" + path).build());
+        tc.setResponse(CatsResponse.builder().responseCode(status).responseContentType(contentType).body(body).build());
+        return new TriageTestCase(1, tc);
     }
 
     private static TriageTestCase testCase(String path, String method, int status, String reason) {

@@ -13,6 +13,7 @@ import com.endava.cats.model.CatsTestCaseSummary;
 import com.endava.cats.model.CatsTestReport;
 import com.endava.cats.model.ExecutionSummary;
 import com.endava.cats.model.Problem;
+import com.endava.cats.model.ProblemKind;
 import com.endava.cats.model.ProcessingError;
 import com.endava.cats.model.TimeExecution;
 import com.endava.cats.model.TimeExecutionDetails;
@@ -99,10 +100,15 @@ public abstract class TestCaseExporter {
     String appVersion;
 
     private VolatileFieldRegistry volatileFieldRegistry;
+    private List<String> addedOperations = List.of();
 
     @Inject
     void setVolatileFieldRegistry(VolatileFieldRegistry volatileFieldRegistry) {
         this.volatileFieldRegistry = volatileFieldRegistry;
+    }
+
+    public void setAddedOperations(List<String> addedOperations) {
+        this.addedOperations = addedOperations == null ? List.of() : List.copyOf(addedOperations);
     }
 
     final String osDetails;
@@ -215,8 +221,7 @@ public abstract class TestCaseExporter {
                 writeExecutionTimesFile(allDetails);
             }
         } else if (!reportingArguments.isConsoleOutputSuppressed()) {
-            emptyConsoleLine();
-            logger.info("Skip printing time execution statistics. You can use --printExecutionStatistics to enable this feature!");
+            logger.debug("Skip printing time execution statistics. You can use --printExecutionStatistics to enable this feature!");
         }
     }
 
@@ -286,6 +291,16 @@ public abstract class TestCaseExporter {
      * It also provides a message with a link to the generated report if available.
      */
     public void printExecutionDetails(ExecutionSummary executionSummary) {
+        printExecutionDetails(executionSummary, List.of());
+    }
+
+    /**
+     * Prints execution, request, distinct problem counts, and result accounting together with the report link.
+     *
+     * @param executionSummary immutable execution summary
+     * @param problems         deduplicated problems identified in this session
+     */
+    public void printExecutionDetails(ExecutionSummary executionSummary, List<Problem> problems) {
         if (reportingArguments.isConsoleOutputSuppressed()) {
             return;
         }
@@ -302,6 +317,7 @@ public abstract class TestCaseExporter {
                 executionSummary.reportedResults(), executionSummary.requestsAttempted());
         logger.complete(passed + warnings + errors, executionSummary.success(),
                 executionSummary.warnings(), executionSummary.errors());
+        printDistinctProblemsSummary(problems);
         if (executionSummary.skippedFromReporting() > 0) {
             logger.complete(AnsiUtils.blue("Total tests executed: {}. Not reported due to reporting options: {}."),
                     executionSummary.totalTestsExecuted(), executionSummary.skippedFromReporting());
@@ -322,6 +338,29 @@ public abstract class TestCaseExporter {
 
         String check = AnsiUtils.blue(String.format("You can open the report here: %s ", reportingPath.toUri() + getSummaryReportTitle()));
         logger.complete(check);
+    }
+
+    private void printDistinctProblemsSummary(List<Problem> problems) {
+        if (problems == null || problems.isEmpty()) {
+            return;
+        }
+        List<Problem> nonNullProblems = problems.stream().filter(Objects::nonNull).toList();
+        if (nonNullProblems.isEmpty()) {
+            return;
+        }
+        long crashes = nonNullProblems.stream().filter(p -> p.kind() == ProblemKind.SERVER_ERROR).count();
+        boolean hasErrors = nonNullProblems.stream().anyMatch(Problem::isError);
+        String problemUnit = nonNullProblems.size() == 1 ? "problem" : "problems";
+        String problemCount = String.valueOf(nonNullProblems.size());
+        String countText = hasErrors ? AnsiUtils.boldRed(problemCount) : AnsiUtils.boldYellow(problemCount);
+        String label = AnsiUtils.blue("Distinct " + problemUnit + ": ");
+        if (crashes > 0) {
+            String crashUnit = crashes == 1 ? "server crash" : "server crashes";
+            logger.complete(label + countText + AnsiUtils.blue(" (")
+                    + AnsiUtils.boldRed(crashes + " " + crashUnit) + AnsiUtils.blue(")"));
+        } else {
+            logger.complete(label + countText);
+        }
     }
 
 
@@ -375,7 +414,7 @@ public abstract class TestCaseExporter {
                 card -> ProblemIndexEntry.of(card, report.getProblems().get(card.rank() - 1)), (first, _) -> first, LinkedHashMap::new));
         page.cards().forEach(card -> bannerEntries(report.getProblems().get(card.rank() - 1), testsById)
                 .forEach(entry -> entries.put(entry.getKey(), entry.getValue())));
-        Files.writeString(reportingPath.resolve(PROBLEMS_JS), problemsScript(index, entries), StandardCharsets.UTF_8);
+        Files.write(reportingPath.resolve(PROBLEMS_JS), problemsScript(index, entries).getBytes(StandardCharsets.UTF_8));
     }
 
     private static String problemsScript(Map<String, ProblemIndexEntry> index, Map<String, ProblemBannerEntry> entries) {
@@ -439,6 +478,8 @@ public abstract class TestCaseExporter {
                 .sorted(Comparator.comparing(ProcessingError::toString))
                 .toList();
 
+        List<String> persistedAddedOps = addedOperations.isEmpty() ? null : List.copyOf(addedOperations);
+        addedOperations = List.of();
         return CatsTestReport.builder().testCases(sortedSummaries).errors(executionSummary.errors())
                 .success(executionSummary.success())
                 .reportedResults(executionSummary.reportedResults())
@@ -469,6 +510,7 @@ public abstract class TestCaseExporter {
                 .problemKeyVersion(Problem.KEY_VERSION)
                 .problems(problems)
                 .volatileFields(volatileFieldRegistry == null ? Map.of() : volatileFieldRegistry.volatileFieldsByOperation())
+                .addedOperations(persistedAddedOps)
                 .build();
     }
 
@@ -477,8 +519,8 @@ public abstract class TestCaseExporter {
             return List.of();
         }
         return volatileFieldRegistry.allVolatileFieldRecords().stream()
-                .map(record -> new SummaryReportContext.VolatileFieldEntry(
-                        record.operationPath(), record.jsonPath(), record.source().label()))
+                .map(field -> new SummaryReportContext.VolatileFieldEntry(
+                        field.operationPath(), field.jsonPath(), field.source().label()))
                 .toList();
     }
 
@@ -539,7 +581,7 @@ public abstract class TestCaseExporter {
     }
 
     public void writeTopFuzzers(List<CatsTestCaseSummary> summaries) {
-        if (reportingArguments.isConsoleOutputSuppressed()) {
+        if (reportingArguments.isConsoleOutputSuppressed() || !reportingArguments.isShowFullConfig()) {
             return;
         }
         List<Map.Entry<String, Long>> topFuzzers = summaries.stream()

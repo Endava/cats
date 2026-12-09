@@ -73,4 +73,16 @@ class MissingOperationMetadataLinterTest {
         Assertions.assertThat(linter.description())
                 .isEqualTo("verifies that every operation defines a non-blank operationId and at least one of summary or description");
     }
+
+    @Test
+    void shouldSkipWhenTheRequestedOperationDoesNotExist() {
+        PathItem pathItem = new PathItem().get(new Operation().operationId("listUsers").summary("Lists users"));
+        FuzzingData data = FuzzingData.builder().path("/users").method(HttpMethod.POST).pathItem(pathItem).build();
+
+        linter.process(data);
+
+        Mockito.verify(testCaseListener).skipTest(Mockito.any(), Mockito.eq("Operation not present"));
+        Mockito.verify(testCaseListener, Mockito.never()).reportResultWarn(
+                Mockito.any(), Mockito.eq(data), Mockito.anyString(), Mockito.anyString());
+    }
 }

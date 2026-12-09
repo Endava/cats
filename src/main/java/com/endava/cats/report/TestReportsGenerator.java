@@ -117,6 +117,15 @@ public class TestReportsGenerator {
     }
 
     /**
+     * Records operations known to be newly added in this run (from {@code --changedSince}) on all selected exporters.
+     *
+     * @param addedOperations newly added operation identifiers ({@code METHOD /path})
+     */
+    public void setAddedOperations(List<String> addedOperations) {
+        resolveSelectedExporters().forEach(exporter -> exporter.setAddedOperations(addedOperations));
+    }
+
+    /**
      * Writes a summary of the test case execution details.
      *
      * @param testCaseSummaryDetails the list of test case summaries to be written
@@ -152,6 +161,13 @@ public class TestReportsGenerator {
      */
     public void printExecutionDetails(ExecutionSummary executionSummary) {
         resolvePrimaryExporter().printExecutionDetails(executionSummary);
+    }
+
+    /**
+     * Prints execution details including deduplicated problem counts through the explicitly selected primary exporter.
+     */
+    public void printExecutionDetails(ExecutionSummary executionSummary, List<Problem> problems) {
+        resolvePrimaryExporter().printExecutionDetails(executionSummary, problems);
     }
 
     public void writeTopFuzzers(List<CatsTestCaseSummary> testCaseSummaries) {

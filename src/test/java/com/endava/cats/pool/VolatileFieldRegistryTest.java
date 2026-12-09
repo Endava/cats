@@ -249,4 +249,160 @@ class VolatileFieldRegistryTest {
         Assertions.assertThat(registry.volatilePaths(OP_ITEM)).isEmpty();
         Assertions.assertThat(registry.hasObservations(OP_ITEM)).isFalse();
     }
+
+    @Test
+    void shouldDetectSwappedValuesAcrossArrayObjectsWhileAllowingPureReordering() {
+        String original = """
+                {"lines":[{"sku":"A","qty":1},{"sku":"B","qty":2}]}
+                """;
+        String reordered = """
+                {"lines":[{"sku":"B","qty":2},{"sku":"A","qty":1}]}
+                """;
+        String swapped = """
+                {"lines":[{"sku":"A","qty":2},{"sku":"B","qty":1}]}
+                """;
+
+        Assertions.assertThat(VolatileFieldRegistry.diffJsonBodies(original, reordered))
+                .contains(java.util.Set.of());
+        Assertions.assertThat(VolatileFieldRegistry.diffJsonBodies(original, swapped))
+                .isPresent()
+                .get()
+                .satisfies(diffs -> Assertions.assertThat(diffs).containsExactly("$.lines[].qty"));
+    }
+
+    @Test
+    void shouldNotCollideLiteralDotOrBracketKeysWithNestedFields() {
+        String flatKey = "{\"customer.name\":\"Alice\"}";
+        String nestedKey = "{\"customer\":{\"name\":\"Alice\"}}";
+        Assertions.assertThat(VolatileFieldRegistry.diffJsonBodies(flatKey, nestedKey))
+                .isPresent()
+                .get()
+                .satisfies(diffs -> Assertions.assertThat(diffs)
+                        .containsExactlyInAnyOrder("$['customer.name']", "$.customer.name"));
+
+        String bothBefore = "{\"customer.name\":\"Alice\",\"customer\":{\"name\":\"Bob\"}}";
+        String bothSwapped = "{\"customer.name\":\"Bob\",\"customer\":{\"name\":\"Alice\"}}";
+        Assertions.assertThat(VolatileFieldRegistry.diffJsonBodies(bothBefore, bothSwapped))
+                .isPresent()
+                .get()
+                .satisfies(diffs -> Assertions.assertThat(diffs)
+                        .containsExactlyInAnyOrder("$['customer.name']", "$.customer.name"));
+
+        String literalBracket = "{\"items[]\":1}";
+        String realArray = "{\"items\":[1]}";
+        Assertions.assertThat(VolatileFieldRegistry.diffJsonBodies(literalBracket, realArray))
+                .isPresent()
+                .get()
+                .satisfies(diffs -> Assertions.assertThat(diffs)
+                        .containsExactlyInAnyOrder("$['items[]']", "$.items[]", "$.items#length"));
+
+        Assertions.assertThat(JsonVolatilityDiff.leafKey("$['updated.at']")).isEqualTo("updated.at");
+        Assertions.assertThat(JsonVolatilityDiff.leafKey("$['a\\'b']")).isEqualTo("a'b");
+        Assertions.assertThat(JsonVolatilityDiff.leafKey("$.items[].lastSeen")).isEqualTo("lastSeen");
+    }
+
+    @Test
+    void shouldDetectSwappedValuesAcrossNestedArraysWhileAllowingReordering() {
+        String original = "{\"matrix\":[[1,2],[3,4]]}";
+        String reordered = "{\"matrix\":[[4,3],[2,1]]}";
+        String swapped = "{\"matrix\":[[1,3],[2,4]]}";
+
+        Assertions.assertThat(VolatileFieldRegistry.diffJsonBodies(original, reordered))
+                .contains(java.util.Set.of());
+        Assertions.assertThat(VolatileFieldRegistry.diffJsonBodies(original, swapped))
+                .isPresent()
+                .get()
+                .satisfies(diffs -> Assertions.assertThat(diffs).contains("$.matrix[][]"));
+    }
+
+    @Test
+    void shouldNotMarkStableFieldsVolatileWhenDifferentIdentitiesReceiveDifferentValuesForSameUrl() {
+        registry.observeRead(URL_ITEM_1, OP_ITEM, "alice", "{\"id\":1,\"canEdit\":true,\"role\":\"admin\"}", 0L);
+        registry.observeRead(URL_ITEM_1, OP_ITEM, "bob", "{\"id\":1,\"canEdit\":false,\"role\":\"viewer\"}", 0L);
+        registry.observeResponseHeaders(URL_ITEM_1, OP_ITEM, "alice", Map.of("X-User-Role", "admin"), 0L);
+        registry.observeResponseHeaders(URL_ITEM_1, OP_ITEM, "bob", Map.of("X-User-Role", "viewer"), 0L);
+
+        Assertions.assertThat(registry.volatilePaths(OP_ITEM)).isEmpty();
+        Assertions.assertThat(registry.isVolatile(OP_ITEM, "$.canEdit")).isFalse();
+        Assertions.assertThat(registry.isVolatile(OP_ITEM, "$.role")).isFalse();
+        Assertions.assertThat(registry.isVolatileHeader(OP_ITEM, "X-User-Role")).isFalse();
+
+        registry.observeRead(URL_ITEM_1, OP_ITEM, "alice", "{\"id\":1,\"canEdit\":true,\"role\":\"admin\"}", 0L);
+        Assertions.assertThat(registry.isLearnedStable(OP_ITEM, "$.canEdit")).isTrue();
+        Assertions.assertThat(registry.isLearnedStable(OP_ITEM, "$.role")).isTrue();
+    }
+
+    @Test
+    void shouldScopePassiveExchangeObservationByIdentityAndAuthHeaders() {
+        ServiceData aliceData = ServiceData.builder()
+                .relativePath(OP_ITEM).contractPath(OP_ITEM).httpMethod(HttpMethod.GET)
+                .identity("alice").headers(java.util.Set.of()).payload("{}").build();
+        ServiceData bobData = ServiceData.builder()
+                .relativePath(OP_ITEM).contractPath(OP_ITEM).httpMethod(HttpMethod.GET)
+                .identity("bob").headers(java.util.Set.of()).payload("{}").build();
+        ServiceData rotatedData = ServiceData.builder()
+                .relativePath(OP_ITEM).contractPath(OP_ITEM).httpMethod(HttpMethod.GET)
+                .headers(java.util.Set.of()).payload("{}").build();
+        ServiceData anonData = ServiceData.builder()
+                .relativePath(OP_ITEM).contractPath(OP_ITEM).httpMethod(HttpMethod.GET)
+                .addUserHeaders(false).headers(java.util.Set.of()).payload("{}").build();
+
+        CatsRequest aliceReq = CatsRequest.builder().httpMethod("GET").url(URL_ITEM_1).payload("{}")
+                .headers(List.of(new KeyValuePair<>("Authorization", "Bearer alice-token"),
+                        new KeyValuePair<>("X-Cats-Trace-Id", "trace-1"),
+                        new KeyValuePair<>("User-Agent", "cats/1 (Test 1)")))
+                .build();
+        CatsRequest aliceReq2 = CatsRequest.builder().httpMethod("GET").url(URL_ITEM_1).payload("{}")
+                .headers(List.of(new KeyValuePair<>("Authorization", "Bearer alice-token"),
+                        new KeyValuePair<>("X-Cats-Trace-Id", "trace-2"),
+                        new KeyValuePair<>("User-Agent", "cats/1 (Test 2)")))
+                .build();
+        CatsRequest bobReq = CatsRequest.builder().httpMethod("GET").url(URL_ITEM_1).payload("{}")
+                .headers(List.of(new KeyValuePair<>("Authorization", "Bearer bob-token"),
+                        new KeyValuePair<>("X-Cats-Trace-Id", "trace-3")))
+                .build();
+        CatsRequest anonReq = CatsRequest.builder().httpMethod("GET").url(URL_ITEM_1).payload("{}")
+                .headers(List.of(new KeyValuePair<>("X-Cats-Trace-Id", "trace-4"))).build();
+
+        registry.observeExchange(aliceData, aliceReq, CatsResponse.builder().responseCode(200)
+                .body("{\"id\":1,\"canEdit\":true,\"seq\":1}").build());
+        registry.observeExchange(bobData, bobReq, CatsResponse.builder().responseCode(200)
+                .body("{\"id\":1,\"canEdit\":false,\"seq\":2}").build());
+        registry.observeExchange(rotatedData, aliceReq, CatsResponse.builder().responseCode(200)
+                .body("{\"id\":1,\"canEdit\":true,\"seq\":3}").build());
+        registry.observeExchange(rotatedData, bobReq, CatsResponse.builder().responseCode(200)
+                .body("{\"id\":1,\"canEdit\":false,\"seq\":4}").build());
+        registry.observeExchange(anonData, anonReq, CatsResponse.builder().responseCode(200)
+                .body("{\"id\":1,\"canEdit\":false,\"seq\":5}").build());
+
+        Assertions.assertThat(registry.isVolatile(OP_ITEM, "$.canEdit")).isFalse();
+        Assertions.assertThat(registry.volatilePaths(OP_ITEM)).isEmpty();
+
+        registry.observeExchange(aliceData, aliceReq2, CatsResponse.builder().responseCode(200)
+                .body("{\"id\":1,\"canEdit\":true,\"seq\":6}").build());
+
+        Assertions.assertThat(registry.volatilePaths(OP_ITEM)).containsExactly("$.seq");
+        Assertions.assertThat(registry.isLearnedStable(OP_ITEM, "$.canEdit")).isTrue();
+    }
+
+    @Test
+    void shouldNotMarkSyntheticArrayLengthOrAddedItemFieldsVolatileRouteWideFromPassiveReadsOrProbes() {
+        String oneEvent = "{\"events\":[{\"id\":1,\"qty\":10,\"timestamp\":\"2026-12-07T10:00:00Z\"}]}";
+        String twoEvents = "{\"events\":[{\"id\":1,\"qty\":10,\"timestamp\":\"2026-12-07T10:00:01Z\"},{\"id\":2,\"qty\":20,\"timestamp\":\"2026-12-07T10:00:05Z\"}]}";
+
+        registry.observeRead(URL_ITEM_1, OP_ITEM, oneEvent, 0L);
+        registry.observeRead(URL_ITEM_1, OP_ITEM, twoEvents, 0L);
+
+        Assertions.assertThat(registry.isVolatile(OP_ITEM, "$.events#length")).isFalse();
+        Assertions.assertThat(registry.isWriteVolatile(OP_ITEM, "$.events#length")).isFalse();
+        Assertions.assertThat(registry.isVolatile(OP_ITEM, "$.events[].qty")).isFalse();
+        Assertions.assertThat(registry.isVolatile(OP_ITEM, "$.events[].id")).isFalse();
+        Assertions.assertThat(registry.volatilePaths(OP_ITEM))
+                .containsExactly("$.events[].timestamp");
+
+        registry.probe(OP_ITEM, oneEvent, () -> CatsResponse.builder().responseCode(200).body(twoEvents).build());
+        Assertions.assertThat(registry.isVolatile(OP_ITEM, "$.events#length")).isFalse();
+        Assertions.assertThat(registry.isVolatile(OP_ITEM, "$.events[].qty")).isFalse();
+        Assertions.assertThat(registry.volatilePaths(OP_ITEM)).containsExactly("$.events[].timestamp");
+    }
 }

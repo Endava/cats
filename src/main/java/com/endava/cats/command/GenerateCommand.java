@@ -3,6 +3,7 @@ package com.endava.cats.command;
 import com.endava.cats.args.ProcessingArguments;
 import com.endava.cats.command.model.ConfigOptions;
 import com.endava.cats.context.CatsGlobalContext;
+import com.endava.cats.exception.CatsUsageException;
 import com.endava.cats.factory.FuzzingDataFactory;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.model.FuzzingData;
@@ -20,9 +21,12 @@ import io.swagger.v3.oas.models.PathItem;
 import jakarta.inject.Inject;
 import picocli.CommandLine;
 
+import java.io.File;
 import java.io.IOException;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
 
@@ -54,6 +58,14 @@ public class GenerateCommand implements Runnable, CommandLine.IExitCodeGenerator
     @CommandLine.Option(names = {"-c", "--contract"},
             description = "The OpenAPI contract/spec", required = true)
     private String contract;
+
+    @CommandLine.Option(names = {"--overlay"}, split = ",",
+            description = "OpenAPI Overlay 1.0/1.1 YAML/JSON file(s) applied to the contract in supplied order. Repeatable or comma-separated.")
+    private List<File> overlays;
+
+    @CommandLine.Option(names = {"--strictOverlay"},
+            description = "Fail with exit code 2 if any OpenAPI Overlay action target matches zero nodes.")
+    private boolean strictOverlay;
 
     @CommandLine.Option(names = {"-X", "--httpMethod"},
             description = "The HTTP method. Default: @|bold,underline ${DEFAULT-VALUE}|@")
@@ -120,7 +132,7 @@ public class GenerateCommand implements Runnable, CommandLine.IExitCodeGenerator
                 PrettyLogger.enableLevels(PrettyLevel.values());
             }
 
-            OpenAPI openAPI = OpenApiUtils.readOpenApi(contract);
+            OpenAPI openAPI = OpenApiUtils.readOpenApi(contract, Optional.ofNullable(overlays).orElse(Collections.emptyList()), strictOverlay);
             this.checkOpenAPI(openAPI);
             this.globalContext.init(openAPI, List.of(contentType), new Properties(), null, Set.of(), Set.of());
 
@@ -134,6 +146,9 @@ public class GenerateCommand implements Runnable, CommandLine.IExitCodeGenerator
                     .toList();
 
             printResult(filteredBasedOnHttpMethod.stream().map(FuzzingData::getPayload).toList());
+        } catch (CatsUsageException e) {
+            logger.fatal("Invalid overlay or input: {}", e.getMessage());
+            exitCodeDueToErrors = CatsExitCode.USAGE;
         } catch (IOException | IllegalArgumentException e) {
             logger.fatal("Something went wrong while running CATS: {}", e.toString());
             logger.debug("Stacktrace: {}", e);

@@ -29,7 +29,11 @@ class CatsProjectConfigLoaderTest {
                 contract: ./specs/openapi.yml
                 server: https://api.example.com
                 profile: my-team
+                overlay:
+                  - ./overlays/domain.yml
+                  - ./overlays/drift.yml
                 options:
+                  changedSince: git:main:openapi.yml
                   stopAfterTimeInSec: 90
                   strictTypes: false
                   skipFuzzers:
@@ -97,6 +101,9 @@ class CatsProjectConfigLoaderTest {
                 .containsEntry("contract", subDir.resolve("specs/openapi.yml").toAbsolutePath().normalize().toString())
                 .containsEntry("server", "https://api.example.com")
                 .containsEntry("profile", "my-team")
+                .containsEntry("overlay", subDir.resolve("overlays/domain.yml").toAbsolutePath().normalize()
+                        + "," + subDir.resolve("overlays/drift.yml").toAbsolutePath().normalize())
+                .containsEntry("changedSince", "git:main:openapi.yml")
                 .containsEntry("stopAfterTimeInSec", "90")
                 .containsEntry("strictTypes", "false")
                 .containsEntry("skipFuzzers", "HappyPath,GET=ControlChars")

@@ -11,7 +11,11 @@ import com.endava.cats.util.WordUtils;
 import jakarta.inject.Singleton;
 import org.apache.commons.lang3.StringUtils;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.Comparator;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -20,6 +24,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
@@ -50,8 +55,14 @@ public class VolatileFieldRegistry {
     private static final Set<HttpMethod> WRITE_METHODS = Set.of(
             HttpMethod.POST, HttpMethod.PUT, HttpMethod.PATCH, HttpMethod.DELETE);
 
-    private final Map<String, ObservedRead> lastReads = lruMap(MAX_RESOURCES);
-    private final Map<String, ObservedHeaders> lastHeaders = lruMap(MAX_RESOURCES);
+    private static final Set<String> NON_IDENTITY_REQUEST_HEADERS = Set.of(
+            "user-agent", "x-cats-trace-id", "x-request-id", "x-correlation-id",
+            "traceparent", "tracestate", "date", "content-length");
+
+    private static final String DEFAULT_IDENTITY_SCOPE = "";
+
+    private final Map<ReadKey, ObservedRead> lastReads = lruMap(MAX_RESOURCES);
+    private final Map<ReadKey, ObservedHeaders> lastHeaders = lruMap(MAX_RESOURCES);
     private final Map<String, Long> resourceEpochs = lruMap(MAX_RESOURCES * 2);
     private final Map<String, OperationVolatility> operations = new LinkedHashMap<>();
     private final Map<String, VolatilityProbe> probeCache = new LinkedHashMap<>();
@@ -260,20 +271,37 @@ public class VolatileFieldRegistry {
      * @param writeEpoch    write epoch active at the time of this read
      */
     public synchronized void observeRead(String resourceUrl, String operationPath, String body, long writeEpoch) {
+        observeRead(resourceUrl, operationPath, DEFAULT_IDENTITY_SCOPE, body, writeEpoch);
+    }
+
+    /**
+     * Passively observes a GET response body for {@code (resourceUrl, identityScope)} at the given {@code writeEpoch}.
+     * Only reads made under the same identity scope are compared, preventing identity-dependent fields from being
+     * misclassified as volatile.
+     *
+     * @param resourceUrl   concrete resource URL
+     * @param operationPath OpenAPI path template
+     * @param identityScope caller identity scope key
+     * @param body          raw JSON response body
+     * @param writeEpoch    write epoch active at the time of this read
+     */
+    public synchronized void observeRead(String resourceUrl, String operationPath, String identityScope,
+                                         String body, long writeEpoch) {
         if (StringUtils.isBlank(resourceUrl) || StringUtils.isBlank(operationPath)) {
             return;
         }
-        Optional<Map<String, Map<String, Integer>>> currentOpt = JsonVolatilityDiff.flatten(body);
+        Optional<JsonSnapshot.SnapshotNode> currentOpt = JsonVolatilityDiff.snapshot(body);
         if (currentOpt.isEmpty()) {
             return;
         }
-        String normalizedUrl = normalizeResourceUrl(resourceUrl);
-        Map<String, Map<String, Integer>> current = currentOpt.get();
-        ObservedRead previous = lastReads.get(normalizedUrl);
+        ReadKey readKey = new ReadKey(normalizeResourceUrl(resourceUrl), StringUtils.defaultString(identityScope));
+        JsonSnapshot.SnapshotNode current = currentOpt.get();
+        ObservedRead previous = lastReads.get(readKey);
         if (previous != null && previous.writeEpoch() == writeEpoch && previous.operationPath().equals(operationPath)) {
-            applyDiff(operationPath, JsonVolatilityDiff.diff(previous.flattened(), current), DetectionSource.PASSIVE, Set.of());
+            JsonVolatilityDiff.DiffResult diff = JsonVolatilityDiff.diff(previous.snapshot(), current);
+            applyDiff(operationPath, diff, DetectionSource.PASSIVE, Set.of());
         }
-        lastReads.put(normalizedUrl, new ObservedRead(operationPath, writeEpoch, current));
+        lastReads.put(readKey, new ObservedRead(operationPath, writeEpoch, current));
     }
 
     /**
@@ -286,16 +314,30 @@ public class VolatileFieldRegistry {
      */
     public synchronized void observeResponseHeaders(String resourceUrl, String operationPath,
                                                     Map<String, String> headers, long writeEpoch) {
+        observeResponseHeaders(resourceUrl, operationPath, DEFAULT_IDENTITY_SCOPE, headers, writeEpoch);
+    }
+
+    /**
+     * Passively observes response headers for {@code (resourceUrl, identityScope)} at the given {@code writeEpoch}.
+     *
+     * @param resourceUrl   concrete resource URL
+     * @param operationPath OpenAPI path template
+     * @param identityScope caller identity scope key
+     * @param headers       response header map
+     * @param writeEpoch    write epoch active at the time of this read
+     */
+    public synchronized void observeResponseHeaders(String resourceUrl, String operationPath, String identityScope,
+                                                    Map<String, String> headers, long writeEpoch) {
         if (StringUtils.isBlank(resourceUrl) || StringUtils.isBlank(operationPath) || headers == null || headers.isEmpty()) {
             return;
         }
         Map<String, String> normalized = normalizeHeaders(headers);
-        String normalizedUrl = normalizeResourceUrl(resourceUrl);
-        ObservedHeaders previous = lastHeaders.get(normalizedUrl);
+        ReadKey readKey = new ReadKey(normalizeResourceUrl(resourceUrl), StringUtils.defaultString(identityScope));
+        ObservedHeaders previous = lastHeaders.get(readKey);
         if (previous != null && previous.writeEpoch() == writeEpoch && previous.operationPath().equals(operationPath)) {
             applyHeaderDiff(operationPath, previous.headers(), normalized);
         }
-        lastHeaders.put(normalizedUrl, new ObservedHeaders(operationPath, writeEpoch, normalized));
+        lastHeaders.put(readKey, new ObservedHeaders(operationPath, writeEpoch, normalized));
     }
 
     /**
@@ -400,9 +442,10 @@ public class VolatileFieldRegistry {
             return;
         }
         if (isEligiblePassiveItemGet(data, operationPath, response)) {
+            String identityScope = identityScope(data, request);
             long epoch = currentWriteEpoch(request.getUrl());
-            observeRead(request.getUrl(), operationPath, response.getBody(), epoch);
-            observeResponseHeaders(request.getUrl(), operationPath, headerMap(response), epoch);
+            observeRead(request.getUrl(), operationPath, identityScope, response.getBody(), epoch);
+            observeResponseHeaders(request.getUrl(), operationPath, identityScope, headerMap(response), epoch);
         }
     }
 
@@ -513,6 +556,45 @@ public class VolatileFieldRegistry {
                 .map(JsonVolatilityDiff.DiffResult::differingPaths);
     }
 
+    /**
+     * Appends an object property key to a normalized JSON path, using dot notation for simple identifiers and
+     * escaped bracket notation ({@code ['...']}) for keys containing path delimiters.
+     *
+     * @param parentPath parent normalized JSON path (e.g. {@code $} or {@code $.items[]})
+     * @param key        object property key
+     * @return collision-free child JSON path
+     */
+    public static String appendObjectKey(String parentPath, String key) {
+        return JsonVolatilityDiff.appendObjectKey(parentPath, key);
+    }
+
+    /**
+     * Checks whether {@code path} is a synthetic array-cardinality marker ({@code <path>#length}) rather than
+     * a JSON field path.
+     *
+     * @param path normalized diff path
+     * @return {@code true} for synthetic array-length diff markers
+     */
+    public static boolean isSyntheticLengthPath(String path) {
+        return JsonVolatilityDiff.isSyntheticLengthPath(path);
+    }
+
+    /**
+     * Performs a 3-way structural comparison of {@code beforeBody}, {@code afterBody}, and {@code probeBody}
+     * pivoted on the shared {@code afterBody} snapshot tree, returning paths whose PUT-induced changes persisted
+     * into the confirmation read {@code probeBody}.
+     *
+     * @param beforeBody  response body before the repeated operation
+     * @param afterBody   response body after the repeated operation
+     * @param probeBody   response body from an immediate follow-up confirmation read
+     * @param ignoredPath predicate matching paths already known to be write-volatile before the confirmation read
+     * @return persistent differing paths, or empty if any body is not a valid JSON container
+     */
+    public static Optional<Set<String>> persistentDiffs(String beforeBody, String afterBody, String probeBody,
+                                                        Predicate<String> ignoredPath) {
+        return JsonVolatilityDiff.persistentDiffs(beforeBody, afterBody, probeBody, ignoredPath);
+    }
+
     private synchronized VolatilityProbe cachedProbe(String operationPath) {
         return probeCache.get(operationPath);
     }
@@ -525,7 +607,8 @@ public class VolatileFieldRegistry {
         }
         JsonVolatilityDiff.DiffResult diff = diffOpt.get();
         applyDiff(operationPath, diff, DetectionSource.PROBE, volatileBefore);
-        Set<String> newlyDiscovered = diff.differingPaths().stream()
+        Set<String> newlyDiscovered = diff.volatileCandidatePaths().stream()
+                .filter(path -> !JsonVolatilityDiff.isSyntheticLengthPath(path))
                 .filter(path -> !volatileBefore.contains(path))
                 .collect(Collectors.toUnmodifiableSet());
         VolatilityProbe result = new VolatilityProbe(newlyDiscovered, volatilePaths(operationPath), true, probeBody);
@@ -537,7 +620,9 @@ public class VolatileFieldRegistry {
                            DetectionSource source, Set<String> previousLearnedVolatile) {
         OperationVolatility op = operations.computeIfAbsent(operationPath, _ -> new OperationVolatility());
         op.hasReadObservations = true;
-        diff.differingPaths().forEach(path -> op.markVolatile(path, source, previousLearnedVolatile));
+        diff.volatileCandidatePaths().stream()
+                .filter(path -> !JsonVolatilityDiff.isSyntheticLengthPath(path))
+                .forEach(path -> op.markVolatile(path, source, previousLearnedVolatile));
         diff.equalPaths().forEach(op::markStable);
     }
 
@@ -566,8 +651,8 @@ public class VolatileFieldRegistry {
 
     private void bumpRelatedResourceEpochs(String writeKey, long epoch) {
         Set<String> tracked = new LinkedHashSet<>(resourceEpochs.keySet());
-        lastReads.keySet().forEach(url -> tracked.add(resourceEpochKey(url)));
-        lastHeaders.keySet().forEach(url -> tracked.add(resourceEpochKey(url)));
+        lastReads.keySet().forEach(key -> tracked.add(resourceEpochKey(key.normalizedUrl())));
+        lastHeaders.keySet().forEach(key -> tracked.add(resourceEpochKey(key.normalizedUrl())));
         for (String existing : tracked) {
             if (isRelatedResource(writeKey, existing)) {
                 resourceEpochs.put(existing, epoch);
@@ -685,7 +770,40 @@ public class VolatileFieldRegistry {
         };
     }
 
-    private record ObservedRead(String operationPath, long writeEpoch, Map<String, Map<String, Integer>> flattened) {
+    private static String identityScope(ServiceData data, CatsRequest request) {
+        String explicitIdentity = StringUtils.defaultString(data.getIdentity()).trim();
+        String headersHash = hashIdentityHeaders(request.getHeaders());
+        return (data.isAddUserHeaders() ? "auth:" : "anon:") + explicitIdentity + ":" + headersHash;
+    }
+
+    private static String hashIdentityHeaders(List<KeyValuePair<String, Object>> headers) {
+        if (headers == null || headers.isEmpty()) {
+            return "";
+        }
+        List<String> canonical = headers.stream()
+                .filter(header -> header != null && StringUtils.isNotBlank(header.getKey()))
+                .filter(header -> !NON_IDENTITY_REQUEST_HEADERS.contains(
+                        header.getKey().trim().toLowerCase(Locale.ROOT)))
+                .map(header -> header.getKey().trim().toLowerCase(Locale.ROOT)
+                        + "=" + Objects.toString(header.getValue(), ""))
+                .sorted()
+                .toList();
+        return canonical.isEmpty() ? "" : sha256Hex(String.join("\n", canonical));
+    }
+
+    private static String sha256Hex(String input) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(digest.digest(input.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
+    }
+
+    private record ReadKey(String normalizedUrl, String identityScope) {
+    }
+
+    private record ObservedRead(String operationPath, long writeEpoch, JsonSnapshot.SnapshotNode snapshot) {
     }
 
     private record ObservedHeaders(String operationPath, long writeEpoch, Map<String, String> headers) {

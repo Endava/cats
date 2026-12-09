@@ -33,10 +33,12 @@ cats validate -c <spec> -j
 
 ## 2. Compute Fuzzability Blueprint & Dependency DAG (`cats analyze`)
 
-Run `cats analyze` to inspect how well the contract supports automated stateful testing:
+Run `cats analyze` to inspect how well the contract supports automated stateful testing (supports `--overlay <file>[,<file2>] [--strictOverlay]` and PR blast-radius diffing via `--changedSince <file|url|git:ref:path> [--failOnBreakingChanges]`):
 ```bash
 cats analyze -c <spec> -j
+cats analyze -c <spec> --overlay domain.overlay.yml --changedSince git:main:openapi.yml --failOnBreakingChanges -j
 ```
+*(When `--changedSince` is supplied, JSON output includes `specDiff: { base, added, modified, removed, seedOnlyProducers, breakingChanges, changedOperations }` and exits `1` if `--failOnBreakingChanges` finds high-confidence breaking changes.)*
 
 Key fields in the JSON output:
 - **`fuzzabilityScore` (0–100)** & **`grade` (`A`–`F`)**: Overall readiness for automated fuzzing.

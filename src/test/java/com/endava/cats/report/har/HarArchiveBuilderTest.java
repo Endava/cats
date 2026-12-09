@@ -5,6 +5,7 @@ import com.endava.cats.model.CatsRequest;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.CatsTestCase;
 import com.endava.cats.report.har.HarModels.HarArchive;
+import com.endava.cats.report.har.HarModels.HarCatsMetadata;
 import com.endava.cats.report.har.HarModels.HarEntry;
 import com.endava.cats.util.KeyValuePair;
 import com.google.gson.JsonObject;
@@ -22,6 +23,14 @@ import java.util.stream.Stream;
 
 @QuarkusTest
 class HarArchiveBuilderTest {
+
+    @Test
+    void shouldLeaveIdentityUnsetForLegacyHarMetadata() {
+        var metadata = new HarCatsMetadata("Test 1", "HappyPath", "success", "Expected response");
+
+        Assertions.assertThat(metadata)
+                .isEqualTo(new HarCatsMetadata("Test 1", "HappyPath", "success", "Expected response", null));
+    }
 
     @Test
     void shouldBuildHar12WithMaskedRequestDetails() {

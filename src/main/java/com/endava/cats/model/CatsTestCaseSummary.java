@@ -28,6 +28,7 @@ public class CatsTestCaseSummary implements Comparable<CatsTestCaseSummary> {
     private long timeToExecuteInMs;
     private String httpMethod;
     private boolean switchedResult;
+    private boolean diagnosticOnly;
     private int httpResponseCode;
     private FindingConfidence confidence;
     private String identity;
@@ -68,6 +69,7 @@ public class CatsTestCaseSummary implements Comparable<CatsTestCaseSummary> {
         summary.timeToExecuteInMs = testCase.getResponse().getResponseTimeInMs();
         summary.httpMethod = testCase.getRequest().getHttpMethod().toLowerCase(Locale.ROOT);
         summary.switchedResult = testCase.getResultIgnoreDetails() != null;
+        summary.diagnosticOnly = "SEED_ONLY".equals(testCase.getResultIgnoreDetails());
         summary.httpResponseCode = testCase.getResponse().getResponseCode();
         summary.confidence = testCase.getConfidence();
         summary.identity = testCase.getIdentity();

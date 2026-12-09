@@ -85,7 +85,7 @@ class ReplaceArraysWithPrimitivesFieldsFuzzerTest {
                         }]
                     }
                 """);
-        replaceArraysWithPrimitivesFieldsFuzzer.fuzz(data);
+        new ReplaceArraysWithPrimitivesFieldsFuzzer(catsExecutor).fuzz(data);
         Mockito.verify(testCaseListener, Mockito.times(1)).reportResult(Mockito.any(), Mockito.eq(data), Mockito.any(), Mockito.eq(ResponseCodeFamilyPredefined.FOURXX));
     }
 
@@ -117,10 +117,11 @@ class ReplaceArraysWithPrimitivesFieldsFuzzerTest {
             "string,false,1,false,pattern,FOURXX",
             "string,false,1,false,format,FOURXX",
             "string,false,1,false,const,FOURXX",
+            "string,false,,false,permissiveLengths,FOURXX_TWOXX",
             "integer,false,1,false,none,FOURXX"
     })
     void shouldConsiderStrictTypesOnlyForUnconstrainedStringArrays(
-            String itemType, boolean hasEnum, int minItems, boolean strictTypes, String extraConstraint, ResponseCodeFamilyPredefined expectedCode) {
+            String itemType, boolean hasEnum, Integer minItems, boolean strictTypes, String extraConstraint, ResponseCodeFamilyPredefined expectedCode) {
         Mockito.when(processingArguments.isStrictTypes()).thenReturn(strictTypes);
         Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(CatsResponse.builder().body("{}").responseCode(200).build());
 
@@ -139,6 +140,10 @@ class ReplaceArraysWithPrimitivesFieldsFuzzerTest {
                 case "pattern" -> itemSchema.setPattern("^[A-Z]+$");
                 case "format" -> itemSchema.setFormat("uuid");
                 case "const" -> itemSchema.setConst("fixed");
+                case "permissiveLengths" -> {
+                    itemSchema.setMinLength(2);
+                    itemSchema.setMaxLength(40);
+                }
                 default -> {
                     // no extra constraint
                 }
@@ -160,5 +165,24 @@ class ReplaceArraysWithPrimitivesFieldsFuzzerTest {
 
         Mockito.verify(testCaseListener).reportResult(
                 Mockito.any(), Mockito.eq(data), Mockito.any(), Mockito.eq(expectedCode));
+    }
+
+    @Test
+    void shouldKeepStrictResponseExpectationWhenArrayItemSchemaIsMissing() {
+        Mockito.when(processingArguments.isStrictTypes()).thenReturn(false);
+        Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(CatsResponse.builder().body("{}").responseCode(400).build());
+        FuzzingData data = FuzzingData.builder()
+                .path("/items")
+                .method(HttpMethod.POST)
+                .payload("{\"tags\":[\"A\"]}")
+                .allFields(Set.of("tags"))
+                .requestPropertyTypes(Map.of("tags", new ArraySchema()))
+                .requestContentTypes(List.of("application/json"))
+                .build();
+
+        replaceArraysWithPrimitivesFieldsFuzzer.fuzz(data);
+
+        Mockito.verify(testCaseListener).reportResult(
+                Mockito.any(), Mockito.eq(data), Mockito.any(), Mockito.eq(ResponseCodeFamilyPredefined.FOURXX));
     }
 }

@@ -67,6 +67,10 @@ class AccessPolicySupport {
     record ReplayTarget(Snapshot snapshot, String relativePath) {
     }
 
+    record ReplayReporting(ResponseCodeFamily expectedCode, String scenario, BiConsumer<CatsResponse, FuzzingData> processor) {
+        private static final ReplayReporting NONE = new ReplayReporting(null, null, null);
+    }
+
     AccessOutcomeLedger ledger() {
         return ledger;
     }
@@ -166,8 +170,10 @@ class AccessPolicySupport {
     }
 
     String wfcIdentityOrNull(String identityName) {
-        if (wfcAuthProvider == null || !wfcAuthProvider.isEnabled() || StringUtils.isBlank(identityName)
-                || "headers".equals(identityName)) {
+        if (wfcAuthProvider == null || !wfcAuthProvider.isEnabled() || StringUtils.isBlank(identityName)) {
+            return null;
+        }
+        if ("headers".equals(identityName) && !wfcAuthProvider.hasActiveIdentity(identityName)) {
             return null;
         }
         return identityName;
@@ -187,12 +193,12 @@ class AccessPolicySupport {
 
     SimpleExecutorContext authenticatedReplayContext(
             Fuzzer fuzzer, PrettyLogger logger, FuzzingData data, ReplayTarget target, String identityName) {
-        return authenticatedReplayContext(fuzzer, logger, data, target, identityName, null, null, null);
+        return authenticatedReplayContext(fuzzer, logger, data, target, identityName, ReplayReporting.NONE);
     }
 
     SimpleExecutorContext authenticatedReplayContext(
             Fuzzer fuzzer, PrettyLogger logger, FuzzingData data, ReplayTarget target, String identityName,
-            ResponseCodeFamily expectedCode, String scenario, BiConsumer<CatsResponse, FuzzingData> processor) {
+            ReplayReporting reporting) {
         Snapshot snapshot = target.snapshot();
         String payload = snapshot.body() == null ? "" : snapshot.body();
         return SimpleExecutorContext.builder()
@@ -207,20 +213,20 @@ class AccessPolicySupport {
                 .replaceRefData(false)
                 .replaceUrlParams(false)
                 .identity(wfcIdentityOrNull(identityName))
-                .expectedResponseCode(expectedCode)
-                .scenario(scenario)
-                .responseProcessor(processor)
+                .expectedResponseCode(reporting.expectedCode())
+                .scenario(reporting.scenario())
+                .responseProcessor(reporting.processor())
                 .build();
     }
 
     SimpleExecutorContext anonymousReplayContext(
             Fuzzer fuzzer, PrettyLogger logger, FuzzingData data, ReplayTarget target, AuthenticationTargets auth) {
-        return anonymousReplayContext(fuzzer, logger, data, target, auth, null, null, null);
+        return anonymousReplayContext(fuzzer, logger, data, target, auth, ReplayReporting.NONE);
     }
 
     SimpleExecutorContext anonymousReplayContext(
             Fuzzer fuzzer, PrettyLogger logger, FuzzingData data, ReplayTarget target, AuthenticationTargets auth,
-            ResponseCodeFamily expectedCode, String scenario, BiConsumer<CatsResponse, FuzzingData> processor) {
+            ReplayReporting reporting) {
         Snapshot snapshot = target.snapshot();
         String payload = snapshot.body() == null ? "" : snapshot.body();
         return SimpleExecutorContext.builder()
@@ -237,9 +243,9 @@ class AccessPolicySupport {
                 .addUserHeaders(false)
                 .skippedHeaders(auth.headers())
                 .mutationTargets(auth.toMutationTargets())
-                .expectedResponseCode(expectedCode)
-                .scenario(scenario)
-                .responseProcessor(processor)
+                .expectedResponseCode(reporting.expectedCode())
+                .scenario(reporting.scenario())
+                .responseProcessor(reporting.processor())
                 .build();
     }
 

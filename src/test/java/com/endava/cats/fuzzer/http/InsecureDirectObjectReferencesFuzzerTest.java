@@ -21,6 +21,8 @@ import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -63,6 +65,22 @@ class InsecureDirectObjectReferencesFuzzerTest {
         simpleExecutor = new SimpleExecutor(testCaseListener, serviceCaller);
         idorFuzzer = new InsecureDirectObjectReferencesFuzzer(simpleExecutor, testCaseListener, null);
         ReflectionTestUtils.setField(testCaseListener, "testReportsGenerator", Mockito.mock(TestReportsGenerator.class));
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {"not JSON", "{\"name\":\"sample\"}"})
+    void shouldSkipWhenTheDocumentedParameterHasNoUsableValue(String pathParamsPayload) {
+        FuzzingData operation = FuzzingData.builder()
+                .path("/items/{id}")
+                .method(HttpMethod.PUT)
+                .pathParamsPayload(pathParamsPayload)
+                .queryParams(Set.of())
+                .build();
+
+        idorFuzzer.fuzz(operation);
+
+        Mockito.verifyNoInteractions(serviceCaller);
     }
 
     @Test

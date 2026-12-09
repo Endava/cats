@@ -27,7 +27,7 @@ Use this orchestrator skill to run a complete, closed-loop API quality and secur
 ## Standard End-to-End Agent Workflow
 
 ### Phase 1: Discover Contract & Inspect Fuzzability (Offline)
-*(Exit codes across CATS: `0` pass, `1` findings/quality-gate/regression failure, `2` usage/input error, `3` runtime/I/O error (including an unreachable server in `cats smoke`), `130` cancelled. Progress/logs go to `stderr`; `-j`/`--json` emits pure JSON to `stdout` on all commands including root `cats`, `lint`, `run`, `random`, and `smoke`; `-q`/`--quiet` suppresses console progress.)*
+*(Exit codes across CATS: `0` pass, `1` findings/quality-gate/regression failure, `2` usage/input error, `3` runtime/I/O error (including an unreachable server in `cats smoke`), `130` cancelled. Progress/logs go to `stderr`; `-j`/`--json` emits pure JSON to `stdout` on all commands including root `cats`, `lint`, `run`, `random`, and `smoke`; `-q`/`--quiet` suppresses console progress; `-v`/`-vv`/`-vvv` increases console verbosity from full config + per-path summary to per-test log to full debug trace.)*
 1. Locate the OpenAPI/Swagger specification in the workspace (`*.yaml`, `*.yml`, `*.json`).
 2. Validate and analyze the contract using JSON output (`-j`):
    ```bash
@@ -55,7 +55,7 @@ For an initial high-signal view, `-b` retains 5XX except 501 and high-severity s
    cats -c <spec> -s <server_url> --profile ci -o cats-report
    ```
    Keep successful results for this configuration-mining workflow: `--srs` removes the `2XX` exchanges needed by `triage --exportRefData` and successful setup steps in `replay --stateful`; `--srw` additionally removes warnings. Ordinary triage still works on retained findings. `-b -k` also filters results, and filtered reports can leave comparison coverage unavailable.
-2. Triage the report and auto-extract configuration fixes (`--exportContractPatch` emits an OpenAPI Overlay 1.0.0 document):
+2. Triage the report and auto-extract configuration fixes (`--exportContractPatch` emits an OpenAPI Overlay 1.0.0 document covering undocumented status codes, undocumented response `Content-Type`s, and optionally undeclared `2XX` response properties with `--includeResponseFields`):
    ```bash
    cats triage -r cats-report -c <spec> -j \
      --exportRefData refData.yml \
@@ -63,7 +63,7 @@ For an initial high-signal view, `-b` retains 5XX except 501 and high-severity s
      --exportContractPatch contract-overlay.yml \
      --exportReproducers reproducers.sh
    ```
-   *(For CI/security tooling, pass `--reportFormat HTML_JS,JUNIT,SARIF,HAR` during fuzzing to also emit `junit.xml`, OASIS SARIF 2.1.0 `cats-report.sarif`, and HAR 1.2 `cats-report.har`, or export selected tests offline via `cats replay TestN --exportHar reproducer.har`.)*
+   *(Apply OpenAPI Overlay 1.0/1.1 files directly back on any contract-loading command via `--overlay contract-overlay.yml [--strictOverlay]` or `overlay: [...]` in `cats.yml`. For fast PR CI runs, scope fuzzing to OpenAPI contract changes with `--changedSince git:main:openapi.yml [--failOnBreakingChanges]` — note `--changedSince` scopes to OpenAPI spec changes, so pair it with full nightly runs — and generate a PR-ready Markdown diff via `cats compare --baseline base-report --target pr-report --markdown [--markdownOut pr-comment.md]`. For CI/security tooling, pass `--reportFormat HTML_JS,JUNIT,SARIF,HAR` during fuzzing to also emit `junit.xml`, OASIS SARIF 2.1.0 `cats-report.sarif`, and HAR 1.2 `cats-report.har`, or export selected tests offline via `cats replay TestN --exportHar reproducer.har`.)*
 3. Open `cats-report/index.html`: the **Problems** tab lists the distinct problems ranked (crashes first), each with its operations × mutated fields; **All tests** keeps the full table with a Problem column. Then walk the per-occurrence decision tree in `/cats-triage-results` to choose between a backend fix, `--refData`, `--correlations`, a contract fix, or a CLI flag. Never pass exported files back unreviewed: synthesized correlation rules carry placeholder values (typed from the contract when `-c` is passed) and heuristic `when:` triggers, and mined refData pins disable runtime resource reuse for those parameters.
 4. For **`SERVER_CRASH_5XX`** occurrences (`SERVER_ERROR` problems): inspect the representative `Test*.json` and `curlReproducer`, fix the backend bug, and verify:
    ```bash

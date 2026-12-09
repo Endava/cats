@@ -6,6 +6,7 @@ import com.endava.cats.args.FilesArguments;
 import com.endava.cats.args.FilterArguments;
 import com.endava.cats.args.ProcessingArguments;
 import com.endava.cats.args.ReportingArguments;
+import com.endava.cats.auth.session.AccessOutcomeLedger;
 import com.endava.cats.auth.session.SessionHealthMonitor;
 import com.endava.cats.auth.wfc.WfcAuthProvider;
 import com.endava.cats.context.CatsGlobalContext;
@@ -106,7 +107,7 @@ class MultipartFunctionalFlowTest {
         ReflectionTestUtils.setField(testCaseListener, "testReportsGenerator", Mockito.mock(TestReportsGenerator.class));
         ServiceCaller serviceCaller = new ServiceCaller(testCaseListener, filesArguments, authArguments, apiArguments, processingArguments,
                 reportingArguments, wfcAuthProvider, new RuntimeResourcePool(processingArguments, filesArguments),
-                filterArguments, new SessionHealthMonitor(wfcAuthProvider));
+                filterArguments, new SessionHealthMonitor(wfcAuthProvider), new AccessOutcomeLedger());
         ReflectionTestUtils.setField(apiArguments, "server", "http://localhost:" + wireMockServer.port());
         ReflectionTestUtils.setField(authArguments, "basicAuth", null);
         ReflectionTestUtils.setField(authArguments, "wfcAuthFile", null);

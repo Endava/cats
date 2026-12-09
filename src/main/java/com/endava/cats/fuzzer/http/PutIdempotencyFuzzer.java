@@ -30,6 +30,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Predicate;
+import java.util.stream.Collectors;
 
 /**
  * Repeats the same successful PUT twice on a resource created in this run and compares the two GET representations.
@@ -171,14 +173,64 @@ public class PutIdempotencyFuzzer implements Fuzzer {
 
     private void judgeStateDifference(FuzzingData data, String targetPath, String beforeBody, String afterBody) {
         String operationPath = data.getPath();
-        Set<String> allDiffs = VolatileFieldRegistry.diffJsonBodies(beforeBody, afterBody).orElse(Set.of());
-        Set<String> ignoredVolatile = new LinkedHashSet<>();
-        List<String> remaining = filterNonVolatile(operationPath, allDiffs, ignoredVolatile);
-        if (!remaining.isEmpty() && needsVolatilityProbe(operationPath, remaining)) {
-            volatileFieldRegistry.probe(operationPath, afterBody, () -> replayGet(data, targetPath));
-            remaining = filterNonVolatile(operationPath, Set.copyOf(remaining), ignoredVolatile);
+        Optional<Set<String>> allDiffs = VolatileFieldRegistry.diffJsonBodies(beforeBody, afterBody);
+        if (allDiffs.isEmpty()) {
+            listener.reportResultInfo(logger, data,
+                    "Cannot compare PUT state (GET response bodies could not be diffed)");
+            return;
         }
-        reportDiffVerdict(data, operationPath, remaining, ignoredVolatile);
+        Set<String> ignoredVolatile = new LinkedHashSet<>();
+        List<String> remaining = filterNonVolatile(operationPath, allDiffs.get(), ignoredVolatile);
+        if (remaining.isEmpty() || !needsVolatilityProbe(operationPath, remaining)) {
+            reportDiffVerdict(data, new DiffSummary(remaining, ignoredVolatile, Set.of()));
+            return;
+        }
+        ComparisonTarget target = new ComparisonTarget(data, targetPath, beforeBody, afterBody);
+        ProbeVerdict verdict = probeAndRefineDiffs(target, remaining, ignoredVolatile);
+        reportDiffVerdict(data, new DiffSummary(verdict.remaining(), ignoredVolatile, verdict.localVolatileLengths()));
+    }
+
+    private ProbeVerdict probeAndRefineDiffs(ComparisonTarget target, List<String> remaining,
+                                             Set<String> ignoredVolatile) {
+        String operationPath = target.data().getPath();
+        Set<String> preProbeIgnored = Set.copyOf(ignoredVolatile);
+        CatsResponse freshProbe = probeVolatility(target, operationPath);
+        Optional<Set<String>> persistent = resolveProbeResponse(target.data(), target.targetPath(), freshProbe)
+                .flatMap(resp -> VolatileFieldRegistry.persistentDiffs(
+                        target.beforeBody(), target.afterBody(), resp.getBody(), preProbeIgnored::contains));
+        if (persistent.isEmpty()) {
+            return new ProbeVerdict(filterNonVolatile(operationPath, Set.copyOf(remaining), ignoredVolatile), Set.of());
+        }
+        return summarizePersistentDiffs(operationPath, remaining, persistent.get(), ignoredVolatile);
+    }
+
+    private ProbeVerdict summarizePersistentDiffs(String operationPath, List<String> remaining,
+                                                  Set<String> persistentSet, Set<String> ignoredVolatile) {
+        Set<String> localVolatileLengths = remaining.stream()
+                .filter(VolatileFieldRegistry::isSyntheticLengthPath)
+                .filter(Predicate.not(persistentSet::contains))
+                .collect(Collectors.toUnmodifiableSet());
+        remaining.stream()
+                .filter(Predicate.not(persistentSet::contains))
+                .filter(path -> volatileFieldRegistry.volatilePaths(operationPath).contains(path))
+                .forEach(ignoredVolatile::add);
+        return new ProbeVerdict(persistentSet.stream().sorted().toList(), localVolatileLengths);
+    }
+
+    private CatsResponse probeVolatility(ComparisonTarget target, String operationPath) {
+        AtomicReference<CatsResponse> freshProbe = new AtomicReference<>();
+        volatileFieldRegistry.probe(operationPath, target.afterBody(), () -> {
+            CatsResponse response = replayGet(target.data(), target.targetPath());
+            freshProbe.set(response);
+            return response;
+        });
+        return freshProbe.get();
+    }
+
+    private Optional<CatsResponse> resolveProbeResponse(FuzzingData data, String targetPath,
+                                                        CatsResponse existingFreshProbe) {
+        CatsResponse probeResponse = existingFreshProbe != null ? existingFreshProbe : replayGet(data, targetPath);
+        return probeResponse != null && isComparableGet(probeResponse) ? Optional.of(probeResponse) : Optional.empty();
     }
 
     private List<String> filterNonVolatile(String operationPath, Set<String> paths, Set<String> ignoredVolatile) {
@@ -197,24 +249,41 @@ public class PutIdempotencyFuzzer implements Fuzzer {
         return paths.stream().anyMatch(path -> !volatileFieldRegistry.isLearnedStable(operationPath, path));
     }
 
-    private void reportDiffVerdict(FuzzingData data, String operationPath, List<String> remaining,
-                                   Set<String> ignoredVolatile) {
-        List<String> learnedIgnored = ignoredVolatile.stream()
+    private void reportDiffVerdict(FuzzingData data, DiffSummary summary) {
+        String operationPath = data.getPath();
+        Set<String> learned = new LinkedHashSet<>();
+        summary.ignoredVolatile().stream()
                 .filter(path -> volatileFieldRegistry.volatilePaths(operationPath).contains(path))
-                .sorted().toList();
-        if (remaining.isEmpty()) {
-            if (learnedIgnored.isEmpty()) {
-                listener.reportResultInfo(logger, data, "Resource state did not change after repeating the identical PUT");
-            } else {
-                listener.reportResultInfo(logger, data,
-                        "Resource state did not change after repeating the identical PUT (ignored volatile fields: {})",
-                        String.join(", ", learnedIgnored));
-            }
+                .forEach(learned::add);
+        learned.addAll(summary.localVolatileLengths());
+        List<String> learnedIgnored = learned.stream().sorted().toList();
+        if (summary.remaining().isEmpty()) {
+            reportUnchangedVerdict(data, learnedIgnored);
             return;
         }
         String suffix = learnedIgnored.isEmpty() ? "" : " (ignored volatile fields: %s)".formatted(String.join(", ", learnedIgnored));
         listener.reportResultWarn(logger, data, Reason.PUT_NOT_IDEMPOTENT.value(),
-                "Resource state changed after repeating the identical PUT: %s%s".formatted(String.join(", ", remaining), suffix));
+                "Resource state changed after repeating the identical PUT: %s%s"
+                        .formatted(String.join(", ", summary.remaining()), suffix));
+    }
+
+    private void reportUnchangedVerdict(FuzzingData data, List<String> learnedIgnored) {
+        if (learnedIgnored.isEmpty()) {
+            listener.reportResultInfo(logger, data, "Resource state did not change after repeating the identical PUT");
+            return;
+        }
+        listener.reportResultInfo(logger, data,
+                "Resource state did not change after repeating the identical PUT (ignored volatile fields: {})",
+                String.join(", ", learnedIgnored));
+    }
+
+    private record ComparisonTarget(FuzzingData data, String targetPath, String beforeBody, String afterBody) {
+    }
+
+    private record ProbeVerdict(List<String> remaining, Set<String> localVolatileLengths) {
+    }
+
+    private record DiffSummary(List<String> remaining, Set<String> ignoredVolatile, Set<String> localVolatileLengths) {
     }
 
     private CatsResponse replayGet(FuzzingData data, String targetPath) {

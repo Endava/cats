@@ -156,6 +156,17 @@ class LiveClusterVerifierTest {
         Assertions.assertThat(new LiveClusterVerifier(override, Map.of(), _ -> null).resolveTargetUrl(original)).isEqualTo(expected);
     }
 
+    @ParameterizedTest
+    @CsvSource({
+            "http://prod.example.com/v1/decoy/../orders,http://prod.example.com/v1,https://staging.example.com/v2,https://staging.example.com/v2/decoy/../orders",
+            "/v1/decoy/../orders,http://prod.example.com/v1,https://staging.example.com/v2,/v2/decoy/../orders",
+            "/v1/decoy/../orders,http://prod.example.com/v1,https://staging.example.com,/decoy/../orders",
+            "/v1;locale=en/items/3,http://prod.example.com/v1,https://staging.example.com/v2,/v2;locale=en/items/3"})
+    void shouldRewriteRawRequestTargetOnServerOverride(String rawTarget, String recordedServer, String override, String expected) {
+        Assertions.assertThat(new LiveClusterVerifier(override, Map.of(), _ -> null)
+                .resolveTargetRawRequestTarget(rawTarget, recordedServer)).isEqualTo(expected);
+    }
+
     private LiveClusterVerifier verifier(Map<String, String> headers, UnaryOperator<String> environment) {
         return new LiveClusterVerifier("http://127.0.0.1:" + server.getAddress().getPort(), headers, environment);
     }

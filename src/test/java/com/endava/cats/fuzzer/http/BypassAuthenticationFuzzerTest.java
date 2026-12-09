@@ -6,6 +6,7 @@ import com.endava.cats.args.FilesArguments;
 import com.endava.cats.args.FilterArguments;
 import com.endava.cats.args.ProcessingArguments;
 import com.endava.cats.args.ReportingArguments;
+import com.endava.cats.auth.session.AccessOutcomeLedger;
 import com.endava.cats.auth.session.SessionHealthMonitor;
 import com.endava.cats.auth.wfc.WfcAuthProvider;
 import com.endava.cats.fuzzer.executor.SimpleExecutor;
@@ -53,7 +54,7 @@ class BypassAuthenticationFuzzerTest {
         serviceCaller = Mockito.spy(new ServiceCaller(testCaseListener, filesArguments, Mockito.mock(AuthArguments.class),
                 Mockito.mock(ApiArguments.class), Mockito.mock(ProcessingArguments.class), Mockito.mock(ReportingArguments.class), wfcAuthProvider,
                 Mockito.mock(RuntimeResourcePool.class), Mockito.mock(FilterArguments.class),
-                Mockito.mock(SessionHealthMonitor.class)));
+                Mockito.mock(SessionHealthMonitor.class), new AccessOutcomeLedger()));
         simpleExecutor = new SimpleExecutor(testCaseListener, serviceCaller);
         bypassAuthenticationFuzzer = new BypassAuthenticationFuzzer(simpleExecutor, filesArguments, serviceCaller);
         ReflectionTestUtils.setField(testCaseListener, "testReportsGenerator", Mockito.mock(TestReportsGenerator.class));
@@ -150,7 +151,7 @@ class BypassAuthenticationFuzzerTest {
         ServiceCaller callerWithBasicAndQueryAuth = Mockito.spy(new ServiceCaller(testCaseListener, filesArguments, basicAuthArgs,
                 Mockito.mock(ApiArguments.class), Mockito.mock(ProcessingArguments.class), Mockito.mock(ReportingArguments.class), wfcAuthProvider,
                 Mockito.mock(RuntimeResourcePool.class), Mockito.mock(FilterArguments.class),
-                Mockito.mock(SessionHealthMonitor.class)));
+                Mockito.mock(SessionHealthMonitor.class), new AccessOutcomeLedger()));
         SimpleExecutor executor = new SimpleExecutor(testCaseListener, callerWithBasicAndQueryAuth);
         BypassAuthenticationFuzzer fuzzer = new BypassAuthenticationFuzzer(executor, filesArguments, callerWithBasicAndQueryAuth);
 

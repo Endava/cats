@@ -60,17 +60,33 @@ class ResourceExistenceLeakageFuzzerTest {
     void shouldSkipNonGetOrCollectionOrMissingPairOrUnsafeIds() {
         fuzzer.fuzz(fuzzingData("/orders/{id}", HttpMethod.DELETE));
         fuzzer.fuzz(fuzzingData("/orders", HttpMethod.GET));
-        ledger.record(obs("/orders/{id}", Identity.identified("alice"), 403, "http://localhost:8080/orders/'OR1=1", Map.of("id", "'OR1=1")));
-        ledger.record(obs("/orders/{id}", Identity.identified("alice"), 404, "http://localhost:8080/orders/77", Map.of("id", "77")));
+        ledger.recordObservation(obs("/orders/{id}", Identity.identified("alice"), 403, "http://localhost:8080/orders/'OR1=1", Map.of("id", "'OR1=1")));
+        ledger.recordObservation(obs("/orders/{id}", Identity.identified("alice"), 404, "http://localhost:8080/orders/77", Map.of("id", "77")));
         fuzzer.fuzz(fuzzingData("/orders/{id}", HttpMethod.GET));
 
         Mockito.verifyNoInteractions(simpleExecutor);
     }
 
     @Test
+    void shouldOnlyReconsiderAnUnchangedOperationAfterTheLedgerIsReset() {
+        FuzzingData operation = fuzzingData("/orders/{id}", HttpMethod.GET);
+        Mockito.when(wfcAuthProvider.hasMultipleActiveIdentities()).thenReturn(true);
+
+        fuzzer.fuzz(operation);
+        fuzzer.fuzz(operation);
+        Mockito.verify(wfcAuthProvider).getAlternativeIdentityNames(Mockito.any());
+        Mockito.verifyNoInteractions(simpleExecutor);
+
+        ledger.clear();
+        fuzzer.fuzz(operation);
+        Mockito.verify(wfcAuthProvider, Mockito.times(2)).getAlternativeIdentityNames(Mockito.any());
+        Mockito.verifyNoInteractions(simpleExecutor);
+    }
+
+    @Test
     void shouldWarnWhen403And404ReproduceOnTopLevelItemEndpoint() {
-        ledger.record(obs("/orders/{id}", Identity.identified("alice"), 403, "http://localhost:8080/orders/42", Map.of("id", "42")));
-        ledger.record(obs("/orders/{id}", Identity.identified("alice"), 404, "http://localhost:8080/orders/77", Map.of("id", "77")));
+        ledger.recordObservation(obs("/orders/{id}", Identity.identified("alice"), 403, "http://localhost:8080/orders/42", Map.of("id", "42")));
+        ledger.recordObservation(obs("/orders/{id}", Identity.identified("alice"), 404, "http://localhost:8080/orders/77", Map.of("id", "77")));
         Mockito.when(simpleExecutor.replay(Mockito.any())).thenReturn(CatsResponse.builder().responseCode(404).body("{}").build());
 
         FuzzingData data = fuzzingData("/orders/{id}", HttpMethod.GET);
@@ -88,8 +104,8 @@ class ResourceExistenceLeakageFuzzerTest {
 
     @Test
     void shouldExcuse404WhenUserOwnsReachableAncestorResource() {
-        ledger.record(obs("/users/{uid}/orders/{id}", Identity.identified("alice"), 403, "http://localhost:8080/users/10/orders/42", Map.of("uid", "10", "id", "42")));
-        ledger.record(obs("/users/{uid}/orders/{id}", Identity.identified("alice"), 404, "http://localhost:8080/users/10/orders/77", Map.of("uid", "10", "id", "77")));
+        ledger.recordObservation(obs("/users/{uid}/orders/{id}", Identity.identified("alice"), 403, "http://localhost:8080/users/10/orders/42", Map.of("uid", "10", "id", "42")));
+        ledger.recordObservation(obs("/users/{uid}/orders/{id}", Identity.identified("alice"), 404, "http://localhost:8080/users/10/orders/77", Map.of("uid", "10", "id", "77")));
         Mockito.when(simpleExecutor.replay(Mockito.any()))
                 .thenReturn(CatsResponse.builder().responseCode(404).body("{}").build())
                 .thenReturn(CatsResponse.builder().responseCode(200).body("{\"id\":10}").build());
@@ -134,7 +150,7 @@ class ResourceExistenceLeakageFuzzerTest {
         Mockito.when(wfcAuthProvider.isMultiIdentityEnabled()).thenReturn(false);
         Mockito.when(wfcAuthProvider.hasMultipleActiveIdentities()).thenReturn(true);
         Mockito.when(wfcAuthProvider.getAlternativeIdentityNames("administrator")).thenReturn(List.of("user", "moderator"));
-        ledger.record(new Observation(new Operation("/categories", HttpMethod.POST), Identity.identified("administrator"),
+        ledger.recordObservation(new Observation(new Operation("/categories", HttpMethod.POST), Identity.identified("administrator"),
                 201, "http://localhost:8080/categories", List.of(), "{}", null, Map.of(), true, 1L));
         Mockito.when(runtimeResourcePool.successfulExchanges("/categories", HttpMethod.POST)).thenReturn(List.of(
                 new RuntimeResourcePool.SuccessfulExchange("/categories", HttpMethod.POST, "http://localhost:8080/categories",
@@ -157,8 +173,8 @@ class ResourceExistenceLeakageFuzzerTest {
 
     @Test
     void shouldReportInfoWhen403Or404DoesNotReproduceAndErrorOn5xx() {
-        ledger.record(obs("/orders/{id}", Identity.identified("alice"), 403, "http://localhost:8080/orders/42", Map.of("id", "42")));
-        ledger.record(obs("/orders/{id}", Identity.identified("alice"), 404, "http://localhost:8080/orders/77", Map.of("id", "77")));
+        ledger.recordObservation(obs("/orders/{id}", Identity.identified("alice"), 403, "http://localhost:8080/orders/42", Map.of("id", "42")));
+        ledger.recordObservation(obs("/orders/{id}", Identity.identified("alice"), 404, "http://localhost:8080/orders/77", Map.of("id", "77")));
 
         FuzzingData data = fuzzingData("/orders/{id}", HttpMethod.GET);
         fuzzer.fuzz(data);

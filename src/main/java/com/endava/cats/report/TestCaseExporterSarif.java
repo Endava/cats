@@ -69,7 +69,7 @@ public class TestCaseExporterSarif extends TestCaseExporter {
 
         try {
             Path target = Paths.get(getReportingPath().toFile().getAbsolutePath(), SARIF_REPORT_FILE);
-            Files.writeString(target, SARIF_GSON.toJson(sarifLog), StandardCharsets.UTF_8);
+            Files.write(target, SARIF_GSON.toJson(sarifLog).getBytes(StandardCharsets.UTF_8));
         } catch (IOException e) {
             throw reportFailure("Unable to write SARIF " + SARIF_REPORT_FILE, e);
         }

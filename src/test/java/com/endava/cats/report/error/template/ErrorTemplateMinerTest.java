@@ -98,6 +98,13 @@ class ErrorTemplateMinerTest {
                 .containsExactly("NullPointerException: boom @ com.acme.Svc.run@Svc.java:1", "[Empty response body]");
     }
 
+    @Test
+    void shouldRetainFallbackDetailsForAnEmptyResponseBody() {
+        var signature = ErrorSignatureMasker.signatureOf("", "Response timed out", RequestVocabulary.EMPTY);
+
+        Assertions.assertThat(ErrorTemplate.textOf(signature)).isEqualTo("[Empty response body] (Response timed out)");
+    }
+
     /**
      * Maps each message to a canonical group number (the index of the first message sharing its template), so two
      * groupings can be compared independently of the order the messages were mined in.

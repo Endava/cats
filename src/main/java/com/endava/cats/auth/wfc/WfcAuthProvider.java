@@ -130,6 +130,17 @@ public class WfcAuthProvider {
     }
 
     /**
+     * Checks whether {@code identityName} is an active WFC authentication entry for this run.
+     *
+     * @param identityName WFC entry name
+     * @return true when WFC auth is enabled and {@code identityName} is active
+     */
+    public synchronized boolean hasActiveIdentity(String identityName) {
+        return isEnabled() && StringUtils.isNotBlank(identityName)
+                && getActiveIdentityNames().contains(identityName);
+    }
+
+    /**
      * Returns the primary WFC identity name.
      *
      * @return primary entry name, or empty string when WFC Auth is disabled

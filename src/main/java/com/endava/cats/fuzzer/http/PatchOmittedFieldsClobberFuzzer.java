@@ -196,7 +196,7 @@ public class PatchOmittedFieldsClobberFuzzer implements Fuzzer {
                                                      JsonObject sentObj, JsonObject baselineGet,
                                                      VolatileFieldRegistry registry) {
         boolean volatileField = registry != null
-                ? registry.isWriteVolatile(data.getPath(), "$." + field)
+                ? registry.isWriteVolatile(data.getPath(), VolatileFieldRegistry.appendObjectKey("$", field))
                 : VolatileFieldRegistry.isHeuristicVolatileField(field);
         if (required.contains(field) || volatileField) {
             return false;
@@ -279,7 +279,7 @@ public class PatchOmittedFieldsClobberFuzzer implements Fuzzer {
     }
 
     private void reportPossibleClobber(FuzzingData data, PartialPatchPlan plan, String rawBody) {
-        String omittedPath = "$." + plan.omittedField();
+        String omittedPath = VolatileFieldRegistry.appendObjectKey("$", plan.omittedField());
         if (!volatileFieldRegistry.isLearnedStable(data.getPath(), omittedPath)) {
             volatileFieldRegistry.probe(data.getPath(), rawBody, () -> replayGet(data, plan.path()));
         }

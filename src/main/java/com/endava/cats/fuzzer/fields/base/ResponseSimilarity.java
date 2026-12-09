@@ -156,7 +156,7 @@ public final class ResponseSimilarity {
             return;
         }
         for (Map.Entry<String, JsonElement> entry : object.entrySet()) {
-            String childPath = path + "." + entry.getKey();
+            String childPath = VolatileFieldRegistry.appendObjectKey(path, entry.getKey());
             if (!volatilePaths.contains(childPath)
                     && !VolatileFieldRegistry.isHeuristicVolatileField(entry.getKey())) {
                 collectJsonTokens(childPath, entry.getValue(), bag, volatilePaths);

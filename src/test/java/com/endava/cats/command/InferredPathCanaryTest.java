@@ -17,6 +17,56 @@ import java.util.List;
 @QuarkusTest
 class InferredPathCanaryTest {
 
+    @Test
+    void shouldTreatHardNotFoundResponsesAsEquivalentAndKeepMissingEvidenceInconclusive() {
+        CanaryBaseline lostResponse = InferredPathCanary.fromResponse(null, null);
+        CatsResponse notFound = CatsResponse.builder().responseCode(404).body("Not found").build();
+        CatsResponse noContent = CatsResponse.builder().responseCode(204).build();
+
+        Assertions.assertThat(lostResponse.allowedMethods()).isEmpty();
+        Assertions.assertThat(lostResponse.is2xx()).isFalse();
+        Assertions.assertThat(InferredPathCanary.matchesCanary(notFound, "/example", lostResponse)).isTrue();
+        Assertions.assertThat(InferredPathCanary.matchesCanary(noContent, "/example", lostResponse)).isFalse();
+        Assertions.assertThat(InferredPathCanary.matchesCanary(null, "/example", lostResponse)).isFalse();
+        Assertions.assertThat(InferredPathCanary.matchesCanary(notFound, "/example", null)).isFalse();
+        Assertions.assertThat(InferredPathCanary.isUnexpectedHtmlFallback(notFound, false)).isFalse();
+        Assertions.assertThat(InferredPathCanary.isUnexpectedHtmlFallback(null, false)).isFalse();
+    }
+
+    @Test
+    void shouldDistinguishPlainTextFallbacksFromResponsesWithDifferentMediaTypes() {
+        CatsResponse text = CatsResponse.builder().responseCode(200).responseContentType("text/plain").body("Fallback page").build();
+        CatsResponse differentType = CatsResponse.builder().responseCode(200).responseContentType("application/json")
+                .body("Fallback page").build();
+        CanaryBaseline baseline = InferredPathCanary.fromResponse(text, null);
+
+        Assertions.assertThat(baseline.is2xx()).isTrue();
+        Assertions.assertThat(InferredPathCanary.matchesCanary(text, null, baseline)).isTrue();
+        Assertions.assertThat(InferredPathCanary.matchesCanary(differentType, null, baseline)).isFalse();
+    }
+
+    @Test
+    void shouldIgnoreHtmlDeclaredOnlyForErrorsOrInMissingContracts() {
+        OpenAPI errorOnly = new OpenAPIV3Parser().readContents("""
+                openapi: 3.0.3
+                info: { title: Error pages, version: 1.0.0 }
+                paths:
+                  /example:
+                    get:
+                      responses:
+                        '204': { description: ok }
+                        '404':
+                          description: missing
+                          content:
+                            text/html:
+                              schema: { type: string }
+                """).getOpenAPI();
+
+        Assertions.assertThat(InferredPathCanary.contractDeclaresHtmlResponses(errorOnly)).isFalse();
+        Assertions.assertThat(InferredPathCanary.contractDeclaresHtmlResponses(new OpenAPI())).isFalse();
+        Assertions.assertThat(InferredPathCanary.contractDeclaresHtmlResponses(null)).isFalse();
+    }
+
     @ParameterizedTest
     @CsvSource({
             "/routes/{routeOwner}/rules, /routes/{routeOwner}/__cats_nonexistent_probe_9f3a__",

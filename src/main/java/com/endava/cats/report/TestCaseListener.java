@@ -46,7 +46,6 @@ import com.endava.cats.util.AnsiUtils;
 import com.endava.cats.util.CatsUtil;
 import com.endava.cats.util.ConsoleUtils;
 import com.endava.cats.util.ContentTypeUtils;
-import com.endava.cats.util.CyclingCharIterator;
 import com.endava.cats.util.KeyValuePair;
 import com.endava.cats.util.SensitiveDataPolicy;
 import com.endava.cats.util.WordUtils;
@@ -68,14 +67,11 @@ import org.slf4j.event.Level;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Instant;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.Deque;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -99,7 +95,6 @@ import static com.endava.cats.model.CatsTestCase.SKIP_REPORTING;
 @ApplicationScoped
 @DryRun
 public class TestCaseListener {
-    private static final CyclingCharIterator cycle = new CyclingCharIterator('\\', '\\', '\\', '|', '|', '|', '/', '/', '/', '-', '-', '-');
     private static final String DEFAULT = "*******";
     static final String ID = "id";
     private static final String FUZZER_KEY = "fuzzerKey";
@@ -135,6 +130,8 @@ public class TestCaseListener {
     NamingArguments namingArguments;
     final BaselineFailureRegistry baselineFailureRegistry = new BaselineFailureRegistry();
     private boolean reportingInitialized;
+    private boolean diagnosticOnlyMode;
+    private List<String> addedOperations = List.of();
     private Consumer<String> beforeDeleteTestCallback;
     final List<CatsTestCaseSummary> testCaseSummaryDetails = new ArrayList<>();
     final List<CatsTestCaseExecutionSummary> testCaseExecutionDetails = new ArrayList<>();
@@ -146,8 +143,7 @@ public class TestCaseListener {
     @ConfigProperty(name = "app.timestamp", defaultValue = "1-1-1")
     String appBuildTime;
 
-    private final Deque<String> runPerPathListener = new ArrayDeque<>();
-    private final Set<String> noColorRenderedPaths = new HashSet<>();
+    private final ConsoleProgressRenderer consoleProgressRenderer;
 
     /**
      * Constructs a TestCaseListener with the provided dependencies and configuration.
@@ -178,6 +174,7 @@ public class TestCaseListener {
         this.executionStopController = executionStopController;
         this.executionSummaryProvider = executionSummaryProvider;
         this.responseSchemaValidator = new ResponseSchemaValidator();
+        this.consoleProgressRenderer = new ConsoleProgressRenderer(reportingArguments, er);
     }
 
     private static String replaceBrackets(String message, Object... params) {
@@ -213,7 +210,7 @@ public class TestCaseListener {
      * @param path the path for which fuzzing has been completed
      */
     public void afterFuzz(String path) {
-        this.notifySummaryObservers(path, '✔');
+        this.notifySummaryObservers(path);
         executionEventPublisher.publish(new CatsExecutionEvent.FuzzerCompleted(Instant.now(),
                 MDC.get(FUZZER_KEY), path, MDC.get(HTTP_METHOD)));
 
@@ -225,6 +222,23 @@ public class TestCaseListener {
 
     public void setBeforeDeleteTestCallback(Consumer<String> beforeDeleteTestCallback) {
         this.beforeDeleteTestCallback = beforeDeleteTestCallback;
+    }
+
+    /**
+     * Enables or disables diagnostic-only reporting for unchanged {@code SEED_ONLY} upstream producers
+     * during {@code --changedSince} runs so their failures are reported as {@code info} context without
+     * failing the PR quality gate.
+     */
+    public void setDiagnosticOnlyMode(boolean diagnosticOnlyMode) {
+        this.diagnosticOnlyMode = diagnosticOnlyMode;
+    }
+
+    /**
+     * Records operations known to be newly added in this run (from {@code --changedSince}) so baseline
+     * comparison classifies findings on them as {@code NEW} instead of {@code NOT_COMPARABLE}.
+     */
+    public void setAddedOperations(List<String> addedOperations) {
+        this.addedOperations = addedOperations == null ? List.of() : List.copyOf(addedOperations);
     }
 
     /**
@@ -569,6 +583,9 @@ public class TestCaseListener {
                         + ConsoleUtils.SEPARATOR + "E " + executionStatisticsListener.getErrors()
                         + ", W " + executionStatisticsListener.getWarns()
                         + ", S " + executionStatisticsListener.getSuccess(), ' ');
+            } else if (!filterArguments.isDryRun() && reportingArguments.isColor() && globalContext.getCatsConfiguration() != null) {
+                consoleProgressRenderer.onTestTick(currentTestCase.getContractPath(), MDC.get(FUZZER),
+                        globalContext.getCatsConfiguration().pathsToRun());
             }
             logger.info(SEPARATOR);
             CatsExecutionCancelledException.check();
@@ -651,55 +668,30 @@ public class TestCaseListener {
     }
 
     /**
+     * Notifies summary observers that a new execution wave has started.
+     *
+     * @param waveIndex  1-based index of the starting wave
+     * @param totalWaves total number of waves planned for this run
+     * @param waveName   human-readable wave name (e.g. {@code Seed}, {@code Coverage}, {@code Crash}, {@code Full})
+     */
+    public void notifySummaryWaveStarted(int waveIndex, int totalWaves, String waveName) {
+        if (globalContext.getCatsConfiguration() == null) {
+            return;
+        }
+        consoleProgressRenderer.onWaveStarted(waveIndex, totalWaves, waveName);
+    }
+
+    /**
      * Notifies summary observers about the progress of a specific path and HTTP method during the testing session.
      * If configured to display summaries in the console, this method renders the progress dynamically.
      *
      * @param path the path for which the progress is being reported
      */
     public void notifySummaryObservers(String path) {
-        notifySummaryObservers(path, cycle.next());
-    }
-
-    private void notifySummaryObservers(String path, char progressChar) {
-        if (!reportingArguments.isSummaryInConsole() || globalContext.getCatsConfiguration() == null) {
+        if (globalContext.getCatsConfiguration() == null) {
             return;
         }
-        if (!reportingArguments.isColor()) {
-            if (!runPerPathListener.contains(path)) {
-                String previous = runPerPathListener.peek();
-                if (previous != null && noColorRenderedPaths.add(previous)) {
-                    ConsoleUtils.renderNewRow(previous + ConsoleUtils.SEPARATOR + executionStatisticsListener.resultAsStringPerPath(previous), '✔');
-                }
-                runPerPathListener.push(path);
-            }
-            return;
-        }
-        String fuzzer = progressChar == '✔' ? "" : MDC.get(FUZZER) + " ";
-
-        if (runPerPathListener.contains(path)) {
-            int linesUp = linesUpFromBottom(path);
-            int pathIndex = runPerPathListener.size() - linesUp;
-            String prefix = progressChar == '✔' ? "" : AnsiUtils.blue("(" + pathIndex + "/" + globalContext.getCatsConfiguration().pathsToRun() + ") ");
-            String printPath = prefix + path + " " + fuzzer + ConsoleUtils.SEPARATOR + executionStatisticsListener.resultAsStringPerPath(path);
-            ConsoleUtils.renderSameRowAtOffset(printPath, progressChar, linesUp);
-        } else {
-            this.markPreviousPathAsDone();
-            runPerPathListener.push(path);
-            String prefix = AnsiUtils.blue("(" + runPerPathListener.size() + "/" + globalContext.getCatsConfiguration().pathsToRun() + ") ");
-            String printPath = prefix + path + " " + fuzzer + ConsoleUtils.SEPARATOR + executionStatisticsListener.resultAsStringPerPath(path);
-            ConsoleUtils.renderNewRow(printPath, progressChar);
-        }
-    }
-
-    private int linesUpFromBottom(String path) {
-        int index = 0;
-        for (String existing : runPerPathListener) {
-            if (existing.equals(path)) {
-                return index;
-            }
-            index++;
-        }
-        return 0;
+        consoleProgressRenderer.onProgress(path, MDC.get(FUZZER), globalContext.getCatsConfiguration().pathsToRun());
     }
 
     private void renderGlobalFuzzersStatistics() {
@@ -713,31 +705,8 @@ public class TestCaseListener {
         }
     }
 
-    private void markPreviousPathAsDone() {
-        if (!reportingArguments.isSummaryInConsole() || !reportingArguments.isColor()) {
-            return;
-        }
-        String previousPath = runPerPathListener.peek();
-        if (previousPath != null) {
-            String toRenderPreviousPath = previousPath + ConsoleUtils.SEPARATOR + executionStatisticsListener.resultAsStringPerPath(previousPath);
-            ConsoleUtils.renderSameRow(toRenderPreviousPath, '✔');
-        }
-    }
-
     private void markAllPathsAsDone() {
-        if (!reportingArguments.isSummaryInConsole()) {
-            return;
-        }
-        List<String> paths = new ArrayList<>(runPerPathListener);
-        for (int linesUp = paths.size() - 1; linesUp >= 0; linesUp--) {
-            String path = paths.get(linesUp);
-            String toRender = path + ConsoleUtils.SEPARATOR + executionStatisticsListener.resultAsStringPerPath(path);
-            if (reportingArguments.isColor()) {
-                ConsoleUtils.renderSameRowAtOffset(toRender, '✔', linesUp);
-            } else {
-                ConsoleUtils.renderNewRow(toRender, '✔');
-            }
-        }
+        consoleProgressRenderer.finishSession();
     }
 
     /**
@@ -757,13 +726,14 @@ public class TestCaseListener {
     public void startSession() {
         executionStatisticsListener.startSession();
         reportingInitialized = false;
+        diagnosticOnlyMode = false;
+        addedOperations = List.of();
         lastProblems = List.of();
         testCaseMap.clear();
         testCaseSummaryDetails.clear();
         testCaseExecutionDetails.clear();
         baselineFailureRegistry.clear();
-        runPerPathListener.clear();
-        noColorRenderedPaths.clear();
+        consoleProgressRenderer.reset();
         testCounter.set(0);
         MDC.remove(ID);
         MDC.put(ID_ANSI, this.getKeyDefault());
@@ -779,11 +749,21 @@ public class TestCaseListener {
             return;
         }
         ConsoleUtils.emptyLine();
-        logger.start("Starting {}-{}, build time {} UTC, platform {}",
-                AnsiUtils.green(appName),
-                AnsiUtils.green(appVersion),
-                AnsiUtils.green(appBuildTime),
-                AnsiUtils.green(osDetails));
+        String debugTag = reportingArguments.isDebug() ? " (debug: ALL)" : "";
+        if (reportingArguments.isPrintPerPathSummary()) {
+            logger.config("Starting {}-{}, build time {} UTC, platform {}",
+                    AnsiUtils.green(appName),
+                    AnsiUtils.green(appVersion),
+                    AnsiUtils.green(appBuildTime),
+                    AnsiUtils.green(osDetails));
+        } else {
+            logger.start("Starting {}-{}, build time {} UTC, platform {}{}",
+                    AnsiUtils.green(appName),
+                    AnsiUtils.green(appVersion),
+                    AnsiUtils.green(appBuildTime),
+                    AnsiUtils.green(osDetails),
+                    debugTag);
+        }
     }
 
     /**
@@ -831,11 +811,13 @@ public class TestCaseListener {
      * @return the immutable final execution summary shared by reports and presentation layers
      */
     public ExecutionSummary endSession() {
+        diagnosticOnlyMode = false;
         List<Problem> problems = prepareProblems();
         this.lastProblems = problems;
         evaluateBaselineIfConfigured(problems);
         ExecutionSummary executionSummary = executionSummaryProvider.snapshot();
         if (!reportingInitialized) {
+            consoleProgressRenderer.stopTicker();
             return executionSummary;
         }
         try {
@@ -846,8 +828,11 @@ public class TestCaseListener {
             testReportsGenerator.writeErrorsByReason(testCaseSummaryDetails);
             testReportsGenerator.writeTopFuzzers(testCaseSummaryDetails);
             testReportsGenerator.writePerformanceReport(testCaseExecutionDetails);
+            if (!addedOperations.isEmpty()) {
+                testReportsGenerator.setAddedOperations(addedOperations);
+            }
             testReportsGenerator.writeSummary(testCaseSummaryDetails, executionSummary, problems);
-            testReportsGenerator.printExecutionDetails(executionSummary);
+            testReportsGenerator.printExecutionDetails(executionSummary, problems);
             printBaselineComparisonIfConfigured();
             if (!reportingArguments.isConsoleOutputSuppressed()) {
                 writeRecordedErrorsIfPresent();
@@ -910,7 +895,8 @@ public class TestCaseListener {
         try {
             lastBaselineComparison = BaselineComparisonEngine.compareWithCurrent(
                     qg.getBaseline().toPath(), CatsTestReport.builder().problemKeyVersion(Problem.KEY_VERSION)
-                            .problems(problems).testCases(testCaseSummaryDetails).build(), qg.isFailOnNewWarnings());
+                            .problems(problems).testCases(testCaseSummaryDetails)
+                            .addedOperations(addedOperations).build(), qg.isFailOnNewWarnings());
             qg.setBaselineRegressionDetected(lastBaselineComparison.regression());
         } catch (IOException | UnsupportedReportException e) {
             reportBaselineUsageError(qg.getBaseline(), e);
@@ -954,6 +940,10 @@ public class TestCaseListener {
      * @param params  params needed by the message
      */
     void reportWarn(PrettyLogger logger, String message, Object... params) {
+        if (diagnosticOnlyMode) {
+            reportDiagnosticInfo(logger, null, message, params);
+            return;
+        }
         this.logger.debug("Reporting warn with message: {}", replaceBrackets(message, params));
         CatsTestCase testCase = currentTestCase();
         CatsResponse catsResponse = Optional.ofNullable(testCase.getResponse()).orElse(CatsResponse.empty());
@@ -1015,6 +1005,10 @@ public class TestCaseListener {
      * @param params  additional parameters to be formatted into the message
      */
     public void reportResultWarn(PrettyLogger logger, FuzzingData data, String reason, String message, Object... params) {
+        if (diagnosticOnlyMode) {
+            reportDiagnosticInfo(logger, reason, message, params);
+            return;
+        }
         if (namingArguments != null && namingArguments.isStrict()) {
             setResultReason(reason);
             this.reportError(logger, message, params);
@@ -1058,6 +1052,10 @@ public class TestCaseListener {
      * @param params  params needed by the message
      */
     void reportError(PrettyLogger logger, String message, Object... params) {
+        if (diagnosticOnlyMode) {
+            reportDiagnosticInfo(logger, null, message, params);
+            return;
+        }
         this.logger.debug("Reporting error with message: {}", replaceBrackets(message, params));
         CatsTestCase testCase = currentTestCase();
         CatsResponse catsResponse = Optional.ofNullable(testCase.getResponse()).orElse(CatsResponse.empty());
@@ -1194,6 +1192,10 @@ public class TestCaseListener {
     }
 
     void reportInfo(PrettyLogger logger, String message, Object... params) {
+        if (diagnosticOnlyMode) {
+            reportDiagnosticInfo(logger, null, message, params);
+            return;
+        }
         CatsTestCase testCase = currentTestCase();
         CatsResponse catsResponse = Optional.ofNullable(testCase.getResponse()).orElse(CatsResponse.empty());
         List<String> detectedKeyWords = testCase.getErrorLeaks();
@@ -1229,6 +1231,18 @@ public class TestCaseListener {
 
     private boolean shouldRecheckInfoResponse(CatsTestCase testCase) {
         return !ignoreArguments.isBlackbox() || testCase.getResultIgnoreDetails() == null;
+    }
+
+    private void reportDiagnosticInfo(PrettyLogger logger, String reason, String message, Object... params) {
+        if (reason != null) {
+            setResultReason(reason);
+        }
+        CatsTestCase testCase = currentTestCase();
+        testCase.setResultIgnoreDetails("SEED_ONLY");
+        String diagnosticMessage = "[SEED_ONLY producer diagnostic] " + message;
+        executionStatisticsListener.increaseSuccess(testCase.getContractPath());
+        logger.info(diagnosticMessage, params);
+        this.recordResult(diagnosticMessage, params, "success", logger);
     }
 
     private void reportInfo(PrettyLogger logger, CatsResultFactory.CatsResult catsResult, Object... params) {
@@ -1318,7 +1332,15 @@ public class TestCaseListener {
             CatsResultFactory.CatsResult noContentViolation = CatsResultFactory.createNoContentResponseWithBody(
                     response.getResponseCode(), response.getDeclaredContentLength(), response.getCapturedBodyBytes());
             this.reportResultWarn(logger, data, noContentViolation.reason(), noContentViolation.message());
-        } else if (assertions.isNotMatchingContentType() && !ignoreArguments.isIgnoreResponseContentTypeCheck()) {
+        } else {
+            reportContractResult(logger, data, response, expectedResultCode, assertions, schemaValidation);
+        }
+    }
+
+    private void reportContractResult(PrettyLogger logger, FuzzingData data, CatsResponse response,
+                                      ResponseCodeFamily expectedResultCode, ResponseAssertions assertions,
+                                      ResponseSchemaValidator.ValidationResult schemaValidation) {
+        if (assertions.isNotMatchingContentType() && !ignoreArguments.isIgnoreResponseContentTypeCheck()) {
             this.logger.debug("Response content type not matching contract");
             CatsResultFactory.CatsResult contentTypeNotMatching = CatsResultFactory.createNotMatchingContentType(data.getContentTypesByResponseCode(response.responseCodeAsString()), response.getResponseContentType());
             this.reportResultWarn(logger, data, contentTypeNotMatching.reason(), contentTypeNotMatching.message());

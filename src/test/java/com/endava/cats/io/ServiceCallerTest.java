@@ -6,6 +6,7 @@ import com.endava.cats.args.FilesArguments;
 import com.endava.cats.args.FilterArguments;
 import com.endava.cats.args.ProcessingArguments;
 import com.endava.cats.args.ReportingArguments;
+import com.endava.cats.auth.session.AccessOutcomeLedger;
 import com.endava.cats.auth.session.SessionHealthMonitor;
 import com.endava.cats.auth.wfc.WfcAuthProvider;
 import com.endava.cats.context.CatsGlobalContext;
@@ -228,7 +229,7 @@ class ServiceCallerTest {
         runtimeResourcePool = new RuntimeResourcePool(processingArguments, filesArguments);
         serviceCaller = new ServiceCaller(testCaseListener, filesArguments, authArguments, apiArguments, processingArguments,
                 reportingArguments, wfcAuthProvider, runtimeResourcePool, filterArguments,
-                new SessionHealthMonitor(wfcAuthProvider));
+                new SessionHealthMonitor(wfcAuthProvider), new AccessOutcomeLedger());
         ReflectionTestUtils.setField(apiArguments, "server", "http://localhost:" + wireMockServer.port());
         ReflectionTestUtils.setField(authArguments, "basicAuth", "user:password");
         ReflectionTestUtils.setField(authArguments, "wfcAuthFile", null);
@@ -289,7 +290,7 @@ class ServiceCallerTest {
                 new RuntimeResourcePool.ResolvedRequest(invocation.getArgument(1), null, List.of()));
         ServiceCaller caller = new ServiceCaller(testCaseListener, filesArguments, authArguments,
                 apiArguments, processingArguments, reportingArguments, wfcAuthProvider, resourcePool, filterArguments,
-                new SessionHealthMonitor(wfcAuthProvider));
+                new SessionHealthMonitor(wfcAuthProvider), new AccessOutcomeLedger());
         caller.initRateLimiter();
         caller.initHttpClient();
 
@@ -312,7 +313,7 @@ class ServiceCallerTest {
                 new RuntimeResourcePool.ResolvedHeaders(List.of(new KeyValuePair<>("If-Match", "\"version-7\"")), List.of()));
         ServiceCaller caller = new ServiceCaller(testCaseListener, filesArguments, authArguments,
                 apiArguments, processingArguments, reportingArguments, wfcAuthProvider, resourcePool, filterArguments,
-                new SessionHealthMonitor(wfcAuthProvider));
+                new SessionHealthMonitor(wfcAuthProvider), new AccessOutcomeLedger());
         caller.initRateLimiter();
         caller.initHttpClient();
 
@@ -335,7 +336,7 @@ class ServiceCallerTest {
                         Mockito.any(RuntimeResourcePool.ResolvedRequest.class));
         ServiceCaller caller = new ServiceCaller(testCaseListener, filesArguments, authArguments,
                 apiArguments, processingArguments, reportingArguments, wfcAuthProvider, failingPool, filterArguments,
-                new SessionHealthMonitor(wfcAuthProvider));
+                new SessionHealthMonitor(wfcAuthProvider), new AccessOutcomeLedger());
         caller.initRateLimiter();
         caller.initHttpClient();
 
@@ -356,7 +357,7 @@ class ServiceCallerTest {
         Mockito.when(queryAuthProvider.applyQueryParams(Mockito.anyString(), Mockito.any(), Mockito.any(), Mockito.any()))
                 .thenAnswer(invocation -> invocation.getArgument(0));
         ServiceCaller caller = new ServiceCaller(testCaseListener, filesArguments, authArguments, apiArguments,
-                processingArguments, reportingArguments, queryAuthProvider, runtimeResourcePool, filterArguments, monitor);
+                processingArguments, reportingArguments, queryAuthProvider, runtimeResourcePool, filterArguments, monitor, new AccessOutcomeLedger());
         caller.initRateLimiter();
         caller.initHttpClient();
 
@@ -519,7 +520,7 @@ class ServiceCallerTest {
         Mockito.when(resourcePool.enrich(Mockito.any(), Mockito.anyString())).thenReturn(resolved);
         ServiceCaller caller = new ServiceCaller(testCaseListener, filesArguments, authArguments,
                 apiArguments, processingArguments, reportingArguments, wfcAuthProvider, resourcePool, filterArguments,
-                new SessionHealthMonitor(wfcAuthProvider));
+                new SessionHealthMonitor(wfcAuthProvider), new AccessOutcomeLedger());
         caller.initHttpClient();
         caller.initRateLimiter();
 
@@ -2608,6 +2609,84 @@ class ServiceCallerTest {
         } finally {
             ReflectionTestUtils.setField(apiArguments, "server", previousServer);
         }
+    }
+
+    @Test
+    void shouldReportAnonymousIdentityWhenOptionsOrBootstrapRetryRecoversWithoutAuthentication(@TempDir Path tempDir) throws Exception {
+        Path wfcAuthFile = tempDir.resolve("wfc-options-retry.yml");
+        Files.writeString(wfcAuthFile, """
+                auth:
+                  - name: userA
+                    fixedHeaders:
+                      - name: Authorization
+                        value: Bearer secret-token
+                """);
+        ReflectionTestUtils.setField(authArguments, "wfcAuthFile", wfcAuthFile.toFile());
+        ReflectionTestUtils.setField(authArguments, "wfcAuthName", "userA");
+        serviceCaller.initHttpClient();
+        serviceCaller.initRateLimiter();
+
+        wireMockServer.stubFor(WireMock.options(WireMock.urlEqualTo("/options-retry"))
+                .withHeader("Authorization", WireMock.equalTo("Bearer secret-token"))
+                .willReturn(WireMock.unauthorized()));
+        wireMockServer.stubFor(WireMock.options(WireMock.urlEqualTo("/options-retry"))
+                .withHeader("Authorization", WireMock.absent())
+                .willReturn(WireMock.ok().withHeader("Allow", "GET, OPTIONS")));
+
+        wireMockServer.stubFor(WireMock.options(WireMock.urlEqualTo("/options-fail"))
+                .willReturn(WireMock.unauthorized()));
+
+        CatsResponse recoveredOptions = serviceCaller.call(ServiceData.builder()
+                .relativePath("/options-retry")
+                .contractPath("/options-retry")
+                .payload("")
+                .httpMethod(HttpMethod.OPTIONS)
+                .headers(Set.of())
+                .contentType("application/json")
+                .build());
+
+        Assertions.assertThat(recoveredOptions.getResponseCode()).isEqualTo(200);
+        ArgumentCaptor<String> identityCaptor = ArgumentCaptor.forClass(String.class);
+        Mockito.verify(testCaseListener, Mockito.times(2)).addIdentity(identityCaptor.capture());
+        Assertions.assertThat(identityCaptor.getAllValues()).containsExactly("userA", "anonymous");
+
+        ArgumentCaptor<CatsRequest> requestCaptor = ArgumentCaptor.forClass(CatsRequest.class);
+        Mockito.verify(testCaseListener, Mockito.times(2)).addRequest(requestCaptor.capture());
+        Assertions.assertThat(requestCaptor.getAllValues().getLast().getHeaders())
+                .noneMatch(header -> "Authorization".equalsIgnoreCase(header.getKey()));
+
+        Mockito.clearInvocations(testCaseListener);
+        CatsResponse failedOptions = serviceCaller.call(ServiceData.builder()
+                .relativePath("/options-fail")
+                .contractPath("/options-fail")
+                .payload("")
+                .httpMethod(HttpMethod.OPTIONS)
+                .headers(Set.of())
+                .contentType("application/json")
+                .build());
+
+        Assertions.assertThat(failedOptions.getResponseCode()).isEqualTo(401);
+        Mockito.verify(testCaseListener, Mockito.times(1)).addIdentity("userA");
+    }
+
+    @Test
+    void shouldHandleBodylessPostWithPrimitiveEmptyPayloadWithoutClassCast() {
+        serviceCaller.initHttpClient();
+        serviceCaller.initRateLimiter();
+        wireMockServer.stubFor(WireMock.post(WireMock.urlEqualTo("/version/v1/tan/teletan"))
+                .willReturn(WireMock.aResponse().withStatus(201).withBody("{\"value\":\"ABC1234\"}")));
+
+        CatsResponse response = serviceCaller.call(ServiceData.builder()
+                .relativePath("/version/v1/tan/teletan")
+                .contractPath("/version/v1/tan/teletan")
+                .payload("\"{}\"")
+                .httpMethod(HttpMethod.POST)
+                .sendsRequestBody(false)
+                .headers(Set.of())
+                .contentType("application/json")
+                .build());
+
+        Assertions.assertThat(response.getResponseCode()).isEqualTo(201);
     }
 
     private List<Long> configureInstantRetryPolicy() {

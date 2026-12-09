@@ -17,6 +17,25 @@ import java.util.List;
 class BaselineFailureRegistryTest {
 
     @Test
+    void shouldRequireAnIdentifiableBaselineWithAnHttpResponse() {
+        BaselineFailureRegistry registry = new BaselineFailureRegistry();
+        CatsTestCase unnamed = testCase("", "HappyPath", "error", "GET", "/orders", 500, "", "Database down");
+        CatsTestCase noResponse = testCase("Test 1", "HappyPath", "error", "GET", "/orders", 500, "", "Database down");
+        noResponse.setResponse(null);
+        CatsTestCase warning = testCase("Test 3", "RemoveFields", "warning", "GET", "/orders", 500, "", "Database down");
+
+        registry.recordOrAnnotate(null);
+        registry.recordOrAnnotate(unnamed);
+        registry.recordOrAnnotate(noResponse);
+        registry.recordOrAnnotate(warning);
+        Assertions.assertThat(warning.getSameErrorAsBaselineTest()).isNull();
+
+        registry.recordOrAnnotate(testCase("Test 2", "HappyPath", "error", "GET", "/orders", 500, "", "Database down"));
+        registry.recordOrAnnotate(warning);
+        Assertions.assertThat(warning.getSameErrorAsBaselineTest()).isEqualTo("Test 2");
+    }
+
+    @Test
     void shouldAnnotateFuzzedTestMatchingBaselineOperationStatusAndSignature() {
         BaselineFailureRegistry registry = new BaselineFailureRegistry();
         CatsTestCase baseline = testCase("Test 3", "HappyPath", "error", "POST", "/orders", 500,

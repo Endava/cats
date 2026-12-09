@@ -1,6 +1,8 @@
 package com.endava.cats.command;
 
 import com.endava.cats.command.model.ConfigOptions;
+import com.endava.cats.exception.CatsUsageException;
+import com.endava.cats.openapi.diff.SpecDiffModels.SpecDiffSummary;
 import com.endava.cats.util.AnsiUtils;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.OpenApiUtils;
@@ -17,11 +19,14 @@ import lombok.Getter;
 import org.apache.commons.lang3.StringUtils;
 import picocli.CommandLine;
 
+import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -60,6 +65,22 @@ public class AnalyzeCommand implements Runnable, CommandLine.IExitCodeGenerator 
             description = "The OpenAPI contract/spec to analyze.")
     String contract;
 
+    @CommandLine.Option(names = {"--overlay"}, split = ",",
+            description = "OpenAPI Overlay 1.0/1.1 YAML/JSON file(s) applied to the contract in supplied order.")
+    List<File> overlays;
+
+    @CommandLine.Option(names = {"--strictOverlay"},
+            description = "Fail with exit code 2 if any OpenAPI Overlay action target matches zero nodes.")
+    boolean strictOverlay;
+
+    @CommandLine.Option(names = {"--changedSince"},
+            description = "Diff the contract against a base OpenAPI spec (file, URL, or git:<ref>:<path>) and report PR blast radius and breaking changes.")
+    String changedSince;
+
+    @CommandLine.Option(names = {"--failOnBreakingChanges"},
+            description = "Exit with code 1 when --changedSince detects high-confidence breaking contract changes.")
+    boolean failOnBreakingChanges;
+
     @CommandLine.Option(names = {"--mermaid"},
             description = "Include a Mermaid.js flowchart of the resource producer-consumer dependency graph.")
     boolean mermaid;
@@ -77,13 +98,20 @@ public class AnalyzeCommand implements Runnable, CommandLine.IExitCodeGenerator 
     @Override
     public void run() {
         try {
-            OpenAPI openAPI = OpenApiUtils.readOpenApi(contract);
+            OpenAPI openAPI = OpenApiUtils.readOpenApi(
+                    contract, Optional.ofNullable(overlays).orElse(Collections.emptyList()), strictOverlay);
             if (openAPI == null || openAPI.getPaths() == null || openAPI.getPaths().isEmpty()) {
                 throw new IllegalArgumentException("Provided OpenAPI specification has no paths");
             }
-            lastReport = buildBlueprint(openAPI);
+            SpecDiffScope diffScope = StringUtils.isNotBlank(changedSince)
+                    ? SpecDiffScope.compute(changedSince, openAPI) : null;
+            lastReport = buildBlueprint(openAPI, diffScope != null ? diffScope.summary() : null);
             renderBlueprint(lastReport);
-            exitCode = CatsExitCode.OK;
+            exitCode = failOnBreakingChanges && diffScope != null && diffScope.hasBreakingChanges()
+                    ? CatsExitCode.FINDINGS : CatsExitCode.OK;
+        } catch (CatsUsageException e) {
+            logger.error("Invalid input for analyze: {}", e.getMessage());
+            exitCode = CatsExitCode.USAGE;
         } catch (IOException | RuntimeException e) {
             logger.error("Failed to analyze OpenAPI contract: {}", e.getMessage());
             exitCode = CatsExitCode.RUNTIME_ERROR;
@@ -91,6 +119,10 @@ public class AnalyzeCommand implements Runnable, CommandLine.IExitCodeGenerator 
     }
 
     BlueprintReport buildBlueprint(OpenAPI openAPI) {
+        return buildBlueprint(openAPI, null);
+    }
+
+    BlueprintReport buildBlueprint(OpenAPI openAPI, SpecDiffSummary specDiff) {
         OperationDependencyOrder.PathDependencyAnalysis depAnalysis =
                 OperationDependencyOrder.analyzePathDependencies(openAPI);
         List<ProducerConsumerChain> chains = new ArrayList<>();
@@ -123,7 +155,8 @@ public class AnalyzeCommand implements Runnable, CommandLine.IExitCodeGenerator 
                 List.copyOf(chains),
                 List.copyOf(orphanParameters),
                 recommendations,
-                mermaidDiagram);
+                mermaidDiagram,
+                specDiff);
     }
 
     private static OperationMetrics collectOperationMetrics(OpenAPI openAPI) {
@@ -323,6 +356,34 @@ public class AnalyzeCommand implements Runnable, CommandLine.IExitCodeGenerator 
             logger.noFormat(report.mermaidDiagram());
             logger.noFormat("```");
         }
+        renderSpecDiffSection(report.specDiff());
+    }
+
+    private void renderSpecDiffSection(SpecDiffSummary specDiff) {
+        if (specDiff == null) {
+            return;
+        }
+        logger.noFormat("");
+        logger.noFormat(AnsiUtils.bold("Spec Diff vs. {}:"), specDiff.base());
+        logger.noFormat("  Changed operations: {} ({} added, {} modified, {} removed)",
+                specDiff.changedOperations(), specDiff.added().size(), specDiff.modified().size(), specDiff.removed().size());
+        if (!specDiff.added().isEmpty()) {
+            logger.noFormat("  Added: {}", specDiff.added());
+        }
+        if (!specDiff.modified().isEmpty()) {
+            logger.noFormat("  Modified: {}", specDiff.modified());
+        }
+        if (!specDiff.removed().isEmpty()) {
+            logger.noFormat("  Removed: {}", specDiff.removed());
+        }
+        if (!specDiff.seedOnlyProducers().isEmpty()) {
+            logger.noFormat("  Upstream SEED_ONLY producers: {}", specDiff.seedOnlyProducers());
+        }
+        if (!specDiff.breakingChanges().isEmpty()) {
+            logger.noFormat(AnsiUtils.boldYellow("  Breaking changes ({}):"), specDiff.breakingChanges().size());
+            specDiff.breakingChanges().forEach(bc -> logger.noFormat("    - [{}] {} {}: {}",
+                    bc.category(), bc.method(), bc.path(), bc.description()));
+        }
     }
 
     private record OperationMetrics(int totalOperations, int opsWith2xxSchema, int opsWith4xxDocs) {
@@ -351,6 +412,6 @@ public class AnalyzeCommand implements Runnable, CommandLine.IExitCodeGenerator 
                                   String grade, ScoreBreakdown scoreBreakdown, List<String> executionOrder,
                                   List<ProducerConsumerChain> producerConsumerChains,
                                   List<String> orphanPathParameters, List<String> recommendations,
-                                  String mermaidDiagram) {
+                                  String mermaidDiagram, SpecDiffSummary specDiff) {
     }
 }

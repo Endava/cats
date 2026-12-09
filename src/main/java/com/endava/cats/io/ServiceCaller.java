@@ -107,6 +107,7 @@ public class ServiceCaller {
     public static final String CATS_REMOVE_FIELD = "cats_remove_field";
     private static final Object SUBSTITUTE_FOR_NULL = "SET_TO_NULL";
     private static final String CATS_HEADER_UUID = "X-Cats-Trace-Id";
+    private static final String URL_PATH_SEPARATOR = "/";
     private final PrettyLogger logger = PrettyLoggerFactory.getLogger(ServiceCaller.class);
     private final FilesArguments filesArguments;
     private final TestCaseListener testCaseListener;
@@ -123,13 +124,6 @@ public class ServiceCaller {
 
     private RateLimiter rateLimiter;
     private RateLimitRetryPolicy rateLimitRetryPolicy;
-
-    public ServiceCaller(TestCaseListener lr, FilesArguments filesArguments, AuthArguments authArguments, ApiArguments apiArguments, ProcessingArguments processingArguments,
-                         ReportingArguments reportingArguments, WfcAuthProvider wfcAuthProvider, RuntimeResourcePool runtimeResourcePool, FilterArguments filterArguments,
-                         SessionHealthMonitor sessionHealthMonitor) {
-        this(lr, filesArguments, authArguments, apiArguments, processingArguments, reportingArguments,
-                wfcAuthProvider, runtimeResourcePool, filterArguments, sessionHealthMonitor, new AccessOutcomeLedger());
-    }
 
     /**
      * Constructs a new {@code ServiceCaller} with the specified parameters.
@@ -338,12 +332,21 @@ public class ServiceCaller {
                         hasIntactCredentials(data));
             }
             this.recordAccessOutcome(data, catsRequest, response, requestIdentity, resolvedRequest.pathParamsPayload());
+            CatsRequest effectiveRequest = catsRequest;
             if (shouldRetryWithoutAuthentication(data, catsRequest, response)) {
-                response = retryWithoutAuthentication(catsRequest, data, response);
+                RetryOutcome retried = retryWithoutAuthentication(catsRequest, data, response);
+                effectiveRequest = retried.request();
+                response = retried.response();
+                if (retried.retried()) {
+                    AccessOutcomeLedger.Identity retryIdentity = classifyRequestIdentity(data, effectiveRequest);
+                    this.recordRetriedRequestIdentity(retryIdentity);
+                    this.recordAccessOutcome(data, effectiveRequest, response, retryIdentity,
+                            resolvedRequest.pathParamsPayload());
+                }
             }
 
             this.recordResponse(response);
-            this.observeRuntimeResources(data, catsRequest, response, resolvedRequest);
+            this.observeRuntimeResources(data, effectiveRequest, response, resolvedRequest);
             return response;
         } catch (IOException | IllegalStateException e) {
             this.discardRuntimeCorrelations(resolvedRequest);
@@ -397,7 +400,7 @@ public class ServiceCaller {
                 && catsRequest.getHeaders().stream().anyMatch(header -> this.isAuthenticationHeader(header.getKey()));
     }
 
-    private CatsResponse retryWithoutAuthentication(CatsRequest catsRequest, ServiceData data,
+    private RetryOutcome retryWithoutAuthentication(CatsRequest catsRequest, ServiceData data,
                                                     CatsResponse initialResponse) throws IOException {
         List<KeyValuePair<String, Object>> unauthenticatedHeaders = catsRequest.getHeaders().stream()
                 .filter(header -> !this.isAuthenticationHeader(header.getKey()))
@@ -409,13 +412,26 @@ public class ServiceCaller {
         boolean recovered = ResponseCodeFamily.is2xxCode(retryResponse.getResponseCode())
                 || (data.getHttpMethod() == HttpMethod.OPTIONS && retryResponse.getHeader("Allow") != null);
         if (!recovered) {
-            return initialResponse;
+            return new RetryOutcome(catsRequest, initialResponse, false);
         }
         if (HttpMethod.requiresBody(data.getHttpMethod()) && wfcAuthProvider != null) {
             wfcAuthProvider.recordUnauthenticatedBootstrapSuccess();
         }
         this.recordRequest(retryRequest);
-        return retryResponse;
+        return new RetryOutcome(retryRequest, retryResponse, true);
+    }
+
+    private void recordRetriedRequestIdentity(AccessOutcomeLedger.Identity identity) {
+        if (identity instanceof AccessOutcomeLedger.Identity.Identified(String name)) {
+            testCaseListener.addIdentity(name);
+        } else if (identity.isAnonymous()) {
+            testCaseListener.addIdentity(identity.label());
+        } else {
+            testCaseListener.addIdentity(null);
+        }
+    }
+
+    private record RetryOutcome(CatsRequest request, CatsResponse response, boolean retried) {
     }
 
     private boolean isCredentialOrMethodMutation(RequestTarget target) {
@@ -442,8 +458,8 @@ public class ServiceCaller {
     }
 
     private void recordRequestIdentity(ServiceData data, AccessOutcomeLedger.Identity identity) {
-        if (identity instanceof AccessOutcomeLedger.Identity.Identified identified) {
-            testCaseListener.addIdentity(identified.name());
+        if (identity instanceof AccessOutcomeLedger.Identity.Identified(String name)) {
+            testCaseListener.addIdentity(name);
         } else if (identity.isAnonymous() && hasConfiguredAuthentication(data)) {
             testCaseListener.addIdentity(identity.label());
         }
@@ -524,7 +540,7 @@ public class ServiceCaller {
                         .toList();
         Map<String, String> pathParamValues = extractPathParamValues(contractPath, catsRequest.getUrl());
         boolean unmodified = !data.hasDeclaredMutation() && data.isAddUserHeaders() && data.getSkippedHeaders().isEmpty();
-        accessOutcomeLedger.record(new AccessOutcomeLedger.Observation(
+        accessOutcomeLedger.recordObservation(new AccessOutcomeLedger.Observation(
                 new AccessOutcomeLedger.Operation(contractPath, data.getHttpMethod()),
                 identity,
                 response.getResponseCode(),
@@ -551,7 +567,7 @@ public class ServiceCaller {
                 return Map.of();
             }
             String basePath = extractServerBasePath(apiArguments.getServer());
-            String relativePath = !basePath.isEmpty() && rawPath.startsWith(basePath + "/")
+            String relativePath = !basePath.isEmpty() && rawPath.startsWith(basePath + URL_PATH_SEPARATOR)
                     ? rawPath.substring(basePath.length()) : rawPath;
             return matchPathTemplateValues(contractPath, relativePath);
         } catch (IllegalArgumentException _) {
@@ -1151,10 +1167,14 @@ public class ServiceCaller {
     }
 
     private String replacePathParams(String path, String processedPayload, ServiceData data) {
+        Set<String> pathVariables = OpenApiUtils.getPathVariables(path);
+        if (pathVariables.isEmpty()) {
+            return path;
+        }
         String payloadAsJson = JsonUtils.parseOrConvertToJsonElement(processedPayload).toString();
         String currentPath = path;
 
-        for (String pathVariable : OpenApiUtils.getPathVariables(path)) {
+        for (String pathVariable : pathVariables) {
             Object pathElementValue = JsonUtils.getVariableFromJson(payloadAsJson, pathVariable);
             data.getPathParams().add(pathVariable);
             currentPath = currentPath.replace("{" + pathVariable + "}",
@@ -1186,6 +1206,9 @@ public class ServiceCaller {
     private List<KeyValuePair<String, String>> buildQueryParameters(String payload, ServiceData data) {
         List<KeyValuePair<String, String>> queryParams = new ArrayList<>();
         JsonElement jsonElement = JsonUtils.parseOrConvertToJsonElement(payload);
+        if (!jsonElement.isJsonObject()) {
+            return queryParams;
+        }
         Map<String, QueryParameterSerialization> serializations = Optional.ofNullable(data.getQueryParameterSerializations())
                 .orElseGet(Collections::emptyMap);
 

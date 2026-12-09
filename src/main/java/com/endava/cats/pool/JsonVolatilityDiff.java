@@ -1,81 +1,100 @@
 package com.endava.cats.pool;
 
-import com.endava.cats.util.JsonUtils;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParseException;
 import com.google.gson.JsonPrimitive;
 import org.apache.commons.lang3.StringUtils;
 
 import java.math.BigDecimal;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 /**
- * Pure JSON flattening and multiset path diffing used by {@link VolatileFieldRegistry}.
- * Object keys are joined with {@code .} and array indices collapse to {@code []}; unordered arrays are compared
- * as multisets per normalized path so element permutation noise does not trigger false volatility.
+ * Facade for JSON path formatting, 2-way structural volatility diffing, and 3-way persistence checks used by
+ * {@link VolatileFieldRegistry}. Delegates snapshot building to {@link JsonSnapshot}, array element pairing to
+ * {@link JsonSnapshotMatcher}, and 3-way persistence comparison to {@link JsonPersistentDiff}.
  */
 final class JsonVolatilityDiff {
-    static final int MAX_BODY_LENGTH = 32_768;
-    private static final int MAX_DEPTH = 16;
+    static final int MAX_BODY_LENGTH = JsonSnapshot.MAX_BODY_LENGTH;
 
     private JsonVolatilityDiff() {
     }
 
     /**
-     * Parses a JSON object or array body into normalized path multisets.
+     * Parses a JSON object or array body into a canonical snapshot bounded by {@link #MAX_BODY_LENGTH}.
      *
      * @param body raw JSON response body
-     * @return map of normalized JSON path to value-token multiset, or empty when not a valid JSON container
+     * @return canonical snapshot, or empty when not a valid JSON container within the passive size bound
      */
-    static Optional<Map<String, Map<String, Integer>>> flatten(String body) {
-        return parseContainer(body).map(root -> {
-            Map<String, Map<String, Integer>> result = new LinkedHashMap<>();
-            collect("$", root, 0, result);
-            return result;
-        });
+    static Optional<JsonSnapshot.SnapshotNode> snapshot(String body) {
+        return JsonSnapshot.parse(body, MAX_BODY_LENGTH);
     }
 
     /**
-     * Diffs two flattened JSON snapshots into differing and equal normalized paths.
+     * Parses a complete JSON object or array body into a canonical snapshot without the passive cache length bound.
+     *
+     * @param body raw JSON response body
+     * @return canonical snapshot, or empty when not a valid JSON container
+     */
+    static Optional<JsonSnapshot.SnapshotNode> snapshotFull(String body) {
+        return JsonSnapshot.parse(body, Integer.MAX_VALUE);
+    }
+
+    /**
+     * Diffs two canonical JSON snapshots into differing, equal, and volatility-candidate normalized paths.
      *
      * @param first  earlier snapshot
      * @param second later snapshot
-     * @return differing and equal paths across the union of both snapshots
+     * @return differing, equal, and paired volatility-candidate paths across both snapshots
      */
-    static DiffResult diff(Map<String, Map<String, Integer>> first, Map<String, Map<String, Integer>> second) {
-        Set<String> allPaths = new LinkedHashSet<>(first.keySet());
-        allPaths.addAll(second.keySet());
+    static DiffResult diff(JsonSnapshot.SnapshotNode first, JsonSnapshot.SnapshotNode second) {
         Set<String> differing = new LinkedHashSet<>();
+        Set<String> unmatchedDiffering = new LinkedHashSet<>();
         Set<String> equal = new LinkedHashSet<>();
-        for (String path : allPaths) {
-            if (Objects.equals(first.get(path), second.get(path))) {
-                equal.add(path);
-            } else {
-                differing.add(path);
-            }
-        }
-        return new DiffResult(Set.copyOf(differing), Set.copyOf(equal));
+        diffNode("$", first, second, new DiffContext(differing, unmatchedDiffering, equal));
+        Set<String> allDiffering = new LinkedHashSet<>(differing);
+        allDiffering.addAll(unmatchedDiffering);
+        equal.removeAll(allDiffering);
+        return new DiffResult(Set.copyOf(allDiffering), Set.copyOf(equal), Set.copyOf(differing));
     }
 
     /**
-     * Flattens and diffs two JSON bodies.
+     * Performs a 3-way structural comparison of {@code beforeBody}, {@code afterBody}, and {@code probeBody}
+     * pivoted on the shared {@code afterBody} snapshot tree.
+     *
+     * @param beforeBody  response body before the repeated operation
+     * @param afterBody   response body after the repeated operation
+     * @param probeBody   response body from an immediate follow-up confirmation read
+     * @param ignoredPath predicate matching paths already known to be write-volatile before the confirmation read
+     * @return persistent differing paths, or empty if any body is not a valid JSON container
+     */
+    static Optional<Set<String>> persistentDiffs(String beforeBody, String afterBody, String probeBody,
+                                                 Predicate<String> ignoredPath) {
+        return JsonPersistentDiff.persistentDiffs(beforeBody, afterBody, probeBody, ignoredPath);
+    }
+
+    /**
+     * Parses and diffs two JSON bodies.
      *
      * @param firstBody  earlier JSON body
      * @param secondBody later JSON body
      * @return diff result when both bodies are valid JSON containers
      */
     static Optional<DiffResult> diffBodies(String firstBody, String secondBody) {
-        Optional<Map<String, Map<String, Integer>>> first = flatten(firstBody);
-        Optional<Map<String, Map<String, Integer>>> second = flatten(secondBody);
+        Optional<JsonSnapshot.SnapshotNode> first = snapshotFull(firstBody);
+        Optional<JsonSnapshot.SnapshotNode> second = snapshotFull(secondBody);
         if (first.isEmpty() || second.isEmpty()) {
             return Optional.empty();
         }
@@ -89,7 +108,7 @@ final class JsonVolatilityDiff {
      * @return map of normalized path to observed primitive strings
      */
     static Map<String, Set<String>> primitiveStringsByPath(String body) {
-        return parseContainer(body).map(root -> {
+        return JsonSnapshot.parseContainer(body, MAX_BODY_LENGTH).map(root -> {
             Map<String, Set<String>> values = new LinkedHashMap<>();
             collectPrimitiveStrings("$", root, 0, values);
             return values;
@@ -141,6 +160,10 @@ final class JsonVolatilityDiff {
         return trimmed.startsWith("$") ? trimmed : "$." + trimmed;
     }
 
+    static boolean isSyntheticLengthPath(String path) {
+        return path != null && path.endsWith("#length");
+    }
+
     /**
      * Extracts the leaf property name from a normalized JSON path.
      *
@@ -148,15 +171,25 @@ final class JsonVolatilityDiff {
      * @return leaf key without array brackets, or empty string
      */
     static String leafKey(String normalizedPath) {
-        String stripped = normalizedPath;
-        while (stripped.endsWith("[]")) {
-            stripped = stripped.substring(0, stripped.length() - 2);
+        if (isSyntheticLengthPath(normalizedPath)) {
+            return "";
+        }
+        String stripped = stripTrailingArraySegments(normalizedPath);
+        if (stripped.endsWith("']")) {
+            int bracketStart = findMatchingBracketKeyStart(stripped);
+            if (bracketStart >= 0) {
+                return unescapeBracketKey(stripped.substring(bracketStart + 2, stripped.length() - 2));
+            }
         }
         int lastDot = stripped.lastIndexOf('.');
         if (lastDot >= 0 && lastDot + 1 < stripped.length()) {
             return stripped.substring(lastDot + 1);
         }
         return stripped.startsWith("$") ? stripped.substring(1) : stripped;
+    }
+
+    static String appendObjectKey(String parentPath, String key) {
+        return isSimpleKey(key) ? parentPath + "." + key : parentPath + "['" + escapeBracketKey(key) + "']";
     }
 
     static String canonicalComparable(String raw) {
@@ -172,100 +205,232 @@ final class JsonVolatilityDiff {
         }
     }
 
-    private static Optional<JsonElement> parseContainer(String body) {
-        if (StringUtils.isBlank(body) || body.length() > MAX_BODY_LENGTH) {
-            return Optional.empty();
+    private static String stripTrailingArraySegments(String path) {
+        String stripped = path;
+        while (stripped.endsWith("[]")) {
+            stripped = stripped.substring(0, stripped.length() - 2);
         }
-        String trimmed = body.trim();
-        if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
-            return Optional.empty();
+        return stripped;
+    }
+
+    private static boolean isSimpleKey(String key) {
+        if (key.isEmpty()) {
+            return false;
         }
-        try {
-            JsonElement parsed = JsonUtils.JSON_STRICT_PARSER.fromJson(trimmed, JsonElement.class);
-            if (parsed == null || (!parsed.isJsonObject() && !parsed.isJsonArray())) {
-                return Optional.empty();
+        for (int i = 0; i < key.length(); i++) {
+            char ch = key.charAt(i);
+            if (ch == '.' || ch == '[' || ch == ']' || ch == '\'' || ch == '"'
+                    || ch == '\\' || ch == '$' || ch == '#' || Character.isWhitespace(ch)) {
+                return false;
             }
-            return Optional.of(parsed);
-        } catch (JsonParseException | IllegalStateException _) {
-            return Optional.empty();
+        }
+        return true;
+    }
+
+    private static String escapeBracketKey(String key) {
+        return key.replace("\\", "\\\\").replace("'", "\\'");
+    }
+
+    private static String unescapeBracketKey(String escaped) {
+        StringBuilder out = new StringBuilder(escaped.length());
+        for (int i = 0; i < escaped.length(); i++) {
+            char ch = escaped.charAt(i);
+            out.append(ch == '\\' && i + 1 < escaped.length() ? escaped.charAt(++i) : ch);
+        }
+        return out.toString();
+    }
+
+    private static int findMatchingBracketKeyStart(String path) {
+        for (int i = path.length() - 3; i >= 1; i--) {
+            if (path.charAt(i) == '\'' && path.charAt(i - 1) == '[' && !isEscaped(path, i)) {
+                return i - 1;
+            }
+        }
+        return -1;
+    }
+
+    private static boolean isEscaped(String text, int index) {
+        int backslashes = 0;
+        for (int i = index - 1; i >= 0 && text.charAt(i) == '\\'; i--) {
+            backslashes++;
+        }
+        return (backslashes & 1) == 1;
+    }
+
+    private static void diffNode(String path, JsonSnapshot.SnapshotNode first,
+                                 JsonSnapshot.SnapshotNode second, DiffContext ctx) {
+        if (first.canonicalKey().equals(second.canonicalKey())) {
+            collectLeafPaths(path, first, ctx.equal());
+            return;
+        }
+        if (first instanceof JsonSnapshot.Obj firstObj && second instanceof JsonSnapshot.Obj secondObj) {
+            diffObjects(path, firstObj, secondObj, ctx);
+        } else if (first instanceof JsonSnapshot.Arr firstArr && second instanceof JsonSnapshot.Arr secondArr) {
+            diffArrays(path, firstArr, secondArr, ctx);
+        } else {
+            diffMismatchedNodes(path, first, second, ctx);
         }
     }
 
-    private static void collect(String path, JsonElement element, int depth, Map<String, Map<String, Integer>> out) {
-        if (depth > MAX_DEPTH) {
-            return;
+    private static void diffMismatchedNodes(String path, JsonSnapshot.SnapshotNode first,
+                                            JsonSnapshot.SnapshotNode second, DiffContext ctx) {
+        if (JsonSnapshot.isNonEmptyArray(first) || JsonSnapshot.isNonEmptyArray(second)) {
+            ctx.differing().add(path + "#length");
         }
-        if (element == null || element.isJsonNull()) {
-            addToken(out, path, "null");
-        } else if (element instanceof JsonPrimitive primitive) {
-            addToken(out, path, primitiveToken(primitive));
-        } else if (element instanceof JsonArray array) {
-            collectArray(path, array, depth, out);
-        } else if (element instanceof JsonObject object) {
-            collectObject(path, object, depth, out);
+        collectLeafPaths(path, first, ctx.differing());
+        collectLeafPaths(path, second, ctx.differing());
+    }
+
+    private static void diffObjects(String path, JsonSnapshot.Obj first, JsonSnapshot.Obj second, DiffContext ctx) {
+        Set<String> allKeys = new LinkedHashSet<>(first.fields().keySet());
+        allKeys.addAll(second.fields().keySet());
+        for (String key : allKeys) {
+            String childPath = appendObjectKey(path, key);
+            JsonSnapshot.SnapshotNode firstVal = first.fields().get(key);
+            JsonSnapshot.SnapshotNode secondVal = second.fields().get(key);
+            if (firstVal == null || secondVal == null) {
+                JsonSnapshot.SnapshotNode present = firstVal != null ? firstVal : secondVal;
+                recordMissingSubtreeArrays(childPath, present, ctx.differing()::add);
+                collectLeafPaths(childPath, present, ctx.differing());
+            } else {
+                diffNode(childPath, firstVal, secondVal, ctx);
+            }
         }
     }
 
-    private static void collectArray(String path, JsonArray array, int depth, Map<String, Map<String, Integer>> out) {
-        if (array.isEmpty()) {
-            addToken(out, path, "arr:empty");
-            return;
+    private static void recordMissingSubtreeArrays(String path, JsonSnapshot.SnapshotNode presentNode,
+                                                   Consumer<String> recorder) {
+        switch (presentNode) {
+            case JsonSnapshot.Arr _ -> recorder.accept(path + "#length");
+            case JsonSnapshot.Obj obj -> obj.fields().forEach((key, value) ->
+                    recordMissingSubtreeArrays(appendObjectKey(path, key), value, recorder));
+            case JsonSnapshot.Primitive _ -> {
+                // Primitive keys are already represented directly by collectLeafPaths
+            }
+        }
+    }
+
+    private static void diffArrays(String path, JsonSnapshot.Arr first, JsonSnapshot.Arr second, DiffContext ctx) {
+        if (first.elements().size() != second.elements().size()) {
+            ctx.differing().add(path + "#length");
         }
         String itemPath = path + "[]";
-        for (JsonElement item : array) {
-            collect(itemPath, item, depth + 1, out);
+        Map<String, Deque<JsonSnapshot.SnapshotNode>> remainingSecond = new LinkedHashMap<>();
+        for (JsonSnapshot.SnapshotNode item : second.elements()) {
+            remainingSecond.computeIfAbsent(item.canonicalKey(), _ -> new ArrayDeque<>()).addLast(item);
+        }
+        List<JsonSnapshot.SnapshotNode> unmatchedFirst = matchExactElements(
+                itemPath, first.elements(), remainingSecond, ctx.equal());
+        List<JsonSnapshot.SnapshotNode> unmatchedSecond = remainingSecond.values().stream()
+                .flatMap(Deque::stream).toList();
+        diffUnmatchedArrayElements(itemPath, unmatchedFirst, unmatchedSecond, ctx);
+    }
+
+    private static List<JsonSnapshot.SnapshotNode> matchExactElements(
+            String itemPath, List<JsonSnapshot.SnapshotNode> first,
+            Map<String, Deque<JsonSnapshot.SnapshotNode>> remainingSecond, Set<String> equal) {
+        List<JsonSnapshot.SnapshotNode> unmatched = new ArrayList<>();
+        for (JsonSnapshot.SnapshotNode item : first) {
+            Deque<JsonSnapshot.SnapshotNode> bucket = remainingSecond.get(item.canonicalKey());
+            if (bucket != null && !bucket.isEmpty()) {
+                bucket.removeFirst();
+                collectLeafPaths(itemPath, item, equal);
+            } else {
+                unmatched.add(item);
+            }
+        }
+        return unmatched;
+    }
+
+    private static void diffUnmatchedArrayElements(String itemPath, List<JsonSnapshot.SnapshotNode> first,
+                                                   List<JsonSnapshot.SnapshotNode> second, DiffContext ctx) {
+        diffUnmatchedObjects(itemPath,
+                JsonSnapshot.filterNodes(first, JsonSnapshot.Obj.class),
+                JsonSnapshot.filterNodes(second, JsonSnapshot.Obj.class), ctx);
+        diffPositionally(itemPath,
+                JsonSnapshot.filterNodes(first, JsonSnapshot.Arr.class),
+                JsonSnapshot.filterNodes(second, JsonSnapshot.Arr.class), ctx);
+        diffUnmatchedPrimitives(itemPath, first, second, ctx);
+    }
+
+    private static void diffUnmatchedPrimitives(String itemPath, List<JsonSnapshot.SnapshotNode> first,
+                                                List<JsonSnapshot.SnapshotNode> second, DiffContext ctx) {
+        boolean firstHasPrim = first.stream().anyMatch(JsonSnapshot.Primitive.class::isInstance);
+        boolean secondHasPrim = second.stream().anyMatch(JsonSnapshot.Primitive.class::isInstance);
+        if (firstHasPrim && secondHasPrim) {
+            ctx.differing().add(itemPath);
+        } else if (firstHasPrim || secondHasPrim) {
+            ctx.unmatchedDiffering().add(itemPath);
         }
     }
 
-    private static void collectObject(String path, JsonObject object, int depth, Map<String, Map<String, Integer>> out) {
-        if (object.isEmpty()) {
-            addToken(out, path, "obj:empty");
-            return;
+    private static void diffUnmatchedObjects(String itemPath, List<JsonSnapshot.Obj> first,
+                                             List<JsonSnapshot.Obj> second, DiffContext ctx) {
+        JsonSnapshotMatcher.ObjectMatchResult match = JsonSnapshotMatcher.matchUnmatchedObjects(first, second);
+        DiffContext replacementCtx = new DiffContext(ctx.unmatchedDiffering(), ctx.unmatchedDiffering(), ctx.equal());
+        for (JsonSnapshotMatcher.ObjectPair pair : match.pairs()) {
+            DiffContext targetCtx = JsonSnapshotMatcher.hasConflictingEntityId(pair.first(), pair.second())
+                    ? replacementCtx : ctx;
+            diffNode(itemPath, pair.first(), pair.second(), targetCtx);
         }
-        for (Map.Entry<String, JsonElement> entry : object.entrySet()) {
-            collect(path + "." + entry.getKey(), entry.getValue(), depth + 1, out);
+        match.unmatchedFirst().forEach(obj -> collectLeafPaths(itemPath, obj, ctx.unmatchedDiffering()));
+        match.unmatchedSecond().forEach(obj -> collectLeafPaths(itemPath, obj, ctx.unmatchedDiffering()));
+    }
+
+    private static void diffPositionally(String itemPath, List<? extends JsonSnapshot.SnapshotNode> first,
+                                         List<? extends JsonSnapshot.SnapshotNode> second, DiffContext ctx) {
+        int paired = Math.min(first.size(), second.size());
+        for (int i = 0; i < paired; i++) {
+            diffNode(itemPath, first.get(i), second.get(i), ctx);
+        }
+        for (int i = paired; i < first.size(); i++) {
+            collectLeafPaths(itemPath, first.get(i), ctx.unmatchedDiffering());
+        }
+        for (int i = paired; i < second.size(); i++) {
+            collectLeafPaths(itemPath, second.get(i), ctx.unmatchedDiffering());
+        }
+    }
+
+    private static void collectLeafPaths(String path, JsonSnapshot.SnapshotNode node, Set<String> out) {
+        switch (node) {
+            case JsonSnapshot.Primitive _ -> out.add(path);
+            case JsonSnapshot.Obj obj -> {
+                if (obj.fields().isEmpty()) {
+                    out.add(path);
+                    return;
+                }
+                obj.fields().forEach((key, value) -> collectLeafPaths(appendObjectKey(path, key), value, out));
+            }
+            case JsonSnapshot.Arr arr -> {
+                if (arr.elements().isEmpty()) {
+                    out.add(path);
+                    return;
+                }
+                String itemPath = path + "[]";
+                arr.elements().forEach(element -> collectLeafPaths(itemPath, element, out));
+            }
         }
     }
 
     private static void collectPrimitiveStrings(String path, JsonElement element, int depth,
                                                 Map<String, Set<String>> out) {
-        if (depth > MAX_DEPTH || element == null || element.isJsonNull()) {
+        if (depth > JsonSnapshot.MAX_DEPTH || element == null || element.isJsonNull()) {
             return;
         }
         if (element instanceof JsonPrimitive primitive) {
             out.computeIfAbsent(path, _ -> new LinkedHashSet<>()).add(primitive.getAsString());
         } else if (element instanceof JsonArray array) {
             String itemPath = path + "[]";
-            for (JsonElement item : array) {
-                collectPrimitiveStrings(itemPath, item, depth + 1, out);
-            }
+            array.forEach(item -> collectPrimitiveStrings(itemPath, item, depth + 1, out));
         } else if (element instanceof JsonObject object) {
-            for (Map.Entry<String, JsonElement> entry : object.entrySet()) {
-                collectPrimitiveStrings(path + "." + entry.getKey(), entry.getValue(), depth + 1, out);
-            }
+            object.entrySet().forEach(entry ->
+                    collectPrimitiveStrings(appendObjectKey(path, entry.getKey()), entry.getValue(), depth + 1, out));
         }
     }
 
-    private static String primitiveToken(JsonPrimitive primitive) {
-        if (primitive.isBoolean()) {
-            return "bool:" + primitive.getAsBoolean();
-        }
-        if (primitive.isNumber()) {
-            try {
-                BigDecimal bd = primitive.getAsBigDecimal();
-                String normalized = BigDecimal.ZERO.compareTo(bd) == 0 ? "0" : bd.stripTrailingZeros().toPlainString();
-                return "num:" + normalized;
-            } catch (NumberFormatException _) {
-                return "num:" + primitive.getAsString();
-            }
-        }
-        return "str:" + primitive.getAsString();
+    private record DiffContext(Set<String> differing, Set<String> unmatchedDiffering, Set<String> equal) {
     }
 
-    private static void addToken(Map<String, Map<String, Integer>> out, String path, String token) {
-        out.computeIfAbsent(path, _ -> new LinkedHashMap<>()).merge(token, 1, Integer::sum);
-    }
-
-    record DiffResult(Set<String> differingPaths, Set<String> equalPaths) {
+    record DiffResult(Set<String> differingPaths, Set<String> equalPaths, Set<String> volatileCandidatePaths) {
     }
 }

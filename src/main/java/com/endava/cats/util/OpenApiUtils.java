@@ -2,14 +2,19 @@ package com.endava.cats.util;
 
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
+import com.endava.cats.openapi.overlay.OpenApiOverlayApplier;
+import com.endava.cats.openapi.overlay.OverlayApplyResult;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
+import io.swagger.v3.core.util.Json;
+import io.swagger.v3.core.util.Json31;
 import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.ExternalDocumentation;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.Operation;
 import io.swagger.v3.oas.models.PathItem;
+import io.swagger.v3.oas.models.SpecVersion;
 import io.swagger.v3.oas.models.examples.Example;
 import io.swagger.v3.oas.models.info.Info;
 import io.swagger.v3.oas.models.media.Content;
@@ -26,6 +31,7 @@ import io.swagger.v3.parser.core.models.SwaggerParseResult;
 import io.swagger.v3.parser.util.DeserializationUtils;
 import org.apache.commons.lang3.StringUtils;
 
+import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -77,7 +83,36 @@ public abstract class OpenApiUtils {
      * @throws IOException if there is a problem accessing the spec file
      */
     public static OpenAPI readOpenApi(String location) throws IOException {
-        return readAsParseResult(location).getSwaggerParseResult().getOpenAPI();
+        return readOpenApi(location, List.of(), false);
+    }
+
+    /**
+     * Reads an OpenAPI spec file and applies the given OpenAPI Overlay 1.0/1.1 files in order.
+     *
+     * @param location      the location of the OpenAPI spec
+     * @param overlays      overlay files to apply sequentially
+     * @param strictOverlay when {@code true}, fail with usage error if an overlay action matches zero nodes
+     * @return an OpenAPI object with overlays applied
+     * @throws IOException if there is a problem accessing the spec file
+     */
+    public static OpenAPI readOpenApi(String location, List<File> overlays, boolean strictOverlay) throws IOException {
+        return readAsParseResult(location, overlays, strictOverlay).getSwaggerParseResult().getOpenAPI();
+    }
+
+    /**
+     * Reads an OpenAPI spec from raw YAML/JSON string contents (supports both OpenAPI 3.x and Swagger 2.0).
+     *
+     * @param contents raw OpenAPI specification text
+     * @return parsed OpenAPI object, or {@code null} if invalid
+     */
+    public static OpenAPI readOpenApiFromContents(String contents) {
+        ParseOptions options = defaultParseOptions();
+        SwaggerParseResult parseResult = new OpenAPIV3Parser().readContents(contents, null, options);
+        if (parseResult != null && parseResult.getOpenAPI() != null) {
+            return parseResult.getOpenAPI();
+        }
+        SwaggerParseResult swaggerResult = new FormAwareSwaggerConverter().readContents(contents, null, options);
+        return swaggerResult != null ? swaggerResult.getOpenAPI() : null;
     }
 
     /**
@@ -88,10 +123,40 @@ public abstract class OpenApiUtils {
      * @throws IOException if there is a problem accessing the spec file
      */
     public static OpenApiParseResult readAsParseResult(String location) throws IOException {
+        return readAsParseResult(location, List.of(), false);
+    }
+
+    /**
+     * Reads an OpenAPI spec file and applies the given OpenAPI Overlay files in order.
+     *
+     * @param location the location of the OpenAPI spec
+     * @param overlays overlay files to apply sequentially
+     * @return parse result with overlays applied
+     * @throws IOException if there is a problem accessing the spec file
+     */
+    public static OpenApiParseResult readAsParseResult(String location, List<File> overlays) throws IOException {
+        return readAsParseResult(location, overlays, false);
+    }
+
+    /**
+     * Reads an OpenAPI spec file and applies the given OpenAPI Overlay 1.0/1.1 files in order.
+     *
+     * @param location      the location of the OpenAPI spec
+     * @param overlays      overlay files to apply sequentially
+     * @param strictOverlay when {@code true}, fail with usage error if an overlay action matches zero nodes
+     * @return parse result with overlays applied
+     * @throws IOException if there is a problem accessing the spec file
+     */
+    public static OpenApiParseResult readAsParseResult(String location, List<File> overlays, boolean strictOverlay) throws IOException {
+        if (overlays == null || overlays.isEmpty()) {
+            return readBaseAsParseResult(location);
+        }
+        return readWithOverlays(location, overlays, strictOverlay);
+    }
+
+    private static OpenApiParseResult readBaseAsParseResult(String location) throws IOException {
         OpenApiParseResult openApiParseResult = new OpenApiParseResult();
-        ParseOptions options = new ParseOptions();
-        options.setResolve(true);
-        options.setFlatten(true);
+        ParseOptions options = defaultParseOptions();
 
         SwaggerParseResult parseResult = getOpenAPI(new OpenAPIV3Parser(), location, options);
         if (parseResult.getOpenAPI() == null && hasDuplicateFieldError(parseResult)) {
@@ -110,6 +175,153 @@ public abstract class OpenApiUtils {
         LOGGER.debug("Messages {}", parseResult.getMessages());
         openApiParseResult.setSwaggerParseResult(parseResult);
         return openApiParseResult;
+    }
+
+    private static ParseOptions defaultParseOptions() {
+        ParseOptions options = new ParseOptions();
+        options.setResolve(true);
+        options.setFlatten(true);
+        return options;
+    }
+
+    private static OpenApiParseResult readWithOverlays(String location, List<File> overlays, boolean strictOverlay) throws IOException {
+        JsonNode rawTree = readSelfContainedLocalOpenApiV3Tree(location);
+        if (rawTree != null) {
+            return parseOverlaidTree(rawTree, overlays, strictOverlay, location);
+        }
+        OpenApiParseResult flattenedResult = readBaseAsParseResult(location);
+        OpenAPI flattenedApi = flattenedResult.getSwaggerParseResult() != null
+                ? flattenedResult.getSwaggerParseResult().getOpenAPI() : null;
+        if (flattenedApi == null) {
+            return flattenedResult;
+        }
+        JsonNode flattenedTree = serializeOpenApiToTree(flattenedApi);
+        return parseOverlaidTree(flattenedTree, overlays, strictOverlay, location);
+    }
+
+    private static JsonNode readSelfContainedLocalOpenApiV3Tree(String location) throws IOException {
+        if (location == null || location.startsWith("http")) {
+            return null;
+        }
+        String contents = Files.readString(Paths.get(location), StandardCharsets.UTF_8);
+        JsonNode tree = parseJsonOrYamlTree(contents);
+        if (tree == null || !tree.isObject() || !tree.has("openapi") || hasExternalRef(tree)) {
+            return null;
+        }
+        return tree;
+    }
+
+    private static boolean hasExternalRef(JsonNode node) {
+        if (node == null) {
+            return false;
+        }
+        if (node.isObject()) {
+            JsonNode ref = node.get("$ref");
+            if (ref != null && ref.isTextual() && !ref.asText().startsWith("#")) {
+                return true;
+            }
+            for (var entry : node.properties()) {
+                if (hasExternalRef(entry.getValue())) {
+                    return true;
+                }
+            }
+        } else if (node.isArray()) {
+            for (JsonNode item : node) {
+                if (hasExternalRef(item)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static JsonNode serializeOpenApiToTree(OpenAPI openAPI) {
+        ObjectMapper swaggerMapper = openAPI.getSpecVersion() == SpecVersion.V31
+                ? Json31.mapper() : Json.mapper();
+        return swaggerMapper.valueToTree(openAPI);
+    }
+
+    /**
+     * Inspects a local OpenAPI 3.x specification for operation responses declared via {@code $ref} to
+     * {@code #/components/responses/<Name>} before Swagger Parser inlines them.
+     *
+     * @param location local path to the OpenAPI specification
+     * @return map of {@code path + "\0" + methodLower + "\0" + responseCode} to component response name
+     */
+    public static Map<String, String> readComponentResponseRefs(String location) {
+        if (location == null || location.startsWith("http")) {
+            return Map.of();
+        }
+        try {
+            JsonNode root = parseJsonOrYamlTree(Files.readString(Paths.get(location), StandardCharsets.UTF_8));
+            JsonNode paths = root != null ? root.get("paths") : null;
+            if (paths == null || !paths.isObject()) {
+                return Map.of();
+            }
+            Map<String, String> refs = new HashMap<>();
+            paths.properties().forEach(pathEntry -> collectPathResponseRefs(pathEntry.getKey(), pathEntry.getValue(), refs));
+            return Collections.unmodifiableMap(refs);
+        } catch (IOException _) {
+            return Map.of();
+        }
+    }
+
+    private static void collectPathResponseRefs(String path, JsonNode pathNode, Map<String, String> target) {
+        if (pathNode == null || !pathNode.isObject()) {
+            return;
+        }
+        pathNode.properties().forEach(opEntry -> {
+            JsonNode responses = opEntry.getValue().get("responses");
+            if (responses != null && responses.isObject()) {
+                String methodLower = opEntry.getKey().toLowerCase(Locale.ROOT);
+                responses.properties().forEach(respEntry -> {
+                    String ref = respEntry.getValue().path("$ref").asText(null);
+                    if (ref != null && ref.startsWith("#/components/responses/")) {
+                        String name = ref.substring("#/components/responses/".length());
+                        target.put(path + "\0" + methodLower + "\0" + respEntry.getKey(), name);
+                    }
+                });
+            }
+        });
+    }
+
+    /**
+     * Returns the set of schema names explicitly declared under {@code components.schemas} in a local OpenAPI 3.x
+     * contract file (before Swagger Parser flattens inline schemas into synthetic {@code inline_response_*} names).
+     *
+     * @param location local path to the OpenAPI specification
+     * @return unmodifiable set of declared component schema names, or empty set if unavailable
+     */
+    public static Set<String> readDeclaredComponentSchemas(String location) {
+        if (location == null || location.startsWith("http")) {
+            return Set.of();
+        }
+        try {
+            JsonNode root = parseJsonOrYamlTree(Files.readString(Paths.get(location), StandardCharsets.UTF_8));
+            JsonNode schemas = root != null ? root.path("components").path("schemas") : null;
+            if (schemas == null || !schemas.isObject()) {
+                return Set.of();
+            }
+            Set<String> names = new LinkedHashSet<>();
+            schemas.properties().forEach(entry -> names.add(entry.getKey()));
+            return Collections.unmodifiableSet(names);
+        } catch (IOException _) {
+            return Set.of();
+        }
+    }
+
+    private static OpenApiParseResult parseOverlaidTree(JsonNode baseTree, List<File> overlays,
+                                                        boolean strictOverlay, String location) throws IOException {
+        OverlayApplyResult applied = OpenApiOverlayApplier.apply(baseTree, overlays, strictOverlay);
+        String overlaidJson = new ObjectMapper().writeValueAsString(applied.document());
+        SwaggerParseResult parseResult = new OpenAPIV3Parser().readContents(overlaidJson, null, defaultParseOptions());
+        OpenApiParseResult result = new OpenApiParseResult();
+        if (parseResult != null && parseResult.getOpenAPI() != null) {
+            result.setVersion(OpenApiParseResult.OpenApiVersion.fromSwaggerVersion(parseResult.getOpenAPI().getSpecVersion()));
+            recoverLegacyInlineParameterTypes(parseResult.getOpenAPI(), location);
+        }
+        result.setSwaggerParseResult(parseResult);
+        return result;
     }
 
     private static boolean hasDuplicateFieldError(SwaggerParseResult parseResult) {

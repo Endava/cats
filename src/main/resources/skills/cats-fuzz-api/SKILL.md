@@ -94,8 +94,17 @@ successful setup steps in `cats replay --stateful`. `--srw` (`--skipReportingFor
 
 Other profiles: `compliance`, `type-coercion`, `health-check`, `full` (default). Inspect any profile with `cats explain --type PROFILE <name>`.
 
-### Scoped / Targeted Fuzzing
+### Scoped / Targeted Fuzzing & OpenAPI Overlays
 ```bash
+# Apply OpenAPI Overlay 1.0/1.1 files (repeatable or comma-separated; also supported via `overlay:` in cats.yml)
+# Use --strictOverlay to fail fast (exit 2) if any JSONPath target matches 0 nodes
+cats -c <spec> --overlay domain.overlay.yml,drift.overlay.yml --strictOverlay -s <url>
+
+# PR blast-radius fuzzing: fuzz only operations added/modified since base spec (including transitive $ref edits)
+# Upstream producers are automatically run in SEED_ONLY diagnostic mode so RuntimeResourcePool gets live IDs
+# Note: --changedSince scopes to OpenAPI spec changes (not implementation-only PRs); pair with full nightly runs
+cats -c <spec> -s <url> --changedSince git:main:openapi.yml --profile ci --failOnBreakingChanges
+
 # Fuzz specific paths and HTTP methods
 cats -c <spec> -s <url> -p "/orders,/orders/{orderId}" -X POST,PUT
 

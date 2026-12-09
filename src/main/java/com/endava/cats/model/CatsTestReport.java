@@ -61,6 +61,8 @@ public class CatsTestReport {
     private final List<Problem> problems;
     /** Volatile response JSON paths observed or detected per operation path. */
     private final Map<String, List<String>> volatileFields;
+    /** Operations known to be newly added (from {@code --changedSince}), so findings on them fail baseline gates. */
+    private final List<String> addedOperations;
 
     public List<JunitTestSuite> getTestSuites() {
         List<CatsTestCaseSummary> safeCases = safeTestCases();

@@ -82,7 +82,7 @@ public class TestCaseExporterWfcReport extends TestCaseExporter {
         try {
             Path target = Paths.get(getReportingPath().toFile().getAbsolutePath(), WFC_REPORT_FILE);
             String json = WFC_GSON.toJson(wfcReport);
-            Files.writeString(target, json, StandardCharsets.UTF_8);
+            Files.write(target, json.getBytes(StandardCharsets.UTF_8));
         } catch (IOException e) {
             throw reportFailure("Unable to write WFC " + WFC_REPORT_FILE, e);
         }

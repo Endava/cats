@@ -2,6 +2,7 @@ package com.endava.cats.command;
 
 import com.endava.cats.command.model.ConfigOptions;
 import com.endava.cats.command.model.ComparisonResult;
+import com.endava.cats.exception.CatsUsageException;
 import com.endava.cats.exception.UnsupportedReportException;
 import com.endava.cats.report.BaselineComparisonEngine;
 import com.endava.cats.util.JsonUtils;
@@ -14,7 +15,10 @@ import picocli.CommandLine;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystemException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 /**
  * Compares the persisted problem occurrences of two CATS summaries.
@@ -61,6 +65,14 @@ public class CompareCommand implements Runnable, CommandLine.IExitCodeGenerator 
             description = "Output the comparison result as JSON.")
     boolean json;
 
+    @CommandLine.Option(names = {"--markdown"},
+            description = "Output the comparison result as GitHub-flavored Markdown (capped at 60 KB for PR comments and $GITHUB_STEP_SUMMARY).")
+    boolean markdown;
+
+    @CommandLine.Option(names = {"--markdownOut"},
+            description = "Write the GitHub-flavored Markdown comparison summary to the given file (e.g. pr-comment.md).")
+    File markdownOut;
+
     @Getter
     private int exitCode = CatsExitCode.OK;
 
@@ -72,12 +84,15 @@ public class CompareCommand implements Runnable, CommandLine.IExitCodeGenerator 
         exitCode = CatsExitCode.OK;
         lastResult = null;
         try {
+            if (json && markdown) {
+                throw new CatsUsageException("Cannot combine --json with --markdown on stdout; pass --markdownOut <file> alongside --json.");
+            }
             compareReports();
             exitCode = lastResult.regression() ? CatsExitCode.FINDINGS : CatsExitCode.OK;
         } catch (FileSystemException e) {
             logger.error("Failed to read reports: {}: {}", e.getClass().getSimpleName(), e.getMessage());
             exitCode = CatsExitCode.RUNTIME_ERROR;
-        } catch (IOException | UnsupportedReportException e) {
+        } catch (CatsUsageException | IOException | UnsupportedReportException e) {
             logger.error("Failed to compare reports: {}", e.getMessage());
             exitCode = CatsExitCode.USAGE;
         } catch (RuntimeException e) {
@@ -90,10 +105,25 @@ public class CompareCommand implements Runnable, CommandLine.IExitCodeGenerator 
         var reports = new BaselineComparisonEngine.Reports(baseline.toString(), target.toString(),
                 BaselineComparisonEngine.loadReport(baseline.toPath()), BaselineComparisonEngine.loadReport(target.toPath()));
         lastResult = BaselineComparisonEngine.compare(reports, failOnNewWarnings);
+        String renderedMarkdown = (markdown || markdownOut != null)
+                ? BaselineComparisonEngine.renderToMarkdown(lastResult, reports)
+                : null;
+        if (markdownOut != null) {
+            writeMarkdownOut(markdownOut.toPath(), renderedMarkdown);
+        }
         if (json) {
             logger.noFormat(JsonUtils.GSON.toJson(lastResult));
+        } else if (markdown) {
+            logger.noFormat(renderedMarkdown);
         } else {
             BaselineComparisonEngine.renderToConsole(logger, lastResult, reports);
         }
+    }
+
+    private static void writeMarkdownOut(Path targetPath, String markdownContent) throws IOException {
+        if (targetPath.getParent() != null) {
+            Files.createDirectories(targetPath.getParent());
+        }
+        Files.writeString(targetPath, markdownContent, StandardCharsets.UTF_8);
     }
 }

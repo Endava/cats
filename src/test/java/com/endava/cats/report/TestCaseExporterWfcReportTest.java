@@ -229,4 +229,38 @@ class TestCaseExporterWfcReportTest {
         report.setCreationTime(null);
         return JsonUtils.GSON.toJson(report);
     }
+
+    @Test
+    void shouldWriteWfcReportWhenResponseContainsUnpairedUtf16Surrogate() throws Exception {
+        ReportingArguments reportingArguments = new ReportingArguments();
+        ProcessingArguments processingArguments = Mockito.mock(ProcessingArguments.class);
+        StopArguments stopArguments = Mockito.mock(StopArguments.class);
+        CatsGlobalContext globalContext = new CatsGlobalContext();
+        globalContext.setOpenAPI(OpenApiUtils.readOpenApi("src/test/resources/petstore.yml"));
+        TestCaseExporterWfcReport exporter = new TestCaseExporterWfcReport(
+                reportingArguments, globalContext, processingArguments, stopArguments);
+        exporter.appVersion = "15.6.1";
+
+        CatsTestCase tc = new CatsTestCase();
+        tc.setTestId("Test 1");
+        tc.setPath("/pets");
+        tc.setContractPath("/pets");
+        tc.setFuzzer("UnicodeSurrogate");
+        tc.setResult("error");
+        tc.setResultReason("Server error");
+        tc.setRequest(CatsRequest.builder().httpMethod("POST").url("http://localhost/pets").payload("{}").build());
+        tc.setResponse(CatsResponse.builder()
+                .responseCode(500)
+                .body("{\"message\":\"bad surrogate \uD800 echoed\"}")
+                .build());
+
+        exporter.initPath(tempDir.toString());
+        exporter.writeTestCase(tc);
+        exporter.writeSummary(List.of(CatsTestCaseSummary.fromCatsTestCase(tc)),
+                new ExecutionStatisticsListener().snapshot(false, "fail on errors"), List.of());
+
+        Path reportFile = tempDir.resolve(TestCaseExporterWfcReport.WFC_REPORT_FILE);
+        Assertions.assertThat(reportFile).exists();
+        Assertions.assertThat(Files.readString(reportFile)).contains("HTTP_STATUS_500");
+    }
 }

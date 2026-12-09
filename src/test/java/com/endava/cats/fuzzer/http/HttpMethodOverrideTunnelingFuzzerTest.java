@@ -137,12 +137,13 @@ class HttpMethodOverrideTunnelingFuzzerTest {
         List<ServiceData> probeCalls = captor.getAllValues().stream()
                 .filter(sd -> sd.getAllMutationTargets().contains(RequestTarget.requestBody()))
                 .toList();
-        Assertions.assertThat(probeCalls).hasSize(3);
-        Assertions.assertThat(probeCalls).allSatisfy(sd -> {
-            Assertions.assertThat(sd.getHttpMethod()).isEqualTo(HttpMethod.HEAD);
-            Assertions.assertThat(sd.getPayload()).isEqualTo(HttpMethodOverrideTunnelingFuzzer.SAFE_METHOD_OVERRIDE_BODY);
-            Assertions.assertThat(sd.getPathParamsPayload()).isEqualTo("{\"id\":\"42\"}");
-        });
+        Assertions.assertThat(probeCalls)
+                .hasSize(3)
+                .allSatisfy(sd -> {
+                    Assertions.assertThat(sd.getHttpMethod()).isEqualTo(HttpMethod.HEAD);
+                    Assertions.assertThat(sd.getPayload()).isEqualTo(HttpMethodOverrideTunnelingFuzzer.SAFE_METHOD_OVERRIDE_BODY);
+                    Assertions.assertThat(sd.getPathParamsPayload()).isEqualTo("{\"id\":\"42\"}");
+                });
         Mockito.verify(testCaseListener, Mockito.times(3)).reportResultError(
                 Mockito.any(), Mockito.eq(headData),
                 Mockito.eq(CatsResultFactory.Reason.HTTP_METHOD_OVERRIDE_ACCEPTED.value()),

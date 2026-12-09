@@ -103,7 +103,7 @@ class InferredPathWaveExecutorTest {
         capturedEvents = new ArrayList<>();
         eventPublisher.subscribe(capturedEvents::add);
         ReflectionTestUtils.setField(testCaseListener, "testReportsGenerator", Mockito.mock(TestReportsGenerator.class));
-        ReflectionTestUtils.setField(reportingArguments, "verbosity", ReportingArguments.Verbosity.DETAILED);
+        ReflectionTestUtils.setField(reportingArguments, "verbose", new boolean[]{true, true});
         testCaseListener.startSession();
 
         command = new CatsCommand();
@@ -115,6 +115,21 @@ class InferredPathWaveExecutorTest {
         ReflectionTestUtils.setField(command, "simpleExecutor", new SimpleExecutor(testCaseListener, serviceCaller));
         ReflectionTestUtils.setField(command, "executionEventPublisher", eventPublisher);
         executor = new InferredPathWaveExecutor(command, PrettyLoggerFactory.getLogger(InferredPathWaveExecutorTest.class));
+    }
+
+    @Test
+    void shouldLeaveDiscoveryIdleWhenThereIsNoBudgetOrNoCandidate() {
+        processingArguments.setMaxInferredPaths(0);
+
+        Assertions.assertThat(executor.isEnabled()).isFalse();
+        executor.runWave(parse(ROUTES_SPEC), List.of(), 5);
+
+        processingArguments.setMaxInferredPaths(25);
+        Assertions.assertThat(executor.isEnabled()).isTrue();
+        executor.runWave(new OpenAPI(), List.of(), 5);
+
+        Mockito.verifyNoInteractions(serviceCaller);
+        Assertions.assertThat(capturedEvents).noneMatch(CatsExecutionEvent.WaveStarted.class::isInstance);
     }
 
     @Test

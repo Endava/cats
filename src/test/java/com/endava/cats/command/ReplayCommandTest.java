@@ -799,6 +799,57 @@ class ReplayCommandTest {
         Assertions.assertThat(Files.readString(harOut)).contains("\"version\": \"1.2\"");
     }
 
+    @Test
+    void shouldRewriteAbsoluteAndRelativeRawRequestTargetOnReplayServerOverride(@TempDir Path dir) throws Exception {
+        CatsTestCase absoluteCase = new CatsTestCase();
+        absoluteCase.setTestId("Test 10");
+        absoluteCase.setResult("error");
+        absoluteCase.setServer("https://prod.example.com/v1");
+        absoluteCase.setFullRequestPath("https://prod.example.com/v1/decoy/../admin");
+        absoluteCase.setRequest(CatsRequest.builder()
+                .httpMethod("GET")
+                .url("https://prod.example.com/v1/admin")
+                .rawRequestTarget("https://prod.example.com/v1/decoy/../admin")
+                .headers(List.of())
+                .build());
+        Path absoluteFile = dir.resolve("Test10.json");
+        Files.writeString(absoluteFile, JsonUtils.GSON.toJson(absoluteCase));
+
+        CatsTestCase relativeCase = new CatsTestCase();
+        relativeCase.setTestId("Test 11");
+        relativeCase.setResult("error");
+        relativeCase.setServer("https://prod.example.com/v1");
+        relativeCase.setFullRequestPath("https://prod.example.com/v1/decoy/../admin");
+        relativeCase.setRequest(CatsRequest.builder()
+                .httpMethod("GET")
+                .url("https://prod.example.com/v1/admin")
+                .rawRequestTarget("/v1/decoy/../admin")
+                .headers(List.of())
+                .build());
+        Path relativeFile = dir.resolve("Test11.json");
+        Files.writeString(relativeFile, JsonUtils.GSON.toJson(relativeCase));
+
+        replayCommand.tests = new String[]{absoluteFile.toString(), relativeFile.toString()};
+        ReflectionTestUtils.setField(replayCommand, "server", "https://staging.example.com/v2");
+        Mockito.when(replayCommand.authArguments.getDynamicVariablesContext()).thenReturn(Map.of());
+        Mockito.when(serviceCaller.callService(Mockito.any(), Mockito.anySet())).thenReturn(CatsResponse.empty());
+
+        replayCommand.run();
+
+        ArgumentCaptor<CatsRequest> captor = ArgumentCaptor.forClass(CatsRequest.class);
+        Mockito.verify(serviceCaller, Mockito.times(2)).callService(captor.capture(), Mockito.anySet());
+        List<CatsRequest> sent = captor.getAllValues();
+        Assertions.assertThat(sent.getFirst().getRawRequestTarget())
+                .isEqualTo("https://staging.example.com/v2/decoy/../admin");
+        Assertions.assertThat(sent.getFirst().toCurlCommand())
+                .contains("https://staging.example.com/v2/decoy/../admin")
+                .doesNotContain("prod.example.com");
+        Assertions.assertThat(sent.getLast().getRawRequestTarget()).isEqualTo("/v2/decoy/../admin");
+        Assertions.assertThat(sent.getLast().toCurlCommand())
+                .contains("https://staging.example.com/v2/decoy/../admin")
+                .doesNotContain("/v1/");
+    }
+
     private static MultipartEncoder.Result binaryMultipartBody() {
         return MultipartEncoder.encode("{\"file\":\"cats_file:src/test/resources/multipart/all-bytes.bin\"}", true,
                 Map.of(), _ -> false);

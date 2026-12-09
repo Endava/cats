@@ -89,7 +89,9 @@ final class LiveClusterVerifier {
             return Verification.inconclusive(null, "Missing environment variable(s) %s required by masked report values; export them (or pass -H for headers)."
                     .formatted(String.join(", ", missing)));
         }
-        int code = execute(request, resolveTargetUrl(url.value()), rawTarget.value(), payload.value(), headers);
+        String effectiveRawTarget = resolveTargetRawRequestTarget(
+                rawTarget.value(), representative.testCase().getServer());
+        int code = execute(request, resolveTargetUrl(url.value()), effectiveRawTarget, payload.value(), headers);
         return judge(classification, representative, code);
     }
 
@@ -240,5 +242,20 @@ final class LiveClusterVerifier {
                 ? original.encodedPath()
                 : basePath + original.encodedPath();
         return original.newBuilder().scheme(override.scheme()).host(override.host()).port(override.port()).encodedPath(path).build().toString();
+    }
+
+    String resolveTargetRawRequestTarget(String rawTarget, String recordedServer) {
+        if (StringUtils.isBlank(rawTarget) || StringUtils.isBlank(serverOverride)) {
+            return rawTarget;
+        }
+        if (StringUtils.isBlank(recordedServer) && !rawTarget.contains("://")) {
+            HttpUrl override = HttpUrl.parse(serverOverride);
+            String basePath = override == null ? "" : Strings.CS.removeEnd(override.encodedPath(), "/");
+            if (!basePath.isEmpty() && (rawTarget.equals(basePath)
+                    || rawTarget.startsWith(basePath + "/") || rawTarget.startsWith(basePath + ";"))) {
+                return rawTarget;
+            }
+        }
+        return CatsRequest.rewriteRawRequestTarget(rawTarget, recordedServer, serverOverride);
     }
 }

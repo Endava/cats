@@ -2,6 +2,7 @@ package com.endava.cats.command;
 
 import com.endava.cats.command.model.ConfigOptions;
 import com.endava.cats.command.model.ValidContractEntry;
+import com.endava.cats.exception.CatsUsageException;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.OpenApiParseResult;
 import com.endava.cats.util.OpenApiUtils;
@@ -11,8 +12,11 @@ import com.endava.cats.logging.PrettyLoggerFactory;
 import io.quarkus.arc.Unremovable;
 import picocli.CommandLine;
 
+import java.io.File;
 import java.io.IOException;
+import java.util.Collections;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * Performs strict validation for a given OpenAPI spec.
@@ -43,6 +47,14 @@ public class ValidateCommand implements Runnable, CommandLine.IExitCodeGenerator
             description = "The OpenAPI contract/spec", required = true)
     private String contract;
 
+    @CommandLine.Option(names = {"--overlay"}, split = ",",
+            description = "OpenAPI Overlay 1.0/1.1 YAML/JSON file(s) applied to the contract in supplied order. Repeatable or comma-separated.")
+    private List<File> overlays;
+
+    @CommandLine.Option(names = {"--strictOverlay"},
+            description = "Fail with exit code 2 if any OpenAPI Overlay action target matches zero nodes.")
+    private boolean strictOverlay;
+
     @CommandLine.Option(names = {"-j", "--json"},
             description = "Output to console in JSON format")
     private boolean json;
@@ -55,16 +67,22 @@ public class ValidateCommand implements Runnable, CommandLine.IExitCodeGenerator
     public void run() {
         boolean isValid = true;
         boolean ioError = false;
+        boolean usageError = false;
         List<String> reasons = List.of("valid");
         String version = "N/A";
         try {
-            OpenApiParseResult parseResult = OpenApiUtils.readAsParseResult(contract);
+            OpenApiParseResult parseResult = OpenApiUtils.readAsParseResult(
+                    contract, Optional.ofNullable(overlays).orElse(Collections.emptyList()), strictOverlay);
             version = parseResult.getVersion().name();
 
             if (!parseResult.getSwaggerParseResult().getMessages().isEmpty()) {
                 isValid = false;
                 reasons = parseResult.getSwaggerParseResult().getMessages();
             }
+        } catch (CatsUsageException e) {
+            isValid = false;
+            usageError = true;
+            reasons = List.of(e.getMessage());
         } catch (IOException e) {
             isValid = false;
             ioError = true;
@@ -74,9 +92,19 @@ public class ValidateCommand implements Runnable, CommandLine.IExitCodeGenerator
             reasons = List.of(e.toString());
         }
         ValidContractEntry validContractEntry = new ValidContractEntry(isValid, version, reasons);
-        exitCode = isValid ? CatsExitCode.OK : (ioError ? CatsExitCode.RUNTIME_ERROR : CatsExitCode.FINDINGS);
+        exitCode = resolveExitCode(isValid, usageError, ioError);
 
         printEntry(validContractEntry);
+    }
+
+    private static int resolveExitCode(boolean isValid, boolean usageError, boolean ioError) {
+        if (isValid) {
+            return CatsExitCode.OK;
+        }
+        if (usageError) {
+            return CatsExitCode.USAGE;
+        }
+        return ioError ? CatsExitCode.RUNTIME_ERROR : CatsExitCode.FINDINGS;
     }
 
     @Override

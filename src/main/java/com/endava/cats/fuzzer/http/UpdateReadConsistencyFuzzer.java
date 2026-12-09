@@ -140,14 +140,18 @@ public class UpdateReadConsistencyFuzzer implements Fuzzer {
                         returned.get(entry.getKey()).getAsJsonPrimitive(), entry.getValue()))
                 .map(Map.Entry::getKey)
                 .toList();
-        if (!mismatched.isEmpty() && mismatched.stream().anyMatch(f -> !volatileFieldRegistry.isLearnedStable(opPath, "$." + f))) {
+        boolean needsProbe = !mismatched.isEmpty() && mismatched.stream().anyMatch(
+                f -> !volatileFieldRegistry.isLearnedStable(opPath, VolatileFieldRegistry.appendObjectKey("$", f)));
+        if (needsProbe) {
             volatileFieldRegistry.probe(opPath, rawAfterBody, () -> replayGet(data, targetPath));
         }
         List<String> ignoredVolatile = mismatched.stream()
-                .filter(field -> volatileFieldRegistry.isWriteVolatile(opPath, "$." + field))
+                .filter(f -> volatileFieldRegistry.isWriteVolatile(
+                        opPath, VolatileFieldRegistry.appendObjectKey("$", f)))
                 .toList();
         List<String> remaining = mismatched.stream()
-                .filter(field -> !volatileFieldRegistry.isWriteVolatile(opPath, "$." + field))
+                .filter(f -> !volatileFieldRegistry.isWriteVolatile(
+                        opPath, VolatileFieldRegistry.appendObjectKey("$", f)))
                 .toList();
         emitComparisonVerdict(data, comparable.size() - ignoredVolatile.size(), remaining, ignoredVolatile);
     }
@@ -252,7 +256,7 @@ public class UpdateReadConsistencyFuzzer implements Fuzzer {
     private boolean isComparableWritableField(String opPath, Map.Entry<String, Schema> property,
                                               JsonObject sent, JsonObject returned) {
         String name = property.getKey();
-        String jsonPath = "$." + name;
+        String jsonPath = VolatileFieldRegistry.appendObjectKey("$", name);
         return property.getValue() != null && !Boolean.TRUE.equals(property.getValue().getReadOnly()) &&
                 !Boolean.TRUE.equals(property.getValue().getWriteOnly()) &&
                 !volatileFieldRegistry.isWriteVolatile(opPath, jsonPath) &&

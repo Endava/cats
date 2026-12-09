@@ -11,8 +11,11 @@ import lombok.Setter;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import picocli.CommandLine;
 
+import java.io.File;
 import java.net.URI;
+import java.util.Collections;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * Holds all arguments related to API details.
@@ -80,8 +83,23 @@ public class ApiArguments {
             description = "Base URL of the service")
     private String server;
 
+    @Setter
+    @CommandLine.Option(names = {"--overlay"},
+            split = ",",
+            description = "OpenAPI Overlay 1.0/1.1 YAML/JSON file(s) applied to the contract in supplied order. Repeatable or comma-separated.")
+    private List<File> overlays;
+
+    @Setter
+    @CommandLine.Option(names = {"--strictOverlay"},
+            description = "Fail with exit code 2 if any OpenAPI Overlay action target matches zero nodes. Default: @|bold,underline ${DEFAULT-VALUE}|@")
+    private boolean strictOverlay;
+
     @ConfigProperty(name = "quarkus.application.version", defaultValue = "1.0.0")
     String appVersion;
+
+    public List<File> getOverlays() {
+        return Optional.ofNullable(overlays).orElse(Collections.emptyList());
+    }
 
     /**
      * Verifies if the supplied OpenAPI spec is from a local location or an http one.

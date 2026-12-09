@@ -14,7 +14,9 @@ import com.endava.cats.fuzzer.special.mutators.impl.LocaleAndCaseExpansionCrossM
 import com.endava.cats.fuzzer.special.mutators.impl.RandomBoundaryNumbersMutator;
 import com.endava.cats.fuzzer.special.mutators.impl.RandomContainerWrappingAndGadgetMutator;
 import com.endava.cats.fuzzer.special.mutators.impl.RandomInjectionAndFormatCrashMutator;
+import com.endava.cats.fuzzer.special.mutators.impl.RandomMinValuesMutator;
 import com.endava.cats.fuzzer.special.mutators.impl.RandomProtocolAndOverrideHeadersMutator;
+import com.endava.cats.fuzzer.special.mutators.impl.RandomRawNumericAndLexemeMutator;
 import com.endava.cats.fuzzer.special.mutators.impl.RandomTypeConfusionMutator;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.model.CatsHeader;
@@ -297,6 +299,41 @@ class RandomFuzzerTest {
         pairedFuzzer.fuzz(data);
 
         Mockito.verify(simpleExecutor, Mockito.times(8)).execute(Mockito.any());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldSurviveChainedMutatorThrowingExponentOverflowOnRawLexeme() {
+        CatsRandom.initRandom(4683631215150142082L);
+        BodyMutator rawLexemeMutator = new BodyMutator() {
+            @Override
+            public String mutate(String inputJson, String selectedField) {
+                return "{\"id\":1e-2147483648,\"name\":\"alpha\"}";
+            }
+
+            @Override
+            public String description() {
+                return "raw extreme exponent lexeme";
+            }
+        };
+        BodyMutator minValuesMutator = new RandomMinValuesMutator();
+        BodyMutator realRawLexemeMutator = new RandomRawNumericAndLexemeMutator();
+        Instance<Mutator> mutatorsInstance = Mockito.mock(Instance.class);
+        Mockito.when(mutatorsInstance.stream()).thenAnswer(_ -> Stream.of(
+                rawLexemeMutator, minValuesMutator, realRawLexemeMutator));
+        Mockito.when(stopArguments.shouldStop(Mockito.anyLong(), Mockito.anyLong(), Mockito.anyLong()))
+                .thenReturn(false, false, false, false, false, false, false, false, false, true);
+
+        RandomFuzzer resilientFuzzer = new RandomFuzzer(simpleExecutor, testCaseListener, executionStatisticsListener,
+                matchArguments, mutatorsInstance, stopArguments, filesArguments);
+        FuzzingData data = Mockito.mock(FuzzingData.class);
+        Mockito.when(data.getPayload()).thenReturn("{\"id\":\"123\",\"name\":\"alpha\"}");
+        Mockito.when(data.getMethod()).thenReturn(HttpMethod.POST);
+        Mockito.when(data.getPath()).thenReturn("/sessions");
+        Mockito.when(data.getAllFieldsByHttpMethod()).thenReturn(new java.util.LinkedHashSet<>(List.of("id", "name")));
+
+        Assertions.assertThatCode(() -> resilientFuzzer.fuzz(data)).doesNotThrowAnyException();
+        Mockito.verify(simpleExecutor, Mockito.times(10)).execute(Mockito.any());
     }
 
     @NotNull

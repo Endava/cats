@@ -44,7 +44,8 @@ public final class CatsProjectConfigLoader {
             "lint", "triage", "compare", "replay", "smoke", "run", "random", "template");
 
     private static final Set<String> PATH_VALUED_OPTIONS = Set.of(
-            "contract", "headers", "refData", "queryParams", "correlations", "correlate", "wfcAuth",
+            "contract", "overlay", "changedSince", "markdownOut",
+            "headers", "refData", "queryParams", "correlations", "correlate", "wfcAuth",
             "baseline", "target", "envFile", "profileFile", "functionalFlow", "securityFlow",
             "sslKeystore", "mutators", "operationPrefixMapFile", "output", "report", "words",
             "exportHar", "exportFlow", "exportRefData", "exportCorrelations", "exportContractPatch",
@@ -158,8 +159,17 @@ public final class CatsProjectConfigLoader {
         putTopLevelScalar(root, "contract", baseDir, defaults);
         putTopLevelScalar(root, "server", baseDir, defaults);
         putTopLevelScalar(root, "profile", baseDir, defaults);
+        putTopLevelOption(root, "overlay", baseDir, defaults);
         appendOptionMap(root.get("qualityGate"), baseDir, explicitlySupplied, defaults);
         return defaults;
+    }
+
+    private static void putTopLevelOption(JsonNode root, String key, Path baseDir, Map<String, String> target) {
+        JsonNode valueNode = root.get(key);
+        String formatted = formatOptionValue(key, valueNode, baseDir);
+        if (formatted != null) {
+            target.put(key, formatted);
+        }
     }
 
     private static Map<String, Map<String, String>> extractSubcommandDefaults(
@@ -246,7 +256,7 @@ public final class CatsProjectConfigLoader {
     }
 
     private static String resolveRelativePath(String value, Path baseDir) {
-        if (value.startsWith("http://") || value.startsWith("https://") || value.startsWith("$$")) {
+        if (value.startsWith("http://") || value.startsWith("https://") || value.startsWith("$$") || value.startsWith("git:")) {
             return value;
         }
         try {

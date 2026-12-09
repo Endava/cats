@@ -4,6 +4,8 @@ import com.endava.cats.annotations.SpecialFuzzer;
 import com.endava.cats.args.FilesArguments;
 import com.endava.cats.args.MatchArguments;
 import com.endava.cats.args.StopArguments;
+import com.endava.cats.exception.CatsExecutionCancelledException;
+import com.endava.cats.exception.CatsExecutionLimitReachedException;
 import com.endava.cats.fuzzer.api.Fuzzer;
 import com.endava.cats.fuzzer.executor.SimpleExecutor;
 import com.endava.cats.fuzzer.executor.SimpleExecutorContext;
@@ -184,7 +186,7 @@ public class RandomFuzzer implements Fuzzer {
     private String applyMutations(FuzzingData data, String targetField, Mutator primaryMutator,
                                   List<Mutator> mutatorsToRun, Set<String> mutatedFields) {
         String basePayload = data.getPayload();
-        String mutatedPayload = primaryMutator.mutate(basePayload, targetField, data);
+        String mutatedPayload = safeMutate(primaryMutator, basePayload, targetField, data);
         if (Objects.equals(basePayload, mutatedPayload) && primaryMutator instanceof HeadersMutator) {
             mutatedPayload = applyPairedBodyMutation(basePayload, targetField, data, mutatorsToRun);
         }
@@ -205,7 +207,7 @@ public class RandomFuzzer implements Fuzzer {
             String extraField = CatsUtil.selectRandom(allCatsFields);
             if (JsonUtils.isFieldInJson(mutatedPayload, extraField)) {
                 Mutator extraMutator = CatsUtil.selectRandom(mutatorsToRun);
-                String nextPayload = extraMutator.mutate(mutatedPayload, extraField, data);
+                String nextPayload = safeMutate(extraMutator, mutatedPayload, extraField, data);
                 if (!Objects.equals(mutatedPayload, nextPayload)) {
                     mutatedFields.add(extraField);
                 }
@@ -229,7 +231,7 @@ public class RandomFuzzer implements Fuzzer {
             return currentPayload;
         }
         Mutator chainMutator = composable.get(CatsRandom.instance().nextInt(composable.size()));
-        return chainMutator.mutate(currentPayload, targetField, data);
+        return safeMutate(chainMutator, currentPayload, targetField, data);
     }
 
     private static String applyPairedBodyMutation(String basePayload, String targetField,
@@ -240,8 +242,18 @@ public class RandomFuzzer implements Fuzzer {
         if (bodyMutators.isEmpty() || !CatsRandom.instance().nextBoolean()) {
             return basePayload;
         }
-        return bodyMutators.get(CatsRandom.instance().nextInt(bodyMutators.size()))
-                .mutate(basePayload, targetField, data);
+        return safeMutate(bodyMutators.get(CatsRandom.instance().nextInt(bodyMutators.size())),
+                basePayload, targetField, data);
+    }
+
+    private static String safeMutate(Mutator mutator, String payload, String field, FuzzingData data) {
+        try {
+            return mutator.mutate(payload, field, data);
+        } catch (CatsExecutionCancelledException | CatsExecutionLimitReachedException e) {
+            throw e;
+        } catch (RuntimeException _) {
+            return payload;
+        }
     }
 
     private static Collection<CatsHeader> applyHeaderMutations(Collection<CatsHeader> baseHeaders,

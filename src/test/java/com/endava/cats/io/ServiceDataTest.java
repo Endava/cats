@@ -11,6 +11,8 @@ import io.swagger.v3.oas.models.media.Discriminator;
 import io.swagger.v3.oas.models.media.Schema;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.util.List;
 import java.util.Map;
@@ -18,6 +20,45 @@ import java.util.Set;
 
 @QuarkusTest
 class ServiceDataTest {
+
+    @ParameterizedTest
+    @CsvSource({"POST,,true", "GET,true,true", "POST,false,false", "GET,,false", ",,false"})
+    void shouldUseAnExplicitBodySettingBeforeTheMethodDefault(HttpMethod method, Boolean override, boolean expected) {
+        ServiceData data = ServiceData.builder().httpMethod(method).sendsRequestBody(override).build();
+
+        Assertions.assertThat(data.hasRequestBody()).isEqualTo(expected);
+        Assertions.assertThat(data.isSendsRequestBody()).isEqualTo(Boolean.TRUE.equals(override));
+    }
+
+    @Test
+    void shouldTreatMissingServiceDataAsHavingNoBody() {
+        Assertions.assertThat(ServiceData.hasRequestBody(null)).isFalse();
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "email,reader@example.test,true", "email,reader@@example.test,false", "email,reader@localhost,false",
+            "email,reader @example.test,false", "email,reader@example.,false", "email,reader@x.io,true",
+            "uri,https://example.test/items,true", "uri,/relative,false", "uri,http://[broken,false",
+            "url,'https://example.test/with space',false", "byte,Y2F0cw==,true", "byte,?invalid,false",
+            "byte,'Y2F0 cw==',false", "custom-format,example,true", ",example,true", "email,,true"
+    })
+    void shouldValidateRuntimeFormats(String format, String value, boolean expected) {
+        Assertions.assertThat(ServiceData.isValidRuntimeFormat(format, value)).isEqualTo(expected);
+    }
+
+    @Test
+    void shouldPreferTheParameterSchemaForPathAndQueryValues() {
+        ServiceData data = ServiceData.builder()
+                .requestPropertyTypes(Map.of("code", new Schema<>().type("string").maxLength(4)))
+                .parameterPropertyTypes(Map.of("code", new Schema<>().type("string").minLength(5)))
+                .build();
+
+        Assertions.assertThat(data.isAllowedFieldValue("code", "ABCDE")).isFalse();
+        Assertions.assertThat(data.isAllowedFieldValue("code", RequestTarget.Location.PATH, "ABCDE")).isTrue();
+        Assertions.assertThat(data.isAllowedFieldValue("code", RequestTarget.Location.QUERY, "ABCD")).isFalse();
+        Assertions.assertThat(data.isAllowedFieldValue(null, "ABCDE")).isTrue();
+    }
 
     @Test
     void shouldKeepMutationAndResponseValidationMetadataSeparate() {

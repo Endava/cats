@@ -6,6 +6,7 @@ import com.endava.cats.http.HttpMethod;
 import com.endava.cats.http.ResponseCodeFamilyPredefined;
 import com.endava.cats.io.ServiceCaller;
 import com.endava.cats.model.CatsResponse;
+import com.endava.cats.model.FuzzingConstraints;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.report.TestReportsGenerator;
@@ -81,5 +82,15 @@ class DecimalNumbersInIntegerFieldsFuzzerTest {
         Mockito.verify(testCaseListener).reportResult(
                 Mockito.any(), Mockito.eq(data), Mockito.any(),
                 Mockito.eq(expectedCode), Mockito.anyBoolean(), Mockito.anyBoolean());
+    }
+
+    @Test
+    void shouldExpectRejectionWhenNoProcessingOptionsAreSupplied() {
+        var fuzzer = new DecimalNumbersInIntegerFieldsFuzzer(serviceCaller, testCaseListener, filesArguments);
+        FuzzingData operation = FuzzingData.builder().path("/orders").build();
+        FuzzingConstraints requiredInteger = FuzzingConstraints.builder().hasRequiredFieldsFuzzed(true).build();
+
+        Assertions.assertThat(fuzzer.getExpectedResponseCodeBasedOnConstraints(operation, "count", true, requiredInteger))
+                .isEqualTo(ResponseCodeFamilyPredefined.FOURXX);
     }
 }

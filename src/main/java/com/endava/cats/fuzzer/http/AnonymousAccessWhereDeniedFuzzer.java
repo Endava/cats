@@ -76,11 +76,12 @@ public class AnonymousAccessWhereDeniedFuzzer implements Fuzzer {
         AuthenticationTargets auth = support.resolveAuthenticationTargets(data);
         SimpleExecutorContext context = support.anonymousReplayContext(
                 this, logger, data, candidate.deniedTarget(), auth,
-                ResponseCodeFamilyPredefined.FOURXX,
-                "Replay %s %s anonymously after proven-valid identity '%s' received %d"
-                        .formatted(data.getMethod(), data.getPath(), candidate.deniedIdentity().name(),
-                                candidate.deniedTarget().snapshot().statusCode()),
-                (response, fuzzData) -> judgeAnonymousReplay(response, fuzzData, candidate, auth));
+                new AccessPolicySupport.ReplayReporting(
+                        ResponseCodeFamilyPredefined.FOURXX,
+                        "Replay %s %s anonymously after proven-valid identity '%s' received %d"
+                                .formatted(data.getMethod(), data.getPath(), candidate.deniedIdentity().name(),
+                                        candidate.deniedTarget().snapshot().statusCode()),
+                        (response, fuzzData) -> judgeAnonymousReplay(response, fuzzData, candidate, auth)));
         simpleExecutor.execute(context);
     }
 

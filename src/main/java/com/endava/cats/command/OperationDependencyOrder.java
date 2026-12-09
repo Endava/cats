@@ -87,6 +87,44 @@ final class OperationDependencyOrder {
         return Collections.unmodifiableMap(producers);
     }
 
+    /**
+     * Computes the transitive upstream producer paths required to populate {@code RuntimeResourcePool}
+     * for {@code changedPaths}, capped at {@code maxDepth} to guard against cyclic dependency graphs.
+     * A path in {@code changedPaths} is retained if another changed path depends on it (for example,
+     * when {@code GET /orders} changed but {@code POST /orders} remained unchanged and is needed by {@code /orders/{id}}).
+     */
+    static List<String> upstreamProducerClosure(OpenAPI api, Set<String> changedPaths, int maxDepth) {
+        if (api == null || api.getPaths() == null || changedPaths == null || changedPaths.isEmpty() || maxDepth <= 0) {
+            return List.of();
+        }
+        List<Map.Entry<String, PathItem>> orderedEntries = order(api, new ArrayList<>(api.getPaths().entrySet()));
+        Map<String, Set<String>> producersMap = producersByConsumer(api, orderedEntries);
+        Set<String> upstream = collectUpstreamWithinDepth(changedPaths, producersMap, maxDepth);
+        return orderedEntries.stream()
+                .map(Map.Entry::getKey)
+                .filter(upstream::contains)
+                .toList();
+    }
+
+    private static Set<String> collectUpstreamWithinDepth(Set<String> roots,
+                                                          Map<String, Set<String>> producersMap,
+                                                          int maxDepth) {
+        Set<String> discovered = new LinkedHashSet<>();
+        Set<String> frontier = new LinkedHashSet<>(roots);
+        for (int depth = 0; depth < maxDepth && !frontier.isEmpty(); depth++) {
+            Set<String> nextFrontier = new LinkedHashSet<>();
+            for (String consumer : frontier) {
+                for (String producer : producersMap.getOrDefault(consumer, Set.of())) {
+                    if (discovered.add(producer)) {
+                        nextFrontier.add(producer);
+                    }
+                }
+            }
+            frontier = nextFrontier;
+        }
+        return discovered;
+    }
+
     private static List<String> ancestorPaths(String path) {
         List<String> ancestors = new ArrayList<>();
         String current = parentDirectory(path);

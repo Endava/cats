@@ -165,7 +165,7 @@ public class RejectedUpdateSideEffectsFuzzer implements Fuzzer {
                                              VolatileFieldRegistry registry) {
         Schema<?> schema = propertySchema(data, field);
         boolean volatileField = registry != null
-                ? registry.isWriteVolatile(data.getPath(), "$." + field)
+                ? registry.isWriteVolatile(data.getPath(), VolatileFieldRegistry.appendObjectKey("$", field))
                 : VolatileFieldRegistry.isHeuristicVolatileField(field);
         return value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()
                 && isWritable(schema) && isFreeTextString(schema) && fitsLength(schema, canary)
@@ -309,7 +309,7 @@ public class RejectedUpdateSideEffectsFuzzer implements Fuzzer {
             listener.reportResultInfo(logger, data, "Rejected update did not persist the change to [{}]", fields.canaryField());
             return;
         }
-        String canaryPath = "$." + fields.canaryField();
+        String canaryPath = VolatileFieldRegistry.appendObjectKey("$", fields.canaryField());
         if (!volatileFieldRegistry.isLearnedStable(data.getPath(), canaryPath)) {
             volatileFieldRegistry.probe(data.getPath(), rawBody, () -> replayGet(data, probe.path()));
         }

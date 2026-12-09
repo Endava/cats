@@ -50,7 +50,8 @@ public final class TriageEngine {
         List<TriageTestCase> tests = loadTestCases(reportFolder);
         ReportCompleteness.validate(summary, tests);
         annotateBaselineMatches(tests);
-        ReportScan scan = ReportScan.of(tests, openAPI);
+        ReportScan scan = ReportScan.of(tests, openAPI, options.includeResponseFields(),
+                options.componentResponseRefs(), options.declaredComponentSchemas());
         RequestSchemaLookup schemaLookup = new RequestSchemaLookup(openAPI);
         List<ClusterClassifier.Candidate> candidates = analyze(tests.stream().filter(this::isTriaged).toList(), schemaLookup);
         SynthesizedRules rules = SynthesizedRules.of(candidates, new CorrelationRuleSynthesizer(schemaLookup));
@@ -204,11 +205,13 @@ public final class TriageEngine {
     private record ReportScan(Set<String> pathsWithSuccessfulPost, Map<String, Integer> firstDeleteTestByPath,
                               RefDataMiner refDataMiner, ContractDriftDetector drift, int errorCount, int warningCount) {
 
-        static ReportScan of(List<TriageTestCase> tests, OpenAPI openAPI) {
+        static ReportScan of(List<TriageTestCase> tests, OpenAPI openAPI, boolean includeResponseFields,
+                             Map<String, String> componentResponseRefs, Set<String> declaredComponentSchemas) {
             Set<String> successfulPosts = new LinkedHashSet<>();
             Map<String, Integer> firstDeletes = new LinkedHashMap<>();
             RefDataMiner miner = new RefDataMiner(knownPaths(tests, openAPI));
-            ContractDriftDetector drift = new ContractDriftDetector(openAPI);
+            ContractDriftDetector drift = new ContractDriftDetector(
+                    openAPI, includeResponseFields, componentResponseRefs, declaredComponentSchemas);
             tests.forEach(test -> recordProducerAndDelete(test, successfulPosts, firstDeletes));
             tests.forEach(miner::observe);
             tests.forEach(drift::observe);

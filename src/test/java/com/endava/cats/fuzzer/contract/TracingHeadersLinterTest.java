@@ -5,6 +5,9 @@ import com.endava.cats.model.CatsHeader;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.report.TestCaseListener;
 import io.quarkus.test.junit.QuarkusTest;
+import io.swagger.v3.oas.models.OpenAPI;
+import io.swagger.v3.oas.models.PathItem;
+import io.swagger.v3.oas.models.Paths;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -49,6 +52,29 @@ class TracingHeadersLinterTest {
 
         Mockito.verify(testCaseListener, Mockito.times(1)).reportResultError(Mockito.any(), Mockito.any(), Mockito.anyString(),
                 Mockito.eq("Path does not contain the recommended [TracedId/CorrelationId] headers for HTTP method {}"), Mockito.eq(HttpMethod.POST));
+    }
+
+    @Test
+    void shouldOnlyExemptMonitoringEndpointsInTheCurrentContract() {
+        OpenAPI contract = new OpenAPI().paths(new Paths().addPathItem("/health", new PathItem()));
+        FuzzingData health = FuzzingData.builder().headers(Set.of()).method(HttpMethod.GET)
+                .path("/health").openApi(contract).build();
+        FuzzingData orders = FuzzingData.builder().headers(Set.of()).method(HttpMethod.GET)
+                .path("/orders").openApi(contract).build();
+        FuzzingData healthWithoutSpecPaths = FuzzingData.builder().headers(Set.of()).method(HttpMethod.GET)
+                .path("/health").openApi(new OpenAPI()).build();
+
+        recommendedHeadersContractInfoFuzzer.process(health);
+        recommendedHeadersContractInfoFuzzer.process(orders);
+        recommendedHeadersContractInfoFuzzer.process(healthWithoutSpecPaths);
+
+        Mockito.verify(testCaseListener).skipTest(Mockito.any(), Mockito.eq("Skipping tracing header check for monitoring endpoint"));
+        Mockito.verify(testCaseListener, Mockito.never()).reportResultError(
+                Mockito.any(), Mockito.eq(health), Mockito.anyString(), Mockito.anyString(), Mockito.any());
+        Mockito.verify(testCaseListener).reportResultError(
+                Mockito.any(), Mockito.eq(orders), Mockito.anyString(), Mockito.anyString(), Mockito.eq(HttpMethod.GET));
+        Mockito.verify(testCaseListener).reportResultError(
+                Mockito.any(), Mockito.eq(healthWithoutSpecPaths), Mockito.anyString(), Mockito.anyString(), Mockito.eq(HttpMethod.GET));
     }
 
     @Test

@@ -55,9 +55,9 @@ class AuthenticatedRejectedAsAnonymousFuzzerTest {
 
     @Test
     void shouldSkipWhenNotEligible() {
-        ledger.record(obs("/reports", HttpMethod.GET, Identity.identified("alice"), 401, "http://localhost:8080/reports"));
+        ledger.recordObservation(obs("/reports", HttpMethod.GET, Identity.identified("alice"), 401, "http://localhost:8080/reports"));
         // Y is 200 for alice, but NOT proven protected (no 401/403 on Y)
-        ledger.record(obs("/public", HttpMethod.GET, Identity.identified("alice"), 200, "http://localhost:8080/public"));
+        ledger.recordObservation(obs("/public", HttpMethod.GET, Identity.identified("alice"), 200, "http://localhost:8080/public"));
 
         fuzzer.fuzz(fuzzingData("/reports", HttpMethod.GET));
 
@@ -141,9 +141,9 @@ class AuthenticatedRejectedAsAnonymousFuzzerTest {
 
     @Test
     void shouldSkipLoginEndpointsWhere401ReflectsInvalidBodyCredentials() {
-        ledger.record(obs("/api/auth/login", HttpMethod.POST, Identity.identified("alice"), 401, "http://localhost:8080/api/auth/login"));
-        ledger.record(obs("/accounts", HttpMethod.GET, Identity.identified("alice"), 200, "http://localhost:8080/accounts"));
-        ledger.record(obs("/accounts", HttpMethod.GET, Identity.anonymous(), 401, "http://localhost:8080/accounts"));
+        ledger.recordObservation(obs("/api/auth/login", HttpMethod.POST, Identity.identified("alice"), 401, "http://localhost:8080/api/auth/login"));
+        ledger.recordObservation(obs("/accounts", HttpMethod.GET, Identity.identified("alice"), 200, "http://localhost:8080/accounts"));
+        ledger.recordObservation(obs("/accounts", HttpMethod.GET, Identity.anonymous(), 401, "http://localhost:8080/accounts"));
 
         fuzzer.fuzz(fuzzingData("/api/auth/login", HttpMethod.POST));
 
@@ -158,9 +158,9 @@ class AuthenticatedRejectedAsAnonymousFuzzerTest {
     }
 
     private void seedEligibleEvidence(String user) {
-        ledger.record(obs("/reports", HttpMethod.GET, Identity.identified(user), 401, "http://localhost:8080/reports"));
-        ledger.record(obs("/accounts", HttpMethod.GET, Identity.identified(user), 200, "http://localhost:8080/accounts"));
-        ledger.record(obs("/accounts", HttpMethod.GET, Identity.anonymous(), 401, "http://localhost:8080/accounts"));
+        ledger.recordObservation(obs("/reports", HttpMethod.GET, Identity.identified(user), 401, "http://localhost:8080/reports"));
+        ledger.recordObservation(obs("/accounts", HttpMethod.GET, Identity.identified(user), 200, "http://localhost:8080/accounts"));
+        ledger.recordObservation(obs("/accounts", HttpMethod.GET, Identity.anonymous(), 401, "http://localhost:8080/accounts"));
     }
 
     private static Observation obs(String path, HttpMethod method, Identity identity, int status, String url) {

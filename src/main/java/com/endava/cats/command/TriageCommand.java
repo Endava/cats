@@ -6,6 +6,7 @@ import com.endava.cats.command.triage.TriageEngine;
 import com.endava.cats.command.triage.TriageConsoleRenderer;
 import com.endava.cats.command.triage.TriageOptions;
 import com.endava.cats.command.triage.TriageReport;
+import com.endava.cats.exception.CatsUsageException;
 import com.endava.cats.exception.UnsupportedReportException;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.OpenApiUtils;
@@ -18,13 +19,17 @@ import lombok.Getter;
 import org.apache.commons.lang3.StringUtils;
 import picocli.CommandLine;
 
+import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.UnaryOperator;
 
 /**
@@ -70,6 +75,18 @@ public class TriageCommand implements Runnable, CommandLine.IExitCodeGenerator {
     @CommandLine.Option(names = {"-c", "--contract"},
             description = "Optional OpenAPI contract used to detect undocumented status codes, validate synthesized field names and type placeholder values.")
     String contractPath;
+
+    @CommandLine.Option(names = {"--overlay"}, split = ",",
+            description = "OpenAPI Overlay 1.0/1.1 YAML/JSON file(s) applied on top of --contract before detecting contract drift.")
+    List<File> overlays;
+
+    @CommandLine.Option(names = {"--strictOverlay"},
+            description = "Fail with exit code 2 if any OpenAPI Overlay action target matches zero nodes.")
+    boolean strictOverlay;
+
+    @CommandLine.Option(names = {"--includeResponseFields"},
+            description = "When generating --exportContractPatch, also emit OpenAPI Overlay actions for undeclared top-level 2XX JSON response properties.")
+    boolean includeResponseFields;
 
     @CommandLine.Option(names = {"-s", "--server"},
             description = "Optional target server base URL override when running --verify.")
@@ -130,7 +147,7 @@ public class TriageCommand implements Runnable, CommandLine.IExitCodeGenerator {
             writeExports(lastReport);
             renderReport(lastReport);
             exitCode = verify && TriageEngine.hasUnfixedServerCrash(lastReport) ? CatsExitCode.FINDINGS : CatsExitCode.OK;
-        } catch (UnsupportedReportException | IllegalArgumentException e) {
+        } catch (CatsUsageException | UnsupportedReportException | IllegalArgumentException e) {
             logger.error("Cannot triage CATS report: {}", e.getMessage());
             exitCode = CatsExitCode.USAGE;
         } catch (IOException | RuntimeException e) {
@@ -140,7 +157,12 @@ public class TriageCommand implements Runnable, CommandLine.IExitCodeGenerator {
     }
 
     private TriageOptions triageOptions() {
-        return new TriageOptions(includeWarnings, verify, serverUrl, customHeaders, environment);
+        Map<String, String> responseRefs = StringUtils.isBlank(contractPath)
+                ? Map.of() : OpenApiUtils.readComponentResponseRefs(contractPath);
+        java.util.Set<String> declaredSchemas = StringUtils.isBlank(contractPath)
+                ? java.util.Set.of() : OpenApiUtils.readDeclaredComponentSchemas(contractPath);
+        return new TriageOptions(includeWarnings, verify, serverUrl, customHeaders, environment,
+                includeResponseFields, responseRefs, declaredSchemas);
     }
 
     private OpenAPI loadOpenApiIfSupplied() {
@@ -148,7 +170,9 @@ public class TriageCommand implements Runnable, CommandLine.IExitCodeGenerator {
             return null;
         }
         try {
-            return OpenApiUtils.readOpenApi(contractPath);
+            return OpenApiUtils.readOpenApi(contractPath, Optional.ofNullable(overlays).orElse(Collections.emptyList()), strictOverlay);
+        } catch (CatsUsageException e) {
+            throw e;
         } catch (IOException | RuntimeException e) {
             logger.warn("Could not read contract {}: {}", contractPath, e.getMessage());
             return null;

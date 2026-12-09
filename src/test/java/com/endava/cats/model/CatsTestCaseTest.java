@@ -20,6 +20,19 @@ import java.util.Map;
 class CatsTestCaseTest {
 
     @Test
+    void shouldBuildFindingEvidenceFromTheRecordedFuzzerAndExchange() {
+        CatsTestCase testCase = new CatsTestCase();
+        testCase.setFuzzer("ContractCheck");
+        testCase.setRequest(CatsRequest.builder().httpMethod("GET").build());
+        testCase.setResponse(CatsResponse.builder().responseCode(422).body("Invalid input").build());
+        testCase.setResultReason("Unexpected status");
+        testCase.setResultDetails("Expected 200");
+
+        Assertions.assertThat(FindingEvidence.from(testCase)).isEqualTo(new FindingEvidence(
+                "ContractCheck", "GET", 422, "Unexpected status", testCase.getConfidence(), "Invalid input", "Expected 200"));
+    }
+
+    @Test
     void shouldNotUpdateServer() {
         CatsTestCase catsTestCase = new CatsTestCase();
         catsTestCase.setFullRequestPath("http://localhost:8080/orders");
@@ -38,6 +51,63 @@ class CatsTestCaseTest {
 
         Assertions.assertThat(catsTestCase.getFullRequestPath()).isEqualTo("http://example.com/orders");
         Assertions.assertThat(catsTestCase.getRequest().getUrl()).isEqualTo("http://example.com/orders");
+        Assertions.assertThat(catsTestCase.getServer()).isEqualTo("http://example.com");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "http://prod.example.com/v1,https://staging.example.com/v2,http://prod.example.com/v1/decoy/../admin,https://staging.example.com/v2/decoy/../admin,https://staging.example.com/v2/decoy/../admin",
+            "http://prod.example.com/v1,https://staging.example.com,http://prod.example.com/v1/decoy/../admin?x=1,https://staging.example.com/decoy/../admin?x=1,https://staging.example.com/decoy/../admin?x=1",
+            "http://prod.example.com/v1,https://staging.example.com/v2,/v1/decoy/../admin,/v2/decoy/../admin,https://staging.example.com/v2/decoy/../admin",
+            "http://prod.example.com/v1,https://staging.example.com,/v1/decoy/../admin,/decoy/../admin,https://staging.example.com/decoy/../admin",
+            "http://prod.example.com/v1,https://staging.example.com/v2,/v1//admin,/v2//admin,https://staging.example.com/v2//admin",
+            "http://prod.example.com,https://staging.example.com/v2,/decoy/%2e%2e/admin,/v2/decoy/%2e%2e/admin,https://staging.example.com/v2/decoy/%2e%2e/admin",
+            "http://prod.example.com/v1/,https://staging.example.com/v2/,/v1/admin%2fusers,/v2/admin%2fusers,https://staging.example.com/v2/admin%2fusers",
+            "http://prod.example.com/v1,https://staging.example.com,/v10/admin,/v10/admin,https://staging.example.com/v10/admin",
+            "http://prod.example.com/v1,https://staging.example.com/v2,/v1;locale=en/items/3,/v2;locale=en/items/3,https://staging.example.com/v2;locale=en/items/3",
+            "http://prod.example.com/v1,https://staging.example.com,/v1;locale=en/items/3,/;locale=en/items/3,https://staging.example.com/;locale=en/items/3",
+            "http://prod.example.com/v1,https://staging.example.com/v2,http://prod.example.com/v1;locale=en/items/3,https://staging.example.com/v2;locale=en/items/3,https://staging.example.com/v2;locale=en/items/3",
+            "http://prod.example.com/v1,https://staging.example.com,http://prod.example.com/v1;locale=en/items/3,https://staging.example.com/;locale=en/items/3,https://staging.example.com/;locale=en/items/3",
+            "http://prod.example.com/v1,https://staging.example.com/v2,/v10;locale=en/items/3,/v2/v10;locale=en/items/3,https://staging.example.com/v2/v10;locale=en/items/3"
+    })
+    void shouldRewriteRawRequestTargetWhenUpdatingServer(String oldServer, String newServer,
+                                                         String rawTarget, String expectedRawTarget,
+                                                         String expectedEffectiveUrl) {
+        CatsTestCase catsTestCase = new CatsTestCase();
+        catsTestCase.setServer(oldServer);
+        catsTestCase.setFullRequestPath(oldServer + "/admin");
+        catsTestCase.setRequest(CatsRequest.builder()
+                .httpMethod("GET")
+                .url(CatsRequest.stripTrailingSlashes(oldServer) + "/admin")
+                .rawRequestTarget(rawTarget)
+                .build());
+
+        catsTestCase.updateServer(newServer);
+
+        Assertions.assertThat(catsTestCase.getRequest().getRawRequestTarget()).isEqualTo(expectedRawTarget);
+        Assertions.assertThat(catsTestCase.getRequest().effectiveUrl()).isEqualTo(expectedEffectiveUrl);
+        Assertions.assertThat(catsTestCase.getFullRequestPath()).isEqualTo(expectedEffectiveUrl);
+        Assertions.assertThat(catsTestCase.getRequest().toCurlCommand())
+                .contains("--path-as-is")
+                .endsWith(" '" + expectedEffectiveUrl + "'");
+    }
+
+    @Test
+    void shouldRewriteAbsoluteRawRequestTargetEvenWhenRecordedServerIsMissing() {
+        CatsTestCase catsTestCase = new CatsTestCase();
+        catsTestCase.setRequest(CatsRequest.builder()
+                .httpMethod("GET")
+                .url("http://prod.example.com/admin")
+                .rawRequestTarget("HTTP://prod.example.com/decoy/../admin")
+                .build());
+
+        catsTestCase.updateServer("https://staging.example.com/api");
+
+        Assertions.assertThat(catsTestCase.getRequest().getUrl()).isEqualTo("https://staging.example.com/api/admin");
+        Assertions.assertThat(catsTestCase.getRequest().getRawRequestTarget())
+                .isEqualTo("https://staging.example.com/api/decoy/../admin");
+        Assertions.assertThat(catsTestCase.getRequest().effectiveUrl())
+                .isEqualTo("https://staging.example.com/api/decoy/../admin");
     }
 
     @ParameterizedTest

@@ -13,6 +13,7 @@ import io.quarkus.arc.Unremovable;
 import jakarta.inject.Inject;
 import picocli.CommandLine;
 
+import java.io.File;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
@@ -59,6 +60,14 @@ public class LintCommand implements Runnable, CommandLine.IExitCodeGenerator {
     @CommandLine.Option(names = {"-c", "--contract"},
             description = "The OpenAPI contract/spec")
     private String contract;
+
+    @CommandLine.Option(names = {"--overlay"}, split = ",",
+            description = "OpenAPI Overlay 1.0/1.1 YAML/JSON file(s) applied to the contract in supplied order. Repeatable or comma-separated.")
+    private List<File> overlays;
+
+    @CommandLine.Option(names = {"--strictOverlay"},
+            description = "Fail with exit code 2 if any OpenAPI Overlay action target matches zero nodes.")
+    private boolean strictOverlay;
 
     @CommandLine.Option(names = {"--linters", "--linter"},
             description = "A comma separated list of linters to run. They can be full or partial Linter names. All available can be listed using: @|bold cats list --linters|@", split = ",")
@@ -116,6 +125,8 @@ public class LintCommand implements Runnable, CommandLine.IExitCodeGenerator {
     public void run() {
         CommandContext context = new CommandContext();
         context.setContract(contract);
+        context.setOverlays(Optional.ofNullable(overlays).orElse(Collections.emptyList()));
+        context.setStrictOverlay(strictOverlay);
         context.setServer("http://empty");
         context.setFuzzerType(FuzzerTypes.LINTER);
         if (linters != null && !linters.isEmpty()) {

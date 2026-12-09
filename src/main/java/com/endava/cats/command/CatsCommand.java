@@ -24,6 +24,7 @@ import com.endava.cats.context.CatsGlobalContext;
 import com.endava.cats.exception.CatsException;
 import com.endava.cats.exception.CatsExecutionCancelledException;
 import com.endava.cats.exception.CatsExecutionLimitReachedException;
+import com.endava.cats.exception.CatsUsageException;
 import com.endava.cats.execution.ExecutionStopController;
 import com.endava.cats.factory.FuzzingDataFactory;
 import com.endava.cats.fuzzer.api.Fuzzer;
@@ -37,6 +38,7 @@ import com.endava.cats.model.CatsConfiguration;
 import com.endava.cats.model.ExecutionSummary;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.model.RunOutcome;
+import com.endava.cats.openapi.diff.SpecDiffModels.SpecDiffSummary;
 import com.endava.cats.openapi.handler.api.SchemaWalker;
 import com.endava.cats.openapi.handler.index.SpecPositionIndex;
 import com.endava.cats.pool.RuntimeResourcePool;
@@ -70,8 +72,10 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Stream;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -257,6 +261,11 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
 
     private int exitCodeDueToErrors = CatsExitCode.OK;
     private boolean suppressJsonSummary;
+    @Getter
+    private SpecDiffSummary lastSpecDiffSummary;
+    @Getter
+    private boolean skippedDueToNoSpecChanges;
+    private boolean breakingChangesViolated;
     private final FuzzerWaveExecutor waveExecutor;
 
     void setSuppressJsonSummary(boolean suppressJsonSummary) {
@@ -310,6 +319,8 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
         });
         context.getContract().ifPresent(apiArguments::setContract);
         context.getServer().ifPresent(apiArguments::setServer);
+        context.getOverlays().ifPresent(apiArguments::setOverlays);
+        context.getStrictOverlay().ifPresent(apiArguments::setStrictOverlay);
         context.getLimitXxxOfCombinations().ifPresent(processingArguments::setLimitXxxOfCombinations);
         context.getFilesArguments().ifPresent(filesArguments::copyFrom);
         context.getSkippedHttpMethods().ifPresent(filterArguments::setSkippedHttpMethods);
@@ -363,6 +374,7 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
         boolean fuzzingCompleted = false;
         boolean parameterError = false;
         try {
+            reportingArguments.processLogData();
             testCaseListener.startSession();
             Future<VersionChecker.CheckResult> newVersion = this.checkForNewVersion();
             executionStopController.startSession();
@@ -383,6 +395,10 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
             parameterError = true;
             exitCodeDueToErrors = CatsExitCode.USAGE;
             throw e;
+        } catch (CatsUsageException e) {
+            executionStatisticsListener.markFailed(e.getMessage());
+            logger.fatal("{}", e.getMessage());
+            exitCodeDueToErrors = CatsExitCode.USAGE;
         } catch (CatsException | IOException | ExecutionException | IllegalArgumentException e) {
             executionStatisticsListener.markFailed(e.toString());
             logger.fatal("Something went wrong while running CATS: {}", e.toString());
@@ -419,7 +435,8 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
     private void updateFinalExitCode(ExecutionSummary executionSummary, boolean parameterError) {
         if (testCaseListener.isBaselineUsageError()) {
             exitCodeDueToErrors = CatsExitCode.USAGE;
-        } else if (!parameterError && executionSummary != null && executionSummary.outcome().status() == RunOutcome.Status.FAILED) {
+        } else if (!parameterError && exitCodeDueToErrors != CatsExitCode.USAGE
+                && executionSummary != null && executionSummary.outcome().status() == RunOutcome.Status.FAILED) {
             exitCodeDueToErrors = CatsExitCode.RUNTIME_ERROR;
         }
     }
@@ -429,7 +446,7 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
             return;
         }
         CatsRunJsonOutput jsonOutput = CatsRunJsonOutput.from(
-                getExitCode(), executionSummary, testCaseListener.getReportingPath(), testCaseListener.getLastProblems());
+                getExitCode(), executionSummary, testCaseListener.getReportingPath(), testCaseListener.getLastProblems(), lastSpecDiffSummary);
         PrettyLoggerFactory.getConsoleLogger().noFormat(jsonOutput.toJson());
     }
 
@@ -450,18 +467,54 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
         OpenAPI openAPI = this.createOpenAPI();
         CatsExecutionCancelledException.check();
         this.checkOpenAPI(openAPI);
+        SpecDiffScope diffScope = resolveSpecDiffScope(openAPI);
+        if (diffScope != null && diffScope.isEmpty()) {
+            skippedDueToNoSpecChanges = true;
+            if (!reportingArguments.isConsoleOutputSuppressed()) {
+                reportingArguments.enableAdditionalLoggingIfSummary();
+                logger.complete("No OpenAPI operation changes detected since {}; skipping fuzzing", filterArguments.getChangedSince());
+            }
+            return;
+        }
         apiArguments.validateValidServer(spec, openAPI);
         filterArguments.validateValidPaths(openAPI);
         //reporting path is initialized only if OpenAPI spec is successfully parsed
         testCaseListener.initReportingPath();
         reportingArguments.registerSensitiveQueryParams(SensitiveDataPolicy.openApiQueryApiKeyNames(openAPI));
-        this.printConfiguration(openAPI);
+        this.printStartupSummary(openAPI);
         this.initGlobalData(openAPI);
         this.initSchemaWalker(openAPI);
         testCaseListener.renderFuzzingHeader();
-        this.startFuzzing(openAPI);
+        if (diffScope == null) {
+            this.startFuzzing(openAPI);
+        } else {
+            this.startFuzzing(openAPI, diffScope);
+        }
         CatsExecutionCancelledException.check();
         this.executeCustomFuzzer();
+    }
+
+    private SpecDiffScope resolveSpecDiffScope(OpenAPI openAPI) {
+        String changedSince = filterArguments.getChangedSince();
+        if (changedSince == null || changedSince.isBlank()) {
+            return null;
+        }
+        if (processingArguments != null && processingArguments.isInferUndocumentedPaths()) {
+            throw new CatsUsageException(
+                    "--changedSince cannot be combined with --inferUndocumentedPaths; undocumented-path inference operates across the full contract");
+        }
+        SpecDiffScope scope = SpecDiffScope.compute(changedSince, openAPI);
+        this.lastSpecDiffSummary = scope.summary();
+        if (testCaseListener != null) {
+            testCaseListener.setAddedOperations(scope.summary().added());
+        }
+        if (!reportingArguments.isConsoleOutputSuppressed()) {
+            scope.logSummary(logger);
+        }
+        if (filterArguments.isFailOnBreakingChanges() && scope.hasBreakingChanges()) {
+            this.breakingChangesViolated = true;
+        }
+        return scope;
     }
 
     private void initSchemaWalker(OpenAPI openAPI) throws IOException {
@@ -516,7 +569,7 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
     }
 
     void printUnresolvedParameters() {
-        if (!reportingArguments.isDebug()) {
+        if (!reportingArguments.isShowFullConfig()) {
             return;
         }
         try {
@@ -573,6 +626,10 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
         waveExecutor.startFuzzing(openAPI);
     }
 
+    void startFuzzing(OpenAPI openAPI, SpecDiffScope diffScope) {
+        waveExecutor.startFuzzing(openAPI, diffScope);
+    }
+
     void runDeferredHappyPathDeletes() {
         waveExecutor.runDeferredHappyPathDeletes();
     }
@@ -593,12 +650,15 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
     OpenAPI createOpenAPI() throws IOException {
         String finishMessage = AnsiUtils.green("Finished parsing the contract in {} ms");
         long t0 = System.currentTimeMillis();
-        OpenAPI openAPI = OpenApiUtils.readOpenApi(apiArguments.getContract());
+        OpenAPI openAPI = OpenApiUtils.readOpenApi(apiArguments.getContract(), apiArguments.getOverlays(), apiArguments.isStrictOverlay());
         logger.debug(finishMessage, (System.currentTimeMillis() - t0));
         return openAPI;
     }
 
     void prepareRun() throws IOException {
+        this.lastSpecDiffSummary = null;
+        this.skippedDueToNoSpecChanges = false;
+        this.breakingChangesViolated = false;
         //this is a hack to set terminal width here in order to avoid importing a full-blown library like jline
         // just for getting the terminal width
         CatsRandom.initRandom(processingArguments.getSeed());
@@ -611,7 +671,6 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
         }
         filterArguments.clearCaches();
         ConsoleUtils.initTerminalWidth(spec);
-        reportingArguments.processLogData();
         authArguments.getEnvironmentVariables();
         authArguments.validateWfcAuth(spec);
         validateWfcAuthUsersEntries();
@@ -659,6 +718,75 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
             CommandLine commandLine = spec != null ? spec.commandLine() : new CommandLine(this);
             throw new CommandLine.ParameterException(commandLine, e.getMessage(), e);
         }
+    }
+
+    void printStartupSummary(OpenAPI openAPI) {
+        if (reportingArguments.isConsoleOutputSuppressed()) {
+            return;
+        }
+        if (reportingArguments.isShowFullConfig()) {
+            printConfiguration(openAPI);
+            return;
+        }
+        printCompactBanner(openAPI);
+    }
+
+    private void printCompactBanner(OpenAPI openAPI) {
+        String server = apiArguments.getServer();
+        String contract = apiArguments.getContract();
+        String target = server == null || server.isBlank() || "empty".equalsIgnoreCase(server)
+                ? AnsiUtils.blue(contract)
+                : "%s (%s)".formatted(AnsiUtils.blue(server), AnsiUtils.blue(contract));
+        String version = Optional.ofNullable(appVersion).filter(v -> !v.isBlank()).map(v -> " " + AnsiUtils.boldGreen(v)).orElse("");
+        int configuredPaths = filterArguments.getPathsToRun(openAPI).size();
+        int totalOperations = OpenApiUtils.getNumberOfOperations(openAPI);
+        int configuredFuzzers = filterArguments.getFirstPhaseFuzzersForPath().size()
+                + filterArguments.getSecondPhaseFuzzers().size();
+
+        ConsoleUtils.renderLine("%s%s · %s".formatted(AnsiUtils.boldGreen("CATS"), version, target));
+        if (filterArguments.isLinting()) {
+            ConsoleUtils.renderLine("Scope: %s paths · %s operations · %s linters".formatted(
+                    AnsiUtils.blue(configuredPaths), AnsiUtils.blue(totalOperations), AnsiUtils.blue(configuredFuzzers)));
+        } else {
+            String profile = Optional.ofNullable(filterArguments.getProfile()).orElse("full");
+            ConsoleUtils.renderLine("Scope: %s paths · %s operations · %s fuzzers (profile: %s) · seed: %s".formatted(
+                    AnsiUtils.blue(configuredPaths), AnsiUtils.blue(totalOperations),
+                    AnsiUtils.blue(configuredFuzzers), AnsiUtils.blue(profile),
+                    AnsiUtils.blue(CatsRandom.getStoredSeed())));
+        }
+
+        List<String> modifiers = collectActiveBannerModifiers();
+        if (!modifiers.isEmpty()) {
+            ConsoleUtils.renderLine("Active: " + String.join(" · ", modifiers));
+        }
+    }
+
+    private List<String> collectActiveBannerModifiers() {
+        return Stream.of(
+                        configOptions != null && configOptions.getResolvedConfigFile() != null
+                                ? "config=" + AnsiUtils.blue(configOptions.getResolvedConfigFile()) : null,
+                        wfcAuthProvider != null && wfcAuthProvider.isEnabled()
+                                ? "auth=" + AnsiUtils.blue(authArguments.getWfcAuthFile()) : null,
+                        lastSpecDiffSummary != null
+                                ? "changedSince=" + AnsiUtils.blue(lastSpecDiffSummary.base()) : null,
+                        stopArguments != null && stopArguments.isAnyStopConditionProvided()
+                                ? formatStopModifier() : null,
+                        ignoreArguments != null && ignoreArguments.isBlackbox()
+                                ? AnsiUtils.blue("blackbox") : null,
+                        filterArguments.isDryRun()
+                                ? AnsiUtils.blue("dryRun") : null)
+                .filter(Objects::nonNull)
+                .toList();
+    }
+
+    private String formatStopModifier() {
+        List<String> limits = Stream.of(
+                        stopArguments.getStopAfterTimeInSec() > 0 ? stopArguments.getStopAfterTimeInSec() + "s" : null,
+                        stopArguments.getStopAfterErrors() > 0 ? stopArguments.getStopAfterErrors() + " errors" : null,
+                        stopArguments.getStopAfterMutations() > 0 ? stopArguments.getStopAfterMutations() + " tests" : null)
+                .filter(Objects::nonNull)
+                .toList();
+        return "stop=" + AnsiUtils.blue(String.join(", ", limits));
     }
 
     private void printConfiguration(OpenAPI openAPI) {
@@ -750,6 +878,10 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
     public int getExitCode() {
         if (exitCodeDueToErrors > 0) {
             return exitCodeDueToErrors;
+        }
+        if (breakingChangesViolated) {
+            logger.debug("Build failed due to --failOnBreakingChanges");
+            return CatsExitCode.FINDINGS;
         }
 
         long errors = executionStatisticsListener.getErrors();

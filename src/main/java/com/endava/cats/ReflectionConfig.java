@@ -45,6 +45,8 @@ import com.endava.cats.model.RunOutcome;
 import com.endava.cats.model.TimeExecution;
 import com.endava.cats.model.TimeExecutionDetails;
 import com.endava.cats.command.model.ComparisonResult;
+import com.endava.cats.openapi.diff.SpecDiffModels;
+import com.endava.cats.openapi.overlay.OverlayApplyResult;
 import com.endava.cats.report.TestCaseExporter;
 import com.endava.cats.report.har.HarModels;
 import com.endava.cats.report.sarif.SarifModels;
@@ -288,6 +290,10 @@ import java.util.UUID;
         AnalyzeCommand.ProducerConsumerChain.class,
         SmokeCommand.SmokeReport.class, SmokeCommand.OperationProbe.class,
         CatsRunJsonOutput.class,
+        SpecDiffModels.SpecDiffSummary.class, SpecDiffModels.BreakingChange.class,
+        SpecDiffModels.OperationChange.class, SpecDiffModels.OperationKey.class,
+        SpecDiffModels.ChangeType.class, SpecDiffModels.SpecDiffResult.class,
+        OverlayApplyResult.class,
         InitCommand.InitResult.class, InitCommand.AgentPlatform.class,
         CatsProjectConfig.class, CatsConfigDiscovery.DiscoveredConfig.class,
         ComparisonResult.class, OccurrenceKey.class, OccurrenceDelta.class, OccurrenceDelta.State.class, OccurrenceDelta.MatchedBy.class,

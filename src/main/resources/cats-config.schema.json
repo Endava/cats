@@ -18,6 +18,20 @@
       "type": "string",
       "description": "Fuzzer profile name (built-in or defined under profiles)."
     },
+    "overlay": {
+      "description": "OpenAPI Overlay 1.0/1.1 file path or ordered list of overlay file paths.",
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ]
+    },
     "options": {
       "$ref": "#/$defs/optionMap",
       "description": "Default camelCase CATS CLI options applied to the root command and inherited by subcommands."

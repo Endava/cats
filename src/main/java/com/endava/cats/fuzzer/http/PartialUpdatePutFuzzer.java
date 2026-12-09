@@ -307,15 +307,20 @@ public class PartialUpdatePutFuzzer implements Fuzzer {
             return;
         }
         String opPath = data.getPath();
-        if (rawViolations.stream().anyMatch(v -> !volatileFieldRegistry.isLearnedStable(opPath, "$." + v.field()))) {
+        boolean needsProbe = rawViolations.stream().anyMatch(
+                v -> !volatileFieldRegistry.isLearnedStable(
+                        opPath, VolatileFieldRegistry.appendObjectKey("$", v.field())));
+        if (needsProbe) {
             volatileFieldRegistry.probe(opPath, rawBody, () -> replayGet(data, plan.path()));
         }
         List<String> ignoredVolatile = rawViolations.stream()
                 .map(FieldViolation::field)
-                .filter(field -> volatileFieldRegistry.isWriteVolatile(opPath, "$." + field))
+                .filter(f -> volatileFieldRegistry.isWriteVolatile(
+                        opPath, VolatileFieldRegistry.appendObjectKey("$", f)))
                 .distinct().sorted().toList();
         List<String> remaining = rawViolations.stream()
-                .filter(v -> !volatileFieldRegistry.isWriteVolatile(opPath, "$." + v.field()))
+                .filter(v -> !volatileFieldRegistry.isWriteVolatile(
+                        opPath, VolatileFieldRegistry.appendObjectKey("$", v.field())))
                 .map(FieldViolation::description).toList();
         if (remaining.isEmpty()) {
             listener.reportResultInfo(logger, data,
@@ -428,8 +433,9 @@ public class PartialUpdatePutFuzzer implements Fuzzer {
 
     private static boolean isComparableSharedField(String opPath, String name, Schema<?> putSchema,
                                                    Schema<?> getSchema, VolatileFieldRegistry registry) {
+        String jsonPath = VolatileFieldRegistry.appendObjectKey("$", name);
         boolean volatileOrComputed = registry != null
-                ? registry.isWriteVolatile(opPath, "$." + name) || registry.isServerGenerated(opPath, "$." + name)
+                ? registry.isWriteVolatile(opPath, jsonPath) || registry.isServerGenerated(opPath, jsonPath)
                 : VolatileFieldRegistry.isHeuristicVolatileField(name);
         return putSchema != null && getSchema != null
                 && isWritableAndReadable(putSchema) && isWritableAndReadable(getSchema)

@@ -109,9 +109,24 @@ public class SmokeCommand implements Runnable, CommandLine.IExitCodeGenerator {
             exitCode = parentExitCode;
             return;
         }
+        if (catsCommand.isSkippedDueToNoSpecChanges()) {
+            lastReport = new SmokeReport(List.of(), 0, 0, 0, 0, 0, 0, 0, List.of(), "NO_CHANGES_DETECTED");
+            exitCode = parentExitCode;
+            renderReport(lastReport);
+            return;
+        }
         lastReport = buildReport(capturedTests);
-        exitCode = parentExitCode == CatsExitCode.RUNTIME_ERROR ? CatsExitCode.RUNTIME_ERROR : computeExitCode(lastReport);
+        exitCode = resolveSmokeExitCode(parentExitCode, lastReport);
         renderReport(lastReport);
+    }
+
+    private static int resolveSmokeExitCode(int parentExitCode, SmokeReport report) {
+        if (parentExitCode == CatsExitCode.RUNTIME_ERROR) {
+            return CatsExitCode.RUNTIME_ERROR;
+        }
+        int computed = computeExitCode(report);
+        return computed == CatsExitCode.OK && parentExitCode == CatsExitCode.FINDINGS
+                ? CatsExitCode.FINDINGS : computed;
     }
 
     private void configureSmokeExecution() {
@@ -127,7 +142,7 @@ public class SmokeCommand implements Runnable, CommandLine.IExitCodeGenerator {
     SmokeReport buildReport(List<TestResultSnapshot> tests) {
         Map<String, OperationProbe> byOperation = new LinkedHashMap<>();
         for (TestResultSnapshot test : tests) {
-            if (!isSkippedResult(test.result())) {
+            if (!isSkippedResult(test.result()) && !"SEED_ONLY".equals(test.resultIgnoreDetails())) {
                 OperationProbe probe = toOperationProbe(test);
                 String key = probe.method() + " " + probe.path();
                 OperationProbe existing = byOperation.get(key);

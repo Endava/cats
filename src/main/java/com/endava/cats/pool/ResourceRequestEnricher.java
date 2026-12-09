@@ -495,8 +495,10 @@ final class ResourceRequestEnricher {
         if (!query.protectedSelfValues().isEmpty() && query.protectedSelfValues().contains(String.valueOf(value.value()))) {
             return currentBest;
         }
+        boolean fromBody = value.sourceLocation().startsWith("response.body.")
+                || value.sourceLocation().startsWith("request.body.");
         if (query.target().location() == RequestTarget.Location.PATH &&
-                value.sourceLocation().startsWith("response.body.") &&
+                fromBody &&
                 resource.values().containsKey(query.target().name()) &&
                 !value.aliases().contains(ResourceSemanticNaming.normalize(query.target().name()))) {
             return currentBest;

@@ -206,6 +206,21 @@ public class FilterArguments {
     private Path customProfileFile;
 
     @CommandLine.Option(
+            names = {"--changedSince"},
+            description = "Scope fuzzing to OpenAPI operations added or modified since the given base spec (local file, URL, or git:<ref>:<path> such as git:main:openapi.yml). " +
+                    "Upstream producers are automatically included in SEED_ONLY mode. Note: scopes to OpenAPI contract changes, not implementation-only PRs.")
+    @Getter
+    @Setter
+    private String changedSince;
+
+    @CommandLine.Option(
+            names = {"--failOnBreakingChanges"},
+            description = "Exit with code 1 when --changedSince detects high-confidence breaking contract changes. Default: @|bold,underline ${DEFAULT-VALUE}|@")
+    @Getter
+    @Setter
+    private boolean failOnBreakingChanges;
+
+    @CommandLine.Option(
             names = "--mode",
             description = "Fuzzer selection mode. Available values:%n" +
                     "  @|bold ALL|@       - Run all fuzzers (default).%n" +

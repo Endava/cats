@@ -121,6 +121,58 @@ class BaselineComparisonEngineTest {
     }
 
     @Test
+    void shouldRequireSameOperationCoverageBeforeMarkingScopedPrFindingFixed() {
+        Problem baselineProblem = problem("a", ProblemKind.SERVER_ERROR, 1);
+        var differentOpTest = com.endava.cats.util.JsonUtils.GSON.fromJson(
+                "{\"fuzzer\":\"RemoveFields\",\"httpMethod\":\"put\",\"path\":\"/users/{id}\",\"result\":\"success\"}",
+                com.endava.cats.model.CatsTestCaseSummary.class);
+        var sameOpTest = com.endava.cats.util.JsonUtils.GSON.fromJson(
+                "{\"fuzzer\":\"RemoveFields\",\"httpMethod\":\"post\",\"path\":\"/orders\",\"result\":\"success\"}",
+                com.endava.cats.model.CatsTestCaseSummary.class);
+
+        CatsTestReport scopedOtherOp = CatsTestReport.builder()
+                .problemKeyVersion(Problem.KEY_VERSION).problems(List.of()).testCases(List.of(differentOpTest)).build();
+        CatsTestReport scopedSameOp = CatsTestReport.builder()
+                .problemKeyVersion(Problem.KEY_VERSION).problems(List.of()).testCases(List.of(sameOpTest)).build();
+
+        ComparisonResult otherOpResult = compare(report(baselineProblem), scopedOtherOp, false);
+        Assertions.assertThat(otherOpResult.fixedOccurrences()).isEmpty();
+        Assertions.assertThat(otherOpResult.notComparable()).hasSize(1);
+
+        ComparisonResult sameOpResult = compare(report(baselineProblem), scopedSameOp, false);
+        Assertions.assertThat(sameOpResult.fixedOccurrences()).hasSize(1);
+        Assertions.assertThat(sameOpResult.notComparable()).isEmpty();
+
+        // A SEED_ONLY diagnostic result must NOT clear a baseline failure as FIXED
+        var seedOnlyDiagnostic = com.endava.cats.util.JsonUtils.GSON.fromJson(
+                "{\"fuzzer\":\"RemoveFields\",\"httpMethod\":\"post\",\"path\":\"/orders\",\"result\":\"success\",\"diagnosticOnly\":true,\"resultDetails\":\"[SEED_ONLY producer diagnostic] failed\"}",
+                com.endava.cats.model.CatsTestCaseSummary.class);
+        CatsTestReport seedOnlyTarget = CatsTestReport.builder()
+                .problemKeyVersion(Problem.KEY_VERSION).problems(List.of()).testCases(List.of(seedOnlyDiagnostic)).build();
+        ComparisonResult seedOnlyResult = compare(report(baselineProblem), seedOnlyTarget, false);
+        Assertions.assertThat(seedOnlyResult.fixedOccurrences()).isEmpty();
+        Assertions.assertThat(seedOnlyResult.notComparable()).hasSize(1);
+
+        // A 500 error on a known added operation must be classified NEW (failing baseline gate), never NOT_COMPARABLE
+        Problem addedOpCrash = Problem.builder().id("crash500").kind(ProblemKind.SERVER_ERROR).level("error")
+                .title("Server error (HTTP 500)").reasons(List.of("Unexpected response code: 500"))
+                .testCount(1).occurrences(List.of(occurrence("POST /payments", 1, List.of()))).build();
+        CatsTestReport baseWithoutPayments = CatsTestReport.builder()
+                .problemKeyVersion(Problem.KEY_VERSION).problems(List.of()).testCases(List.of(sameOpTest)).build();
+        CatsTestReport prWithAddedOpCrash = CatsTestReport.builder()
+                .problemKeyVersion(Problem.KEY_VERSION).problems(List.of(addedOpCrash))
+                .addedOperations(List.of("POST /payments"))
+                .testCases(List.of(com.endava.cats.util.JsonUtils.GSON.fromJson(
+                        "{\"fuzzer\":\"RemoveFields\",\"httpMethod\":\"post\",\"path\":\"/payments\",\"result\":\"error\"}",
+                        com.endava.cats.model.CatsTestCaseSummary.class)))
+                .build();
+        ComparisonResult addedOpResult = compare(baseWithoutPayments, prWithAddedOpCrash, false);
+        Assertions.assertThat(addedOpResult.regression()).isTrue();
+        Assertions.assertThat(addedOpResult.newOccurrences()).hasSize(1);
+        Assertions.assertThat(addedOpResult.notComparable()).isEmpty();
+    }
+
+    @Test
     void shouldGateWarningsOnlyWhenRequested() {
         var target = report(problem("a", ProblemKind.STATUS_CODE, 1).toBuilder().level("warn").build());
         Assertions.assertThat(compare(report(), target, false).regression()).isFalse();
