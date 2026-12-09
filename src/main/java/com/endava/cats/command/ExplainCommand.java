@@ -8,6 +8,7 @@ import com.endava.cats.fuzzer.special.mutators.api.Mutator;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.CatsResultFactory;
 import com.endava.cats.util.AnnotationUtils;
+import com.endava.cats.util.AnsiUtils;
 import com.endava.cats.util.CatsRandom;
 import com.endava.cats.util.ConsoleUtils;
 import com.endava.cats.util.VersionProvider;
@@ -83,14 +84,14 @@ public class ExplainCommand implements Runnable {
         Arrays.stream(CatsResultFactory.Reason.values()).filter(reason -> reason.value()
                         .toLowerCase(Locale.ROOT).contains(info.toLowerCase(Locale.ROOT)) || info.isBlank())
                 .sorted()
-                .forEach(reason -> logger.noFormat("* Reason {} - {}", reason.value(), reason.description()));
+                .forEach(reason -> renderItem(reason.value(), reason.description()));
     }
 
     void displayFuzzerInfo() {
         fuzzers.stream().filter(fuzzer -> fuzzer.getClass().getSimpleName()
                         .toLowerCase(Locale.ROOT).contains(info.toLowerCase(Locale.ROOT)))
                 .sorted(Comparator.comparing(fuzzer -> fuzzer.getClass().getSimpleName()))
-                .forEach(fuzzer -> logger.noFormat("* Fuzzer {} - {}", fuzzer.getClass().getSimpleName(), fuzzer.description()));
+                .forEach(fuzzer -> renderItem(fuzzer.getClass().getSimpleName(), fuzzer.description()));
     }
 
     void displayLinterInfo() {
@@ -99,7 +100,7 @@ public class ExplainCommand implements Runnable {
                 .filter(fuzzer -> fuzzer.getClass().getSimpleName()
                         .toLowerCase(Locale.ROOT).contains(info.toLowerCase(Locale.ROOT)))
                 .sorted(Comparator.comparing(fuzzer -> fuzzer.getClass().getSimpleName()))
-                .forEach(fuzzer -> logger.noFormat("* Linter {} - {}", fuzzer.getClass().getSimpleName(), fuzzer.description()));
+                .forEach(fuzzer -> renderItem(fuzzer.getClass().getSimpleName(), fuzzer.description()));
     }
 
     void displayProfileInfo() {
@@ -114,18 +115,24 @@ public class ExplainCommand implements Runnable {
                         : profile.name().toLowerCase(Locale.ROOT).contains(lowerInfo)
                                 || profile.description().toLowerCase(Locale.ROOT).contains(lowerInfo))
                 .sorted(Comparator.comparing(ProfileLoader.Profile::name))
-                .forEach(profile -> {
-                    logger.noFormat("* Profile {} - {}", profile.name(), profile.description());
-                    for (String fuzzerName : profile.fuzzers()) {
-                        fuzzers.stream()
-                                .filter(fuzzer -> ConsoleUtils.removeFuzzerSuffix(fuzzer.toString())
-                                        .equalsIgnoreCase(ConsoleUtils.removeFuzzerSuffix(fuzzerName)))
-                                .findFirst()
-                                .ifPresentOrElse(
-                                        fuzzer -> logger.noFormat("  - {} - {}", fuzzerName, fuzzer.description()),
-                                        () -> logger.noFormat("  - {}", fuzzerName));
-                    }
-                });
+                .forEach(this::renderProfile);
+    }
+
+    private void renderProfile(ProfileLoader.Profile profile) {
+        logger.noFormat("{}{}{}", AnsiUtils.bold(profile.name()), ConsoleUtils.dotSeparator(), AnsiUtils.dim(profile.description()));
+        for (String fuzzerName : profile.fuzzers()) {
+            fuzzers.stream()
+                    .filter(fuzzer -> ConsoleUtils.removeFuzzerSuffix(fuzzer.toString())
+                            .equalsIgnoreCase(ConsoleUtils.removeFuzzerSuffix(fuzzerName)))
+                    .findFirst()
+                    .ifPresentOrElse(
+                            fuzzer -> renderItem(fuzzerName, fuzzer.description()),
+                            () -> logger.noFormat("  {} {}", AnsiUtils.dim("·"), AnsiUtils.bold(fuzzerName)));
+        }
+    }
+
+    private void renderItem(String name, String description) {
+        logger.noFormat("  {} {}  {}", AnsiUtils.dim("·"), AnsiUtils.bold(name), description);
     }
 
     private void syncProjectProfiles() {
@@ -142,15 +149,15 @@ public class ExplainCommand implements Runnable {
         mutators.stream().filter(mutator -> mutator.getClass().getSimpleName()
                         .toLowerCase(Locale.ROOT).contains(info.toLowerCase(Locale.ROOT)))
                 .sorted()
-                .forEach(mutator -> logger.noFormat("* Mutator {} - {}", mutator.getClass().getSimpleName(), mutator.description()));
+                .forEach(mutator -> renderItem(mutator.getClass().getSimpleName(), mutator.description()));
     }
 
     void displayResponseCodeInfo() {
         Arrays.stream(CatsResponse.ExceptionalResponse.values())
                 .map(CatsResponse.ExceptionalResponse::asString)
                 .filter(response -> response.toLowerCase(Locale.ROOT).contains(info.toLowerCase(Locale.ROOT)))
-                .toList().stream().sorted()
-                .forEach(logger::noFormat);
+                .sorted()
+                .forEach(entry -> logger.noFormat("  {} {}", AnsiUtils.dim("·"), entry));
     }
 
     public enum Type {

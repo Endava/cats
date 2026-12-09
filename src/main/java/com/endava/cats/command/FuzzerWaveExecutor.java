@@ -6,6 +6,7 @@ import com.endava.cats.annotations.SecondPhaseFuzzer;
 import com.endava.cats.args.util.ProfileLoader;
 import com.endava.cats.exception.CatsExecutionCancelledException;
 import com.endava.cats.exception.CatsExecutionLimitReachedException;
+import com.endava.cats.fuzzer.FuzzerTypes;
 import com.endava.cats.fuzzer.api.Fuzzer;
 import com.endava.cats.fuzzer.fields.OnlyRequiredFieldsFuzzer;
 import com.endava.cats.fuzzer.http.HappyPathFuzzer;
@@ -51,7 +52,7 @@ import java.util.stream.Stream;
  */
 final class FuzzerWaveExecutor {
     private static String separatorLine() {
-        return AnsiUtils.dim("─".repeat(Math.max(ConsoleUtils.getConsoleColumns(22), 20)));
+        return ConsoleUtils.hairline(Math.max(ConsoleUtils.getConsoleColumns(22), 20));
     }
     private static final int MAX_CONTINUOUS_RANDOM_ROUNDS = 200;
     private static final long MAX_CLEANUP_GRACE_MILLIS = 5_000;
@@ -227,14 +228,14 @@ final class FuzzerWaveExecutor {
             command.randomFuzzer.setMultipleOperationsInScope(slicePerOperation);
         }
 
-        if (!reuseResources || command.filterArguments.isDryRun()) {
+        if (!reuseResources || command.filterArguments.isDryRun() || isSinglePassMode()) {
             try {
                 for (PreparedPath path : preparedPaths) {
                     CatsExecutionCancelledException.check();
                     fuzzPreparedPath(path);
                 }
                 runRunCompletedSecondPhaseFuzzers(preparedPaths, false);
-                if (specDiffScope == null) {
+                if (!command.filterArguments.isLinting() && specDiffScope == null) {
                     inferredPathWaveExecutor.runWave(openAPI, suppliedPaths, totalPhasedWaves());
                 }
                 runDeferredHappyPathDeletes();
@@ -272,6 +273,20 @@ final class FuzzerWaveExecutor {
                 command.randomFuzzer.setMultipleOperationsInScope(false);
             }
         }
+    }
+
+    private boolean isSinglePassMode() {
+        if (command.filterArguments.isLinting()) {
+            return true;
+        }
+        List<String> supplied = command.filterArguments.getSuppliedFuzzers();
+        return !supplied.isEmpty() && supplied.stream().allMatch(FuzzerWaveExecutor::isSpecialSinglePassFuzzer);
+    }
+
+    private static boolean isSpecialSinglePassFuzzer(String name) {
+        return FuzzerTypes.RANDOM.equalsIgnoreCase(name)
+                || FuzzerTypes.FUNCTIONAL_FLOW.equalsIgnoreCase(name)
+                || FuzzerTypes.SECURITY.equalsIgnoreCase(name);
     }
 
     private void runLimitReachedCleanup(List<PreparedPath> preparedPaths, boolean unparameterizedBinaryRan,

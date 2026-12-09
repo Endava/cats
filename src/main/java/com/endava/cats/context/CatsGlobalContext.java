@@ -4,8 +4,10 @@ import com.endava.cats.http.HttpMethod;
 import com.endava.cats.model.CatsConfiguration;
 import com.endava.cats.model.NoMediaType;
 import com.endava.cats.model.ProcessingError;
+import com.endava.cats.util.AnsiUtils;
 import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.CatsUtil;
+import com.endava.cats.util.ConsoleUtils;
 import com.endava.cats.util.OpenApiUtils;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -38,8 +40,6 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.stream.Collectors;
-
-import static org.fusesource.jansi.Ansi.ansi;
 
 /**
  * Holds global variables which should not be recomputed for each path.
@@ -261,13 +261,13 @@ public class CatsGlobalContext {
     /**
      * Prints the recorded errors if present.
      */
-    @SuppressWarnings("java:S106")
     public void writeRecordedErrorsIfPresent() {
         if (recordedErrors.isEmpty()) {
             return;
         }
-        System.err.println(ansi().bold().fgRed().a("\nThere were errors during fuzzers execution. It's recommended to fix them in order for all fuzzers to properly run: ").reset());
-        recordedErrors.forEach(error -> System.err.println("  -> " + error));
+        ConsoleUtils.emptyLine();
+        ConsoleUtils.renderLine(AnsiUtils.boldRed("✖ Errors during execution"));
+        recordedErrors.forEach(error -> ConsoleUtils.renderLine("  %s %s".formatted(AnsiUtils.dim("·"), error)));
     }
 
     /**

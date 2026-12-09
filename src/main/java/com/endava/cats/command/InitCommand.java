@@ -3,6 +3,7 @@ package com.endava.cats.command;
 import com.endava.cats.command.model.ConfigOptions;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.util.AnsiUtils;
+import com.endava.cats.util.ConsoleUtils;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.OpenApiUtils;
 import com.endava.cats.util.VersionProvider;
@@ -455,27 +456,44 @@ public class InitCommand implements Runnable, CommandLine.IExitCodeGenerator {
             logger.noFormat(JsonUtils.GSON.toJson(result));
             return;
         }
-        logger.noFormat("");
-        logger.noFormat(AnsiUtils.bold("=== CATS Project Initialized ==="));
+        String sep = ConsoleUtils.dotSeparator();
+        String target = hasContract ? result.contract() : (globalSkills ? "global skills" : "project skills");
+        logger.noFormat("{}{}{}", AnsiUtils.boldGreen("✔ Project initialized"), sep, AnsiUtils.dim(target));
         if (hasContract) {
-            logger.noFormat("Contract inspected:       {}", result.contract());
-            logger.noFormat("Security headers found:   {}", result.securityHeaders());
-            logger.noFormat("Unresolved path params:   {}",
-                    result.unresolvedPathParameters().isEmpty() ? "none (all covered by POST producers)" : result.unresolvedPathParameters());
+            renderKeyValue("Security headers", String.join(", ", result.securityHeaders()));
+            String unresolved = result.unresolvedPathParameters().isEmpty()
+                    ? AnsiUtils.dim("none (covered by POST producers)")
+                    : String.join(", ", result.unresolvedPathParameters());
+            renderKeyValue("Unresolved params", unresolved);
         }
         if (installSkills) {
-            logger.noFormat("AI agent skills scope:    {}", globalSkills ? "GLOBAL (" + result.outputDirectory() + ")" : "PROJECT (" + result.outputDirectory() + ")");
-            logger.noFormat("Installed skill names:    {}", BUNDLED_SKILL_NAMES);
+            String scope = (globalSkills ? "global" : "project") + " (" + result.outputDirectory() + ")";
+            renderKeyValue("Skills scope", scope);
+            renderKeyValue("Skills", String.join(", ", BUNDLED_SKILL_NAMES));
         } else {
-            logger.noFormat("Output directory:         {}", result.outputDirectory());
+            renderKeyValue("Output", result.outputDirectory());
         }
-        logger.noFormat("Files generated:          {}", result.writtenFiles());
+        renderKeyValue("Created", formatFileSummary(result.writtenFiles(), false));
         if (!result.skippedFiles().isEmpty()) {
-            logger.noFormat("Files skipped (existing): {} (use --force to overwrite)", result.skippedFiles());
+            renderKeyValue("Skipped", AnsiUtils.dim(formatFileSummary(result.skippedFiles(), true)));
         }
         logger.noFormat("");
-        logger.noFormat("Next step:");
-        logger.noFormat("  " + AnsiUtils.boldGreen(result.suggestedCommand()));
+        logger.noFormat("{}  {}", AnsiUtils.dim("Next"), AnsiUtils.bold(result.suggestedCommand()));
+    }
+
+    private void renderKeyValue(String label, String value) {
+        logger.noFormat("  {}  {}", AnsiUtils.dim("%-18s".formatted(label)), value);
+    }
+
+    private static String formatFileSummary(List<String> files, boolean skipped) {
+        if (files.isEmpty()) {
+            return AnsiUtils.dim("none");
+        }
+        String suffix = skipped ? " (use --force to overwrite)" : "";
+        if (files.size() <= 6) {
+            return String.join(", ", files) + suffix;
+        }
+        return "%d files (%s, ...)%s".formatted(files.size(), String.join(", ", files.subList(0, 3)), suffix);
     }
 
     /**

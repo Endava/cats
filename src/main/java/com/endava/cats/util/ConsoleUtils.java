@@ -6,6 +6,7 @@ import org.fusesource.jansi.Ansi;
 import picocli.CommandLine;
 
 import java.util.Collection;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.regex.Pattern;
 
@@ -272,5 +273,98 @@ public abstract class ConsoleUtils {
     @SuppressWarnings("java:S106")
     public static void emptyLine() {
         System.err.println();
+    }
+
+    /**
+     * Returns the canonical dimmed middle-dot separator ({@code " · "}) used across CATS console output.
+     *
+     * @return styled separator string
+     */
+    public static String dotSeparator() {
+        return " " + AnsiUtils.dim("·") + " ";
+    }
+
+    /**
+     * Returns a subtle dimmed horizontal hairline of the given width.
+     *
+     * @param width number of hairline cells
+     * @return styled hairline string
+     */
+    public static String hairline(int width) {
+        return AnsiUtils.dim("─".repeat(Math.max(width, 1)));
+    }
+
+    /**
+     * Formats an integer with US/root thousands separators (e.g. {@code 56,061}) for scannable console summaries.
+     *
+     * @param value the count to format
+     * @return formatted integer string
+     */
+    public static String formatNumber(long value) {
+        return String.format(Locale.ROOT, "%,d", value);
+    }
+
+    /**
+     * Formats a count with thousands separators and simple English singular/plural noun agreement
+     * (e.g. {@code 1 path}, {@code 223 paths}, {@code 1,200 tests}).
+     *
+     * @param count    the numeric count
+     * @param singular singular noun form
+     * @return formatted count and noun
+     */
+    public static String pluralize(long count, String singular) {
+        return "%s %s%s".formatted(formatNumber(count), singular, count == 1L ? "" : "s");
+    }
+
+    /**
+     * Formats an elapsed duration in milliseconds using compact human-readable precision
+     * ({@code 240ms}, {@code 13.6s}, {@code 18m54s}, {@code 1h10m}).
+     *
+     * @param elapsedMillis elapsed duration in milliseconds
+     * @return formatted duration string
+     */
+    public static String formatDurationMillis(long elapsedMillis) {
+        long millis = Math.max(0L, elapsedMillis);
+        if (millis < 1_000L) {
+            return "%dms".formatted(millis);
+        }
+        long tenths = Math.round(millis / 100.0);
+        if (tenths < 600) {
+            return String.format(Locale.ROOT, "%.1fs", tenths / 10.0);
+        }
+        long totalSeconds = Math.round(millis / 1_000.0);
+        if (totalSeconds >= 3_600) {
+            return "%dh%02dm".formatted(totalSeconds / 3_600, (totalSeconds % 3_600) / 60);
+        }
+        return "%dm%02ds".formatted(totalSeconds / 60, totalSeconds % 60);
+    }
+
+    /**
+     * Renders a compact hairline gauge bar matching the wave progress visual language
+     * (heavy {@code ━} filled cells colored by ratio, muted light {@code ─} remaining cells).
+     *
+     * @param value current value
+     * @param max   maximum value
+     * @param cells total number of cells in the bar
+     * @return styled hairline gauge string
+     */
+    public static String scoreBar(int value, int max, int cells) {
+        int safeCells = Math.max(cells, 1);
+        if (max <= 0) {
+            return AnsiUtils.dim("─".repeat(safeCells));
+        }
+        double ratio = Math.clamp((double) value / max, 0.0, 1.0);
+        int filled = (int) Math.round(ratio * safeCells);
+        Ansi.Color color = ratio >= 0.70 ? Ansi.Color.GREEN
+                : ratio >= 0.55 ? Ansi.Color.YELLOW : Ansi.Color.RED;
+        StringBuilder bar = new StringBuilder(safeCells * 8);
+        if (filled > 0) {
+            String heavy = "━".repeat(filled);
+            bar.append(color == Ansi.Color.GREEN ? AnsiUtils.green(heavy) : AnsiUtils.boldColor(heavy, color));
+        }
+        if (filled < safeCells) {
+            bar.append(AnsiUtils.dim("─".repeat(safeCells - filled)));
+        }
+        return bar.toString();
     }
 }

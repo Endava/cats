@@ -24,16 +24,18 @@ import java.util.function.LongSupplier;
  * Never uses ANSI cursor-up jumps, avoiding terminal scrollback corruption on large APIs.
  */
 final class ConsoleProgressRenderer {
+    static final String GLOBAL_PATH_KEY = "N/A";
+    private static final String DEFAULT_SINGLE_PASS_LABEL = "Fuzzing";
     private static final char DONE_MARK = '✔';
     private static final String COLUMN_GAP = "  ";
-    private static final int WAVE_NAME_WIDTH = 8;
     private static final int SINGLE_PASS_WIDTH = 12;
-    private static final int ERROR_COL_WIDTH = 6;
-    private static final int WARN_COL_WIDTH = 5;
-    private static final int SUCCESS_COL_WIDTH = 6;
+    private static final int ERROR_COL_WIDTH = 8;
+    private static final int WARN_COL_WIDTH = 7;
+    private static final int SUCCESS_COL_WIDTH = 8;
+    private static final int RIGHT_MARGIN = 1;
+    private static final int MAX_TAIL_WIDTH = 36;
     private static final int ELLIPSIS_MIN_WIDTH = 4;
     private static final long NANOS_PER_MILLI = 1_000_000L;
-    private static final long MILLIS_PER_SECOND = 1_000L;
     static final long ANIMATION_INTERVAL_MS = 80L;
     private static final long ANIMATION_INTERVAL_NANOS = ANIMATION_INTERVAL_MS * NANOS_PER_MILLI;
     private static final long DATA_REDRAW_THROTTLE_NANOS = 40_000_000L;
@@ -47,6 +49,7 @@ final class ConsoleProgressRenderer {
     private final Map<String, Integer> observedPathIndices = new LinkedHashMap<>();
     private final Set<String> currentWavePaths = new LinkedHashSet<>();
 
+    private String singlePassLabel = DEFAULT_SINGLE_PASS_LABEL;
     private WaveSnapshot activeWave;
     private LiveFrameState latestLiveState;
     private ScheduledExecutorService tickerExecutor;
@@ -96,6 +99,7 @@ final class ConsoleProgressRenderer {
             progressBar.resetSession();
             observedPathIndices.clear();
             currentWavePaths.clear();
+            singlePassLabel = DEFAULT_SINGLE_PASS_LABEL;
             activeWave = null;
             latestLiveState = null;
             scopeStartNanos = 0L;
@@ -105,6 +109,12 @@ final class ConsoleProgressRenderer {
             liveRowOpen = false;
             waveHasActivity = false;
             anyRowRendered = false;
+        }
+    }
+
+    void setSinglePassLabel(String label) {
+        synchronized (renderLock) {
+            this.singlePassLabel = label == null || label.isBlank() ? DEFAULT_SINGLE_PASS_LABEL : label.strip();
         }
     }
 
@@ -122,9 +132,9 @@ final class ConsoleProgressRenderer {
         if (!includePreseed && waveHasActivity) {
             finalizeActiveScope();
         }
-        long baseErrors = includePreseed ? 0 : executionStatisticsListener.getErrors();
-        long baseWarns = includePreseed ? 0 : executionStatisticsListener.getWarns();
-        long baseSuccess = includePreseed ? 0 : executionStatisticsListener.getSuccess();
+        long baseErrors = includePreseed ? 0 : nonGlobalErrors();
+        long baseWarns = includePreseed ? 0 : nonGlobalWarns();
+        long baseSuccess = includePreseed ? 0 : nonGlobalSuccess();
         long startedAt = includePreseed ? scopeStartNanos : nanoClock.getAsLong();
         activeWave = new WaveSnapshot(waveIndex, totalWaves, waveName, baseErrors, baseWarns, baseSuccess, startedAt);
         if (!includePreseed) {
@@ -165,16 +175,42 @@ final class ConsoleProgressRenderer {
             stopTicker();
             return;
         }
+        boolean hasGlobal = executionStatisticsListener.getExecutionsPerPath(GLOBAL_PATH_KEY) > 0;
+        boolean globalRendered = false;
         if (waveHasActivity) {
-            finalizeActiveScope();
+            if (activeWave == null && hasGlobal && currentScopeTotal() == 0L) {
+                renderGlobalRow(true);
+                globalRendered = true;
+            } else {
+                finalizeActiveScope();
+            }
+        }
+        if (hasGlobal && !globalRendered) {
+            renderGlobalRow(false);
         }
         stopTicker();
+        boolean perPathRendered = false;
         if (reportingArguments.isPrintPerPathSummary() && !observedPathIndices.isEmpty()) {
             renderPerPathSummary();
+            perPathRendered = true;
         }
-        if (anyRowRendered) {
+        if (anyRowRendered && !perPathRendered) {
             ConsoleUtils.emptyLine();
         }
+    }
+
+    void renderStandaloneGlobalRow() {
+        if (reportingArguments.isConsoleOutputSuppressed()) {
+            return;
+        }
+        if (executionStatisticsListener.getExecutionsPerPath(GLOBAL_PATH_KEY) <= 0) {
+            return;
+        }
+        long errors = executionStatisticsListener.getErrorsPerPath(GLOBAL_PATH_KEY);
+        long warns = executionStatisticsListener.getWarnsPerPath(GLOBAL_PATH_KEY);
+        long success = executionStatisticsListener.getSuccessPerPath(GLOBAL_PATH_KEY);
+        ConsoleUtils.renderLine(formatGlobalRow(errors, warns, success));
+        ConsoleUtils.emptyLine();
     }
 
     private void updateLiveState(LiveFrameState state, boolean forceRedraw) {
@@ -265,6 +301,22 @@ final class ConsoleProgressRenderer {
         }
     }
 
+    private void renderGlobalRow(boolean replaceOpenLiveRow) {
+        long errors = executionStatisticsListener.getErrorsPerPath(GLOBAL_PATH_KEY);
+        long warns = executionStatisticsListener.getWarnsPerPath(GLOBAL_PATH_KEY);
+        long success = executionStatisticsListener.getSuccessPerPath(GLOBAL_PATH_KEY);
+        synchronized (renderLock) {
+            cancelTickerTaskLocked();
+            latestLiveState = null;
+            String row = formatGlobalRow(errors, warns, success);
+            String prefix = replaceOpenLiveRow && reportingArguments.isColor() && liveRowOpen ? "\r" : firstRowPrefix();
+            ConsoleUtils.renderRawRow(prefix, row);
+            liveRowOpen = false;
+            waveHasActivity = false;
+            anyRowRendered = true;
+        }
+    }
+
     private void renderLiveStateLocked(LiveFrameState state, long nowNanos) {
         String liveRow = formatLiveRow(state, nowNanos);
         String prefix = liveRowOpen ? "\r" : firstRowPrefix();
@@ -280,9 +332,15 @@ final class ConsoleProgressRenderer {
     private void renderPerPathSummary() {
         if (anyRowRendered) {
             ConsoleUtils.emptyLine();
+            ConsoleUtils.emptyLine();
         }
-        observedPathIndices.keySet().forEach(path -> ConsoleUtils.renderNewRow(
-                path + ConsoleUtils.SEPARATOR + executionStatisticsListener.resultAsStringPerPath(path), DONE_MARK));
+        int maxPathWidth = observedPathIndices.keySet().stream().mapToInt(String::length).max().orElse(0);
+        int columnWidth = Math.min(Math.max(maxPathWidth, 12), Math.max(ConsoleUtils.getTerminalWidth() - 28, 12));
+        observedPathIndices.keySet().forEach(path -> ConsoleUtils.renderLine(
+                "  %s  %s %s".formatted(
+                        padRight(truncatePath(path, columnWidth), columnWidth),
+                        executionStatisticsListener.resultAsStringPerPath(path),
+                        AnsiUtils.dim(DONE_MARK))));
     }
 
     private LiveFrameState buildLiveFrameState(String path, int pathIndex, String fuzzerAnsi, int totalConfiguredPaths) {
@@ -295,12 +353,30 @@ final class ConsoleProgressRenderer {
 
     private String formatCompletedRow(int pathCount, String elapsed, long errors, long warns, long success) {
         String unit = pathCount == 1 ? "path" : "paths";
-        String countCol = "%3d %-5s".formatted(pathCount, unit);
+        String countCol = formatCountColumn(pathCount, unit);
         String elapsedCol = "%6s".formatted(elapsed);
+        return formatFinalRow(formatWaveColumn(activeWave), countCol, elapsedCol, errors, warns, success);
+    }
+
+    private String formatGlobalRow(long errors, long warns, long success) {
+        long total = errors + warns + success;
+        String unit = total == 1 ? "test" : "tests";
+        String countCol = formatCountColumn(total, unit);
+        String elapsedCol = AnsiUtils.dim("%6s".formatted("—"));
+        return formatFinalRow(AnsiUtils.bold(padRight("Global", SINGLE_PASS_WIDTH)),
+                countCol, elapsedCol, errors, warns, success);
+    }
+
+    private static String formatCountColumn(long count, String unit) {
+        return "%4s %-5s".formatted(formatCompactCount(count, 4), unit);
+    }
+
+    private String formatFinalRow(String labelCol, String countCol, String elapsedCol,
+                                  long errors, long warns, long success) {
         String countersCol = formatTabularCounters(errors, warns, success);
         String check = errors == 0 && warns == 0 ? AnsiUtils.green(DONE_MARK) : AnsiUtils.dim(DONE_MARK);
 
-        String core = formatWaveColumn(activeWave)
+        String core = labelCol
                 + COLUMN_GAP + countCol
                 + COLUMN_GAP + elapsedCol
                 + COLUMN_GAP + countersCol
@@ -313,7 +389,9 @@ final class ConsoleProgressRenderer {
 
     private String formatLiveRow(LiveFrameState state, long nowNanos) {
         String bar = progressBar.renderLive();
-        String progressCol = "%3d/%-5d".formatted(state.pathIndex(), state.denominator());
+        String progressCol = "%4s/%-5s".formatted(
+                formatCompactCount(state.pathIndex(), 4),
+                formatCompactCount(state.denominator(), 5));
         String elapsedCol = "%6s".formatted(formatDuration(nowNanos - state.startedAtNanos()));
         String countersCol = formatTabularCounters(state.errors(), state.warns(), state.success());
 
@@ -323,30 +401,33 @@ final class ConsoleProgressRenderer {
                 + COLUMN_GAP + elapsedCol
                 + COLUMN_GAP + countersCol;
 
-        int terminalWidth = ConsoleUtils.getTerminalWidth();
+        int maxLineWidth = Math.max(ConsoleUtils.getTerminalWidth() - RIGHT_MARGIN, 1);
         int fixedWidth = ConsoleUtils.visibleLength(fixedColumns);
-        if (fixedWidth > terminalWidth) {
-            return formatCompactNarrowLiveRow(bar, state, terminalWidth);
+        if (fixedWidth > maxLineWidth) {
+            return formatCompactNarrowLiveRow(bar, state, maxLineWidth);
         }
-        String tail = formatLiveTail(state.path(), state.fuzzerPlain(), terminalWidth - fixedWidth - COLUMN_GAP.length());
+        int tailBudget = Math.min(maxLineWidth - fixedWidth - COLUMN_GAP.length(), MAX_TAIL_WIDTH);
+        String tail = formatLiveTail(state.path(), state.fuzzerPlain(), tailBudget);
         return tail.isEmpty() ? fixedColumns : fixedColumns + COLUMN_GAP + tail;
     }
 
-    private static String formatCompactNarrowLiveRow(String bar, LiveFrameState state, int terminalWidth) {
+    private String formatCompactNarrowLiveRow(String bar, LiveFrameState state, int maxLineWidth) {
+        String compactLabel = singlePassLabel.length() > 4 ? singlePassLabel.substring(0, 4) : singlePassLabel;
         String wave = state.wave() == null
-                ? AnsiUtils.bold("Fuzz")
+                ? AnsiUtils.bold(compactLabel)
                 : AnsiUtils.dim("%d/%d".formatted(state.wave().index(), state.wave().total()));
         String counter = AnsiUtils.dim("(%d/%d)".formatted(state.pathIndex(), state.denominator()));
         String stats = ExecutionStatisticsListener.formatResultCounts(state.errors(), state.warns(), state.success());
         String full = bar + " " + wave + " " + counter + " " + stats;
-        if (ConsoleUtils.visibleLength(full) <= terminalWidth) {
+        if (ConsoleUtils.visibleLength(full) <= maxLineWidth) {
             return full;
         }
         String withoutWave = bar + " " + counter + " " + stats;
-        if (ConsoleUtils.visibleLength(withoutWave) <= terminalWidth) {
+        if (ConsoleUtils.visibleLength(withoutWave) <= maxLineWidth) {
             return withoutWave;
         }
-        return wave + " " + counter + " " + stats;
+        String compact = wave + " " + counter + " " + stats;
+        return ConsoleUtils.visibleLength(compact) <= maxLineWidth ? compact : counter + " " + stats;
     }
 
     private static String formatLiveTail(String path, String fuzzerPlain, int availableWidth) {
@@ -358,18 +439,27 @@ final class ConsoleProgressRenderer {
         }
         int fuzzerAllowance = fuzzerPlain.length() + COLUMN_GAP.length();
         int pathBudget = availableWidth - fuzzerAllowance;
-        if (pathBudget >= ELLIPSIS_MIN_WIDTH) {
+        if (pathBudget > 0 && pathBudget >= Math.min(path.length(), ELLIPSIS_MIN_WIDTH)) {
             return truncatePath(path, pathBudget) + COLUMN_GAP + AnsiUtils.dim(fuzzerPlain);
         }
         return truncatePath(path, availableWidth);
     }
 
-    private static String formatWaveColumn(WaveSnapshot wave) {
+    private String formatWaveColumn(WaveSnapshot wave) {
         if (wave == null) {
-            return AnsiUtils.bold(padRight("Fuzzing", SINGLE_PASS_WIDTH));
+            return AnsiUtils.bold(padRight(truncateToWidth(singlePassLabel, SINGLE_PASS_WIDTH), SINGLE_PASS_WIDTH));
         }
-        return AnsiUtils.dim("%d/%d".formatted(wave.index(), wave.total()))
-                + " " + AnsiUtils.bold(padRight(wave.name(), WAVE_NAME_WIDTH));
+        String indexTag = "%d/%d".formatted(wave.index(), wave.total());
+        int nameBudget = Math.max(SINGLE_PASS_WIDTH - indexTag.length() - 1, 4);
+        return AnsiUtils.dim(indexTag)
+                + " " + AnsiUtils.bold(padRight(truncateToWidth(wave.name(), nameBudget), nameBudget));
+    }
+
+    private static String truncateToWidth(String text, int maxWidth) {
+        if (text == null) {
+            return "";
+        }
+        return text.length() <= maxWidth ? text : text.substring(0, maxWidth);
     }
 
     private static String formatTabularCounters(long errors, long warns, long success) {
@@ -378,12 +468,27 @@ final class ConsoleProgressRenderer {
                 + " " + formatStatCell("S", success, Ansi.Color.GREEN, SUCCESS_COL_WIDTH, false);
     }
 
-    private static String formatStatCell(String prefix, long value, Ansi.Color color, int minWidth, boolean bold) {
-        String padded = padRight(prefix + " " + value, minWidth);
+    private static String formatStatCell(String prefix, long value, Ansi.Color color, int colWidth, boolean bold) {
+        String formattedValue = formatCompactCount(value, colWidth - prefix.length() - 1);
+        String padded = padRight(prefix + " " + formattedValue, colWidth);
         if (value == 0L) {
             return AnsiUtils.dim(padded);
         }
         return bold ? AnsiUtils.boldColor(padded, color) : AnsiUtils.color(padded, color);
+    }
+
+    private static String formatCompactCount(long value, int maxDigits) {
+        String raw = Long.toString(Math.max(0L, value));
+        if (raw.length() <= maxDigits) {
+            return raw;
+        }
+        if (value >= 1_000_000L) {
+            double millions = value / 1_000_000.0;
+            return millions >= 100.0
+                    ? "%dM".formatted(Math.round(millions))
+                    : String.format(Locale.ROOT, "%.1fM", millions);
+        }
+        return "%dk".formatted(Math.round(value / 1_000.0));
     }
 
     private static String padRight(String text, int width) {
@@ -391,34 +496,41 @@ final class ConsoleProgressRenderer {
     }
 
     static String formatDuration(long elapsedNanos) {
-        long millis = Math.max(0L, elapsedNanos / NANOS_PER_MILLI);
-        if (millis < MILLIS_PER_SECOND) {
-            return "%dms".formatted(millis);
-        }
-        long tenths = Math.round(millis / 100.0);
-        if (tenths < 600) {
-            return String.format(Locale.ROOT, "%.1fs", tenths / 10.0);
-        }
-        long totalSeconds = Math.round(millis / (double) MILLIS_PER_SECOND);
-        return "%dm%02ds".formatted(totalSeconds / 60, totalSeconds % 60);
+        return ConsoleUtils.formatDurationMillis(Math.max(0L, elapsedNanos / NANOS_PER_MILLI));
+    }
+
+    private long currentScopeTotal() {
+        return currentScopeErrors() + currentScopeWarns() + currentScopeSuccess();
     }
 
     private long currentScopeErrors() {
-        return activeWave == null
-                ? executionStatisticsListener.getErrors()
-                : Math.max(0L, executionStatisticsListener.getErrors() - activeWave.startErrors());
+        long pathErrors = nonGlobalErrors();
+        return activeWave == null ? pathErrors : Math.max(0L, pathErrors - activeWave.startErrors());
     }
 
     private long currentScopeWarns() {
-        return activeWave == null
-                ? executionStatisticsListener.getWarns()
-                : Math.max(0L, executionStatisticsListener.getWarns() - activeWave.startWarns());
+        long pathWarns = nonGlobalWarns();
+        return activeWave == null ? pathWarns : Math.max(0L, pathWarns - activeWave.startWarns());
     }
 
     private long currentScopeSuccess() {
-        return activeWave == null
-                ? executionStatisticsListener.getSuccess()
-                : Math.max(0L, executionStatisticsListener.getSuccess() - activeWave.startSuccess());
+        long pathSuccess = nonGlobalSuccess();
+        return activeWave == null ? pathSuccess : Math.max(0L, pathSuccess - activeWave.startSuccess());
+    }
+
+    private long nonGlobalErrors() {
+        return Math.max(0L, executionStatisticsListener.getErrors()
+                - executionStatisticsListener.getErrorsPerPath(GLOBAL_PATH_KEY));
+    }
+
+    private long nonGlobalWarns() {
+        return Math.max(0L, executionStatisticsListener.getWarns()
+                - executionStatisticsListener.getWarnsPerPath(GLOBAL_PATH_KEY));
+    }
+
+    private long nonGlobalSuccess() {
+        return Math.max(0L, executionStatisticsListener.getSuccess()
+                - executionStatisticsListener.getSuccessPerPath(GLOBAL_PATH_KEY));
     }
 
     private static String truncatePath(String path, int maxWidth) {

@@ -150,7 +150,7 @@ class ListCommandTest {
         Mockito.reset(spyListCommand, spyLogger);
         commandLine.execute("-p", "-c", "src/test/resources/openapi.yml", "--path", "/pet");
         Mockito.verify(spyListCommand, Mockito.times(1)).listPath(Mockito.any(), Mockito.eq("/pet"));
-        Mockito.verify(spyLogger, Mockito.times(19)).noFormat(Mockito.any());
+        Mockito.verify(spyLogger, Mockito.times(12)).noFormat(Mockito.anyString(), Mockito.any(), Mockito.any());
 
     }
 

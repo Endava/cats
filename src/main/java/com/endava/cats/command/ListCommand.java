@@ -34,8 +34,6 @@ import io.swagger.v3.oas.models.Paths;
 import jakarta.enterprise.inject.Any;
 import jakarta.enterprise.inject.Instance;
 import jakarta.inject.Inject;
-import lombok.extern.slf4j.Slf4j;
-import org.fusesource.jansi.Ansi;
 import picocli.CommandLine;
 
 import java.io.IOException;
@@ -55,7 +53,6 @@ import java.util.stream.Collectors;
 /**
  * List various information such as: OpenAPI paths, fuzzers list, format supported by CATS and so on.
  */
-@Slf4j
 @CommandLine.Command(
         name = "list",
         mixinStandardHelpOptions = true,
@@ -143,12 +140,16 @@ public class ListCommand implements Runnable, CommandLine.IExitCodeGenerator {
         Collection<ProfileLoader.Profile> profiles = profileLoader.getAvailableProfilesDetails();
         if (json) {
             PrettyLoggerFactory.getConsoleLogger().noFormat(JsonUtils.GSON.toJson(profiles));
-        } else {
-            logger.noFormat(AnsiUtils.boldGreen("Registered profiles:"));
-            profiles.stream()
-                    .map(profile -> " ◼ " + AnsiUtils.boldGreen(profile.name()) + " (" + profile.description() + "): " + profile.fuzzers() + System.lineSeparator())
-                    .forEach(logger::noFormat);
+            return;
         }
+        logger.noFormat("{}{}{}", AnsiUtils.bold("CATS Profiles"), ConsoleUtils.dotSeparator(), AnsiUtils.dim(profiles.size() + " registered"));
+        profiles.forEach(this::renderProfileEntry);
+    }
+
+    private void renderProfileEntry(ProfileLoader.Profile profile) {
+        logger.noFormat("");
+        logger.noFormat("  {} {}  {}", AnsiUtils.dim("·"), AnsiUtils.bold(profile.name()), AnsiUtils.dim(profile.description()));
+        logger.noFormat("    {}", String.join(", ", profile.fuzzers()));
     }
 
     private void syncProjectProfiles() {
@@ -167,8 +168,7 @@ public class ListCommand implements Runnable, CommandLine.IExitCodeGenerator {
             List<FuzzerListEntry> fuzzerEntries = List.of(new FuzzerListEntry().category("Linters").fuzzers(linters));
             PrettyLoggerFactory.getConsoleLogger().noFormat(JsonUtils.GSON.toJson(fuzzerEntries));
         } else {
-            String message = AnsiUtils.boldGreen("CATS has {} registered linters:");
-            logger.noFormat(message, linters.size());
+            logger.noFormat("{}{}{}", AnsiUtils.bold("CATS Linters"), ConsoleUtils.dotSeparator(), AnsiUtils.dim(linters.size() + " registered"));
             displayFuzzers(linters, Linter.class);
         }
     }
@@ -177,7 +177,8 @@ public class ListCommand implements Runnable, CommandLine.IExitCodeGenerator {
         if (json) {
             PrettyLoggerFactory.getConsoleLogger().noFormat(JsonUtils.GSON.toJson(formats));
         } else {
-            logger.noFormat("Registered OpenAPI formats: {}", formats);
+            logger.noFormat("{}{}{}", AnsiUtils.bold("OpenAPI Formats"), ConsoleUtils.dotSeparator(), AnsiUtils.dim(formats.size() + " supported"));
+            logger.noFormat("  {}", String.join(", ", formats));
         }
     }
 
@@ -185,8 +186,9 @@ public class ListCommand implements Runnable, CommandLine.IExitCodeGenerator {
         if (json) {
             PrettyLoggerFactory.getConsoleLogger().noFormat(JsonUtils.GSON.toJson(CustomMutatorConfig.Type.values()));
         } else {
-            String message = AnsiUtils.boldGreen("CATS has {} registered custom mutator types: {}");
-            logger.noFormat(message, CustomMutatorConfig.Type.values().length, Arrays.toString(CustomMutatorConfig.Type.values()));
+            CustomMutatorConfig.Type[] types = CustomMutatorConfig.Type.values();
+            logger.noFormat("{}{}{}", AnsiUtils.bold("Custom Mutator Types"), ConsoleUtils.dotSeparator(), AnsiUtils.dim(types.length + " supported"));
+            logger.noFormat("  {}", Arrays.stream(types).map(Enum::name).collect(Collectors.joining(", ")));
         }
     }
 
@@ -194,11 +196,8 @@ public class ListCommand implements Runnable, CommandLine.IExitCodeGenerator {
         if (json) {
             PrettyLoggerFactory.getConsoleLogger().noFormat(JsonUtils.GSON.toJson(mutators));
         } else {
-            String message = AnsiUtils.boldGreen("CATS has {} registered Mutators:");
-            logger.noFormat(message, mutators.size());
-            mutators.stream()
-                    .map(m -> " ◼ " + AnsiUtils.boldGreen(m.name()) + " - " + m.description())
-                    .forEach(logger::noFormat);
+            logger.noFormat("{}{}{}", AnsiUtils.bold("CATS Mutators"), ConsoleUtils.dotSeparator(), AnsiUtils.dim(mutators.size() + " registered"));
+            mutators.forEach(m -> logger.noFormat("  {} {}  {}", AnsiUtils.dim("·"), AnsiUtils.bold(m.name()), m.description()));
         }
     }
 
@@ -254,16 +253,28 @@ public class ListCommand implements Runnable, CommandLine.IExitCodeGenerator {
         if (json) {
             logger.noFormat(JsonUtils.GSON.toJson(pathDetailsEntry));
         } else {
-            logger.noFormat(AnsiUtils.bold(path + ":"));
+            logger.noFormat(AnsiUtils.bold(path));
             for (PathDetailsEntry.OperationDetails operation : pathDetailsEntry.getOperations()) {
-                logger.noFormat(ConsoleUtils.SEPARATOR);
-                logger.noFormat(" ◼ Operation: " + operation.getOperationId());
-                logger.noFormat(" ◼ HTTP Method: " + operation.getHttpMethod());
-                logger.noFormat(" ◼ Response Codes: " + operation.getResponses());
-                logger.noFormat(" ◼ HTTP Headers: " + operation.getHeaders());
-                logger.noFormat(" ◼ Query Params: " + operation.getQueryParams());
+                renderOperationDetails(operation);
             }
         }
+    }
+
+    private void renderOperationDetails(PathDetailsEntry.OperationDetails operation) {
+        String opId = operation.getOperationId() == null || operation.getOperationId().isBlank()
+                ? "" : ConsoleUtils.dotSeparator() + AnsiUtils.dim(operation.getOperationId());
+        logger.noFormat("");
+        logger.noFormat("  {}{}", AnsiUtils.bold(operation.getHttpMethod()), opId);
+        logger.noFormat("    {}  {}", AnsiUtils.dim("%-10s".formatted("responses")), formatSetOrDash(operation.getResponses()));
+        logger.noFormat("    {}  {}", AnsiUtils.dim("%-10s".formatted("headers")), formatSetOrDash(operation.getHeaders()));
+        logger.noFormat("    {}  {}", AnsiUtils.dim("%-10s".formatted("query")), formatSetOrDash(operation.getQueryParams()));
+    }
+
+    private static String formatSetOrDash(Collection<?> items) {
+        if (items == null || items.isEmpty()) {
+            return AnsiUtils.dim("—");
+        }
+        return items.stream().map(String::valueOf).collect(Collectors.joining(", "));
     }
 
     private void listAllPaths(OpenAPI openAPI) {
@@ -273,13 +284,18 @@ public class ListCommand implements Runnable, CommandLine.IExitCodeGenerator {
         if (json) {
             PrettyLoggerFactory.getConsoleLogger().noFormat(JsonUtils.GSON.toJson(pathListEntry));
         } else {
-            logger.noFormat("{} paths and {} operations:", pathListEntry.getNumberOfPaths(), pathListEntry.getNumberOfOperations());
-            var stream = pathListEntry.getPathDetailsList().stream();
-            if (!preserveExecutionOrder) {
-                stream = stream.sorted();
-            }
-            stream.map(item -> " ◼ " + item.getPath() + ": " + item.getMethods())
-                    .forEach(logger::noFormat);
+            logger.noFormat("{}{}{}",
+                    ConsoleUtils.pluralize(pathListEntry.getNumberOfPaths(), "path"),
+                    ConsoleUtils.dotSeparator(),
+                    ConsoleUtils.pluralize(pathListEntry.getNumberOfOperations(), "operation"));
+            List<PathListEntry.PathDetails> items = preserveExecutionOrder
+                    ? pathListEntry.getPathDetailsList()
+                    : pathListEntry.getPathDetailsList().stream().sorted().toList();
+            int pathWidth = Math.min(Math.max(items.stream().mapToInt(i -> i.getPath().length()).max().orElse(0), 12), 56);
+            items.forEach(item -> logger.noFormat("  {} {}  {}",
+                    AnsiUtils.dim("·"),
+                    ("%-" + pathWidth + "s").formatted(item.getPath()),
+                    AnsiUtils.dim(item.getMethods().stream().map(Enum::name).collect(Collectors.joining(", ")))));
         }
     }
 
@@ -330,7 +346,9 @@ public class ListCommand implements Runnable, CommandLine.IExitCodeGenerator {
         if (json) {
             PrettyLoggerFactory.getConsoleLogger().noFormat(JsonUtils.GSON.toJson(FuzzingData.SetFuzzingStrategy.values()));
         } else {
-            logger.noFormat("Registered fieldsFuzzingStrategies: {}", Arrays.asList(FuzzingData.SetFuzzingStrategy.values()));
+            FuzzingData.SetFuzzingStrategy[] strategies = FuzzingData.SetFuzzingStrategy.values();
+            logger.noFormat("{}{}{}", AnsiUtils.bold("Fields Fuzzing Strategies"), ConsoleUtils.dotSeparator(), AnsiUtils.dim(strategies.length + " registered"));
+            logger.noFormat("  {}", Arrays.stream(strategies).map(Enum::name).collect(Collectors.joining(", ")));
         }
     }
 
@@ -348,8 +366,7 @@ public class ListCommand implements Runnable, CommandLine.IExitCodeGenerator {
                     new FuzzerListEntry().category("Linters").fuzzers(contractInfo));
             PrettyLoggerFactory.getConsoleLogger().noFormat(JsonUtils.GSON.toJson(fuzzerEntries));
         } else {
-            String message = AnsiUtils.boldGreen("CATS has {} registered fuzzers:");
-            logger.noFormat(message, fuzzersList.size());
+            logger.noFormat("{}{}{}", AnsiUtils.bold("CATS Fuzzers"), ConsoleUtils.dotSeparator(), AnsiUtils.dim(fuzzersList.size() + " registered"));
             displayFuzzers(fieldFuzzers, FieldFuzzer.class);
             displayFuzzers(headerFuzzers, HeaderFuzzer.class);
             displayFuzzers(httpFuzzers, HttpFuzzer.class);
@@ -365,11 +382,13 @@ public class ListCommand implements Runnable, CommandLine.IExitCodeGenerator {
     }
 
     void displayFuzzers(List<Fuzzer> fuzzers, Class<? extends Annotation> annotation) {
-        String message = AnsiUtils.boldColor("{} {}:", Ansi.Color.CYAN);
         String typeOfFuzzers = annotation.getSimpleName().replace("Fuzzer", "");
-        logger.noFormat(" ");
-        logger.noFormat(message, fuzzers.size(), typeOfFuzzers);
-        fuzzers.stream().map(fuzzer -> " ◼ " + AnsiUtils.boldGreen(ConsoleUtils.removeFuzzerSuffix(fuzzer.toString())) + " - " + fuzzer.description()).forEach(logger::noFormat);
+        logger.noFormat("");
+        logger.noFormat("{}{}{}", AnsiUtils.bold(typeOfFuzzers), ConsoleUtils.dotSeparator(), AnsiUtils.dim(fuzzers.size()));
+        fuzzers.forEach(fuzzer -> logger.noFormat("  {} {}  {}",
+                AnsiUtils.dim("·"),
+                AnsiUtils.bold(ConsoleUtils.removeFuzzerSuffix(fuzzer.toString())),
+                fuzzer.description()));
     }
 
     static class ListCommandGroups {

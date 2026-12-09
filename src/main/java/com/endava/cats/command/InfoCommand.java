@@ -1,6 +1,7 @@
 package com.endava.cats.command;
 
 import com.endava.cats.command.model.ConfigOptions;
+import com.endava.cats.util.AnsiUtils;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.ConsoleUtils;
 import com.endava.cats.util.VersionProvider;
@@ -76,17 +77,20 @@ public class InfoCommand implements Runnable {
     }
 
     void displayText(CatsInfo catsInfo) {
-        logger.noFormat("Key           | Value");
-        logger.noFormat("------------- | --------------------");
-        logger.noFormat("OS Name       | " + catsInfo.osName);
-        logger.noFormat("OS Version    | " + catsInfo.osVersion);
-        logger.noFormat("OS Arch       | " + catsInfo.osArch);
-        logger.noFormat("Binary Type   | " + catsInfo.imageType);
-        logger.noFormat("Cats Version  | " + catsInfo.version);
-        logger.noFormat("Cats Build    | " + catsInfo.buildTime);
-        logger.noFormat("Term Width    | " + catsInfo.terminalWidth);
-        logger.noFormat("Term Type     | " + catsInfo.terminalType);
-        logger.noFormat("Shell         | " + catsInfo.shell);
+        String sep = ConsoleUtils.dotSeparator();
+        logger.noFormat("{} {}{}{}{}{}",
+                AnsiUtils.bold("CATS"), AnsiUtils.dim(catsInfo.version),
+                sep, AnsiUtils.dim(catsInfo.imageType),
+                sep, AnsiUtils.dim("built " + catsInfo.buildTime));
+        logger.noFormat("  {}  {} {} {}",
+                AnsiUtils.dim("%-10s".formatted("OS")),
+                catsInfo.osName, catsInfo.osVersion, AnsiUtils.dim("(" + catsInfo.osArch + ")"));
+        logger.noFormat("  {}  {}{}{}",
+                AnsiUtils.dim("%-10s".formatted("Terminal")),
+                catsInfo.terminalType, sep, AnsiUtils.dim(catsInfo.terminalWidth + " cols"));
+        logger.noFormat("  {}  {}",
+                AnsiUtils.dim("%-10s".formatted("Shell")),
+                catsInfo.shell);
     }
 
     /**

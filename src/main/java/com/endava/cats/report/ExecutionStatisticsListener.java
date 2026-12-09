@@ -444,7 +444,37 @@ public class ExecutionStatisticsListener {
      * @return The total count of executions for the specified path.
      */
     public long getExecutionsPerPath(String path) {
-        return this.errors.getOrDefault(path, 0L) + this.warns.getOrDefault(path, 0L) + this.success.getOrDefault(path, 0L);
+        return getErrorsPerPath(path) + getWarnsPerPath(path) + getSuccessPerPath(path);
+    }
+
+    /**
+     * Gets the count of errors for a specific path.
+     *
+     * @param path the path key
+     * @return error count for that path
+     */
+    public long getErrorsPerPath(String path) {
+        return this.errors.getOrDefault(path, 0L);
+    }
+
+    /**
+     * Gets the count of warnings for a specific path.
+     *
+     * @param path the path key
+     * @return warning count for that path
+     */
+    public long getWarnsPerPath(String path) {
+        return this.warns.getOrDefault(path, 0L);
+    }
+
+    /**
+     * Gets the count of successful executions for a specific path.
+     *
+     * @param path the path key
+     * @return success count for that path
+     */
+    public long getSuccessPerPath(String path) {
+        return this.success.getOrDefault(path, 0L);
     }
 
 }

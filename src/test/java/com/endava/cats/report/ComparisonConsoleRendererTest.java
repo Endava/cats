@@ -1,16 +1,19 @@
 package com.endava.cats.report;
 
 import com.endava.cats.command.model.ComparisonResult;
+import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.model.CatsTestReport;
 import com.endava.cats.model.ProblemKind;
 import com.endava.cats.report.problem.OccurrenceDelta;
 import com.endava.cats.report.problem.OccurrenceDelta.MatchedBy;
 import com.endava.cats.report.problem.OccurrenceDelta.State;
-import com.endava.cats.logging.PrettyLogger;
+import com.endava.cats.util.ConsoleUtils;
 import io.quarkus.test.junit.QuarkusTest;
+import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
-import org.mockito.Mockito;
+import org.slf4j.helpers.MessageFormatter;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.IntStream;
 
@@ -21,82 +24,88 @@ import static com.endava.cats.report.ComparisonFixtures.report;
 class ComparisonConsoleRendererTest {
     @Test
     void shouldShowAllUnchangedOccurrencesWithoutPrintingUnchangedDetailsOrEmptySections() {
-        PrettyLogger logger = Mockito.mock(PrettyLogger.class);
+        CapturingLogger logger = new CapturingLogger();
         var unchanged = IntStream.range(0, 45).mapToObj(_ -> delta(State.UNCHANGED, 1, 1)).toList();
 
         BaselineComparisonEngine.renderToConsole(logger, result(List.of(), List.of(), unchanged, List.of()));
 
-        Mockito.verify(logger).noFormat("Baseline: {}", "baseline");
-        Mockito.verify(logger).noFormat("Target:   {}", "target");
-        Mockito.verify(logger, Mockito.times(2)).noFormat("");
-        Mockito.verify(logger).noFormat("Occurrences: {} new | {} fixed | {} unchanged | {} not comparable", 0, 0, 45, 0);
-        Mockito.verify(logger).noFormat("No new regressions detected.");
-        Mockito.verifyNoMoreInteractions(logger);
+        Assertions.assertThat(logger.plainLines()).containsExactly(
+                "Baseline  baseline",
+                "Target    target",
+                "",
+                "0 new · 0 fixed · 45 unchanged · 0 not comparable",
+                "",
+                "✔ No new regressions detected.");
     }
 
     @Test
     void shouldDistinguishTheChangedCountsFromTheTotalUnchangedOccurrences() {
-        PrettyLogger logger = Mockito.mock(PrettyLogger.class);
+        CapturingLogger logger = new CapturingLogger();
         var unchanged = List.of(delta(State.UNCHANGED, 1, 1), delta(State.UNCHANGED, 2, 4));
 
         ComparisonConsoleRenderer.render(logger, result(List.of(), List.of(), unchanged, List.of()), null);
 
-        Mockito.verify(logger).noFormat("{} ({})", "Unchanged (test counts changed; 2 total unchanged)", 1);
-        Mockito.verify(logger).noFormat("    Baseline: {} | Target: {}", "2 tests", "4 tests");
+        Assertions.assertThat(logger.plainLines())
+                .contains("Unchanged · test counts changed (2 total) (1)")
+                .contains("    baseline 2 tests · target 4 tests");
     }
 
     @Test
     void shouldExplainMissingSavedCoverageAndKeepRemainingTargetFindingsVisible() {
-        PrettyLogger logger = Mockito.mock(PrettyLogger.class);
+        CapturingLogger logger = new CapturingLogger();
         var baseline = report(problem("p", ProblemKind.STATUS_CODE, 4));
         var target = CatsTestReport.builder().problems(List.of()).errors(4).warnings(346).skippedFromReporting(19_647).build();
         var reports = new BaselineComparisonEngine.Reports("baseline", "target", baseline, target);
 
         ComparisonConsoleRenderer.render(logger, result(List.of(), List.of(), List.of(), List.of(delta(State.NOT_COMPARABLE, 4, 0))), reports);
 
-        Mockito.verify(logger).noFormat("    Baseline: {} | Target: {}", "4 tests", "not observed");
-        Mockito.verify(logger).noFormat("    Coverage: no saved {} results for {}.", "target", "RemoveFields");
-        Mockito.verify(logger).noFormat("{} could not be assessed.", "1 occurrence");
-        Mockito.verify(logger).noFormat("Reporting filters omitted results: baseline {}, target {}. Coverage uses saved tests.", 0L, 19_647L);
-        Mockito.verify(logger).noFormat("Target findings: {} | {}.", "4 errors", "346 warnings");
-        Mockito.verify(logger).noFormat("No new regressions detected.");
+        Assertions.assertThat(logger.plainLines())
+                .contains("    baseline 4 tests · target not observed")
+                .contains("    Coverage: no saved target results for RemoveFields.")
+                .contains("1 occurrence could not be assessed.")
+                .contains("Reporting filters omitted results: baseline 0, target 19647. Coverage uses saved tests.")
+                .contains("Target findings  4 errors · 346 warnings")
+                .contains("✔ No new regressions detected.");
     }
 
     @Test
     void shouldExplainCoverageWithoutReportMetadataForTheRuntimeBaselineGate() {
-        PrettyLogger logger = Mockito.mock(PrettyLogger.class);
+        CapturingLogger logger = new CapturingLogger();
         var incomparable = List.of(delta(State.NOT_COMPARABLE, 1, 0), delta(State.NOT_COMPARABLE, 0, 2));
 
         BaselineComparisonEngine.renderToConsole(logger, result(List.of(), List.of(), List.of(), incomparable));
 
-        Mockito.verify(logger).noFormat("    Coverage: no saved {} results for {}.", "target", "this occurrence's fuzzers");
-        Mockito.verify(logger).noFormat("    Coverage: no saved {} results for {}.", "baseline", "this occurrence's fuzzers");
-        Mockito.verify(logger).noFormat("{} could not be assessed.", "2 occurrences");
+        Assertions.assertThat(logger.plainLines())
+                .contains("    Coverage: no saved target results for this occurrence's fuzzers.")
+                .contains("    Coverage: no saved baseline results for this occurrence's fuzzers.")
+                .contains("2 occurrences could not be assessed.");
     }
 
     @Test
     void shouldExplainWhyNewWarningsDoNotFailTheSelectedGate() {
-        PrettyLogger logger = Mockito.mock(PrettyLogger.class);
+        CapturingLogger logger = new CapturingLogger();
         var warning = new OccurrenceDelta(State.NEW, "p", ProblemKind.STATUS_CODE, "warn", "Warning", "POST /orders", "",
                 List.of(400), 0, 1, null);
 
         ComparisonConsoleRenderer.render(logger, result(List.of(warning), List.of(), List.of(), List.of()), null);
 
-        Mockito.verify(logger).noFormat("  {} [{}] {}{}", "p", "WARN", "POST /orders", "");
-        Mockito.verify(logger).noFormat("No new regressions detected.");
-        Mockito.verify(logger).noFormat("New warnings do not fail this comparison unless --failOnNewWarnings is enabled.");
+        Assertions.assertThat(logger.plainLines())
+                .contains("  ⚠ [WARN] POST /orders  p")
+                .contains("✔ No new regressions detected.")
+                .contains("New warnings do not fail this comparison unless --failOnNewWarnings is enabled.");
     }
 
     @Test
     void shouldNotSuggestCoverageLossWhenFilteringDidNotHideAnOccurrence() {
-        PrettyLogger logger = Mockito.mock(PrettyLogger.class);
+        CapturingLogger logger = new CapturingLogger();
         var target = CatsTestReport.builder().problems(List.of()).errors(1).warnings(0).skippedFromReporting(100).build();
         var reports = new BaselineComparisonEngine.Reports("baseline", "target", report(), target);
 
         ComparisonConsoleRenderer.render(logger, result(List.of(), List.of(), List.of(), List.of()), reports);
 
-        Mockito.verify(logger).noFormat("Target findings: {} | {}.", "1 error", "0 warnings");
-        Mockito.verify(logger, Mockito.never()).noFormat(Mockito.startsWith("Reporting filters omitted"), Mockito.any(), Mockito.any());
+        Assertions.assertThat(logger.plainLines())
+                .contains("Target findings  1 error · 0 warnings")
+                .noneMatch(line -> line.startsWith("Reporting filters omitted"));
     }
 
     private static ComparisonResult result(List<OccurrenceDelta> added, List<OccurrenceDelta> fixed,
@@ -108,5 +117,19 @@ class ComparisonConsoleRendererTest {
     private static OccurrenceDelta delta(State state, int baseline, int target) {
         return new OccurrenceDelta(state, "p", ProblemKind.STATUS_CODE, "error", "Synthetic problem", "POST /orders", "",
                 List.of(400), baseline, target, state == State.UNCHANGED ? MatchedBy.ID : null);
+    }
+
+    private static final class CapturingLogger extends PrettyLogger {
+        private final List<String> lines = new ArrayList<>();
+
+        @Override
+        protected void log(com.endava.cats.logging.PrettyLevel level, String message, Object... params) {
+            String formatted = MessageFormatter.arrayFormat(message, params).getMessage();
+            lines.add(ConsoleUtils.stripAnsi(formatted));
+        }
+
+        List<String> plainLines() {
+            return List.copyOf(lines);
+        }
     }
 }

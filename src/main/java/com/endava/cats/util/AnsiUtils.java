@@ -85,13 +85,13 @@ public abstract class AnsiUtils {
     }
 
     /**
-     * Formats text in bold bright yellow color.
+     * Formats text in bold yellow color (theme-adaptive across dark and light terminals).
      *
      * @param text the text to format
      * @return ANSI-formatted string
      */
     public static String boldYellow(String text) {
-        return ansi().bold().fgBrightYellow().a(text).reset().toString();
+        return ansi().bold().fgYellow().a(text).reset().toString();
     }
 
     /**

@@ -4,6 +4,7 @@ import com.endava.cats.command.model.ConfigOptions;
 import com.endava.cats.exception.CatsUsageException;
 import com.endava.cats.openapi.diff.SpecDiffModels.SpecDiffSummary;
 import com.endava.cats.util.AnsiUtils;
+import com.endava.cats.util.ConsoleUtils;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.OpenApiUtils;
 import com.endava.cats.util.VersionProvider;
@@ -17,6 +18,7 @@ import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.responses.ApiResponse;
 import lombok.Getter;
 import org.apache.commons.lang3.StringUtils;
+import org.fusesource.jansi.Ansi;
 import picocli.CommandLine;
 
 import java.io.File;
@@ -314,75 +316,116 @@ public class AnalyzeCommand implements Runnable, CommandLine.IExitCodeGenerator 
             logger.noFormat(JsonUtils.GSON.toJson(report));
             return;
         }
-        logger.noFormat("");
-        logger.noFormat(AnsiUtils.bold("=== CATS OpenAPI Fuzzability & Dependency Blueprint ==="));
-        logger.noFormat("Contract: {} ({} paths, {} operations)",
-                report.contract(), report.totalPaths(), report.totalOperations());
-        logger.noFormat("Fuzzability Readiness Score: {} / 100 (Grade {})",
-                AnsiUtils.boldGreen(String.valueOf(report.fuzzabilityScore())),
-                AnsiUtils.bold(report.grade()));
-        ScoreBreakdown s = report.scoreBreakdown();
-        logger.noFormat("  - Resource Correlation Coverage: {} / 30", s.correlationScore());
-        logger.noFormat("  - Schema Constraint Richness:    {} / 25", s.constraintScore());
-        logger.noFormat("  - Example & Default Coverage:    {} / 15", s.exampleScore());
-        logger.noFormat("  - 2XX Response Schemas:          {} / 15", s.responseSchemaScore());
-        logger.noFormat("  - 4XX Error Documentation:       {} / 15", s.errorDocsScore());
+        String sep = ConsoleUtils.dotSeparator();
+        logger.noFormat("{}{}{}", AnsiUtils.bold("CATS Analyze"), sep, report.contract());
+        logger.noFormat("{}{}{}", ConsoleUtils.pluralize(report.totalPaths(), "path"), sep,
+                ConsoleUtils.pluralize(report.totalOperations(), "operation"));
+        renderScoreSection(report);
+        renderDependencyTree(report.producerConsumerChains());
+        renderOrphanParameters(report.orphanPathParameters());
+        renderRecommendations(report.recommendations());
+        renderMermaidSection(report);
+        renderSpecDiffSection(report.specDiff());
+    }
 
-        if (!report.producerConsumerChains().isEmpty()) {
-            logger.noFormat("");
-            logger.noFormat(AnsiUtils.bold("Automatic Producer -> Consumer Dependency Tree:"));
-            for (ProducerConsumerChain chain : report.producerConsumerChains()) {
-                logger.noFormat("  {}", AnsiUtils.boldGreen(chain.producer()));
-                List<String> consumers = chain.consumers();
-                for (int i = 0; i < consumers.size(); i++) {
-                    String branch = (i == consumers.size() - 1) ? "└── " : "├── ";
-                    logger.noFormat("    {}{}", branch, consumers.get(i));
-                }
+    private void renderScoreSection(BlueprintReport report) {
+        ScoreBreakdown s = report.scoreBreakdown();
+        String gauge = ConsoleUtils.scoreBar(report.fuzzabilityScore(), 100, 8);
+        String scoreText = colorizeScore(report.fuzzabilityScore(), report.fuzzabilityScore() + "/100");
+        logger.noFormat("");
+        logger.noFormat("{}  {}  {} {}", gauge, scoreText, AnsiUtils.dim("Grade"), AnsiUtils.bold(report.grade()));
+        renderBreakdownRow("Resource correlation", s.correlationScore(), 30);
+        renderBreakdownRow("Schema constraints", s.constraintScore(), 25);
+        renderBreakdownRow("Examples & defaults", s.exampleScore(), 15);
+        renderBreakdownRow("2XX response schemas", s.responseSchemaScore(), 15);
+        renderBreakdownRow("4XX error docs", s.errorDocsScore(), 15);
+    }
+
+    private void renderBreakdownRow(String label, int score, int max) {
+        logger.noFormat("  {}  {}{}", AnsiUtils.dim("%-22s".formatted(label)), "%2d".formatted(score), AnsiUtils.dim("/" + max));
+    }
+
+    private static String colorizeScore(int score, String text) {
+        if (score >= 70) {
+            return AnsiUtils.boldGreen(text);
+        }
+        return score >= 55 ? AnsiUtils.boldColor(text, Ansi.Color.YELLOW) : AnsiUtils.boldRed(text);
+    }
+
+    private void renderDependencyTree(List<ProducerConsumerChain> chains) {
+        if (chains.isEmpty()) {
+            return;
+        }
+        logger.noFormat("");
+        logger.noFormat(AnsiUtils.bold("Dependency tree"));
+        for (ProducerConsumerChain chain : chains) {
+            logger.noFormat("  {}", formatProducerLabel(chain.producer()));
+            List<String> consumers = chain.consumers();
+            for (int i = 0; i < consumers.size(); i++) {
+                String branch = AnsiUtils.dim(i == consumers.size() - 1 ? "└── " : "├── ");
+                logger.noFormat("    {}{}", branch, consumers.get(i));
             }
         }
-        if (!report.orphanPathParameters().isEmpty()) {
-            logger.noFormat("");
-            logger.noFormat(AnsiUtils.boldYellow("Orphan Path Parameters (no POST/collection producer in spec):"));
-            report.orphanPathParameters().forEach(o -> logger.noFormat("  - {}", o));
+    }
+
+    private static String formatProducerLabel(String producer) {
+        int producesIdx = producer.indexOf("  (produces ");
+        if (producesIdx < 0) {
+            return AnsiUtils.bold(producer);
+        }
+        return AnsiUtils.bold(producer.substring(0, producesIdx)) + " " + AnsiUtils.dim(producer.substring(producesIdx + 2));
+    }
+
+    private void renderOrphanParameters(List<String> orphans) {
+        if (orphans.isEmpty()) {
+            return;
         }
         logger.noFormat("");
-        logger.noFormat(AnsiUtils.bold("Recommendations:"));
-        report.recommendations().forEach(r -> logger.noFormat("  * {}", r));
+        logger.noFormat(AnsiUtils.boldColor("Orphan path parameters", Ansi.Color.YELLOW) + " " + AnsiUtils.dim("(no POST/collection producer)"));
+        orphans.forEach(o -> logger.noFormat("  {} {}", AnsiUtils.yellow("⚠"), o));
+    }
 
-        if (mermaid) {
-            logger.noFormat("");
-            logger.noFormat(AnsiUtils.bold("Mermaid.js Resource Dependency Graph:"));
-            logger.noFormat("```mermaid");
-            logger.noFormat(report.mermaidDiagram());
-            logger.noFormat("```");
+    private void renderRecommendations(List<String> recommendations) {
+        logger.noFormat("");
+        logger.noFormat(AnsiUtils.bold("Recommendations"));
+        recommendations.forEach(r -> logger.noFormat("  {} {}", AnsiUtils.dim("·"), r));
+    }
+
+    private void renderMermaidSection(BlueprintReport report) {
+        if (!mermaid) {
+            return;
         }
-        renderSpecDiffSection(report.specDiff());
+        logger.noFormat("");
+        logger.noFormat(AnsiUtils.bold("Mermaid dependency graph"));
+        logger.noFormat("```mermaid");
+        logger.noFormat(report.mermaidDiagram());
+        logger.noFormat("```");
     }
 
     private void renderSpecDiffSection(SpecDiffSummary specDiff) {
         if (specDiff == null) {
             return;
         }
+        String sep = ConsoleUtils.dotSeparator();
         logger.noFormat("");
-        logger.noFormat(AnsiUtils.bold("Spec Diff vs. {}:"), specDiff.base());
-        logger.noFormat("  Changed operations: {} ({} added, {} modified, {} removed)",
-                specDiff.changedOperations(), specDiff.added().size(), specDiff.modified().size(), specDiff.removed().size());
-        if (!specDiff.added().isEmpty()) {
-            logger.noFormat("  Added: {}", specDiff.added());
-        }
-        if (!specDiff.modified().isEmpty()) {
-            logger.noFormat("  Modified: {}", specDiff.modified());
-        }
-        if (!specDiff.removed().isEmpty()) {
-            logger.noFormat("  Removed: {}", specDiff.removed());
-        }
-        if (!specDiff.seedOnlyProducers().isEmpty()) {
-            logger.noFormat("  Upstream SEED_ONLY producers: {}", specDiff.seedOnlyProducers());
-        }
+        logger.noFormat("{}{}{}", AnsiUtils.bold("Spec diff"), sep, AnsiUtils.dim("vs " + specDiff.base()));
+        logger.noFormat("  {} changed  {} added{}{} modified{}{} removed",
+                AnsiUtils.bold(String.valueOf(specDiff.changedOperations())),
+                specDiff.added().size(), sep, specDiff.modified().size(), sep, specDiff.removed().size());
+        renderDiffList("Added", specDiff.added());
+        renderDiffList("Modified", specDiff.modified());
+        renderDiffList("Removed", specDiff.removed());
+        renderDiffList("Seed-only", specDiff.seedOnlyProducers());
         if (!specDiff.breakingChanges().isEmpty()) {
-            logger.noFormat(AnsiUtils.boldYellow("  Breaking changes ({}):"), specDiff.breakingChanges().size());
-            specDiff.breakingChanges().forEach(bc -> logger.noFormat("    - [{}] {} {}: {}",
-                    bc.category(), bc.method(), bc.path(), bc.description()));
+            logger.noFormat("  {}", AnsiUtils.boldColor("⚠ " + ConsoleUtils.pluralize(specDiff.breakingChanges().size(), "breaking change"), Ansi.Color.YELLOW));
+            specDiff.breakingChanges().forEach(bc -> logger.noFormat("    {} {} {} {}  {}",
+                    AnsiUtils.yellow("·"), AnsiUtils.dim("[" + bc.category() + "]"), bc.method(), bc.path(), bc.description()));
+        }
+    }
+
+    private void renderDiffList(String label, List<String> items) {
+        if (!items.isEmpty()) {
+            logger.noFormat("  {}  {}", AnsiUtils.dim("%-10s".formatted(label)), String.join(", ", items));
         }
     }
 

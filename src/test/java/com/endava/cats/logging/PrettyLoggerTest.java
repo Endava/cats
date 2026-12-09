@@ -145,7 +145,7 @@ class PrettyLoggerTest {
 
         Assertions.assertThat(stdout)
                 .contains("ℹ hello cats")
-                .contains("⚙ mode=fast")
+                .contains("· mode=fast")
                 .contains("{\"status\":\"ok\"}")
                 .doesNotContain("suppressed info")
                 .doesNotContain("careful now")
@@ -154,7 +154,7 @@ class PrettyLoggerTest {
         Assertions.assertThat(stderr)
                 .contains("⚠ careful now")
                 .contains("✖ boom 500")
-                .contains("‼ crash: java.lang.IllegalStateException: disk full")
+                .contains("✖ crash: java.lang.IllegalStateException: disk full")
                 .doesNotContain("suppressed warn")
                 .doesNotContain("suppressed error");
     }
@@ -186,23 +186,23 @@ class PrettyLoggerTest {
         logger.fatal("fat {}", "now", cause);
         logger.noFormat("raw {}", "json");
 
-        Mockito.verify(mockSlf4j).trace("👣 t {}", new Object[]{1});
-        Mockito.verify(mockSlf4j).debug("◯ d {}", new Object[]{2});
+        Mockito.verify(mockSlf4j).trace("· t {}", new Object[]{1});
+        Mockito.verify(mockSlf4j).debug("◦ d {}", new Object[]{2});
         Mockito.verify(mockSlf4j).info("ℹ i {}", new Object[]{3});
-        Mockito.verify(mockSlf4j).info("● n", new Object[0]);
-        Mockito.verify(mockSlf4j).info("⚙ c", new Object[0]);
-        Mockito.verify(mockSlf4j).info("⏱ tm", new Object[0]);
+        Mockito.verify(mockSlf4j).info("· n", new Object[0]);
+        Mockito.verify(mockSlf4j).info("· c", new Object[0]);
+        Mockito.verify(mockSlf4j).info("◦ tm", new Object[0]);
         Mockito.verify(mockSlf4j).info("▶ st", new Object[0]);
         Mockito.verify(mockSlf4j).info("■ sp", new Object[0]);
-        Mockito.verify(mockSlf4j).info("☑ cp", new Object[0]);
+        Mockito.verify(mockSlf4j).info("✔ cp", new Object[0]);
         Mockito.verify(mockSlf4j).info("★ sr", new Object[0]);
-        Mockito.verify(mockSlf4j).info("❤️ fv", new Object[0]);
+        Mockito.verify(mockSlf4j).info("◆ fv", new Object[0]);
         Mockito.verify(mockSlf4j).info("✔ ok", new Object[0]);
-        Mockito.verify(mockSlf4j).info("≫ sk", new Object[0]);
+        Mockito.verify(mockSlf4j).info("» sk", new Object[0]);
         Mockito.verify(mockSlf4j).warn("⚠ w1", new Object[0]);
         Mockito.verify(mockSlf4j).warn("⚠ w2", new Object[0]);
         Mockito.verify(mockSlf4j).error("✖ err", new Object[]{cause});
-        Mockito.verify(mockSlf4j).error("‼ fat {}", new Object[]{"now", cause});
+        Mockito.verify(mockSlf4j).error("✖ fat {}", new Object[]{"now", cause});
         Mockito.verify(mockSlf4j).info("raw {}", new Object[]{"json"});
 
         Mockito.reset(mockSlf4j);
@@ -212,7 +212,7 @@ class PrettyLoggerTest {
         logger.fatal("kept");
 
         Mockito.verify(mockSlf4j, Mockito.never()).info(Mockito.anyString(), Mockito.any(Object[].class));
-        Mockito.verify(mockSlf4j).error("‼ kept", new Object[0]);
+        Mockito.verify(mockSlf4j).error("✖ kept", new Object[0]);
 
         Mockito.reset(mockSlf4j);
         Mockito.when(mockSlf4j.isEnabledForLevel(Mockito.any())).thenReturn(false);
@@ -294,10 +294,10 @@ class PrettyLoggerTest {
         }
 
         Mockito.verify(mockSlf4j).info("ℹ outside", new Object[0]);
-        Mockito.verify(mockSlf4j).debug("◯ ServiceCaller · raw debug", new Object[0]);
+        Mockito.verify(mockSlf4j).debug("◦ ServiceCaller · raw debug", new Object[0]);
         Mockito.verify(mockSlf4j).info("DCTH   ▶ starting fuzzer", new Object[0]);
         Mockito.verify(mockSlf4j).info("#42   DCTH   ℹ inside test", new Object[0]);
-        Mockito.verify(mockSlf4j).debug("#42   DCTH   ◯ ServiceCaller · inside debug", new Object[0]);
+        Mockito.verify(mockSlf4j).debug("#42   DCTH   ◦ ServiceCaller · inside debug", new Object[0]);
         Mockito.verify(mockSlf4j).info("plain summary", new Object[0]);
     }
 
@@ -309,10 +309,10 @@ class PrettyLoggerTest {
             Assertions.assertThat(level.formatPrefix(true)).isEmpty();
             Assertions.assertThat(level.formatPrefix(false)).isEmpty();
         } else {
-            Assertions.assertThat(level.symbol()).isNotEmpty();
+            Assertions.assertThat(level.symbol()).isNotEmpty().hasSize(1);
             Assertions.assertThat(level.ansiColorCode()).isNotEmpty();
             Assertions.assertThat(level.formatPrefix(true))
-                    .startsWith("\u001B[1;" + level.ansiColorCode() + "m")
+                    .startsWith("\u001B[" + level.ansiColorCode() + "m")
                     .contains(level.symbol())
                     .endsWith("\u001B[0m ");
             Assertions.assertThat(level.formatPrefix(false))

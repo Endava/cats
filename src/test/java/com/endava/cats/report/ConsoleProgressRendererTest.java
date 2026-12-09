@@ -46,7 +46,7 @@ class ConsoleProgressRendererTest {
         String plain = ConsoleUtils.stripAnsi(output);
         Assertions.assertThat(output).doesNotContain("\033[1A").doesNotContain("\033[2A");
         // Zero-count dimming: W 0 uses SGR faint (\033[2m), not bold yellow
-        Assertions.assertThat(output).contains("\u001B[2mW 0  \u001B[m");
+        Assertions.assertThat(output).contains("\u001B[2mW 0    \u001B[m");
         Assertions.assertThat(plain)
                 .contains("━━──────")
                 .contains("━━━━━━━━")
@@ -341,8 +341,120 @@ class ConsoleProgressRendererTest {
 
         String lastFrame = output.substring(output.lastIndexOf('\n') + 1);
         Assertions.assertThat(ConsoleUtils.visibleLength(lastFrame))
-                .isLessThanOrEqualTo(ConsoleUtils.getTerminalWidth());
+                .isLessThanOrEqualTo(ConsoleUtils.getTerminalWidth() - 1);
         Assertions.assertThat(ConsoleUtils.stripAnsi(lastFrame)).contains("...").contains("━━──────");
+    }
+
+    @Test
+    void shouldKeepColumnsVerticallyAlignedAcrossLargeFiveAndSixDigitCountsAndHourDurations() {
+        ReportingArguments args = parseArgs();
+        ExecutionStatisticsListener stats = new ExecutionStatisticsListener();
+        long[] clockNanos = {1_000_000_000L};
+        ConsoleProgressRenderer renderer = new ConsoleProgressRenderer(args, stats, () -> clockNanos[0]);
+
+        String output = captureStderr(() -> {
+            renderer.onWaveStarted(1, 4, "Seed");
+            for (int i = 0; i < 358; i++) {
+                stats.increaseErrors("/a");
+            }
+            clockNanos[0] += 18_000_000_000L;
+            renderer.onProgress("/a", "HP", 223);
+
+            renderer.onWaveStarted(3, 4, "Crash");
+            for (int i = 0; i < 25_870; i++) {
+                stats.increaseErrors("/a");
+            }
+            for (int i = 0; i < 625; i++) {
+                stats.increaseWarns("/a");
+            }
+            clockNanos[0] += 220_000_000_000L;
+            renderer.onProgress("/a", "BOF", 223);
+
+            renderer.onWaveStarted(4, 4, "Full");
+            for (int i = 0; i < 1_250_000; i++) {
+                stats.increaseSuccess("/a");
+            }
+            clockNanos[0] += 4_200_000_000_000L;
+            renderer.onProgress("/a", "BOF", 223);
+            renderer.finishSession();
+        });
+
+        java.util.List<String> doneLines = ConsoleUtils.stripAnsi(output).lines()
+                .filter(line -> line.endsWith("✔"))
+                .toList();
+        Assertions.assertThat(doneLines).hasSize(3);
+        int wCol = doneLines.get(0).indexOf("W ");
+        int sCol = doneLines.get(0).indexOf("S ");
+        int checkCol = doneLines.get(0).indexOf("✔");
+        Assertions.assertThat(doneLines).allSatisfy(line -> {
+            Assertions.assertThat(line.indexOf("W ")).isEqualTo(wCol);
+            Assertions.assertThat(line.indexOf("S ")).isEqualTo(sCol);
+            Assertions.assertThat(line.indexOf("✔")).isEqualTo(checkCol);
+        });
+        Assertions.assertThat(doneLines.get(1)).contains("E 25870").contains("W 625");
+        Assertions.assertThat(doneLines.get(2)).contains("1h10m").contains("S 1.3M");
+    }
+
+    @Test
+    void shouldNeverWriteIntoFinalTerminalColumnsOnLiveRowToPreventSoftWrapCorruption() {
+        ReportingArguments args = parseArgs();
+        ExecutionStatisticsListener stats = new ExecutionStatisticsListener();
+        ConsoleProgressRenderer renderer = new ConsoleProgressRenderer(args, stats, System::nanoTime);
+        int originalWidth = ConsoleUtils.getTerminalWidth();
+        ReflectionTestUtils.setField(ConsoleUtils.class, "terminalWidth", 93);
+        try {
+            String output = captureStderr(() -> {
+                renderer.onWaveStarted(4, 4, "Full");
+                for (int i = 0; i < 21_726; i++) {
+                    stats.increaseErrors("/sys/internal/inspect/router/config");
+                }
+                renderer.onProgress("/sys/internal/inspect/router/config", "BOF", 223);
+                renderer.finishSession();
+            });
+
+            String[] frames = output.split("\r");
+            for (String frame : frames) {
+                String clean = frame.replace("\n", "");
+                if (!clean.isEmpty()) {
+                    Assertions.assertThat(ConsoleUtils.visibleLength(clean)).isLessThanOrEqualTo(92);
+                }
+            }
+            Assertions.assertThat(ConsoleUtils.stripAnsi(output)).contains("\r━━━━━━━━");
+        } finally {
+            ReflectionTestUtils.setField(ConsoleUtils.class, "terminalWidth", originalWidth);
+        }
+    }
+
+    @Test
+    void shouldKeepColumnsAlignedWithLongWaveNamesAndFourDigitGlobalCounts() {
+        ReportingArguments args = parseArgs();
+        ExecutionStatisticsListener stats = new ExecutionStatisticsListener();
+        ConsoleProgressRenderer renderer = new ConsoleProgressRenderer(args, stats, System::nanoTime);
+
+        String output = captureStderr(() -> {
+            renderer.onWaveStarted(1, 5, "Seed");
+            stats.increaseSuccess("/a");
+            renderer.onProgress("/a", "HP", 2);
+            renderer.onWaveStarted(5, 5, "Undocumented Paths");
+            stats.increaseErrors("/inferred");
+            renderer.onProgress("/inferred", "BA", 2);
+            for (int i = 0; i < 1500; i++) {
+                stats.increaseSuccess("N/A");
+            }
+            renderer.finishSession();
+        });
+
+        java.util.List<String> doneLines = ConsoleUtils.stripAnsi(output).lines()
+                .filter(line -> line.endsWith("✔"))
+                .toList();
+        Assertions.assertThat(doneLines).hasSize(3);
+        int eCol = doneLines.get(0).indexOf("E ");
+        int checkCol = doneLines.get(0).indexOf("✔");
+        Assertions.assertThat(doneLines).allSatisfy(line -> {
+            Assertions.assertThat(line.indexOf("E ")).isEqualTo(eCol);
+            Assertions.assertThat(line.indexOf("✔")).isEqualTo(checkCol);
+        });
+        Assertions.assertThat(doneLines.get(2)).contains("1500 tests");
     }
 
     @Test
@@ -358,6 +470,83 @@ class ConsoleProgressRendererTest {
         });
 
         Assertions.assertThat(output).isEmpty();
+    }
+
+    @Test
+    void shouldRenderLintingAndGlobalRowsWithoutDoubleCountingPathAgnosticLinters() {
+        ReportingArguments args = parseArgs();
+        ExecutionStatisticsListener stats = new ExecutionStatisticsListener();
+        long[] clockNanos = {1_000_000_000L};
+        ConsoleProgressRenderer renderer = new ConsoleProgressRenderer(args, stats, () -> clockNanos[0]);
+        renderer.setSinglePassLabel("Linting");
+
+        String output = captureStderr(() -> {
+            stats.increaseSuccess("/pets");
+            stats.increaseErrors("/pets");
+            stats.increaseErrors("N/A");
+            stats.increaseWarns("N/A");
+            stats.increaseSuccess("N/A");
+            clockNanos[0] += 300_000_000L;
+            renderer.onProgress("/pets", "PPL", 1);
+            renderer.finishSession();
+        });
+
+        String plain = ConsoleUtils.stripAnsi(output);
+        Assertions.assertThat(plain)
+                .doesNotContain("....")
+                .contains("Linting")
+                .contains("Global")
+                .contains("3 tests")
+                .contains("—");
+        java.util.List<String> doneLines = plain.lines().filter(line -> line.endsWith("✔")).toList();
+        Assertions.assertThat(doneLines).hasSize(2);
+        Assertions.assertThat(doneLines.get(0)).contains("Linting").contains("E 1").contains("W 0").contains("S 1");
+        Assertions.assertThat(doneLines.get(1)).contains("Global").contains("E 1").contains("W 1").contains("S 1");
+    }
+
+    @Test
+    void shouldSkipEmptyLintingRowWhenOnlyGlobalLintersExecuted() {
+        ReportingArguments args = parseArgs();
+        ExecutionStatisticsListener stats = new ExecutionStatisticsListener();
+        ConsoleProgressRenderer renderer = new ConsoleProgressRenderer(args, stats, System::nanoTime);
+        renderer.setSinglePassLabel("Linting");
+
+        String output = captureStderr(() -> {
+            stats.increaseSuccess("N/A");
+            stats.increaseWarns("N/A");
+            renderer.onProgress("/pets", "TLEL", 1);
+            renderer.finishSession();
+        });
+
+        String plain = ConsoleUtils.stripAnsi(output);
+        java.util.List<String> doneLines = plain.lines().filter(line -> line.endsWith("✔")).toList();
+        Assertions.assertThat(doneLines).singleElement().asString()
+                .contains("Global")
+                .contains("2 tests")
+                .contains("E 0")
+                .contains("W 1")
+                .contains("S 1");
+    }
+
+    @Test
+    void shouldRenderStandaloneGlobalHairlineRowInDetailedMode() {
+        ReportingArguments args = parseArgs("-vv");
+        ExecutionStatisticsListener stats = new ExecutionStatisticsListener();
+        stats.increaseErrors("N/A");
+        stats.increaseSuccess("N/A");
+        ConsoleProgressRenderer renderer = new ConsoleProgressRenderer(args, stats, System::nanoTime);
+
+        String output = captureStderr(renderer::renderStandaloneGlobalRow);
+
+        String plain = ConsoleUtils.stripAnsi(output);
+        Assertions.assertThat(plain)
+                .contains("━━━━━━━━")
+                .contains("Global")
+                .contains("2 tests")
+                .contains("E 1")
+                .contains("S 1")
+                .contains("✔")
+                .doesNotContain("....");
     }
 
     private static ReportingArguments parseArgs(String... cliArgs) {

@@ -1,10 +1,11 @@
 package com.endava.cats.command;
 
 import com.endava.cats.command.model.ConfigOptions;
+import com.endava.cats.util.AnsiUtils;
 import com.endava.cats.util.CatsModelUtils;
+import com.endava.cats.util.ConsoleUtils;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.OpenApiUtils;
-import com.endava.cats.util.AnsiUtils;
 import com.endava.cats.util.VersionProvider;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
@@ -22,6 +23,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * Gets stats about an OpenAPI spec.
@@ -70,40 +72,42 @@ public class StatsCommand implements Runnable, CommandLine.IExitCodeGenerator {
      * Holds the type of details extracted from OpenAPI.
      */
     enum Details {
-        TITLE("API title: {}", "title"),
-        DESCRIPTION("API description: {}", "description"),
-        VERSION("API version: {}", "version"),
-        DOCS("API docs url: {}", "docsUrl"),
-        OPENAPI_VERSION("OpenAPI spec version: {}", "openApiVersion"),
-        PATHS("Total number of paths: {}", "pathSize"),
-        OPERATIONS("Total number of operations: {}", "operationSize"),
-        DEPRECATED_OPERATIONS("{} deprecated operations: {}", "deprecatedOperations"),
-        DEPRECATED_HEADERS("{} deprecated headers: {}", "deprecatedHeaders"),
-        OPERATIONS_MISSING_DESCRIPTION("{} operations missing description: {}", "operationsMissingDescription"),
-        SERVERS("Servers: {}", "servers"),
-        SECURITY_SCHEMES("{} global security schemes: {}", "securitySchemes"),
-        UNUSED_SCHEMES("{} unused schemes: {}", "unusedSchemes"),
-        TAGS("{} global tags: {}", "tags"),
-        TAGS_OPERATIONS("{} operation level tags: {}", "operationsTags"),
-        VERSIONING("API versioning: {}", "apiVersions"),
-        CONSUMES("Consumes content types: {}", "consumesContentTypes"),
-        PRODUCES("Produces content types: {}", "producesContentTypes"),
-        HTTP_METHODS("Used HTTP methods: {}", "usedHttpMethods"),
-        RATE_LIMIT("Rate Limiting headers identified: {}", "rateLimitHeaders"),
-        TRACING("Tracing headers identified: {}", "traceIdHeaders"),
-        IDEMPOTENCY("Idempotency headers identified: {}", "idempotencyHeaders"),
-        AUTHENTICATION("Authentication headers identified: {}", "authenticationHeaders"),
-        RESPONSE_CODES("All response codes: {}", "responseCodes"),
-        EXTENSIONS("Global extensions: {}", "extensions"),
-        PAGINATION("Paths potentially missing pagination support: {}", "pathsMissingPagination"),
-        MONITORING("Possible monitoring endpoints: {}", "monitoringEndpoints");
+        TITLE("Title", "title", false),
+        DESCRIPTION("Description", "description", false),
+        VERSION("Version", "version", false),
+        DOCS("Docs URL", "docsUrl", false),
+        OPENAPI_VERSION("OpenAPI version", "openApiVersion", false),
+        PATHS("Paths", "pathSize", false),
+        OPERATIONS("Operations", "operationSize", false),
+        DEPRECATED_OPERATIONS("Deprecated operations", "deprecatedOperations", true),
+        DEPRECATED_HEADERS("Deprecated headers", "deprecatedHeaders", true),
+        OPERATIONS_MISSING_DESCRIPTION("Missing descriptions", "operationsMissingDescription", true),
+        SERVERS("Servers", "servers", false),
+        SECURITY_SCHEMES("Security schemes", "securitySchemes", true),
+        UNUSED_SCHEMES("Unused schemas", "unusedSchemes", true),
+        TAGS("Global tags", "tags", true),
+        TAGS_OPERATIONS("Operation tags", "operationsTags", true),
+        VERSIONING("API versioning", "apiVersions", false),
+        CONSUMES("Consumes", "consumesContentTypes", false),
+        PRODUCES("Produces", "producesContentTypes", false),
+        HTTP_METHODS("HTTP methods", "usedHttpMethods", false),
+        RATE_LIMIT("Rate limit headers", "rateLimitHeaders", false),
+        TRACING("Tracing headers", "traceIdHeaders", false),
+        IDEMPOTENCY("Idempotency headers", "idempotencyHeaders", false),
+        AUTHENTICATION("Auth headers", "authenticationHeaders", false),
+        RESPONSE_CODES("Response codes", "responseCodes", false),
+        EXTENSIONS("Global extensions", "extensions", false),
+        PAGINATION("Missing pagination", "pathsMissingPagination", false),
+        MONITORING("Monitoring endpoints", "monitoringEndpoints", false);
 
-        private final String text;
+        private final String label;
         private final String property;
+        private final boolean showCount;
 
-        Details(String text, String property) {
-            this.text = text;
+        Details(String label, String property, boolean showCount) {
+            this.label = label;
             this.property = property;
+            this.showCount = showCount;
         }
 
     }
@@ -180,27 +184,75 @@ public class StatsCommand implements Runnable, CommandLine.IExitCodeGenerator {
 
 
     void displayText(Stats stats) {
-        List<Details> toDisplay = Arrays.stream(Details.values())
+        String sep = ConsoleUtils.dotSeparator();
+        String contractName = contract == null ? "" : contract;
+        String title = !skip.contains(Details.TITLE) && stats.title != null && !stats.title.isBlank() ? stats.title : contractName;
+        String version = !skip.contains(Details.VERSION) && stats.version != null && !stats.version.isBlank()
+                ? " " + AnsiUtils.dim(stats.version) : "";
+        String specVer = !skip.contains(Details.OPENAPI_VERSION) && stats.openApiVersion != null
+                ? sep + AnsiUtils.dim(stats.openApiVersion) : "";
+        String contractSuffix = contractName.isEmpty() || title.equals(contractName) ? "" : sep + AnsiUtils.dim(contractName);
+        logger.noFormat("{}{}{}{}", AnsiUtils.bold(title), version, specVer, contractSuffix);
+        renderScopeLine(stats, sep);
+        logger.noFormat("");
+
+        Arrays.stream(Details.values())
                 .filter(details -> !skip.contains(details))
-                .toList();
+                .filter(details -> details != Details.TITLE && details != Details.VERSION
+                        && details != Details.OPENAPI_VERSION && details != Details.PATHS && details != Details.OPERATIONS)
+                .forEach(details -> renderDetailRow(details, getField(stats, details.property)));
 
-        for (Details details : toDisplay) {
-            if (details.text.startsWith("{}")) {
-                logger.config(AnsiUtils.bold(details.text),
-                        AnsiUtils.boldBlue(this.getFieldSize(stats, details.property)),
-                        AnsiUtils.boldBlue(this.getField(stats, details.property)));
-            } else {
-                logger.config(AnsiUtils.bold(details.text),
-                        AnsiUtils.boldBlue(this.getField(stats, details.property)));
-            }
-        }
-
+        logger.noFormat("");
+        logger.noFormat(AnsiUtils.bold("Components"));
         this.renderComponentSection("requestBodies", stats.requestBodies);
         this.renderComponentSection("responses", stats.responses);
         this.renderComponentSection("parameters", stats.parameters);
         this.renderComponentSection("headers", stats.headers);
         this.renderComponentSection("schemas", stats.schemas);
         this.renderComponentSection("examples", stats.examples);
+    }
+
+    private void renderScopeLine(Stats stats, String sep) {
+        boolean showPaths = !skip.contains(Details.PATHS);
+        boolean showOps = !skip.contains(Details.OPERATIONS);
+        long pathCount = parseLongOrZero(stats.pathSize);
+        long opCount = parseLongOrZero(stats.operationSize);
+        if (showPaths && showOps) {
+            logger.noFormat("{}{}{}", ConsoleUtils.pluralize(pathCount, "path"), sep, ConsoleUtils.pluralize(opCount, "operation"));
+        } else if (showPaths) {
+            logger.noFormat(ConsoleUtils.pluralize(pathCount, "path"));
+        } else if (showOps) {
+            logger.noFormat(ConsoleUtils.pluralize(opCount, "operation"));
+        }
+    }
+
+    private static long parseLongOrZero(String value) {
+        if (value == null || value.isBlank()) {
+            return 0L;
+        }
+        try {
+            return Long.parseLong(value.strip());
+        } catch (NumberFormatException _) {
+            return 0L;
+        }
+    }
+
+    private void renderDetailRow(Details details, Object value) {
+        String label = AnsiUtils.dim("%-22s".formatted(details.label));
+        String formatted = formatDetailValue(value, details.showCount);
+        logger.noFormat("  {}  {}", label, formatted);
+    }
+
+    private static String formatDetailValue(Object value, boolean showCount) {
+        if (value instanceof Collection<?> col) {
+            if (col.isEmpty()) {
+                return AnsiUtils.dim(showCount ? "0" : "—");
+            }
+            String joined = col.stream().map(String::valueOf).collect(Collectors.joining(", "));
+            return showCount ? "%s  %s".formatted(AnsiUtils.bold(String.valueOf(col.size())), AnsiUtils.dim(joined)) : joined;
+        }
+        String text = value == null ? "" : String.valueOf(value).replaceAll("\\s+", " ").strip();
+        return text.isEmpty() || "Not set".equalsIgnoreCase(text) ? AnsiUtils.dim("—") : text;
     }
 
     private Object getField(Object obj, String fieldName) {
@@ -215,18 +267,17 @@ public class StatsCommand implements Runnable, CommandLine.IExitCodeGenerator {
         return "";
     }
 
-    private int getFieldSize(Object obj, String fieldName) {
-        Collection<?> collection = (Collection<?>) this.getField(obj, fieldName);
-        return collection.size();
-    }
-
     void renderComponentSection(String textToPrint, Set<String> componentsSection) {
-        String outputMessage = AnsiUtils.bold("{} ") +
-                AnsiUtils.boldBlue(textToPrint)
-                + " defined in components"
-                + (detailed ? ": {}" : "");
-
-        logger.config(outputMessage, componentsSection.size(), componentsSection);
+        String label = AnsiUtils.dim("%-16s".formatted(textToPrint));
+        String count = componentsSection.isEmpty()
+                ? AnsiUtils.dim("0")
+                : String.valueOf(componentsSection.size());
+        if (detailed && !componentsSection.isEmpty()) {
+            String names = String.join(", ", componentsSection);
+            logger.noFormat("  {}  {}  {}", label, count, AnsiUtils.dim(names));
+        } else {
+            logger.noFormat("  {}  {}", label, count);
+        }
     }
 
     /**

@@ -3,6 +3,8 @@ package com.endava.cats.command;
 import com.endava.cats.command.model.ConfigOptions;
 import com.endava.cats.command.model.ValidContractEntry;
 import com.endava.cats.exception.CatsUsageException;
+import com.endava.cats.util.AnsiUtils;
+import com.endava.cats.util.ConsoleUtils;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.OpenApiParseResult;
 import com.endava.cats.util.OpenApiUtils;
@@ -125,16 +127,30 @@ public class ValidateCommand implements Runnable, CommandLine.IExitCodeGenerator
     }
 
     void displayText(ValidContractEntry validContractEntry) {
-        logger.noFormat("Key           | Value");
-        logger.noFormat("------------- | --------------------");
-        logger.noFormat("Is Valid?     | " + validContractEntry.valid());
-        logger.noFormat("Version       | " + validContractEntry.version());
+        String sep = ConsoleUtils.dotSeparator();
+        String status = validContractEntry.valid()
+                ? AnsiUtils.boldGreen("✔ Valid OpenAPI contract")
+                : AnsiUtils.boldRed("✖ Invalid OpenAPI contract");
+        String contractSuffix = contract != null ? sep + AnsiUtils.dim(contract) : "";
+        String issuesSuffix = formatIssueHint(validContractEntry, sep);
+        logger.noFormat("{}{}{}{}{}", status, sep, AnsiUtils.dim(validContractEntry.version()), contractSuffix, issuesSuffix);
         if (detailed) {
             displayReasonLine(validContractEntry);
         }
     }
 
+    private String formatIssueHint(ValidContractEntry entry, String sep) {
+        if (entry.valid()) {
+            return "";
+        }
+        int count = entry.reasons().size();
+        String unit = count == 1 ? "issue" : "issues";
+        String detail = detailed ? "%d %s".formatted(count, unit) : "%d %s (use --detailed)".formatted(count, unit);
+        return sep + AnsiUtils.dim(detail);
+    }
+
     void displayReasonLine(ValidContractEntry validContractEntry) {
-        validContractEntry.reasons().forEach(reason -> logger.noFormat("Reason        | " + reason));
+        String mark = validContractEntry.valid() ? AnsiUtils.green("✔") : AnsiUtils.red("✖");
+        validContractEntry.reasons().forEach(reason -> logger.noFormat("  {} {}", mark, reason));
     }
 }

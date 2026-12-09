@@ -10,6 +10,7 @@ import com.endava.cats.model.ExecutionSummary;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.util.AnsiUtils;
 import com.endava.cats.util.CatsUtil;
+import com.endava.cats.util.ConsoleUtils;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.VersionChecker;
 import com.endava.cats.logging.PrettyLogger;
@@ -103,12 +104,34 @@ public class DryRunAspect {
                     .toList();
             logger.noFormat(JsonUtils.GSON.toJson(pathTests));
         } else if (!reportingArguments.isQuiet()) {
-            logger.noFormat("\n");
             CatsUtil.setCatsLogLevel("INFO");
-            logger.noFormat("Number of tests that will be run with this configuration: {}", paths.values().stream().reduce(0, Integer::sum));
-            paths.forEach((s, integer) -> logger.noFormat(AnsiUtils.boldYellow(" -> path {}: {} tests"), s, integer));
+            renderHumanDryRunSummary();
         }
         return executionSummaryProvider.snapshot();
+    }
+
+    private void renderHumanDryRunSummary() {
+        long total = paths.values().stream().mapToLong(Integer::longValue).sum();
+        int pathWidth = Math.min(Math.max(paths.keySet().stream().mapToInt(DryRunAspect::pathPartLength).max().orElse(0), 12), 52);
+        int countWidth = paths.values().stream().mapToInt(v -> ConsoleUtils.formatNumber(v).length()).max().orElse(1);
+        logger.noFormat("");
+        logger.noFormat("{}{}{}", AnsiUtils.bold("Dry run"), ConsoleUtils.dotSeparator(),
+                AnsiUtils.dim(ConsoleUtils.pluralize(total, "test") + " planned"));
+        paths.forEach((key, count) -> {
+            int split = key.lastIndexOf('_');
+            String path = split > 0 ? key.substring(0, split) : key;
+            String method = split > 0 ? key.substring(split + 1) : "";
+            logger.noFormat("  {}  {}  {}",
+                    AnsiUtils.bold("%-7s".formatted(method)),
+                    ("%-" + pathWidth + "s").formatted(path),
+                    AnsiUtils.dim(("%" + countWidth + "s %s").formatted(
+                            ConsoleUtils.formatNumber(count), count == 1 ? "test" : "tests")));
+        });
+    }
+
+    private static int pathPartLength(String key) {
+        int split = key.lastIndexOf('_');
+        return split > 0 ? split : key.length();
     }
 
     /**

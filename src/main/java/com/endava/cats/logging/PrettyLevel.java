@@ -7,25 +7,25 @@ import org.slf4j.event.Level;
  * Unicode indicator symbol, and ANSI foreground color code.
  */
 public enum PrettyLevel {
-    TIMER(Level.INFO, "⏱", "32"),
-    CONFIG(Level.INFO, "⚙", "90"),
-    COMPLETE(Level.INFO, "☑", "32"),
-    DEBUG(Level.DEBUG, "◯", "35"),
-    ERROR(Level.ERROR, "✖", "31"),
-    FAV(Level.INFO, "❤️", "35"),
-    FATAL(Level.ERROR, "‼", "31"),
-    INFO(Level.INFO, "ℹ", "34"),
-    NOTE(Level.INFO, "●", "34"),
-    STAR(Level.INFO, "★", "33"),
-    START(Level.INFO, "▶", "32"),
-    STOP(Level.INFO, "■", "31"),
-    SKIP(Level.INFO, "≫", "34"),
-    SUCCESS(Level.INFO, "✔", "32"),
-    WARNING(Level.WARN, "⚠", "33"),
-    TRACE(Level.TRACE, "👣", "37"),
+    TIMER(Level.INFO, "◦", "1;32"),
+    CONFIG(Level.INFO, "·", "2"),
+    COMPLETE(Level.INFO, "✔", "1;32"),
+    DEBUG(Level.DEBUG, "◦", "2"),
+    ERROR(Level.ERROR, "✖", "1;31"),
+    FAV(Level.INFO, "◆", "1;36"),
+    FATAL(Level.ERROR, "✖", "1;31"),
+    INFO(Level.INFO, "ℹ", "1;34"),
+    NOTE(Level.INFO, "·", "2"),
+    STAR(Level.INFO, "★", "1;33"),
+    START(Level.INFO, "▶", "1;32"),
+    STOP(Level.INFO, "■", "1;31"),
+    SKIP(Level.INFO, "»", "2"),
+    SUCCESS(Level.INFO, "✔", "1;32"),
+    WARNING(Level.WARN, "⚠", "1;33"),
+    TRACE(Level.TRACE, "·", "2"),
     NONE(Level.INFO, "", "");
 
-    private static final String ANSI_BOLD_PREFIX = "\u001B[1;";
+    private static final String ANSI_CSI_PREFIX = "\u001B[";
     private static final String ANSI_RESET = "\u001B[0m";
 
     private final Level slf4jLevel;
@@ -38,7 +38,7 @@ public enum PrettyLevel {
         this.slf4jLevel = slf4jLevel;
         this.symbol = symbol;
         this.ansiColorCode = ansiColorCode;
-        this.coloredPrefix = symbol.isEmpty() ? "" : "%s%sm%s%s ".formatted(ANSI_BOLD_PREFIX, ansiColorCode, symbol, ANSI_RESET);
+        this.coloredPrefix = symbol.isEmpty() ? "" : "%s%sm%s%s ".formatted(ANSI_CSI_PREFIX, ansiColorCode, symbol, ANSI_RESET);
         this.plainPrefix = symbol.isEmpty() ? "" : symbol + " ";
     }
 

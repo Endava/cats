@@ -9,6 +9,7 @@ import com.endava.cats.openapi.diff.SpecDiffModels.OperationKey;
 import com.endava.cats.openapi.diff.SpecDiffModels.SpecDiffResult;
 import com.endava.cats.openapi.diff.SpecDiffModels.SpecDiffSummary;
 import com.endava.cats.util.AnsiUtils;
+import com.endava.cats.util.ConsoleUtils;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.PathItem;
 
@@ -91,23 +92,24 @@ record SpecDiffScope(
     }
 
     void logSummary(PrettyLogger logger) {
-        logger.config("Spec diff base (--changedSince): {}", AnsiUtils.blue(summary.base()));
-        logger.config("Changed operations: {} added, {} modified, {} removed | SEED_ONLY producers: {}",
-                AnsiUtils.blue(summary.added().size()),
-                AnsiUtils.blue(summary.modified().size()),
-                AnsiUtils.blue(summary.removed().size()),
-                AnsiUtils.blue(summary.seedOnlyProducers().size()));
+        String sep = ConsoleUtils.dotSeparator();
+        logger.config("Spec diff vs {}{}{} added{}{} modified{}{} removed{}{} seed-only",
+                AnsiUtils.bold(summary.base()), sep,
+                summary.added().size(), sep,
+                summary.modified().size(), sep,
+                summary.removed().size(), sep,
+                summary.seedOnlyProducers().size());
         if (!summary.added().isEmpty()) {
-            logger.info("  Added: {}", summary.added());
+            logger.info("  {}  {}", AnsiUtils.dim("Added"), String.join(", ", summary.added()));
         }
         if (!summary.modified().isEmpty()) {
-            logger.info("  Modified: {}", summary.modified());
+            logger.info("  {}  {}", AnsiUtils.dim("Modified"), String.join(", ", summary.modified()));
         }
         if (!summary.removed().isEmpty()) {
-            logger.warning("  Removed: {}", summary.removed());
+            logger.warning("  {}  {}", AnsiUtils.dim("Removed"), String.join(", ", summary.removed()));
         }
         if (!summary.seedOnlyProducers().isEmpty()) {
-            logger.info("  Upstream SEED_ONLY producers: {}", summary.seedOnlyProducers());
+            logger.info("  {}  {}", AnsiUtils.dim("Seed-only"), String.join(", ", summary.seedOnlyProducers()));
         }
         logBreakingChanges(logger, summary.breakingChanges());
     }
@@ -116,8 +118,9 @@ record SpecDiffScope(
         if (breakingChanges.isEmpty()) {
             return;
         }
-        logger.warning("Detected {} potential breaking contract change(s):", breakingChanges.size());
-        breakingChanges.forEach(bc -> logger.warning("  [{}] {} {} - {}",
-                bc.category(), bc.method(), bc.path(), bc.description()));
+        logger.warning("Detected {} potential breaking contract {}:",
+                breakingChanges.size(), breakingChanges.size() == 1 ? "change" : "changes");
+        breakingChanges.forEach(bc -> logger.warning("  {} {} {}  {}",
+                AnsiUtils.dim("[" + bc.category() + "]"), bc.method(), bc.path(), bc.description()));
     }
 }

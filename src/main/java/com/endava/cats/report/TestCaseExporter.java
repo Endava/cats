@@ -46,7 +46,6 @@ import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.text.NumberFormat;
-import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -82,6 +81,8 @@ public abstract class TestCaseExporter {
     private static final String HTML = ".html";
     private static final String JSON = ".json";
     private static final Mustache TEST_CASE_MUSTACHE = mustacheFactory.compile("test-case.mustache");
+    private static final int MAX_DISTINCT_PROBLEMS_PREVIEW = 3;
+    private static final int MAX_PROBLEM_TITLE_PREVIEW = 68;
     private final PrettyLogger logger = PrettyLoggerFactory.getLogger(TestCaseExporter.class);
 
     final ReportingArguments reportingArguments;
@@ -186,19 +187,25 @@ public abstract class TestCaseExporter {
         if (reportingArguments.isConsoleOutputSuppressed() || testCaseSummaryDetails == null || testCaseSummaryDetails.isEmpty()) {
             return;
         }
-        Map<String, Long> resultReasonCounts = testCaseSummaryDetails.stream()
+        List<Map.Entry<String, Long>> sortedReasons = testCaseSummaryDetails.stream()
                 .filter(testCase -> StringUtils.isNotBlank(testCase.getResultReason()))
                 .filter(CatsTestCaseSummary::getError)
-                .collect(Collectors.groupingBy(CatsTestCaseSummary::getResultReason, Collectors.counting()));
+                .collect(Collectors.groupingBy(CatsTestCaseSummary::getResultReason, Collectors.counting()))
+                .entrySet().stream()
+                .sorted(Map.Entry.<String, Long>comparingByValue().reversed().thenComparing(Map.Entry::getKey))
+                .toList();
 
-        if (resultReasonCounts.isEmpty()) {
+        if (sortedReasons.isEmpty()) {
             return;
         }
+        int countWidth = ConsoleUtils.formatNumber(sortedReasons.getFirst().getValue()).length();
         String redCross = AnsiUtils.red("✖");
         emptyConsoleLine();
         logger.noFormat(AnsiUtils.bold("Errors by reason"));
-        resultReasonCounts.forEach((reason, count) ->
-                logger.noFormat("  {} {}  {}", redCross, reason, AnsiUtils.dim(count + (count == 1 ? " error" : " errors"))));
+        sortedReasons.forEach(entry -> logger.noFormat("  {}  {}  {}",
+                redCross,
+                AnsiUtils.dim(("%" + countWidth + "s").formatted(ConsoleUtils.formatNumber(entry.getValue()))),
+                entry.getKey()));
     }
 
     /**
@@ -211,10 +218,10 @@ public abstract class TestCaseExporter {
         if (reportingArguments.isPrintExecutionStatistics()) {
             Map<String, List<CatsTestCaseExecutionSummary>> executionDetails = extractExecutionDetails(executionSummaries);
 
-            if (!reportingArguments.isConsoleOutputSuppressed()) {
-                ConsoleUtils.renderHeader(" Execution time details ");
+            if (!executionDetails.isEmpty() && !reportingArguments.isConsoleOutputSuppressed()) {
+                emptyConsoleLine();
+                logger.noFormat(AnsiUtils.bold("Execution time details"));
             }
-            emptyConsoleLine();
             List<TimeExecutionDetails> allDetails = new ArrayList<>();
             executionDetails.forEach((key, value) ->
                     allDetails.add(buildAndPrintExecutionTimesForPathAndHttpMethod(key, value)));
@@ -264,15 +271,16 @@ public abstract class TestCaseExporter {
 
 
         if (!reportingArguments.isConsoleOutputSuppressed()) {
-            logger.info("Details for path {} ", AnsiUtils.green(timeExecutionDetails.getPath()));
-            logger.timer(AnsiUtils.yellow("Average response time: {}ms"), AnsiUtils.bold(NumberFormat.getInstance().format(timeExecutionDetails.getAverage())));
-            logger.timer(AnsiUtils.red("Worst case response time: {}"), AnsiUtils.bold(timeExecutionDetails.getWorstCase().executionTimeString()));
-            logger.timer(AnsiUtils.green("Best case response time: {}"), AnsiUtils.bold(timeExecutionDetails.getBestCase().executionTimeString()));
-            emptyConsoleLine();
+            String avg = NumberFormat.getInstance().format(timeExecutionDetails.getAverage()) + "ms";
+            String sep = ConsoleUtils.dotSeparator();
+            logger.noFormat("  {}  {} {}{}{} {}{}{} {}",
+                    AnsiUtils.bold(timeExecutionDetails.getPath()),
+                    AnsiUtils.dim("avg"), avg, sep,
+                    AnsiUtils.dim("best"), AnsiUtils.green(timeExecutionDetails.getBestCase().executionTimeString()), sep,
+                    AnsiUtils.dim("worst"), AnsiUtils.red(timeExecutionDetails.getWorstCase().executionTimeString()));
 
             if (reportingArguments.isPrintDetailedExecutionStatistics()) {
-                logger.timer("{} executed tests (sorted by response time):  {}", timeExecutionDetails.getExecutions().size(), timeExecutionDetails.getExecutions());
-                logger.noFormat(" ");
+                logger.noFormat("    {}", AnsiUtils.dim(timeExecutionDetails.getExecutions().size() + " tests: " + timeExecutionDetails.getExecutions()));
             }
         }
         return timeExecutionDetails;
@@ -305,18 +313,21 @@ public abstract class TestCaseExporter {
         if (reportingArguments.isConsoleOutputSuppressed()) {
             return;
         }
-        String duration = Duration.ofMillis(System.currentTimeMillis() - t0).toString().toLowerCase(Locale.ROOT).substring(2);
+        String duration = ConsoleUtils.formatDurationMillis(t0 > 0 ? System.currentTimeMillis() - t0 : 0L);
 
         emptyConsoleLine();
 
-        String sep = " " + AnsiUtils.dim("·") + " ";
-        logger.noFormat("Finished in %s%s%d tests reported%s%d requests sent"
-                .formatted(duration, sep, executionSummary.reportedResults(), sep, executionSummary.requestsAttempted()));
+        String sep = ConsoleUtils.dotSeparator();
+        logger.noFormat("Finished in %s%s%s reported%s%s sent".formatted(
+                duration, sep,
+                ConsoleUtils.pluralize(executionSummary.reportedResults(), "test"), sep,
+                ConsoleUtils.pluralize(executionSummary.requestsAttempted(), "request")));
         logger.noFormat(formatFinalResultCounts(executionSummary));
         printDistinctProblemsSummary(problems);
         if (executionSummary.skippedFromReporting() > 0) {
-            logger.noFormat(AnsiUtils.dim("Total tests executed: %d · omitted from report: %d"
-                    .formatted(executionSummary.totalTestsExecuted(), executionSummary.skippedFromReporting())));
+            logger.noFormat(AnsiUtils.dim("Total tests executed: %s · omitted from report: %s".formatted(
+                    ConsoleUtils.formatNumber(executionSummary.totalTestsExecuted()),
+                    ConsoleUtils.formatNumber(executionSummary.skippedFromReporting()))));
         }
         if (StringUtils.isNotBlank(executionSummary.throttlingSummary())) {
             logger.noFormat(AnsiUtils.yellow(executionSummary.throttlingSummary() + "."));
@@ -333,31 +344,37 @@ public abstract class TestCaseExporter {
     }
 
     private static String formatFinalResultCounts(ExecutionSummary summary) {
-        String passed = summary.success() > 0
-                ? AnsiUtils.green("✔ " + summary.success() + " passed")
-                : AnsiUtils.dim("✔ 0 passed");
-        String warnings = summary.warnings() > 0
-                ? AnsiUtils.boldColor("⚠ " + summary.warnings() + (summary.warnings() == 1 ? " warning" : " warnings"), Ansi.Color.YELLOW)
-                : AnsiUtils.dim("⚠ 0 warnings");
         String errors = summary.errors() > 0
-                ? AnsiUtils.boldRed("✖ " + summary.errors() + (summary.errors() == 1 ? " error" : " errors"))
+                ? AnsiUtils.boldRed("✖ " + ConsoleUtils.formatNumber(summary.errors()) + (summary.errors() == 1 ? " error" : " errors"))
                 : AnsiUtils.dim("✖ 0 errors");
+        String warnings = summary.warnings() > 0
+                ? AnsiUtils.boldColor("⚠ " + ConsoleUtils.formatNumber(summary.warnings()) + (summary.warnings() == 1 ? " warning" : " warnings"), Ansi.Color.YELLOW)
+                : AnsiUtils.dim("⚠ 0 warnings");
+        String passed = summary.success() > 0
+                ? AnsiUtils.green("✔ " + ConsoleUtils.formatNumber(summary.success()) + " passed")
+                : AnsiUtils.dim("✔ 0 passed");
         String sep = AnsiUtils.dim("  ·  ");
-        return passed + sep + warnings + sep + errors;
+        return errors + sep + warnings + sep + passed;
     }
 
     private void printDistinctProblemsSummary(List<Problem> problems) {
         if (problems == null || problems.isEmpty()) {
             return;
         }
-        List<Problem> nonNullProblems = problems.stream().filter(Objects::nonNull).toList();
-        if (nonNullProblems.isEmpty()) {
+        List<Problem> rankedProblems = problems.stream()
+                .filter(Objects::nonNull)
+                .sorted(Comparator.comparing(Problem::isError).reversed()
+                        .thenComparing(p -> p.kind() == ProblemKind.SERVER_ERROR, Comparator.reverseOrder())
+                        .thenComparing(Problem::testCount, Comparator.reverseOrder())
+                        .thenComparing(p -> Objects.toString(p.title(), "")))
+                .toList();
+        if (rankedProblems.isEmpty()) {
             return;
         }
-        long crashes = nonNullProblems.stream().filter(p -> p.kind() == ProblemKind.SERVER_ERROR).count();
-        boolean hasErrors = nonNullProblems.stream().anyMatch(Problem::isError);
-        String problemUnit = nonNullProblems.size() == 1 ? "problem" : "problems";
-        String problemCount = String.valueOf(nonNullProblems.size());
+        long crashes = rankedProblems.stream().filter(p -> p.kind() == ProblemKind.SERVER_ERROR).count();
+        boolean hasErrors = rankedProblems.stream().anyMatch(Problem::isError);
+        String problemUnit = rankedProblems.size() == 1 ? "problem" : "problems";
+        String problemCount = ConsoleUtils.formatNumber(rankedProblems.size());
         String countText = hasErrors
                 ? AnsiUtils.boldRed(problemCount)
                 : AnsiUtils.boldColor(problemCount, Ansi.Color.YELLOW);
@@ -365,10 +382,42 @@ public abstract class TestCaseExporter {
         if (crashes > 0) {
             String crashUnit = crashes == 1 ? "server crash" : "server crashes";
             logger.noFormat(label + countText + AnsiUtils.dim(" (")
-                    + AnsiUtils.boldRed(crashes + " " + crashUnit) + AnsiUtils.dim(")"));
+                    + AnsiUtils.boldRed(ConsoleUtils.formatNumber(crashes) + " " + crashUnit) + AnsiUtils.dim(")"));
         } else {
             logger.noFormat(label + countText);
         }
+        printTopProblemsPreview(rankedProblems);
+    }
+
+    private void printTopProblemsPreview(List<Problem> rankedProblems) {
+        List<Problem> preview = rankedProblems.stream().limit(MAX_DISTINCT_PROBLEMS_PREVIEW).toList();
+        int countWidth = preview.stream()
+                .mapToInt(p -> ConsoleUtils.formatNumber(p.testCount()).length())
+                .max().orElse(1);
+        for (Problem problem : preview) {
+            String mark = problem.isError() ? AnsiUtils.red("✖") : AnsiUtils.yellow("⚠");
+            String testsCol = AnsiUtils.dim(("%" + countWidth + "s").formatted(ConsoleUtils.formatNumber(problem.testCount())));
+            String rawTitle = Objects.toString(problem.title(), "").replaceAll("\\s+", " ").strip();
+            String title = StringUtils.abbreviate(rawTitle, MAX_PROBLEM_TITLE_PREVIEW);
+            String opsSuffix = formatProblemScopeSuffix(problem);
+            logger.noFormat("  {}  {}  {}{}", mark, testsCol, title, opsSuffix);
+        }
+        int remaining = rankedProblems.size() - preview.size();
+        if (remaining > 0) {
+            logger.noFormat("  {}", AnsiUtils.dim("… +%s more · run cats triage".formatted(ConsoleUtils.formatNumber(remaining))));
+        }
+    }
+
+    private static String formatProblemScopeSuffix(Problem problem) {
+        List<Problem.Occurrence> occurrences = problem.occurrences();
+        if (occurrences == null || occurrences.isEmpty()) {
+            return "";
+        }
+        if (occurrences.size() == 1) {
+            String op = occurrences.getFirst().operation();
+            return StringUtils.isBlank(op) ? "" : "  " + AnsiUtils.dim(op);
+        }
+        return "  " + AnsiUtils.dim("(%d ops)".formatted(occurrences.size()));
     }
 
 
@@ -605,11 +654,13 @@ public abstract class TestCaseExporter {
         if (topFuzzers.isEmpty()) {
             return;
         }
+        int countWidth = ConsoleUtils.formatNumber(topFuzzers.getFirst().getValue()).length();
         emptyConsoleLine();
         logger.noFormat(AnsiUtils.bold("Top 5 fuzzers with most errors"));
         for (Map.Entry<String, Long> fuzzer : topFuzzers) {
-            logger.noFormat("  {} {}  {}", AnsiUtils.dim("·"), fuzzer.getKey(),
-                    AnsiUtils.dim(fuzzer.getValue() + (fuzzer.getValue() == 1 ? " error" : " errors")));
+            logger.noFormat("  {}  {}  {}", AnsiUtils.dim("·"),
+                    AnsiUtils.dim(("%" + countWidth + "s").formatted(ConsoleUtils.formatNumber(fuzzer.getValue()))),
+                    fuzzer.getKey());
         }
     }
 
