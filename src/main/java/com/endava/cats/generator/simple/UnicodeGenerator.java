@@ -111,31 +111,18 @@ public abstract class UnicodeGenerator {
     private static final List<String> EMOJIS_SMALL_LIST_FIELDS = List.of(
             "\uD83D\uDE80", "\uD83D\uDC80", "\uD83D\uDC69\u200D\uD83D\uDE80");
 
-    private static final List<String> INVALID_JSONS = List.of("{0}", "{0.0}", "[{}]", "{$}", "[]", "{}",
-            """ 
-                    {"circularRef": {"self": {"$ref": "#/circularRef"}}} \
-                    """,
-            """
-                    {"backslash": "\\"} \
-                    """,
-            """
-                    {"ünicode": "ünicode"} \
-                    """,
-            """
-                    "{"unexpected" $ "token": "value"} \
-                    """,
-            """
-                    {\u0000:\u0000} \
-                    """,
-            """
-                    {"\u0000":"\u0000"} \
-                    """,
-            """
-                    {"␀":"␀"} \
-                    """,
-            """
-                    {␀:␀} \
-                    """);
+    private static final List<String> INVALID_JSONS = List.of(
+            "{0}",
+            "{0.0}",
+            "{$}",
+            "{\"backslash\": \"\\\"}",
+            "{\"unexpected\" $ \"token\": \"value\"}",
+            "{\u0000:\u0000}",
+            "{\"\u0000\":\"\u0000\"}",
+            "{␀:␀}",
+            "{\"trailing\": 1,}",
+            "{\"truncated\":",
+            "{\"nan\": NaN}");
 
 
     private static final Map<Character, Character> HOMOGLYPHS = Map.ofEntries(

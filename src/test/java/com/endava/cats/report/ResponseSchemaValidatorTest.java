@@ -475,4 +475,83 @@ class ResponseSchemaValidatorTest {
         Assertions.assertThat(validator.validate(validDecimalValue, data).isValid()).isTrue();
         Assertions.assertThat(validator.validate(invalidDecimalValue, data).isValid()).isFalse();
     }
+
+    @Test
+    void shouldValidatePlainTextRedirectResponseAgainstStringSchemaWithoutJsonParseError() {
+        String openApiYaml = """
+                openapi: "3.0.3"
+                info:
+                  title: Redirect Text API
+                  version: "1.0.0"
+                paths:
+                  /short:
+                    get:
+                      responses:
+                        '302':
+                          description: Found
+                          content:
+                            text/plain:
+                              schema:
+                                type: string
+                                minLength: 3
+                """;
+        OpenAPI openAPI = new OpenAPIV3Parser().readContents(openApiYaml, null, null).getOpenAPI();
+        Schema<?> responseSchema = openAPI.getPaths().get("/short").getGet()
+                .getResponses().get("302").getContent().get("text/plain").getSchema();
+        FuzzingData data = FuzzingData.builder()
+                .openApi(openAPI)
+                .schemaMap(Map.of())
+                .responseSchemaDefinitions(Map.of("302", Map.of("text/plain", responseSchema)))
+                .build();
+
+        ResponseSchemaValidator validator = new ResponseSchemaValidator();
+        CatsResponse validText = CatsResponse.builder()
+                .responseCode(302).responseContentType("text/plain; charset=utf-8")
+                .body("Found").build();
+        CatsResponse tooShortText = CatsResponse.builder()
+                .responseCode(302).responseContentType("text/plain")
+                .body("No").build();
+
+        Assertions.assertThat(validator.validate(validText, data).isValid()).isTrue();
+        Assertions.assertThat(validator.validate(tooShortText, data).isValid()).isFalse();
+    }
+
+    @Test
+    void shouldStillRejectInvalidObjectPayloadForCustomNonJsonMediaType() {
+        String openApiYaml = """
+                openapi: "3.0.3"
+                info:
+                  title: Custom Media Type API
+                  version: "1.0.0"
+                paths:
+                  /custom:
+                    get:
+                      responses:
+                        '200':
+                          description: OK
+                          content:
+                            application/vnd.company.item:
+                              schema:
+                                type: object
+                                required: [id]
+                                properties:
+                                  id:
+                                    type: string
+                """;
+        OpenAPI openAPI = new OpenAPIV3Parser().readContents(openApiYaml, null, null).getOpenAPI();
+        Schema<?> responseSchema = openAPI.getPaths().get("/custom").getGet()
+                .getResponses().get("200").getContent().get("application/vnd.company.item").getSchema();
+        FuzzingData data = FuzzingData.builder()
+                .openApi(openAPI)
+                .schemaMap(Map.of())
+                .responseSchemaDefinitions(Map.of("200", Map.of("application/vnd.company.item", responseSchema)))
+                .build();
+
+        ResponseSchemaValidator validator = new ResponseSchemaValidator();
+        CatsResponse missingRequiredField = CatsResponse.builder()
+                .responseCode(200).responseContentType("application/vnd.company.item")
+                .body("{\"name\":\"only-name\"}").build();
+
+        Assertions.assertThat(validator.validate(missingRequiredField, data).isValid()).isFalse();
+    }
 }

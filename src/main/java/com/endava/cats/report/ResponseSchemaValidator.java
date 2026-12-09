@@ -56,16 +56,31 @@ final class ResponseSchemaValidator {
 
         try {
             com.networknt.schema.Schema compiledSchema = compiledSchema(responseSchema.get(), data);
-            List<String> errors = compiledSchema.validate(response.getBody(), InputFormat.JSON,
+            String jsonInstance = toJsonValidationInput(response, responseSchema.get());
+            List<String> errors = compiledSchema.validate(jsonInstance, InputFormat.JSON,
                             executionContext -> executionContext.executionConfig(config -> config.formatAssertionsEnabled(true)))
                     .stream()
                     .map(this::formatError)
                     .distinct()
                     .toList();
             return errors.isEmpty() ? ValidationResult.valid() : ValidationResult.invalid(errors);
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | IOException e) {
             return ValidationResult.invalid(List.of("Response schema validation failed: " + e.getMessage()));
         }
+    }
+
+    private static String toJsonValidationInput(CatsResponse response, Schema<?> schema) throws IOException {
+        if (!isJsonLikeContentType(response.getResponseContentType()) && CatsModelUtils.isStringSchema(schema)) {
+            return Json.mapper().writeValueAsString(response.getBody());
+        }
+        return response.getBody();
+    }
+
+    private static boolean isJsonLikeContentType(String contentType) {
+        if (StringUtils.isBlank(contentType) || CatsResponse.unknownContentType().equalsIgnoreCase(contentType)) {
+            return true;
+        }
+        return contentType.toLowerCase(Locale.ROOT).contains("json");
     }
 
     private com.networknt.schema.Schema compiledSchema(Schema<?> schema, FuzzingData data) {
