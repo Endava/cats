@@ -307,7 +307,7 @@ function HtmlReportPreview() {
               <span className={styles.pillError}>ERROR</span>
               <span className={styles.httpMethodPost}>POST</span>
               <span className={styles.reportPath}>/orders</span>
-              <span className={styles.reportReason}>Unexpected response code: 500 — BigDecimal overflow</span>
+              <span className={styles.reportReason}>Unexpected response code: 500 (BigDecimal overflow)</span>
               <span className={styles.reportMeta}>2 tests · 4a81c0ef</span>
             </div>
             <div className={styles.reportProblemRow}>
@@ -373,21 +373,22 @@ function HomepageHero() {
       <div className="container">
         <div className={styles.heroInner}>
           <h1 className={styles.heroTitle}>
-            Fuzz, lint, and test REST APIs from your OpenAPI spec.
+            Catch API bugs, security flaws, and contract drift{' '}
+            <span className={styles.heroTitleAccent}>before release.</span>
           </h1>
 
           <p className={styles.heroSubtitle}>
-            Point CATS at an OpenAPI 3.0 or 3.1 contract and a target URL. It runs 225 fuzzers,
-            58 contract linters, and 44 random mutators as a single native binary—reusing live
-            resource IDs across requests and grouping failures into reproducible problems.
+            CATS turns your OpenAPI 3.0 or 3.1 contract into automated boundary, security,
+            and stateful workflow tests with no test code to maintain. Built for engineers in
+            the terminal and ready for CI pipelines and AI coding agents.
           </p>
 
           <div className={styles.actions}>
             <Link className={styles.primaryButton} to="/docs/intro">
               Get Started →
             </Link>
-            <Link className={styles.textLink} to="/docs/fuzzers">
-              Browse fuzzers &amp; linters
+            <Link className={styles.secondaryButton} to="/docs/fuzzers">
+              Browse 283 Fuzzers &amp; Linters
             </Link>
             <Link className={styles.textLink} to="/docs/upgrading-to-16">
               16.0 migration guide
@@ -408,10 +409,13 @@ function HomepageHero() {
                 <span>{copied ? 'Copied' : 'Copy'}</span>
               </button>
             </div>
-            <span className={styles.installAlt}>
-              Also available via{' '}
-              <Link to="/docs/getting-started/installation">Docker, native binaries &amp; Uber-JAR</Link>.
-            </span>
+            <div className={styles.installAlt}>
+              Also available as{' '}
+              <Link to="/docs/getting-started/installation">
+                native binaries (macOS, Linux) and Uber-JAR (Java 25+)
+              </Link>
+              .
+            </div>
           </div>
 
           <div className={styles.showcase}>

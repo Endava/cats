@@ -3,8 +3,15 @@
 }
 
 .section {
-  padding: 4rem 0;
+  padding: 4.5rem 0;
   border-bottom: 1px solid var(--cats-border);
+  background-color: var(--ifm-background-color);
+}
+
+.sectionSubtle {
+  padding: 4.5rem 0;
+  border-bottom: 1px solid var(--cats-border);
+  background-color: var(--cats-surface-subtle);
 }
 
 .sectionInner {
@@ -14,21 +21,21 @@
 
 .sectionHeader {
   max-width: 640px;
-  margin: 0 0 2.25rem;
-  text-align: left;
+  margin: 0 auto 2.75rem;
+  text-align: center;
 }
 
 .sectionTitle {
-  font-size: clamp(1.5rem, 2.6vw, 2rem);
+  font-size: clamp(1.65rem, 2.8vw, 2.2rem);
   font-weight: 700;
-  letter-spacing: -0.03em;
-  line-height: 1.18;
+  letter-spacing: -0.032em;
+  line-height: 1.16;
   color: var(--ifm-heading-color);
-  margin: 0 0 0.55rem;
+  margin: 0 0 0.65rem;
 }
 
 .sectionSubtitle {
-  font-size: 0.98rem;
+  font-size: 0.99rem;
   line-height: 1.6;
   color: var(--ifm-font-color-secondary);
   margin: 0;
@@ -38,28 +45,35 @@
 .workflowStage {
   display: grid;
   grid-template-columns: minmax(0, 0.88fr) minmax(0, 1.22fr);
-  gap: 2rem;
+  gap: 1.75rem;
   align-items: start;
 }
 
 .stepRail {
   display: flex;
   flex-direction: column;
-  border-top: 1px solid var(--cats-border);
+  border: 1px solid var(--cats-border);
+  border-radius: 10px;
+  background-color: var(--cats-surface);
+  overflow: hidden;
 }
 
 .railItem {
   display: block;
   width: 100%;
   text-align: left;
-  padding: 0.95rem 0.85rem 0.95rem 1rem;
+  padding: 1rem 1.1rem;
   border: none;
   border-bottom: 1px solid var(--cats-border);
-  border-left: 2px solid transparent;
+  border-left: 3px solid transparent;
   background: transparent;
   cursor: pointer;
   font-family: var(--ifm-font-family-base);
   transition: border-left-color 0.12s ease, background-color 0.12s ease;
+}
+
+.railItem:last-child {
+  border-bottom: none;
 }
 
 .railItem:hover {
@@ -68,7 +82,7 @@
 
 .railItemActive {
   border-left-color: var(--ifm-color-primary);
-  background-color: var(--cats-surface);
+  background-color: var(--cats-surface-hover);
 }
 
 .railHeader {
@@ -250,25 +264,36 @@
   color: #d1d5db;
 }
 
-/* Typographic 2-column capability list (hairline dividers, no card boxes) */
+/* Structured 2-column hairline matrix (one outer frame, internal 1px dividers) */
 .capList {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  column-gap: 3rem;
-  row-gap: 2.25rem;
+  border: 1px solid var(--cats-border-strong);
+  border-radius: 10px;
+  background-color: var(--cats-surface);
+  overflow: hidden;
 }
 
 .capItem {
-  padding-top: 1.15rem;
-  border-top: 1px solid var(--cats-border);
+  padding: 1.55rem 1.75rem;
+  border-bottom: 1px solid var(--cats-border);
+  border-right: 1px solid var(--cats-border);
   min-width: 0;
+}
+
+.capItem:nth-child(2n) {
+  border-right: none;
+}
+
+.capItem:nth-last-child(-n + 2) {
+  border-bottom: none;
 }
 
 .capTitle {
   font-size: 1.04rem;
   font-weight: 640;
   letter-spacing: -0.016em;
-  margin: 0 0 0.4rem;
+  margin: 0 0 0.45rem;
 }
 
 .capTitle a {
@@ -283,10 +308,10 @@
 }
 
 .capBody {
-  font-size: 0.9rem;
+  font-size: 0.89rem;
   line-height: 1.6;
   color: var(--ifm-font-color-secondary);
-  margin: 0 0 0.65rem;
+  margin: 0 0 0.75rem;
 }
 
 .capMeta {
@@ -299,9 +324,10 @@
   padding: 0;
 }
 
-/* Quiet closing row */
+/* Quiet closing band */
 .closingSection {
-  padding: 2.25rem 0 3rem;
+  padding: 2.25rem 0 2.75rem;
+  background-color: var(--cats-surface-subtle);
 }
 
 .closingInner {
@@ -352,6 +378,14 @@
 @media screen and (max-width: 680px) {
   .capList {
     grid-template-columns: 1fr;
-    row-gap: 1.75rem;
+  }
+
+  .capItem {
+    border-right: none;
+    border-bottom: 1px solid var(--cats-border);
+  }
+
+  .capItem:last-child {
+    border-bottom: none;
   }
 }

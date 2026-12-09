@@ -162,7 +162,7 @@ export default function HomepageFeatures() {
 
   return (
     <div className={styles.wrapper}>
-      <section className={styles.section}>
+      <section className={styles.sectionSubtle}>
         <div className="container">
           <div className={styles.sectionInner}>
             <div className={styles.sectionHeader}>
