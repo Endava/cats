@@ -140,6 +140,9 @@ final class InferredPathWaveExecutor {
             return;
         }
         command.executionEventPublisher.publish(new CatsExecutionEvent.WaveStarted(Instant.now(), totalWaves, totalWaves, WAVE_NAME));
+        if (command.testCaseListener != null) {
+            command.testCaseListener.notifySummaryWaveStarted(totalWaves, totalWaves, WAVE_NAME);
+        }
         logger.start(AnsiUtils.bold("Starting Wave {} ({}) — {} inferred candidate path(s)"),
                 totalWaves, WAVE_NAME, candidates.size());
         if (command.filterArguments.isDryRun()) {

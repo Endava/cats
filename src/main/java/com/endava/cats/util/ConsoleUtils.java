@@ -16,7 +16,7 @@ public abstract class ConsoleUtils {
     private static final String QUARKUS_PROXY_SUFFIX = "_Subclass";
     private static final String REGEX_TO_REMOVE_FROM_FUZZER_NAMES = "Fuzzer";
 
-    private static final Pattern ANSI_REMOVE_PATTERN = Pattern.compile("\u001B\\[[;\\d]*m");
+    private static final Pattern ANSI_REMOVE_PATTERN = Pattern.compile("\u001B\\[[;\\d]*[A-Za-z]");
     public static final String SEPARATOR = "  ";
 
     /**
@@ -156,28 +156,6 @@ public abstract class ConsoleUtils {
     }
 
     /**
-     * Render a progress row in-place {@code linesUp} rows above the current bottom cursor row,
-     * then return the cursor to the bottom row.
-     *
-     * @param path     The path being processed.
-     * @param progress The progress character to be displayed.
-     * @param linesUp  Number of rows above the bottom row (0 means the current row).
-     */
-    @SuppressWarnings("java:S106")
-    public static void renderSameRowAtOffset(String path, char progress, int linesUp) {
-        if (linesUp <= 0) {
-            renderSameRow(path, progress);
-            return;
-        }
-        String withoutAnsi = ANSI_REMOVE_PATTERN.matcher(path).replaceAll("");
-        int dots = Math.max(terminalWidth - withoutAnsi.length() - 2, 1);
-        String firstPart = path.substring(0, path.indexOf(SEPARATOR));
-        String secondPart = path.substring(path.indexOf(SEPARATOR) + 1);
-        String row = AnsiUtils.bold("\r" + firstPart + " " + ".".repeat(dots) + secondPart + " " + progress);
-        System.err.print("\033[" + linesUp + "A" + row + "\r\033[" + linesUp + "B");
-    }
-
-    /**
      * Render a progress row on a new console row.
      *
      * @param path     The path being processed.
@@ -188,6 +166,32 @@ public abstract class ConsoleUtils {
     }
 
     /**
+     * Returns the visible character length of a string after stripping ANSI SGR escape sequences.
+     *
+     * @param text the input text, possibly containing ANSI escape sequences
+     * @return the number of visible characters
+     */
+    public static int visibleLength(String text) {
+        if (text == null || text.isEmpty()) {
+            return 0;
+        }
+        return ANSI_REMOVE_PATTERN.matcher(text).replaceAll("").length();
+    }
+
+    /**
+     * Render a pre-formatted progress row directly to stderr with the given prefix (e.g. {@code "\r"} or line separator).
+     *
+     * @param prefix line prefix controlling overwrite vs new line
+     * @param row    pre-styled row content
+     */
+    @SuppressWarnings("java:S106")
+    public static void renderRawRow(String prefix, String row) {
+        String clearToEnd = Ansi.isEnabled() ? "\033[K" : "";
+        System.err.print(prefix + row + clearToEnd);
+        System.err.flush();
+    }
+
+    /**
      * Render a progress row with a specific prefix.
      *
      * @param prefix The prefix for the progress row.
@@ -195,14 +199,16 @@ public abstract class ConsoleUtils {
      */
     @SuppressWarnings("java:S106")
     public static void renderRow(String prefix, String path, char progressChar) {
-        String withoutAnsi = ANSI_REMOVE_PATTERN.matcher(path).replaceAll("");
-        int dots = Math.max(terminalWidth - withoutAnsi.length() - 2, 1);
-        String firstPart = path.substring(0, path.indexOf(SEPARATOR));
-        String secondPart = path.substring(path.indexOf(SEPARATOR) + 1);
+        int visible = visibleLength(path);
+        int dots = Math.max(terminalWidth - visible - 2, 1);
+        int separatorIndex = path.lastIndexOf(SEPARATOR);
+        String firstPart = path.substring(0, separatorIndex);
+        String secondPart = path.substring(separatorIndex + 1);
         String toPrint = AnsiUtils.bold(prefix + firstPart + " " + ".".repeat(dots) + secondPart + " " + progressChar);
 
         // write progress to stderr so stdout remains clean for machine-readable output
         System.err.print(toPrint);
+        System.err.flush();
     }
 
     /**
@@ -238,6 +244,16 @@ public abstract class ConsoleUtils {
 
         // write progress to stderr so stdout remains clean for machine-readable output
         System.err.print("\r" + message + " ".repeat(spacesToAdd) + "\n");
+    }
+
+    /**
+     * Print a single plain line to stderr (keeping stdout clean for machine-readable output).
+     *
+     * @param message the line to print
+     */
+    @SuppressWarnings("java:S106")
+    public static void renderLine(String message) {
+        System.err.println(message);
     }
 
     /**

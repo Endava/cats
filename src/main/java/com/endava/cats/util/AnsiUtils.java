@@ -115,6 +115,27 @@ public abstract class AnsiUtils {
     }
 
     /**
+     * Formats text with a specific Ansi.Color (regular weight).
+     *
+     * @param value the value to format
+     * @param color the Ansi color
+     * @return ANSI-formatted string
+     */
+    public static String color(Object value, Ansi.Color color) {
+        return ansi().fg(color).a(value).reset().toString();
+    }
+
+    /**
+     * Formats text in muted dark gray (bright black foreground).
+     *
+     * @param value the value to format
+     * @return ANSI-formatted string
+     */
+    public static String dim(Object value) {
+        return ansi().fgBrightBlack().a(value).reset().toString();
+    }
+
+    /**
      * Formats text in bold with specific Ansi.Color.
      *
      * @param value the value to format

@@ -42,9 +42,9 @@ public class ReportingArguments {
             description = "A list of log levels to include. For example, only @|bold,underline fav|@ and @|bold,underline warning|@ levels can be included, while the rest are left out", split = ",")
     private List<String> onlyLog;
 
-    @CommandLine.Option(names = {"-D", "--debug"},
-            description = "Set CATS log level to ALL. Useful for diagnosis when raising bugs")
-    private boolean debug;
+    @CommandLine.Option(names = {"-v", "--verbose"},
+            description = "Increase console output verbosity. Repeat for more detail: @|bold -v|@ full configuration, per-path summary, top fuzzers, and unresolved parameters, @|bold -vv|@ per-test execution log, @|bold -vvv|@ full debug trace (all internal logs and stacktraces)")
+    private boolean[] verbose = new boolean[0];
 
     @CommandLine.Option(names = {"--printExecutionStatistics"},
             description = "Print a summary of execution times for each endpoint and HTTP method. By default this will print a summary for each endpoint: max, min and average. Detailed reports can be enabled using @|bold --printDetailedExecutionStatistics|@")
@@ -96,10 +96,6 @@ public class ReportingArguments {
                     " The response time limit check is triggered only if the test case is considered successful i.e. response matches Fuzzer expectations")
     private int maxResponseTime;
 
-    @CommandLine.Option(names = {"--verbosity"},
-            description = "Sets the verbosity of the console logging. If set to @|bold summary|@ CATS will only output a simple progress per path. Default: @|bold,underline ${DEFAULT-VALUE}|@")
-    private Verbosity verbosity = Verbosity.SUMMARY;
-
     @CommandLine.Option(names = {"--mask"},
             description = "A list of headers, query parameters, or request/response body fields to mask when logging into console or in report files. " +
                     "Supports leaf names (@|bold password|@) and nested dot paths (@|bold credentials.clientSecret|@). " +
@@ -119,6 +115,13 @@ public class ReportingArguments {
     @CommandLine.Option(names = {"--showSecrets"},
             description = "Disable automatic masking of sensitive headers, query parameters, and reference data fields")
     private boolean showSecrets;
+
+    private static final int VERBOSITY_COMPACT = 0;
+    private static final int VERBOSITY_CONFIG_AND_PATHS = 1;
+    private static final int VERBOSITY_DETAILED = 2;
+    private static final int VERBOSITY_DEBUG = 3;
+    private static final Set<PrettyLevel> LEVEL_2_OMITTED_LEVELS = Set.of(
+            PrettyLevel.DEBUG, PrettyLevel.TRACE, PrettyLevel.NOTE, PrettyLevel.SKIP);
 
     private static final int MIN_RUNTIME_SECRET_LENGTH = 6;
     private static final int MAX_RUNTIME_SECRET_LENGTH = 512;
@@ -184,7 +187,53 @@ public class ReportingArguments {
     }
 
     /**
-     * Processes log data based on --verbosity.
+     * Returns the effective console verbosity level in {@code [0..3]}:
+     * {@code 0} (default compact), {@code 1} ({@code -v}), {@code 2} ({@code -vv}), {@code 3} ({@code -vvv}).
+     *
+     * @return verbosity level between 0 and 3
+     */
+    public int getVerbosityLevel() {
+        if (verbose == null) {
+            return VERBOSITY_COMPACT;
+        }
+        int count = 0;
+        for (boolean flag : verbose) {
+            if (flag) {
+                count++;
+            }
+        }
+        return Math.min(count, VERBOSITY_DEBUG);
+    }
+
+    /**
+     * Returns whether full startup configuration should be printed ({@code -v} and above).
+     *
+     * @return {@code true} when verbosity is at least {@code -v} and console output is not suppressed
+     */
+    public boolean isShowFullConfig() {
+        return !isConsoleOutputSuppressed() && getVerbosityLevel() >= VERBOSITY_CONFIG_AND_PATHS;
+    }
+
+    /**
+     * Returns whether the final per-path summary rows should be printed at the end of a summary run ({@code -v}).
+     *
+     * @return {@code true} when verbosity is {@code -v} and console output is not suppressed
+     */
+    public boolean isPrintPerPathSummary() {
+        return !isConsoleOutputSuppressed() && getVerbosityLevel() == VERBOSITY_CONFIG_AND_PATHS;
+    }
+
+    /**
+     * Returns whether full diagnostic debug mode is active ({@code -vvv}).
+     *
+     * @return {@code true} when verbosity is at least {@code -vvv}
+     */
+    public boolean isDebug() {
+        return getVerbosityLevel() >= VERBOSITY_DEBUG;
+    }
+
+    /**
+     * Processes log data based on the configured {@code -v} verbosity level and suppression flags.
      */
     public void processLogData() {
         applyConfiguredColor();
@@ -196,11 +245,7 @@ public class ReportingArguments {
             PrettyLogger.enableLevels(PrettyLevel.FATAL);
             return;
         }
-        if (verbosity == Verbosity.SUMMARY) {
-            prepareSummaryLogging();
-        } else {
-            prepareDetailedLogging();
-        }
+        applyVerbosityLevels();
     }
 
     private void applyConfiguredColor() {
@@ -225,38 +270,42 @@ public class ReportingArguments {
      * Restores logging levels configured for the active verbosity after a quiet, JSON, or TUI session.
      */
     public void restoreLogDataAfterSuppression() {
-        if (verbosity == Verbosity.SUMMARY) {
-            prepareSummaryLogging();
-        } else {
-            prepareDetailedLogging();
+        applyVerbosityLevels();
+    }
+
+    private void applyVerbosityLevels() {
+        applyPackageLogLevels();
+        switch (getVerbosityLevel()) {
+            case VERBOSITY_COMPACT -> PrettyLogger.enableLevels(PrettyLevel.NONE, PrettyLevel.FATAL);
+            case VERBOSITY_CONFIG_AND_PATHS -> PrettyLogger.enableLevels(PrettyLevel.CONFIG, PrettyLevel.NONE, PrettyLevel.FATAL);
+            case VERBOSITY_DETAILED -> prepareDetailedLogging(false);
+            default -> prepareDetailedLogging(true);
         }
     }
 
-    private void prepareSummaryLogging() {
-        PrettyLogger.enableLevels(PrettyLevel.CONFIG, PrettyLevel.FATAL);
-    }
-
-    private void prepareDetailedLogging() {
+    private void applyPackageLogLevels() {
+        CatsUtil.setCatsLogLevel(isDebug() ? "ALL" : "INFO");
         for (String logLine : this.getLogData()) {
-            String[] log = logLine.strip().trim().split(":", -1);
-            String level;
-            String pkg = "com.endava.cats";
-            if (log.length == 1) {
-                level = log[0];
-            } else {
-                level = log[1];
-                pkg = log[0];
+            if (logLine == null || logLine.isBlank()) {
+                continue;
             }
+            String[] log = logLine.strip().trim().split(":", -1);
+            String pkg = log.length == 1 ? "com.endava.cats" : log[0];
+            String level = log.length == 1 ? log[0] : log[1];
             CatsUtil.setLogLevel(pkg, level);
         }
-        if (debug) {
-            CatsUtil.setCatsLogLevel("ALL");
-            logger.fav("Setting CATS log level to ALL!");
-        }
-        if (this.onlyLog == null || this.onlyLog.isEmpty()) {
+    }
+
+    private void prepareDetailedLogging(boolean includeDebugLevels) {
+        if (this.onlyLog != null && !this.onlyLog.isEmpty()) {
+            PrettyLogger.enableLevels(getAsPrettyLevelList(this.onlyLog).toArray(new PrettyLevel[0]));
+        } else if (includeDebugLevels) {
             PrettyLogger.enableLevels(PrettyLevel.values());
         } else {
-            PrettyLogger.enableLevels(getAsPrettyLevelList(this.onlyLog).toArray(new PrettyLevel[0]));
+            PrettyLevel[] detailedLevels = Arrays.stream(PrettyLevel.values())
+                    .filter(level -> !LEVEL_2_OMITTED_LEVELS.contains(level))
+                    .toArray(PrettyLevel[]::new);
+            PrettyLogger.enableLevels(detailedLevels);
         }
         PrettyLogger.disableLevels(getAsPrettyLevelList(this.skipLogs).toArray(new PrettyLevel[0]));
     }
@@ -407,12 +456,12 @@ public class ReportingArguments {
     }
 
     /**
-     * Check --verbosity.
+     * Checks whether compact wave/live summary output is active in the console (default or {@code -v}).
      *
-     * @return true if --verbosity=SUMMARY, false otherwise
+     * @return {@code true} when verbosity is below {@code -vv} and console output is not suppressed
      */
     public boolean isSummaryInConsole() {
-        return !isConsoleOutputSuppressed() && verbosity == Verbosity.SUMMARY;
+        return !isConsoleOutputSuppressed() && getVerbosityLevel() < VERBOSITY_DETAILED;
     }
 
     /**
@@ -444,20 +493,6 @@ public class ReportingArguments {
          * Generates an HTTP Archive (HAR 1.2) file ({@code cats-report.har}) recording executed HTTP exchanges.
          */
         HAR
-    }
-
-    /**
-     * Enumerates different levels of verbosity for displaying information.
-     */
-    public enum Verbosity {
-        /**
-         * Provides a summary level of information.
-         */
-        SUMMARY,
-        /**
-         * Provides a detailed level of information.
-         */
-        DETAILED
     }
 
 }

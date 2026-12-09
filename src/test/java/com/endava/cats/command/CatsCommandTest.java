@@ -68,6 +68,9 @@ import org.mockito.Mockito;
 import org.springframework.test.util.ReflectionTestUtils;
 import picocli.CommandLine;
 
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -111,7 +114,7 @@ class CatsCommandTest {
         filterArguments = Mockito.mock(FilterArguments.class);
         ReflectionTestUtils.setField(catsMain, "filterArguments", filterArguments);
         Mockito.when(filterArguments.getHttpMethods()).thenReturn(HttpMethod.restMethods());
-        ReflectionTestUtils.setField(reportingArguments, "verbosity", ReportingArguments.Verbosity.DETAILED);
+        ReflectionTestUtils.setField(reportingArguments, "verbose", new boolean[]{true, true});
         ReflectionTestUtils.setField(catsMain, "spec", Mockito.mock(CommandLine.Model.CommandSpec.class));
         ReflectionTestUtils.setField(testCaseListener, "testReportsGenerator", Mockito.mock(TestReportsGenerator.class));
     }
@@ -376,10 +379,10 @@ class CatsCommandTest {
                 new RuntimeResourcePool.UnresolvedOperation(new RuntimeResourcePool.OperationOutcome("/customers/{id}", HttpMethod.PUT, 1, 0, Map.of(405, 1)), List.of(parameter))));
         Object originalPool = ReflectionTestUtils.getField(catsMain, "runtimeResourcePool");
         Object originalContext = ReflectionTestUtils.getField(catsMain, "globalContext");
-        Object originalDebug = ReflectionTestUtils.getField(reportingArguments, "debug");
+        Object originalVerbose = ReflectionTestUtils.getField(reportingArguments, "verbose");
         try (MockedStatic<UnresolvedParametersSummary> summary = Mockito.mockStatic(UnresolvedParametersSummary.class)) {
             summary.when(() -> UnresolvedParametersSummary.render(Mockito.anyList())).thenReturn(List.of());
-            ReflectionTestUtils.setField(reportingArguments, "debug", true);
+            ReflectionTestUtils.setField(reportingArguments, "verbose", new boolean[]{true});
             ReflectionTestUtils.setField(catsMain, "runtimeResourcePool", pool);
             ReflectionTestUtils.setField(catsMain, "globalContext", context);
 
@@ -390,12 +393,12 @@ class CatsCommandTest {
         } finally {
             ReflectionTestUtils.setField(catsMain, "runtimeResourcePool", originalPool);
             ReflectionTestUtils.setField(catsMain, "globalContext", originalContext);
-            ReflectionTestUtils.setField(reportingArguments, "debug", originalDebug);
+            ReflectionTestUtils.setField(reportingArguments, "verbose", originalVerbose);
         }
     }
 
     @Test
-    void shouldNotPrintUnresolvedParametersWhenNotInDebugMode() {
+    void shouldNotPrintUnresolvedParametersAtDefaultVerbosity() {
         RuntimeResourcePool pool = Mockito.mock(RuntimeResourcePool.class);
         CatsGlobalContext context = Mockito.mock(CatsGlobalContext.class);
         OpenAPI openAPI = new OpenAPI().paths(new Paths().addPathItem("/customers/{id}", new PathItem().get(new Operation())));
@@ -406,9 +409,9 @@ class CatsCommandTest {
                 new RuntimeResourcePool.UnresolvedOperation(new RuntimeResourcePool.OperationOutcome("/customers/{id}", HttpMethod.GET, 1, 0, Map.of(404, 1)), List.of(parameter))));
         Object originalPool = ReflectionTestUtils.getField(catsMain, "runtimeResourcePool");
         Object originalContext = ReflectionTestUtils.getField(catsMain, "globalContext");
-        Object originalDebug = ReflectionTestUtils.getField(reportingArguments, "debug");
+        Object originalVerbose = ReflectionTestUtils.getField(reportingArguments, "verbose");
         try (MockedStatic<UnresolvedParametersSummary> summary = Mockito.mockStatic(UnresolvedParametersSummary.class)) {
-            ReflectionTestUtils.setField(reportingArguments, "debug", false);
+            ReflectionTestUtils.setField(reportingArguments, "verbose", new boolean[0]);
             ReflectionTestUtils.setField(catsMain, "runtimeResourcePool", pool);
             ReflectionTestUtils.setField(catsMain, "globalContext", context);
 
@@ -419,7 +422,7 @@ class CatsCommandTest {
         } finally {
             ReflectionTestUtils.setField(catsMain, "runtimeResourcePool", originalPool);
             ReflectionTestUtils.setField(catsMain, "globalContext", originalContext);
-            ReflectionTestUtils.setField(reportingArguments, "debug", originalDebug);
+            ReflectionTestUtils.setField(reportingArguments, "verbose", originalVerbose);
         }
     }
 
@@ -430,7 +433,7 @@ class CatsCommandTest {
         ReflectionTestUtils.setField(reportingArguments, "logData", List.of("org.apache.wire:debug", "com.endava.cats:warn", "error"));
         ReflectionTestUtils.setField(reportingArguments, "skipLogs", List.of("complete", "notSkip"));
         ReflectionTestUtils.setField(processingArguments, "useExamples", false);
-        ReflectionTestUtils.setField(reportingArguments, "debug", true);
+        ReflectionTestUtils.setField(reportingArguments, "verbose", new boolean[]{true, true, true});
 
         Mockito.when(filterArguments.getFirstPhaseFuzzersForPath()).thenReturn(List.of("PathTagsLinter"));
         Mockito.when(filterArguments.getSuppliedFuzzers()).thenReturn(List.of("FunctionalFlowFuzzer"));
@@ -468,7 +471,7 @@ class CatsCommandTest {
         ReflectionTestUtils.setField(checkArguments, "includeEmojis", true);
         ReflectionTestUtils.setField(checkArguments, "includeControlChars", true);
         ReflectionTestUtils.setField(checkArguments, "includeWhitespaces", true);
-        ReflectionTestUtils.setField(reportingArguments, "verbosity", ReportingArguments.Verbosity.SUMMARY);
+        ReflectionTestUtils.setField(reportingArguments, "verbose", new boolean[0]);
 
         CatsCommand spyMain = Mockito.spy(catsMain);
         Mockito.when(filterArguments.getFirstPhaseFuzzersForPath()).thenReturn(List.of("PathTagsLinter"));
@@ -1603,33 +1606,66 @@ class CatsCommandTest {
                                 RuntimeResourcePool.UnresolvedReason.NO_VALUE_CAPTURED, null)))));
         PrettyLogger output = Mockito.mock(PrettyLogger.class);
         Object savedLogger = ReflectionTestUtils.getField(catsMain, "logger");
-        Object savedVerbosity = ReflectionTestUtils.getField(catsMain.reportingArguments, "verbosity");
+        Object savedVerbose = ReflectionTestUtils.getField(catsMain.reportingArguments, "verbose");
         ReflectionTestUtils.setField(catsMain, "logger", output);
         Object savedPool = ReflectionTestUtils.getField(catsMain, "runtimeResourcePool");
         ReflectionTestUtils.setField(catsMain, "runtimeResourcePool", poolWithUnresolved);
         try {
-            ReflectionTestUtils.setField(catsMain.reportingArguments, "verbosity", ReportingArguments.Verbosity.DETAILED);
-            ReflectionTestUtils.setField(catsMain.reportingArguments, "debug", true);
+            ReflectionTestUtils.setField(catsMain.reportingArguments, "verbose", new boolean[]{true, true, true});
             catsMain.printUnresolvedParameters();
             Mockito.verify(output).noFormat(Mockito.eq("{}"), Mockito.contains("GET /pets/{id}"));
         } finally {
-            ReflectionTestUtils.setField(catsMain.reportingArguments, "debug", false);
             ReflectionTestUtils.setField(catsMain, "runtimeResourcePool", savedPool);
-            ReflectionTestUtils.setField(catsMain.reportingArguments, "verbosity", savedVerbosity);
+            ReflectionTestUtils.setField(catsMain.reportingArguments, "verbose", savedVerbose);
             ReflectionTestUtils.setField(catsMain, "logger", savedLogger);
         }
 
         try {
             ReflectionTestUtils.setField(catsMain, "logger", output);
+            ReflectionTestUtils.setField(catsMain.reportingArguments, "verbose", new boolean[0]);
             ReflectionTestUtils.setField(catsMain.stopArguments, "stopAfterTimeInSec", 10L);
+            PrintStream originalErr = System.err;
+            ByteArrayOutputStream bannerOut = new ByteArrayOutputStream();
+            System.setErr(new PrintStream(bannerOut, true, StandardCharsets.UTF_8));
+            try {
+                catsMain.printStartupSummary(docApi);
+            } finally {
+                System.setErr(originalErr);
+            }
+            String bannerText = bannerOut.toString(StandardCharsets.UTF_8);
+            Assertions.assertThat(bannerText)
+                    .contains("CATS")
+                    .contains("Scope:")
+                    .contains("Active:")
+                    .contains("stop=")
+                    .doesNotContain("[][]");
+            Mockito.verify(output, Mockito.never()).config(Mockito.anyString(), Mockito.any());
+
+            Mockito.when(filterArguments.isLinting()).thenReturn(true);
+            ByteArrayOutputStream lintBannerOut = new ByteArrayOutputStream();
+            System.setErr(new PrintStream(lintBannerOut, true, StandardCharsets.UTF_8));
+            try {
+                catsMain.printStartupSummary(docApi);
+            } finally {
+                System.setErr(originalErr);
+                Mockito.when(filterArguments.isLinting()).thenReturn(false);
+            }
+            String lintBannerText = lintBannerOut.toString(StandardCharsets.UTF_8);
+            Assertions.assertThat(lintBannerText)
+                    .contains("linters")
+                    .doesNotContain("profile:")
+                    .doesNotContain("seed:");
+
+            ReflectionTestUtils.setField(catsMain.reportingArguments, "verbose", new boolean[]{true});
             ReflectionTestUtils.setField(catsMain.ignoreArguments, "ignoreResponseCodes", List.of("404"));
-            ReflectionTestUtils.invokeMethod(catsMain, "printConfiguration", docApi);
+            catsMain.printStartupSummary(docApi);
             Mockito.verify(output).config(Mockito.eq("Stop conditions: time={}s (fillTimeBudget={}), maxErrors={}, maxTests={}"),
                     Mockito.contains("10"), Mockito.any(), Mockito.any(), Mockito.any());
             Mockito.verify(output).config(Mockito.eq("Ignored response codes: {}, skipReportingForIgnored: {}, skipReportingForSuccess: {}, skipReportingForWarnings: {}"),
                     Mockito.contains("404"), Mockito.any(), Mockito.any(), Mockito.any());
         } finally {
             ReflectionTestUtils.setField(catsMain, "logger", savedLogger);
+            ReflectionTestUtils.setField(catsMain.reportingArguments, "verbose", savedVerbose);
             ReflectionTestUtils.setField(catsMain.stopArguments, "stopAfterTimeInSec", 0L);
             ReflectionTestUtils.setField(catsMain.ignoreArguments, "ignoreResponseCodes", List.of());
         }

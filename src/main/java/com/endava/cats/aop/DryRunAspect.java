@@ -207,7 +207,7 @@ public class DryRunAspect {
             case String s when s.startsWith("getErrors") ||
                     s.startsWith("initReportingPath") ||
                     s.startsWith("renderFuzzingHeader") ||
-                    s.startsWith("notifySummaryObservers") -> defaultValue(context.getMethod().getReturnType());
+                    s.startsWith("notifySummary") -> defaultValue(context.getMethod().getReturnType());
             default -> context.proceed();
         };
     }

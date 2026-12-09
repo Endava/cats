@@ -44,12 +44,12 @@ class TestReportsGeneratorTest {
 
         var problems = List.of(ComparisonFixtures.problem("problem-a", com.endava.cats.model.ProblemKind.SERVER_ERROR, 1));
         generator.writeSummary(List.of(), summary, problems);
-        generator.printExecutionDetails(summary);
+        generator.printExecutionDetails(summary, problems);
 
         Mockito.verify(htmlExporter).writeSummary(Mockito.eq(List.of()), Mockito.same(summary), Mockito.same(problems));
         Mockito.verify(junitExporter).writeSummary(Mockito.eq(List.of()), Mockito.same(summary), Mockito.same(problems));
-        Mockito.verify(htmlExporter).printExecutionDetails(summary);
-        Mockito.verify(junitExporter, Mockito.never()).printExecutionDetails(Mockito.any());
+        Mockito.verify(htmlExporter).printExecutionDetails(summary, problems);
+        Mockito.verify(junitExporter, Mockito.never()).printExecutionDetails(Mockito.any(), Mockito.anyList());
     }
 
     @Test

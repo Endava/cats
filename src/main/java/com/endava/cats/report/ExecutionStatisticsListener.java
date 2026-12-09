@@ -418,9 +418,21 @@ public class ExecutionStatisticsListener {
      * @return A formatted string representation of the execution results.
      */
     public String resultAsStringPerPath(String path) {
-        String errorsString = AnsiUtils.boldRed("E " + errors.getOrDefault(path, 0L));
-        String warnsString = AnsiUtils.boldYellow("W " + warns.getOrDefault(path, 0L));
-        String successString = AnsiUtils.boldGreen("S " + success.getOrDefault(path, 0L));
+        return formatResultCounts(errors.getOrDefault(path, 0L), warns.getOrDefault(path, 0L), success.getOrDefault(path, 0L));
+    }
+
+    /**
+     * Formats error, warning, and success counters using CATS console styling.
+     *
+     * @param errorCount   number of errors
+     * @param warnCount    number of warnings
+     * @param successCount number of successes
+     * @return formatted result summary string
+     */
+    public static String formatResultCounts(long errorCount, long warnCount, long successCount) {
+        String errorsString = AnsiUtils.boldRed("E " + errorCount);
+        String warnsString = AnsiUtils.boldYellow("W " + warnCount);
+        String successString = AnsiUtils.boldGreen("S " + successCount);
         return "%s, %s, %s".formatted(errorsString, warnsString, successString);
     }
 

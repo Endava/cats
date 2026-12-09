@@ -1,0 +1,372 @@
+package com.endava.cats.report;
+
+import com.endava.cats.args.ReportingArguments;
+import com.endava.cats.util.AnsiUtils;
+import com.endava.cats.util.ConsoleUtils;
+import io.quarkus.test.junit.QuarkusTest;
+import org.assertj.core.api.Assertions;
+import org.fusesource.jansi.Ansi;
+import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
+import picocli.CommandLine;
+
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.regex.Pattern;
+
+@QuarkusTest
+class ConsoleProgressRendererTest {
+    private static final Pattern ANSI_ESCAPE = Pattern.compile("\u001B\\[[;\\d]*[A-Za-z]");
+
+    @Test
+    void shouldRenderSingleLiveSeismographRowAndWaveLinesWithoutCursorUpOrPerPathRowsByDefault() {
+        ReportingArguments args = parseArgs();
+        ExecutionStatisticsListener stats = new ExecutionStatisticsListener();
+        long[] clockNanos = {1_000_000_000L};
+        ConsoleProgressRenderer renderer = new ConsoleProgressRenderer(args, stats, () -> clockNanos[0]);
+
+        String output = captureStderr(() -> {
+            renderer.onWaveStarted(1, 4, "Seed");
+            stats.increaseSuccess("/a");
+            renderer.onProgress("/a", AnsiUtils.boldColor("IRF", Ansi.Color.MAGENTA), 2);
+            stats.increaseErrors("/b");
+            clockNanos[0] += 1_200_000_000L;
+            renderer.onProgress("/b", AnsiUtils.boldColor("HP", Ansi.Color.MAGENTA), 2);
+
+            renderer.onWaveStarted(2, 4, "Coverage");
+            stats.increaseSuccess("/a");
+            stats.increaseWarns("/a");
+            renderer.onProgress("/a", AnsiUtils.boldColor("DCTH", Ansi.Color.MAGENTA), 2);
+
+            renderer.onWaveStarted(3, 4, "Crash");
+            renderer.onWaveStarted(4, 4, "Full");
+            renderer.finishSession();
+        });
+
+        String plain = stripAnsi(output);
+        Assertions.assertThat(output).doesNotContain("\033[1A").doesNotContain("\033[2A");
+        Assertions.assertThat(plain)
+                .contains("1.2s ·")
+                .contains("IRF")
+                .doesNotContain("[1;35m")
+                .contains("⣿⣿⣿⣿⣿⣿⣿⣿ Wave 1/4 · Seed (2 paths,")
+                .contains("E 1, W 0, S 1 ✔")
+                .contains("⣿⣿⣿⣿⣿⣿⣿⣿ Wave 2/4 · Coverage (1 path,")
+                .contains("E 0, W 1, S 1 ✔")
+                .doesNotContain("Wave 3/4")
+                .doesNotContain("Wave 4/4");
+        long doneLines = plain.lines().filter(line -> line.endsWith("✔")).count();
+        Assertions.assertThat(doneLines).isEqualTo(2);
+    }
+
+    @Test
+    void shouldPrintFinalPerPathSummaryWhenVerboseFlagEnabled() {
+        ReportingArguments args = parseArgs("-v");
+        ExecutionStatisticsListener stats = new ExecutionStatisticsListener();
+        ConsoleProgressRenderer renderer = new ConsoleProgressRenderer(args, stats, System::nanoTime);
+
+        String output = captureStderr(() -> {
+            renderer.onWaveStarted(1, 2, "Seed");
+            stats.increaseSuccess("/a");
+            renderer.onProgress("/a", "HP", 2);
+            stats.increaseSuccess("/b");
+            renderer.onProgress("/b", "HP", 2);
+
+            renderer.onWaveStarted(2, 2, "Full");
+            stats.increaseErrors("/a");
+            stats.increaseErrors("/a");
+            renderer.onProgress("/a", "DCTH", 2);
+            renderer.finishSession();
+        });
+
+        String plain = stripAnsi(output);
+        Assertions.assertThat(plain)
+                .contains("Wave 1/2 · Seed (2 paths,")
+                .contains("Wave 2/2 · Full (1 path,")
+                .contains("/a ")
+                .contains("E 2, W 0, S 1 ✔")
+                .contains("/b ")
+                .contains("E 0, W 0, S 1 ✔");
+    }
+
+    @Test
+    void shouldRollPreseedActivityIntoWaveOneWithoutOrphanRow() {
+        ReportingArguments args = parseArgs();
+        ExecutionStatisticsListener stats = new ExecutionStatisticsListener();
+        ConsoleProgressRenderer renderer = new ConsoleProgressRenderer(args, stats, System::nanoTime);
+
+        String output = captureStderr(() -> {
+            stats.increaseSuccess("/collection");
+            renderer.onProgress("/collection", "HP", 2);
+
+            renderer.onWaveStarted(1, 4, "Seed");
+            stats.increaseSuccess("/items");
+            renderer.onProgress("/items", "HP", 2);
+            renderer.finishSession();
+        });
+
+        String plain = stripAnsi(output);
+        long completedWaves = Arrays.stream(plain.split("\n"))
+                .filter(line -> line.contains("✔"))
+                .count();
+        Assertions.assertThat(completedWaves).isEqualTo(1);
+        Assertions.assertThat(plain)
+                .contains("Wave 1/4 · Seed (2 paths,")
+                .contains("E 0, W 0, S 2 ✔");
+    }
+
+    @Test
+    void shouldRenderCompactSinglePassSummaryWithoutWaves() {
+        ReportingArguments args = parseArgs();
+        ExecutionStatisticsListener stats = new ExecutionStatisticsListener();
+        ConsoleProgressRenderer renderer = new ConsoleProgressRenderer(args, stats, System::nanoTime);
+
+        String output = captureStderr(() -> {
+            stats.increaseSuccess("/only");
+            renderer.onProgress("/only", "HP", 1);
+            renderer.finishSession();
+        });
+
+        String plain = stripAnsi(output);
+        Assertions.assertThat(plain)
+                .contains("Fuzzing (1 path,")
+                .contains("E 0, W 0, S 1 ✔");
+    }
+
+    @Test
+    void shouldFormatWaveElapsedDurationsAcrossMillisecondsSecondsAndMinutes() {
+        Assertions.assertThat(ConsoleProgressRenderer.formatDuration(420_000_000L)).isEqualTo("420ms");
+        Assertions.assertThat(ConsoleProgressRenderer.formatDuration(2_450_000_000L)).isEqualTo("2.5s");
+        Assertions.assertThat(ConsoleProgressRenderer.formatDuration(59_950_000_000L)).isEqualTo("1m00s");
+        Assertions.assertThat(ConsoleProgressRenderer.formatDuration(84_000_000_000L)).isEqualTo("1m24s");
+        Assertions.assertThat(ConsoleProgressRenderer.formatDuration(-5_000_000L)).isEqualTo("0ms");
+
+        ReportingArguments args = parseArgs();
+        ExecutionStatisticsListener stats = new ExecutionStatisticsListener();
+        long[] clockNanos = {-10_000_000_000L};
+        ConsoleProgressRenderer renderer = new ConsoleProgressRenderer(args, stats, () -> clockNanos[0]);
+
+        String output = captureStderr(() -> {
+            stats.increaseSuccess("/preseed");
+            renderer.onProgress("/preseed", "HP", 2);
+            clockNanos[0] += 1_000_000_000L;
+            renderer.onWaveStarted(1, 2, "Seed");
+            stats.increaseSuccess("/a");
+            renderer.onProgress("/a", "HP", 2);
+            clockNanos[0] += 1_400_000_000L;
+            renderer.finishSession();
+        });
+
+        Assertions.assertThat(stripAnsi(output)).contains("Wave 1/2 · Seed (2 paths, 2.4s)");
+    }
+
+    @Test
+    void shouldAdvanceSeismographOnSteadyTimeCadenceIndependentOfBurstSpeed() {
+        ReportingArguments args = parseArgs();
+        ExecutionStatisticsListener stats = new ExecutionStatisticsListener();
+        long[] clockNanos = {1_000_000_000L};
+        ConsoleProgressRenderer renderer = new ConsoleProgressRenderer(args, stats, () -> clockNanos[0]);
+
+        String output = captureStderr(() -> {
+            renderer.onWaveStarted(2, 4, "Coverage");
+            for (int i = 0; i < 20; i++) {
+                stats.increaseSuccess("/a");
+                clockNanos[0] += 1_000_000L;
+                renderer.onProgress("/a", "RF", 2);
+            }
+            clockNanos[0] += 80_000_000L;
+            stats.increaseErrors("/a");
+            renderer.onTestTick("/a", "RF", 2);
+            clockNanos[0] += 80_000_000L;
+            renderer.onTestTick("N/A", "RF", 2);
+        });
+
+        String plain = stripAnsi(output);
+        Assertions.assertThat(output).contains("\u001B[1;31m").contains("\u001B[90m");
+        Assertions.assertThat(plain).contains("⣿⣿⣿⣿⣿⣿⣿⣿").doesNotContain("N/A");
+    }
+
+    @Test
+    void shouldAnimateIndependentlyViaBackgroundTickerDuringSlowOperationsAndStopCleanly() {
+        ReportingArguments args = parseArgs();
+        ExecutionStatisticsListener stats = new ExecutionStatisticsListener();
+        ConsoleProgressRenderer renderer = new ConsoleProgressRenderer(args, stats, System::nanoTime, true);
+
+        String output = captureStderr(() -> {
+            try {
+                renderer.onWaveStarted(1, 2, "Seed");
+                stats.increaseErrors("/slow");
+                renderer.onProgress("/slow", AnsiUtils.boldColor("HP", Ansi.Color.MAGENTA), 1);
+                Thread.sleep(260);
+            } catch (InterruptedException _) {
+                Thread.currentThread().interrupt();
+            } finally {
+                renderer.finishSession();
+            }
+        });
+
+        String plain = stripAnsi(output);
+        Assertions.assertThat(output).contains("\u001B[1;31m");
+        Assertions.assertThat(plain)
+                .contains("HP")
+                .doesNotContain("[1;35m")
+                .contains("Wave 1/2 · Seed (1 path,");
+    }
+
+    @Test
+    void shouldAvoidCarriageReturnAndAnsiInNoColorMode() {
+        ReportingArguments args = parseArgs("--no-color", "-v");
+        boolean previousAnsi = Ansi.isEnabled();
+        Ansi.setEnabled(false);
+        try {
+            ExecutionStatisticsListener stats = new ExecutionStatisticsListener();
+            ConsoleProgressRenderer renderer = new ConsoleProgressRenderer(args, stats, System::nanoTime);
+
+            String output = captureStderr(() -> {
+                renderer.onWaveStarted(1, 2, "Seed");
+                stats.increaseSuccess("/a");
+                renderer.onProgress("/a", "HP", 2);
+                renderer.onWaveStarted(2, 2, "Full");
+                stats.increaseErrors("/a");
+                renderer.onProgress("/a", "DCTH", 2);
+                renderer.finishSession();
+            });
+
+            Assertions.assertThat(output)
+                    .doesNotContain("\r")
+                    .doesNotContain("\u001B[")
+                    .contains("Wave 1/2 · Seed (1 path,")
+                    .contains("Wave 2/2 · Full (1 path,")
+                    .contains("/a ")
+                    .contains("E 1, W 0, S 1 ✔");
+        } finally {
+            Ansi.setEnabled(previousAnsi);
+        }
+    }
+
+    @Test
+    void shouldFinalizeSinglePassBeforeStartingInferredWave() {
+        ReportingArguments args = parseArgs();
+        ExecutionStatisticsListener stats = new ExecutionStatisticsListener();
+        ConsoleProgressRenderer renderer = new ConsoleProgressRenderer(args, stats, System::nanoTime);
+
+        String output = captureStderr(() -> {
+            stats.increaseSuccess("/pets");
+            stats.increaseErrors("/pets");
+            renderer.onProgress("/pets", "HP", 1);
+
+            renderer.onWaveStarted(5, 5, "Inferred");
+            stats.increaseWarns("/pets/internal");
+            renderer.onProgress("/pets/internal", "UPDF", 1);
+            renderer.finishSession();
+        });
+
+        String plain = stripAnsi(output);
+        Assertions.assertThat(plain)
+                .contains("Fuzzing (1 path,")
+                .contains("E 1, W 0, S 1 ✔")
+                .contains("Wave 5/5 · Inferred (1 path,")
+                .contains("E 0, W 1, S 0 ✔");
+    }
+
+    @Test
+    void shouldIgnoreNullPathUpdates() {
+        ReportingArguments args = parseArgs();
+        ExecutionStatisticsListener stats = new ExecutionStatisticsListener();
+        ConsoleProgressRenderer renderer = new ConsoleProgressRenderer(args, stats, System::nanoTime);
+
+        String output = captureStderr(() -> {
+            renderer.onWaveStarted(1, 4, "Seed");
+            renderer.onProgress(null, "HP", 1);
+            renderer.onTestTick(null, "HP", 1);
+            renderer.finishSession();
+        });
+
+        Assertions.assertThat(output).isEmpty();
+    }
+
+    @Test
+    void shouldDegradeGracefullyOnNarrowTerminalWithoutWrapping() {
+        ReportingArguments args = parseArgs();
+        ExecutionStatisticsListener stats = new ExecutionStatisticsListener();
+        ConsoleProgressRenderer renderer = new ConsoleProgressRenderer(args, stats, System::nanoTime);
+        int originalWidth = ConsoleUtils.getTerminalWidth();
+        ReflectionTestUtils.setField(ConsoleUtils.class, "terminalWidth", 45);
+        try {
+            String output = captureStderr(() -> {
+                renderer.onWaveStarted(2, 4, "Coverage");
+                for (int i = 0; i < 120; i++) {
+                    stats.increaseErrors("/sys/leader");
+                }
+                for (int i = 0; i < 1400; i++) {
+                    stats.increaseSuccess("/sys/leader");
+                }
+                renderer.onProgress("/sys/leader", "DCTH", 321);
+            });
+
+            String lastFrame = output.substring(output.lastIndexOf('\n') + 1);
+            Assertions.assertThat(ConsoleUtils.visibleLength(lastFrame)).isLessThanOrEqualTo(45);
+            Assertions.assertThat(stripAnsi(lastFrame)).contains("W2/4").contains("(1/321)");
+        } finally {
+            ReflectionTestUtils.setField(ConsoleUtils.class, "terminalWidth", originalWidth);
+        }
+    }
+
+    @Test
+    void shouldTruncateLongPathsWhilePreservingSeismographWithinTerminalWidth() {
+        ReportingArguments args = parseArgs();
+        ExecutionStatisticsListener stats = new ExecutionStatisticsListener();
+        ConsoleProgressRenderer renderer = new ConsoleProgressRenderer(args, stats, System::nanoTime);
+        String longPath = "/api/v2/organizations/{orgId}/workspaces/{workspaceId}/environments/{envId}/deployments/{deploymentId}/artifacts";
+
+        String output = captureStderr(() -> {
+            renderer.onWaveStarted(2, 4, "Coverage");
+            stats.increaseSuccess(longPath);
+            renderer.onProgress(longPath, "DCTH", 321);
+        });
+
+        String lastFrame = output.substring(output.lastIndexOf('\n') + 1);
+        Assertions.assertThat(ConsoleUtils.visibleLength(lastFrame))
+                .isLessThanOrEqualTo(ConsoleUtils.getTerminalWidth());
+        Assertions.assertThat(stripAnsi(lastFrame)).contains("...").contains("⣿⣿⣿⣿⣿⣿⣿⣿");
+    }
+
+    @Test
+    void shouldSuppressOutputWhenNotInSummaryConsoleMode() {
+        ReportingArguments args = parseArgs("--quiet");
+        ExecutionStatisticsListener stats = new ExecutionStatisticsListener();
+        ConsoleProgressRenderer renderer = new ConsoleProgressRenderer(args, stats, System::nanoTime);
+
+        String output = captureStderr(() -> {
+            renderer.onWaveStarted(1, 4, "Seed");
+            renderer.onProgress("/a", "HP", 1);
+            renderer.finishSession();
+        });
+
+        Assertions.assertThat(output).isEmpty();
+    }
+
+    private static ReportingArguments parseArgs(String... cliArgs) {
+        ReportingArguments arguments = new ReportingArguments();
+        new CommandLine(arguments).parseArgs(cliArgs);
+        return arguments;
+    }
+
+    private static String captureStderr(Runnable action) {
+        PrintStream originalErr = System.err;
+        ByteArrayOutputStream captured = new ByteArrayOutputStream();
+        System.setErr(new PrintStream(captured, true, StandardCharsets.UTF_8));
+        try {
+            action.run();
+        } finally {
+            System.setErr(originalErr);
+        }
+        return captured.toString(StandardCharsets.UTF_8);
+    }
+
+    private static String stripAnsi(String text) {
+        return ANSI_ESCAPE.matcher(text).replaceAll("");
+    }
+}

@@ -4,6 +4,7 @@ import com.endava.cats.model.CatsRequest;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.CatsTestCase;
 import com.endava.cats.model.RequestTarget;
+import com.endava.cats.util.CatsUtil;
 import com.endava.cats.util.SensitiveDataPolicy;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLevel;
@@ -13,6 +14,7 @@ import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.security.SecurityScheme;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 import org.springframework.test.util.ReflectionTestUtils;
 import picocli.CommandLine;
 
@@ -30,6 +32,105 @@ class ReportingArgumentsTest {
 
         Assertions.assertThat(arguments.isTui()).isTrue();
         Assertions.assertThat(arguments.getTuiMaxResults()).isEqualTo(250);
+    }
+
+    @Test
+    void shouldResolveProgressiveVerbosityLevelsFromRepeatableFlag() {
+        ReportingArguments level0 = new ReportingArguments();
+        Assertions.assertThat(level0.getVerbosityLevel()).isZero();
+        Assertions.assertThat(level0.isSummaryInConsole()).isTrue();
+        Assertions.assertThat(level0.isShowFullConfig()).isFalse();
+        Assertions.assertThat(level0.isPrintPerPathSummary()).isFalse();
+        Assertions.assertThat(level0.isDebug()).isFalse();
+
+        ReportingArguments level1 = new ReportingArguments();
+        new CommandLine(level1).parseArgs("-v");
+        Assertions.assertThat(level1.getVerbosityLevel()).isEqualTo(1);
+        Assertions.assertThat(level1.isSummaryInConsole()).isTrue();
+        Assertions.assertThat(level1.isShowFullConfig()).isTrue();
+        Assertions.assertThat(level1.isPrintPerPathSummary()).isTrue();
+        Assertions.assertThat(level1.isDebug()).isFalse();
+
+        ReportingArguments level2 = new ReportingArguments();
+        new CommandLine(level2).parseArgs("-vv");
+        Assertions.assertThat(level2.getVerbosityLevel()).isEqualTo(2);
+        Assertions.assertThat(level2.isSummaryInConsole()).isFalse();
+        Assertions.assertThat(level2.isShowFullConfig()).isTrue();
+        Assertions.assertThat(level2.isPrintPerPathSummary()).isFalse();
+        Assertions.assertThat(level2.isDebug()).isFalse();
+
+        ReportingArguments level3 = new ReportingArguments();
+        new CommandLine(level3).parseArgs("-vvvv");
+        Assertions.assertThat(level3.getVerbosityLevel()).isEqualTo(3);
+        Assertions.assertThat(level3.isSummaryInConsole()).isFalse();
+        Assertions.assertThat(level3.isShowFullConfig()).isTrue();
+        Assertions.assertThat(level3.isPrintPerPathSummary()).isFalse();
+        Assertions.assertThat(level3.isDebug()).isTrue();
+
+        ReportingArguments explicitFalse = new ReportingArguments();
+        new CommandLine(explicitFalse).parseArgs("--verbose=false");
+        Assertions.assertThat(explicitFalse.getVerbosityLevel()).isZero();
+        Assertions.assertThat(explicitFalse.isShowFullConfig()).isFalse();
+        Assertions.assertThat(explicitFalse.isPrintPerPathSummary()).isFalse();
+    }
+
+    @Test
+    void shouldNotAnnounceDebugLogWhenRestoringAfterJsonOrQuiet() {
+        ReportingArguments jsonDebug = new ReportingArguments();
+        new CommandLine(jsonDebug).parseArgs("--json", "-vvv", "--log", " ,INFO");
+        PrettyLogger mockLogger = Mockito.mock(PrettyLogger.class);
+        ReflectionTestUtils.setField(jsonDebug, "logger", mockLogger);
+
+        try {
+            jsonDebug.processLogData();
+            jsonDebug.restoreLogDataAfterSuppression();
+
+            Assertions.assertThat(PrettyLogger.isLevelEnabled(PrettyLevel.DEBUG)).isTrue();
+            Mockito.verify(mockLogger, Mockito.never()).fav(Mockito.anyString());
+        } finally {
+            CatsUtil.setCatsLogLevel("INFO");
+            PrettyLogger.enableLevels(PrettyLevel.values());
+        }
+    }
+
+    @Test
+    void shouldConfigureDistinctPrettyLoggerLevelsForEachVerbosityTier() {
+        ReportingArguments level0 = new ReportingArguments();
+        ReportingArguments level1 = new ReportingArguments();
+        new CommandLine(level1).parseArgs("-v");
+        ReportingArguments level2 = new ReportingArguments();
+        new CommandLine(level2).parseArgs("-vv");
+        ReportingArguments level3 = new ReportingArguments();
+        new CommandLine(level3).parseArgs("-vvv");
+
+        try {
+            level0.processLogData();
+            Assertions.assertThat(PrettyLogger.isLevelEnabled(PrettyLevel.FATAL)).isTrue();
+            Assertions.assertThat(PrettyLogger.isLevelEnabled(PrettyLevel.NONE)).isTrue();
+            Assertions.assertThat(PrettyLogger.isLevelEnabled(PrettyLevel.CONFIG)).isFalse();
+            Assertions.assertThat(PrettyLogger.isLevelEnabled(PrettyLevel.INFO)).isFalse();
+
+            level1.processLogData();
+            Assertions.assertThat(PrettyLogger.isLevelEnabled(PrettyLevel.CONFIG)).isTrue();
+            Assertions.assertThat(PrettyLogger.isLevelEnabled(PrettyLevel.NONE)).isTrue();
+            Assertions.assertThat(PrettyLogger.isLevelEnabled(PrettyLevel.INFO)).isFalse();
+
+            level2.processLogData();
+            Assertions.assertThat(PrettyLogger.isLevelEnabled(PrettyLevel.INFO)).isTrue();
+            Assertions.assertThat(PrettyLogger.isLevelEnabled(PrettyLevel.ERROR)).isTrue();
+            Assertions.assertThat(PrettyLogger.isLevelEnabled(PrettyLevel.DEBUG)).isFalse();
+            Assertions.assertThat(PrettyLogger.isLevelEnabled(PrettyLevel.SKIP)).isFalse();
+            Assertions.assertThat(PrettyLogger.isLevelEnabled(PrettyLevel.NOTE)).isFalse();
+
+            level3.processLogData();
+            Assertions.assertThat(PrettyLogger.isLevelEnabled(PrettyLevel.DEBUG)).isTrue();
+            Assertions.assertThat(PrettyLogger.isLevelEnabled(PrettyLevel.TRACE)).isTrue();
+            Assertions.assertThat(PrettyLogger.isLevelEnabled(PrettyLevel.SKIP)).isTrue();
+            Assertions.assertThat(PrettyLogger.isLevelEnabled(PrettyLevel.NOTE)).isTrue();
+        } finally {
+            CatsUtil.setCatsLogLevel("INFO");
+            PrettyLogger.enableLevels(PrettyLevel.values());
+        }
     }
 
     @Test
@@ -82,7 +183,7 @@ class ReportingArgumentsTest {
     @Test
     void shouldRestoreConfiguredLevelsAfterTui() {
         ReportingArguments arguments = new ReportingArguments();
-        new CommandLine(arguments).parseArgs("--tui", "--verbosity", "DETAILED", "--onlyLog", "error,success");
+        new CommandLine(arguments).parseArgs("--tui", "-vv", "--onlyLog", "error,success");
 
         try {
             arguments.processLogData();
@@ -99,10 +200,10 @@ class ReportingArgumentsTest {
     @Test
     void shouldCombineOnlyLogWithSkipLogAndRestoreDefaultDetailedLevelsAfterQuiet() {
         ReportingArguments combined = new ReportingArguments();
-        new CommandLine(combined).parseArgs("--verbosity", "DETAILED", "--onlyLog", "error,warning", "--skipLog", "warning");
+        new CommandLine(combined).parseArgs("-vv", "--onlyLog", "error,warning", "--skipLog", "warning");
 
         ReportingArguments quietDetailed = new ReportingArguments();
-        new CommandLine(quietDetailed).parseArgs("--quiet", "--verbosity", "DETAILED");
+        new CommandLine(quietDetailed).parseArgs("--quiet", "-vv");
 
         try {
             combined.processLogData();

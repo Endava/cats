@@ -664,7 +664,7 @@ class TestCaseListenerTest {
                 RunOutcome.failed("Report generation failed: console unavailable"));
         Mockito.when(executionSummaryProvider.snapshot()).thenReturn(completed, failed);
         Mockito.doThrow(new IllegalStateException("console unavailable"))
-                .when(testReportsGenerator).printExecutionDetails(completed);
+                .when(testReportsGenerator).printExecutionDetails(Mockito.eq(completed), Mockito.anyList());
 
         ExecutionSummary result = testCaseListener.endSession();
 
@@ -1909,9 +1909,10 @@ class TestCaseListenerTest {
     }
 
     @Test
-    void shouldRenderEachPathOnceInNoColorMode() {
+    void shouldRenderEachPathOnceInNoColorModeWhenPerPathSummaryEnabled() {
         Mockito.when(reportingArguments.isSummaryInConsole()).thenReturn(true);
         Mockito.when(reportingArguments.isColor()).thenReturn(false);
+        Mockito.when(reportingArguments.isPrintPerPathSummary()).thenReturn(true);
         Mockito.when(executionStatisticsListener.resultAsStringPerPath("/a")).thenReturn("E 0, W 0, S 1");
         Mockito.when(executionStatisticsListener.resultAsStringPerPath("/b")).thenReturn("E 0, W 0, S 2");
         ReflectionTestUtils.setField(catsGlobalContext, "catsConfiguration",
@@ -1923,10 +1924,12 @@ class TestCaseListenerTest {
         System.setErr(new PrintStream(captured));
         try {
             testCaseListener.startSession();
+            testCaseListener.notifySummaryWaveStarted(1, 2, "Seed");
             testCaseListener.notifySummaryObservers("/a");
             testCaseListener.notifySummaryObservers("/b");
             Mockito.when(executionStatisticsListener.resultAsStringPerPath("/a")).thenReturn("E 1, W 2, S 5");
             Mockito.when(executionStatisticsListener.resultAsStringPerPath("/b")).thenReturn("E 2, W 1, S 6");
+            testCaseListener.notifySummaryWaveStarted(2, 2, "Full");
             testCaseListener.notifySummaryObservers("/a");
             testCaseListener.notifySummaryObservers("/b");
             ReflectionTestUtils.invokeMethod(testCaseListener, "markAllPathsAsDone");
@@ -1935,7 +1938,11 @@ class TestCaseListenerTest {
         }
 
         String output = captured.toString(StandardCharsets.UTF_8);
-        Assertions.assertThat(output).contains("E 1, W 2, S 5").contains("E 2, W 1, S 6");
+        Assertions.assertThat(output)
+                .contains("Wave 1/2 · Seed")
+                .contains("Wave 2/2 · Full")
+                .contains("E 1, W 2, S 5")
+                .contains("E 2, W 1, S 6");
     }
 
     private CatsTestCaseSummary assertSchemaMismatch(Schema<?> schema, String generatedSample, String responseBody) {

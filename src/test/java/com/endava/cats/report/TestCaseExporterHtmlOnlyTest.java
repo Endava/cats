@@ -10,8 +10,12 @@ import com.endava.cats.model.CatsTestCase;
 import com.endava.cats.model.CatsTestCaseSummary;
 import com.endava.cats.model.CatsTestReport;
 import com.endava.cats.model.ExecutionSummary;
+import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.model.Problem;
+import com.endava.cats.model.ProblemKind;
 import com.endava.cats.pool.VolatileFieldRegistry;
+import org.springframework.test.util.ReflectionTestUtils;
+import picocli.CommandLine;
 import com.endava.cats.report.problem.ProblemCatalog;
 import com.endava.cats.report.problem.ResponseSchemaNames;
 import com.endava.cats.util.CatsRandom;
@@ -34,6 +38,41 @@ class TestCaseExporterHtmlOnlyTest {
 
     @TempDir
     Path reportDirectory;
+
+    @Test
+    void shouldGateTopFuzzersAndTimingNagByVerbosityAndPrintDistinctProblems() throws Exception {
+        ReportingArguments defaultArgs = new ReportingArguments();
+        TestCaseExporterHtmlOnly exporter = new TestCaseExporterHtmlOnly(defaultArgs,
+                new CatsGlobalContext(), Mockito.mock(ProcessingArguments.class), Mockito.mock(StopArguments.class));
+        exporter.initPath(reportDirectory.toString());
+        PrettyLogger mockLogger = Mockito.mock(PrettyLogger.class);
+        ReflectionTestUtils.setField(exporter, "logger", mockLogger);
+
+        CatsTestCaseSummary errorSummary = ProblemReportFixtures.summaries(ProblemReportFixtures.injectionRun()).getFirst();
+        exporter.writeTopFuzzers(List.of(errorSummary));
+        exporter.writePerformanceReport(List.of());
+        Mockito.verify(mockLogger, Mockito.never()).info(Mockito.contains("Top 5 fuzzers"));
+        Mockito.verify(mockLogger, Mockito.never()).info(Mockito.contains("Skip printing time execution statistics"));
+        Mockito.verify(mockLogger).debug(Mockito.contains("Skip printing time execution statistics"));
+
+        ExecutionSummary execSummary = new ExecutionStatisticsListener().snapshot(false, "fail on errors");
+        List<Problem> problems = List.of(
+                ComparisonFixtures.problem("p1", ProblemKind.SERVER_ERROR, 2),
+                ComparisonFixtures.problem("p2", ProblemKind.STATUS_CODE, 1));
+        exporter.printExecutionDetails(execSummary, problems);
+        Mockito.verify(mockLogger).complete(Mockito.argThat(msg ->
+                msg.contains("Distinct problems:") && msg.contains("2") && msg.contains("1 server crash")));
+
+        ReportingArguments verboseArgs = new ReportingArguments();
+        new CommandLine(verboseArgs).parseArgs("-v");
+        TestCaseExporterHtmlOnly verboseExporter = new TestCaseExporterHtmlOnly(verboseArgs,
+                new CatsGlobalContext(), Mockito.mock(ProcessingArguments.class), Mockito.mock(StopArguments.class));
+        verboseExporter.initPath(reportDirectory.toString());
+        PrettyLogger verboseLogger = Mockito.mock(PrettyLogger.class);
+        ReflectionTestUtils.setField(verboseExporter, "logger", verboseLogger);
+        verboseExporter.writeTopFuzzers(List.of(errorSummary));
+        Mockito.verify(verboseLogger).info("Top 5 fuzzers with most errors:");
+    }
 
     @Test
     void shouldRejectNullSummaryListsBeforeWritingAReport() throws Exception {
