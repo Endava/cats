@@ -592,11 +592,14 @@ public class FuzzingData {
         Map<String, Map<String, Schema<?>>> definitions = Optional.ofNullable(responseSchemaDefinitions)
                 .orElseGet(Collections::emptyMap);
         for (String candidate : Arrays.asList(responseCode, responseRange, "default")) {
-            Map<String, Schema<?>> schemasByContentType = definitions.entrySet().stream()
-                    .filter(entry -> entry.getKey().equalsIgnoreCase(candidate))
+            Optional<Map<String, Schema<?>>> entryForCode = definitions.entrySet().stream()
+                    .filter(entry -> entry.getKey() != null && entry.getKey().equalsIgnoreCase(candidate))
                     .map(Map.Entry::getValue)
-                    .findFirst()
-                    .orElseGet(Collections::emptyMap);
+                    .findFirst();
+            if (entryForCode.isEmpty()) {
+                continue;
+            }
+            Map<String, Schema<?>> schemasByContentType = entryForCode.get();
             Optional<Schema<?>> matchingSchema = schemasByContentType.entrySet().stream()
                     .filter(entry -> ContentTypeUtils.areContentTypesEquivalent(entry.getKey(), contentType))
                     .map(Map.Entry::getValue)
@@ -606,6 +609,9 @@ public class FuzzingData {
             }
             if (schemasByContentType.size() == 1) {
                 return Optional.ofNullable(schemasByContentType.values().iterator().next());
+            }
+            if (candidate != null && candidate.equals(responseCode)) {
+                return Optional.empty();
             }
         }
         return Optional.empty();
@@ -618,6 +624,82 @@ public class FuzzingData {
      * @return associated content types as defined in the contract
      */
     public List<String> getContentTypesByResponseCode(String responseCode) {
-        return Optional.ofNullable(responseContentTypes.get(responseCode)).orElse(List.of("application/json"));
+        return findDeclaredContentTypes(responseCode).orElse(List.of("application/json"));
+    }
+
+    /**
+     * Checks whether the OpenAPI contract explicitly declares response media types for the given status code or range.
+     *
+     * @param responseCode  exact HTTP status code (e.g. {@code "302"})
+     * @param responseRange status code range (e.g. {@code "3XX"})
+     * @return {@code true} when at least one content type is explicitly declared in the contract
+     */
+    public boolean hasDeclaredContentTypes(String responseCode, String responseRange) {
+        return findDeclaredContentTypes(responseCode, responseRange).isPresent();
+    }
+
+    private Optional<List<String>> findDeclaredContentTypes(String responseCode) {
+        String responseRange = responseCode != null && responseCode.length() == 3
+                ? responseCode.charAt(0) + "XX" : null;
+        return findDeclaredContentTypes(responseCode, responseRange);
+    }
+
+    private Optional<List<String>> findDeclaredContentTypes(String responseCode, String responseRange) {
+        if (responseContentTypes == null || responseContentTypes.isEmpty()) {
+            return Optional.empty();
+        }
+        if (responseCode != null && responseContentTypes.containsKey(responseCode)) {
+            List<String> exact = responseContentTypes.get(responseCode);
+            return exact == null || exact.isEmpty() ? Optional.empty() : Optional.of(exact);
+        }
+        if (responseRange == null) {
+            return Optional.empty();
+        }
+        return responseContentTypes.entrySet().stream()
+                .filter(entry -> entry.getKey() != null && entry.getKey().equalsIgnoreCase(responseRange))
+                .map(Map.Entry::getValue)
+                .filter(types -> types != null && !types.isEmpty())
+                .findFirst();
+    }
+
+    /**
+     * Returns the documented HTTP redirect status codes ({@code 301}, {@code 302}, {@code 303}, {@code 307},
+     * {@code 308}, or {@code 3XX}) declared for this operation in the OpenAPI contract.
+     *
+     * @return sorted immutable list of documented redirect codes
+     */
+    public List<String> getDocumentedRedirectCodes() {
+        if (responseCodes == null || responseCodes.isEmpty()) {
+            return List.of();
+        }
+        return responseCodes.stream()
+                .filter(FuzzingData::isDocumentedRedirectCode)
+                .map(code -> code.toUpperCase(Locale.ROOT))
+                .distinct()
+                .sorted()
+                .toList();
+    }
+
+    /**
+     * Checks whether this operation documents redirect responses ({@code 301}/{@code 302}/{@code 303}/{@code 307}/
+     * {@code 308}/{@code 3XX}) and no {@code 2xx} responses (e.g., short-link or OAuth redirect endpoints).
+     *
+     * @return {@code true} when the operation is a redirect-only endpoint
+     */
+    public boolean isRedirectOnlyOperation() {
+        if (responseCodes == null || responseCodes.isEmpty()) {
+            return false;
+        }
+        boolean hasRedirect = responseCodes.stream().anyMatch(FuzzingData::isDocumentedRedirectCode);
+        boolean has2xx = responseCodes.stream().anyMatch(code -> code != null && code.startsWith("2"));
+        return hasRedirect && !has2xx;
+    }
+
+    private static boolean isDocumentedRedirectCode(String code) {
+        if (code == null) {
+            return false;
+        }
+        String normalized = code.trim().toUpperCase(Locale.ROOT);
+        return Set.of("301", "302", "303", "307", "308", "3XX").contains(normalized);
     }
 }

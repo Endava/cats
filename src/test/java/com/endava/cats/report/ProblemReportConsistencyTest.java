@@ -109,7 +109,7 @@ class ProblemReportConsistencyTest {
             Assertions.assertThat(test.get("errorTemplateId").isJsonNull()).as(test.get("id").getAsString()).isEqualTo(!carriesMessage);
             Assertions.assertThat(test.get("problemId").getAsString()).matches("[0-9a-f]{8}");
         });
-        Assertions.assertThat(json.get("problemKeyVersion").getAsInt()).isEqualTo(1);
+        Assertions.assertThat(json.get("problemKeyVersion").getAsInt()).isEqualTo(Problem.KEY_VERSION);
     }
 
     @Test

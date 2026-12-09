@@ -24,7 +24,7 @@ class TriageCommandTest {
     @Test
     void shouldRejectAnIncompleteReportBeforeWritingExports(@TempDir Path folder) throws Exception {
         Files.writeString(folder.resolve("cats-summary-report.json"), """
-                {"problemKeyVersion":1,"problems":[],"testCases":[{"id":"Test 1","result":"error"}]}
+                {"problemKeyVersion":2,"problems":[],"testCases":[{"id":"Test 1","result":"error"}]}
                 """);
         Path export = folder.resolve("reproducers.sh");
         TriageCommand command = new TriageCommand();

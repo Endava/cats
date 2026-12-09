@@ -24,6 +24,7 @@ import com.endava.cats.model.FuzzingData;
 import com.endava.cats.model.RunOutcome;
 import com.endava.cats.report.ExecutionStatisticsListener;
 import com.endava.cats.report.TestCaseListener;
+import com.endava.cats.util.AnsiUtils;
 import com.endava.cats.util.CatsRandom;
 import com.endava.cats.util.ConsoleUtils;
 import com.endava.cats.util.HttpHeaders;
@@ -48,6 +49,7 @@ import java.nio.file.Paths;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -203,6 +205,8 @@ public class TemplateFuzzCommand implements Runnable, CommandLine.IExitCodeGener
             this.init();
             FuzzingData fuzzingData = buildFuzzingData();
             templateFuzzer.setRandom(random);
+            printCompactBanner(fuzzingData);
+            testCaseListener.setProgressLabel("Template");
             fuzzingPath = fuzzingData.getContractPath();
             beforeFuzz(fuzzingPath, fuzzingData.getMethod().name());
             fuzzerStarted = true;
@@ -269,8 +273,23 @@ public class TemplateFuzzCommand implements Runnable, CommandLine.IExitCodeGener
         initCatsGlobalContext();
     }
 
+    private void printCompactBanner(FuzzingData fuzzingData) {
+        if (reportingArguments.isConsoleOutputSuppressed() || reportingArguments.isShowFullConfig()) {
+            return;
+        }
+        String sep = ConsoleUtils.dotSeparator();
+        String version = Optional.ofNullable(appVersion).filter(v -> !v.isBlank()).map(v -> " " + AnsiUtils.dim(v)).orElse("");
+        int fieldCount = fuzzingData.getTargetFields().size();
+        String fieldsLabel = fieldCount == 1 ? "1 target field" : fieldCount + " target fields";
+        String mode = random ? sep + "random" : "";
+        ConsoleUtils.renderLine("%s%s%s%s %s".formatted(AnsiUtils.bold("CATS"), version, sep, httpMethod, url));
+        ConsoleUtils.renderLine("template%s%s%sseed %d%s".formatted(sep, fieldsLabel, sep, CatsRandom.getStoredSeed(), mode));
+    }
+
     private void initCatsGlobalContext() {
-        CatsConfiguration catsConfiguration = new CatsConfiguration(appVersion, "template", url, List.of(httpMethod), 1, 1, 1, 1);
+        CatsConfiguration catsConfiguration = new CatsConfiguration(appVersion, "template", url, List.of(httpMethod), 1, 1, 1, 1,
+                "full", apiArguments.getMaxRequestsPerMinute(), apiArguments.getMaxRateLimitRetries(),
+                apiArguments.getMaxRetryAfterInSec(), apiArguments.getEffectiveMaxRedirects());
         catsGlobalContext.init(new OpenAPI().components(new Components()), List.of(), new Properties(), catsConfiguration, Set.of(), Set.of());
     }
 

@@ -4,7 +4,12 @@ import com.endava.cats.model.CatsRequest;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.CatsTestCase;
 import com.endava.cats.model.CatsTestCaseSummary;
+import com.endava.cats.model.CatsTestReport;
+import com.endava.cats.model.Problem;
+import com.endava.cats.report.problem.ProblemCatalog;
+import com.endava.cats.report.problem.ResponseSchemaNames;
 import com.endava.cats.report.wfc.WfcFaultClassifier;
+import com.endava.cats.util.KeyValuePair;
 import io.quarkus.test.junit.QuarkusTest;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -127,6 +132,33 @@ class BaselineFailureRegistryTest {
     }
 
     @Test
+    void shouldAnnotateEmptyBody3xxRedirectsMatchingBaselineLocation() {
+        BaselineFailureRegistry registry = new BaselineFailureRegistry();
+        CatsTestCase baseline = testCase("Test 1", "HappyPath", "error", "GET", "/orders", 302, "", "");
+        baseline.setResultReason("Unexpected behaviour 302");
+        baseline.setResponse(CatsResponse.builder().responseCode(302).body("")
+                .headers(List.of(new KeyValuePair<>("Location", "/login?next=%2Forders"))).build());
+
+        CatsTestCase sameRedirect = testCase("Test 2", "DummyRequestHeaders", "error", "GET", "/orders", 302, "", "");
+        sameRedirect.setResultReason("Unexpected behaviour 302");
+        sameRedirect.setResponse(CatsResponse.builder().responseCode(302).body("")
+                .headers(List.of(new KeyValuePair<>("Location", "/login?next=%2Fother"))).build());
+
+        CatsTestCase differentRedirect = testCase("Test 3", "BypassAuthentication", "error", "GET", "/orders", 302, "", "");
+        differentRedirect.setResultReason("Unexpected behaviour 302");
+        differentRedirect.setResponse(CatsResponse.builder().responseCode(302).body("")
+                .headers(List.of(new KeyValuePair<>("Location", "/maintenance"))).build());
+
+        registry.recordOrAnnotate(baseline);
+        registry.recordOrAnnotate(sameRedirect);
+        registry.recordOrAnnotate(differentRedirect);
+
+        Assertions.assertThat(sameRedirect.getSameErrorAsBaselineTest()).isEqualTo("Test 1");
+        Assertions.assertThat(sameRedirect.getSameErrorAsBaselineFuzzer()).isEqualTo("HappyPath");
+        Assertions.assertThat(differentRedirect.getSameErrorAsBaselineTest()).isNull();
+    }
+
+    @Test
     void shouldClearRecordedBaselineFailuresBetweenRuns() {
         BaselineFailureRegistry registry = new BaselineFailureRegistry();
         registry.recordOrAnnotate(testCase("Test 1", "HappyPath", "error", "POST", "/orders", 500,
@@ -167,11 +199,11 @@ class BaselineFailureRegistryTest {
 
         ClusterCompute.assignErrorTemplates(List.of(summaryBefore));
         ClusterCompute.assignErrorTemplates(List.of(summaryAfter));
-        var schemas = new com.endava.cats.report.problem.ResponseSchemaNames(null);
-        var before = com.endava.cats.model.CatsTestReport.builder().problemKeyVersion(1).testCases(List.of(summaryBefore))
-                .problems(com.endava.cats.report.problem.ProblemCatalog.build(List.of(summaryBefore), schemas)).build();
-        var after = com.endava.cats.model.CatsTestReport.builder().problemKeyVersion(1).testCases(List.of(summaryAfter))
-                .problems(com.endava.cats.report.problem.ProblemCatalog.build(List.of(summaryAfter), schemas)).build();
+        var schemas = new ResponseSchemaNames(null);
+        var before = CatsTestReport.builder().problemKeyVersion(Problem.KEY_VERSION).testCases(List.of(summaryBefore))
+                .problems(ProblemCatalog.build(List.of(summaryBefore), schemas)).build();
+        var after = CatsTestReport.builder().problemKeyVersion(Problem.KEY_VERSION).testCases(List.of(summaryAfter))
+                .problems(ProblemCatalog.build(List.of(summaryAfter), schemas)).build();
         var comparison = BaselineComparisonEngine.compare(new BaselineComparisonEngine.Reports("before", "after", before, after), true);
         Assertions.assertThat(comparison.regression()).isFalse();
         Assertions.assertThat(comparison.unchangedOccurrences()).hasSize(1);

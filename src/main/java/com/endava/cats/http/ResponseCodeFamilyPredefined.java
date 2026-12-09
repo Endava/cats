@@ -159,7 +159,7 @@ public enum ResponseCodeFamilyPredefined implements ResponseCodeFamily {
 
         @Override
         public List<String> allowedResponseCodes() {
-            return Arrays.asList("300", "301", "302", "3XX");
+            return Arrays.asList("300", "301", "302", "303", "304", "307", "308", "3XX");
         }
     },
 

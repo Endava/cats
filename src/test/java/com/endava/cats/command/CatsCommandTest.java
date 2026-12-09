@@ -1652,6 +1652,7 @@ class CatsCommandTest {
             String lintBannerText = lintBannerOut.toString(StandardCharsets.UTF_8);
             Assertions.assertThat(lintBannerText)
                     .contains("linters")
+                    .doesNotContain("http://empty")
                     .doesNotContain("profile:")
                     .doesNotContain("seed:");
 

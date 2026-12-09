@@ -111,7 +111,8 @@ class WfcFaultClassifierTest {
 
     private static final Set<Reason> TRANSPORT_FAILURE_REASONS = EnumSet.of(
             Reason.EMPTY_REPLY_FROM_SERVER, Reason.CONNECTION_REFUSED, Reason.READ_TIMEOUT, Reason.WRITE_TIMEOUT,
-            Reason.CONNECTION_TIMEOUT, Reason.HTTP_PROTOCOL_EXCEPTION, Reason.CONNECTION_RESET, Reason.RATE_LIMITED);
+            Reason.CONNECTION_TIMEOUT, Reason.HTTP_PROTOCOL_EXCEPTION, Reason.CONNECTION_RESET, Reason.RATE_LIMITED,
+            Reason.MAX_REDIRECTS_EXCEEDED);
 
     private static final Set<Reason> SERVER_ERROR_REASONS = EnumSet.of(
             Reason.SERVER_ERROR, Reason.PUT_RETRY_SERVER_ERROR, Reason.PUT_RETRY_BROKE_READ,
@@ -346,6 +347,41 @@ class WfcFaultClassifierTest {
                     Assertions.assertThat(fc.getId()).isEqualTo("CATS_UNEXPECTED_BEHAVIOUR");
                     Assertions.assertThat(fc.getContext()).isEqualTo("Custom oracle failure");
                 });
+    }
+
+    @Test
+    void shouldClassifyRedirectsWithoutFalseSecurityOrValidationFaults() {
+        CatsTestCase bypass302 = buildTestCase("GET", "/admin", 302, "error",
+                "Unexpected behaviour 302", "BypassAuthenticationFuzzer", "");
+        Assertions.assertThat(WfcFaultClassifier.classify(CatsTestCaseSummary.fromCatsTestCase(bypass302), bypass302))
+                .extracting(FaultCategoryId::getCode)
+                .containsExactly(CatsWfcFaultCategory.CATS_UNEXPECTED_BEHAVIOUR.getCode());
+
+        CatsTestCase negative302 = buildTestCase("POST", "/orders", 302, "error",
+                "Unexpected behaviour 302", "NullValuesInFieldsFuzzer", "");
+        Assertions.assertThat(WfcFaultClassifier.classify(CatsTestCaseSummary.fromCatsTestCase(negative302), negative302))
+                .extracting(FaultCategoryId::getCode)
+                .containsExactly(CatsWfcFaultCategory.CATS_UNEXPECTED_BEHAVIOUR.getCode());
+
+        CatsTestCase positive301 = buildTestCase("GET", "/items", 301, "error",
+                "Unexpected behaviour 301", "HappyPathFuzzer", "");
+        Assertions.assertThat(WfcFaultClassifier.classify(CatsTestCaseSummary.fromCatsTestCase(positive301), positive301))
+                .extracting(FaultCategoryId::getCode)
+                .containsExactly(CatsWfcFaultCategory.CATS_UNEXPECTED_BEHAVIOUR.getCode());
+
+        CatsTestCase loop302 = buildTestCase("GET", "/loop", 302, "error",
+                Reason.REDIRECT_LOOP.value(), "HappyPathFuzzer", "");
+        Assertions.assertThat(WfcFaultClassifier.classify(CatsTestCaseSummary.fromCatsTestCase(loop302), loop302))
+                .singleElement()
+                .satisfies(fc -> {
+                    Assertions.assertThat(fc.getCode()).isEqualTo(930);
+                    Assertions.assertThat(fc.getId()).isEqualTo("CATS_REDIRECT_LOOP");
+                });
+
+        CatsTestCase maxRedirects302 = buildTestCase("GET", "/chain", 302, "warning",
+                Reason.MAX_REDIRECTS_EXCEEDED.value(), "HappyPathFuzzer", "");
+        Assertions.assertThat(WfcFaultClassifier.classify(CatsTestCaseSummary.fromCatsTestCase(maxRedirects302), maxRedirects302))
+                .isEmpty();
     }
 
     @Test

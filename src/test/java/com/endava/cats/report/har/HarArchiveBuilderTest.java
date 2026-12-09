@@ -4,6 +4,7 @@ import com.endava.cats.args.ReportingArguments;
 import com.endava.cats.model.CatsRequest;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.CatsTestCase;
+import com.endava.cats.model.RedirectHop;
 import com.endava.cats.report.har.HarModels.HarArchive;
 import com.endava.cats.report.har.HarModels.HarCatsMetadata;
 import com.endava.cats.report.har.HarModels.HarEntry;
@@ -13,6 +14,7 @@ import com.google.gson.JsonParser;
 import io.quarkus.test.junit.QuarkusTest;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
+import picocli.CommandLine;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import picocli.CommandLine;
@@ -197,6 +199,167 @@ class HarArchiveBuilderTest {
                 .contains("\"username\":\"alice\"", "$$password", "$$auth_clientSecret");
         Assertions.assertThat(entry.response().content().text())
                 .contains("\"username\":\"alice\"", "[REDACTED]");
+    }
+
+    @Test
+    void shouldEmitIntermediateRedirectHopsAndResolvedFinalUrlInHar() {
+        CatsTestCase tc = new CatsTestCase();
+        tc.setTestId("Test 9");
+        tc.setFuzzer("HappyPath");
+        tc.setResult("success");
+        tc.setRequest(CatsRequest.builder()
+                .httpMethod("POST")
+                .url("https://api.example.com/items")
+                .headers(List.of(new KeyValuePair<>("Content-Type", "application/json")))
+                .payload("{\"name\":\"book\"}")
+                .sendBody(true)
+                .build());
+        tc.setResponse(CatsResponse.builder()
+                .responseCode(200)
+                .responseTimeInMs(25)
+                .headers(List.of(new KeyValuePair<>("Content-Type", "application/json")))
+                .body("{\"ok\":true}")
+                .redirectChain(List.of(
+                        new RedirectHop(302, "POST", "https://api.example.com/items", "/items/"),
+                        new RedirectHop(301, "GET", "https://api.example.com/items/", "/v2/items/")))
+                .build());
+
+        HarArchive archive = HarArchiveBuilder.build(List.of(tc), "15.6.0", new ReportingArguments());
+
+        Assertions.assertThat(archive.log().entries()).hasSize(3);
+        Assertions.assertThat(archive.log().entries().get(0).request().url()).isEqualTo("https://api.example.com/items");
+        Assertions.assertThat(archive.log().entries().get(0).request().method()).isEqualTo("POST");
+        Assertions.assertThat(archive.log().entries().get(0).response().status()).isEqualTo(302);
+        Assertions.assertThat(archive.log().entries().get(0).response().redirectURL()).isEqualTo("/items/");
+
+        Assertions.assertThat(archive.log().entries().get(1).request().url()).isEqualTo("https://api.example.com/items/");
+        Assertions.assertThat(archive.log().entries().get(1).request().method()).isEqualTo("GET");
+        Assertions.assertThat(archive.log().entries().get(1).response().status()).isEqualTo(301);
+
+        Assertions.assertThat(archive.log().entries().get(2).request().url()).isEqualTo("https://api.example.com/v2/items/");
+        Assertions.assertThat(archive.log().entries().get(2).request().method()).isEqualTo("GET");
+        Assertions.assertThat(archive.log().entries().get(2).response().status()).isEqualTo(200);
+    }
+
+    @Test
+    void shouldResolveQueryOnlyRedirectsWithRfc3986SemanticsAndHonorMaskHeadersLocationInHar() {
+        ReportingArguments maskedArgs = new ReportingArguments();
+        new CommandLine(maskedArgs).parseArgs("--maskHeaders=Location");
+        CatsTestCase tc = new CatsTestCase();
+        tc.setTestId("Test 10");
+        tc.setFuzzer("HappyPath");
+        tc.setResult("success");
+        tc.setRequest(CatsRequest.builder()
+                .httpMethod("GET")
+                .url("https://api.example.com/collection/item")
+                .headers(List.of())
+                .build());
+        tc.setResponse(CatsResponse.builder()
+                .responseCode(200)
+                .responseTimeInMs(10)
+                .headers(List.of())
+                .body("{}")
+                .redirectChain(List.of(new RedirectHop(302, "GET", "https://api.example.com/collection/item", "?page=2")))
+                .build());
+
+        HarArchive unmasked = HarArchiveBuilder.build(List.of(tc), "15.6.0", new ReportingArguments());
+        Assertions.assertThat(unmasked.log().entries()).hasSize(2);
+        Assertions.assertThat(unmasked.log().entries().get(1).request().url())
+                .isEqualTo("https://api.example.com/collection/item?page=2");
+
+        HarArchive masked = HarArchiveBuilder.build(List.of(tc), "15.6.0", maskedArgs);
+        Assertions.assertThat(masked.log().entries().get(0).response().redirectURL()).isEqualTo("[REDACTED]");
+    }
+
+    @Test
+    void shouldNotReattachDiscardedPostBodyAfter303FollowedBy307InHar() {
+        CatsTestCase tc = new CatsTestCase();
+        tc.setTestId("Test 11");
+        tc.setFuzzer("HappyPath");
+        tc.setResult("success");
+        tc.setRequest(CatsRequest.builder()
+                .httpMethod("POST")
+                .url("https://api.example.com/submit")
+                .headers(List.of(new KeyValuePair<>("Content-Type", "application/json")))
+                .payload("{\"order\":1}")
+                .sendBody(true)
+                .build());
+        tc.setResponse(CatsResponse.builder()
+                .responseCode(200)
+                .responseTimeInMs(20)
+                .headers(List.of(new KeyValuePair<>("Content-Type", "application/json")))
+                .body("{\"done\":true}")
+                .redirectChain(List.of(
+                        new RedirectHop(303, "POST", "https://api.example.com/submit", "/status"),
+                        new RedirectHop(307, "GET", "https://api.example.com/status", "/status/final")))
+                .build());
+
+        HarArchive archive = HarArchiveBuilder.build(List.of(tc), "15.6.0", new ReportingArguments());
+
+        Assertions.assertThat(archive.log().entries()).hasSize(3);
+        Assertions.assertThat(archive.log().entries().get(0).request().method()).isEqualTo("POST");
+        Assertions.assertThat(archive.log().entries().get(0).request().postData()).isNotNull();
+
+        Assertions.assertThat(archive.log().entries().get(1).request().method()).isEqualTo("GET");
+        Assertions.assertThat(archive.log().entries().get(1).request().postData()).isNull();
+
+        Assertions.assertThat(archive.log().entries().get(2).request().method()).isEqualTo("GET");
+        Assertions.assertThat(archive.log().entries().get(2).request().url()).isEqualTo("https://api.example.com/status/final");
+        Assertions.assertThat(archive.log().entries().get(2).request().postData()).isNull();
+        Assertions.assertThat(archive.log().entries().get(2).request().headers())
+                .noneMatch(h -> "Content-Type".equalsIgnoreCase(h.name()));
+    }
+
+    @Test
+    void shouldPreserveGetBodyAcross302AndAttributeLaterHopTimeoutToDestinationInHar() {
+        CatsTestCase getWithBody = new CatsTestCase();
+        getWithBody.setTestId("Test 12");
+        getWithBody.setFuzzer("HappyPath");
+        getWithBody.setResult("success");
+        getWithBody.setRequest(CatsRequest.builder()
+                .httpMethod("GET")
+                .url("https://api.example.com/search")
+                .headers(List.of(new KeyValuePair<>("Content-Type", "application/json")))
+                .payload("{\"q\":\"cats\"}")
+                .sendBody(true)
+                .build());
+        getWithBody.setResponse(CatsResponse.builder()
+                .responseCode(200)
+                .responseTimeInMs(12)
+                .headers(List.of(new KeyValuePair<>("Content-Type", "application/json")))
+                .body("{\"hits\":1}")
+                .redirectChain(List.of(new RedirectHop(302, "GET", "https://api.example.com/search", "/search/v2")))
+                .build());
+
+        HarArchive getArchive = HarArchiveBuilder.build(List.of(getWithBody), "15.6.0", new ReportingArguments());
+        Assertions.assertThat(getArchive.log().entries()).hasSize(2);
+        Assertions.assertThat(getArchive.log().entries().get(1).request().url()).isEqualTo("https://api.example.com/search/v2");
+        Assertions.assertThat(getArchive.log().entries().get(1).request().postData()).isNotNull();
+        Assertions.assertThat(getArchive.log().entries().get(1).request().postData().text()).isEqualTo("{\"q\":\"cats\"}");
+
+        CatsTestCase timedOutHop = new CatsTestCase();
+        timedOutHop.setTestId("Test 13");
+        timedOutHop.setFuzzer("HappyPath");
+        timedOutHop.setResult("error");
+        timedOutHop.setRequest(CatsRequest.builder()
+                .httpMethod("GET")
+                .url("https://api.example.com/start")
+                .headers(List.of())
+                .build());
+        timedOutHop.setResponse(CatsResponse.builder()
+                .responseCode(954)
+                .responseTimeInMs(1000)
+                .headers(List.of())
+                .body("{\"notAJson\":\"read timeout\"}")
+                .redirectChain(List.of(new RedirectHop(302, "GET", "https://api.example.com/start", "/slow-dest")))
+                .build());
+
+        HarArchive timeoutArchive = HarArchiveBuilder.build(List.of(timedOutHop), "15.6.0", new ReportingArguments());
+        Assertions.assertThat(timeoutArchive.log().entries()).hasSize(2);
+        Assertions.assertThat(timeoutArchive.log().entries().get(0).request().url()).isEqualTo("https://api.example.com/start");
+        Assertions.assertThat(timeoutArchive.log().entries().get(0).response().status()).isEqualTo(302);
+        Assertions.assertThat(timeoutArchive.log().entries().get(1).request().url()).isEqualTo("https://api.example.com/slow-dest");
+        Assertions.assertThat(timeoutArchive.log().entries().get(1).response().status()).isZero();
     }
 
     @Test

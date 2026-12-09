@@ -10,10 +10,16 @@ import com.endava.cats.model.CatsTestCase;
 import com.endava.cats.model.CatsTestCaseSummary;
 import com.endava.cats.model.CatsTestReport;
 import com.endava.cats.model.ExecutionSummary;
+import com.endava.cats.logging.PrettyLevel;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.model.Problem;
 import com.endava.cats.model.ProblemKind;
+import com.endava.cats.model.RedirectHop;
+import com.endava.cats.model.RedirectStopReason;
 import com.endava.cats.pool.VolatileFieldRegistry;
+import com.endava.cats.util.ConsoleUtils;
+import com.endava.cats.util.KeyValuePair;
+import org.slf4j.helpers.MessageFormatter;
 import org.springframework.test.util.ReflectionTestUtils;
 import picocli.CommandLine;
 import com.endava.cats.report.problem.ProblemCatalog;
@@ -205,7 +211,7 @@ class TestCaseExporterHtmlOnlyTest {
                 "Quality gate", "PASSED", "Tests Reported", "1",
                 "2 total tests executed (1 not in report)",
                 "Authentication errors", "I/O errors",
-                "Random seed", "12345", "Runtime resource reuse", "Enabled", "Configured stop limits",
+                "Random seed", "12345", "Runtime resource reuse", "Enabled", "Redirect following", "Disabled (default)", "Configured stop limits",
                 "Processing Limitations", "GET /customers", "Could not resolve a request schema reference")
                 .doesNotContain("Execution accounting", "Skipped tests", "HTTP requests sent",
                         "Results included in report", "Omitted by reporting rules", ">422<");
@@ -258,6 +264,42 @@ class TestCaseExporterHtmlOnlyTest {
         ProblemReportFixtures.writeSummary(exporter, List.of(summary()), new ExecutionStatisticsListener().snapshot(true, "Default: fail on any error"));
 
         Assertions.assertThat(Files.readString(existingExample)).isEqualTo("EXISTING=value\n");
+    }
+
+    @Test
+    void shouldRenderRedirectChainAndStopReasonInHtmlTestCase() throws Exception {
+        ReportingArguments reportingArguments = Mockito.mock(ReportingArguments.class);
+        Mockito.when(reportingArguments.getOutputReportFolder()).thenReturn(reportDirectory.toString());
+        Mockito.when(reportingArguments.getMaskedHeaders()).thenReturn(Set.of());
+        TestCaseExporterHtmlOnly exporter = new TestCaseExporterHtmlOnly(reportingArguments,
+                new CatsGlobalContext(), Mockito.mock(ProcessingArguments.class), Mockito.mock(StopArguments.class));
+        exporter.appVersion = "test-version";
+        exporter.initPath(reportDirectory.toString());
+
+        CatsTestCase tc = new CatsTestCase();
+        tc.setTestId("Test 99");
+        tc.setResult("error");
+        tc.setResultReason("Redirect loop detected");
+        tc.setResultDetails("Redirect loop detected");
+        tc.setFuzzer("HappyPath");
+        tc.setContractPath("/loop");
+        tc.setFullRequestPath("http://localhost/loop");
+        tc.setRequest(CatsRequest.builder().httpMethod("GET").url("http://localhost/loop").payload("").headers(List.of()).maxRedirects(5).build());
+        tc.setResponse(CatsResponse.builder()
+                .responseCode(302)
+                .body("")
+                .headers(List.of(new KeyValuePair<>("Location", "/loop")))
+                .redirectChain(List.of(new RedirectHop(302, "GET", "http://localhost/loop", "/b")))
+                .redirectStopReason(RedirectStopReason.REDIRECT_LOOP)
+                .build());
+
+        exporter.writeTestCase(tc);
+
+        String testHtml = Files.readString(reportDirectory.resolve("Test99.html"));
+        Assertions.assertThat(testHtml)
+                .contains("cats replay Test99 --followRedirects --maxRedirects 5")
+                .contains("Redirect status", "Redirect loop detected")
+                .contains("Redirects followed", "302 GET http://localhost/loop -&gt; /b");
     }
 
     @Test
@@ -399,6 +441,72 @@ class TestCaseExporterHtmlOnlyTest {
                 "/orders/{id}",
                 "<code>$.updatedAt</code>",
                 "name");
+    }
+
+    @Test
+    void shouldSortErrorsByReasonDescendingFormatThousandsOrderCountersAndPreviewTopProblems() throws Exception {
+        TestCaseExporterHtmlOnly exporter = new TestCaseExporterHtmlOnly(new ReportingArguments(),
+                new CatsGlobalContext(), Mockito.mock(ProcessingArguments.class), Mockito.mock(StopArguments.class));
+        exporter.initPath(reportDirectory.toString());
+        ReflectionTestUtils.setField(exporter, "t0", System.currentTimeMillis() - 1_134_073L);
+        List<String> lines = new java.util.ArrayList<>();
+        PrettyLogger capturingLogger = new PrettyLogger() {
+            @Override
+            protected void log(PrettyLevel level, String message, Object... params) {
+                lines.add(ConsoleUtils.stripAnsi(MessageFormatter.arrayFormat(message, params).getMessage()));
+            }
+        };
+        ReflectionTestUtils.setField(exporter, "logger", capturingLogger);
+
+        List<CatsTestCaseSummary> errorSummaries = new java.util.ArrayList<>();
+        for (int i = 0; i < 1200; i++) {
+            errorSummaries.add(errorSummary("Unexpected behaviour 503"));
+        }
+        errorSummaries.add(errorSummary("Read timeout"));
+        for (int i = 0; i < 15; i++) {
+            errorSummaries.add(errorSummary("Server error"));
+        }
+        exporter.writeErrorsByReason(errorSummaries);
+
+        Assertions.assertThat(lines).containsSubsequence(
+                "Errors by reason",
+                "  ✖  1,200  Unexpected behaviour 503",
+                "  ✖     15  Server error",
+                "  ✖      1  Read timeout");
+
+        lines.clear();
+        ExecutionSummary execSummary = new ExecutionSummary(74_856, 56_061, 0, 641, 55_420, 18_801, 0, 0,
+                java.util.Map.of(), java.util.Map.of(), false, "Default: fail on any error",
+                com.endava.cats.model.RunOutcome.completed());
+        List<Problem> problems = List.of(
+                ComparisonFixtures.problem("p1", ProblemKind.STATUS_CODE, 100),
+                ComparisonFixtures.problem("p2", ProblemKind.SERVER_ERROR, 12_410),
+                ComparisonFixtures.problem("p3", ProblemKind.SERVER_ERROR, 8_120),
+                ComparisonFixtures.problem("p4", ProblemKind.SERVER_ERROR, 4_312),
+                ComparisonFixtures.problem("p5", ProblemKind.STATUS_CODE, 50));
+        exporter.printExecutionDetails(execSummary, problems);
+
+        Assertions.assertThat(lines)
+                .anyMatch(line -> line.startsWith("Finished in 18m54s · 56,061 tests reported · 74,856 requests sent"))
+                .contains("✖ 55,420 errors  ·  ⚠ 641 warnings  ·  ✔ 0 passed")
+                .contains("Distinct problems: 5 (3 server crashes)")
+                .anyMatch(line -> line.contains("12,410"))
+                .anyMatch(line -> line.contains("… +2 more · run cats triage"))
+                .contains("Total tests executed: 74,862 · omitted from report: 18,801");
+    }
+
+    private static CatsTestCaseSummary errorSummary(String reason) {
+        CatsTestCase testCase = new CatsTestCase();
+        testCase.setTestId("Test 1");
+        testCase.setScenario("scenario");
+        testCase.setResult("error");
+        testCase.setResultReason(reason);
+        testCase.setResultDetails("");
+        testCase.setFuzzer("HappyPath");
+        testCase.setContractPath("/sys/health");
+        testCase.setRequest(CatsRequest.builder().httpMethod("GET").build());
+        testCase.setResponse(CatsResponse.builder().responseCode(503).responseTimeInMs(10).body("{}").build());
+        return CatsTestCaseSummary.fromCatsTestCase(testCase);
     }
 
     private static CatsTestCaseSummary summary() {

@@ -27,6 +27,7 @@ import com.endava.cats.exception.CatsExecutionLimitReachedException;
 import com.endava.cats.exception.CatsUsageException;
 import com.endava.cats.execution.ExecutionStopController;
 import com.endava.cats.factory.FuzzingDataFactory;
+import com.endava.cats.fuzzer.FuzzerTypes;
 import com.endava.cats.fuzzer.api.Fuzzer;
 import com.endava.cats.fuzzer.executor.SimpleExecutor;
 import com.endava.cats.fuzzer.special.FunctionalFlowFuzzer;
@@ -454,10 +455,10 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
         VersionChecker.CheckResult checkResult = newVersion.get();
         logger.debug("Current version {}. Latest version {}", appVersion, checkResult.getVersion());
         if (checkResult.isNewVersion() && !reportingArguments.isConsoleOutputSuppressed()) {
-            String message = AnsiUtils.boldBrightBlue("A new version is available: {}. Download url: {}");
-            String currentVersionFormatted = AnsiUtils.boldBrightBlue(checkResult.getVersion());
-            String downloadUrlFormatted = AnsiUtils.boldGreen(checkResult.getDownloadUrl());
-            logger.star(message, currentVersionFormatted, downloadUrlFormatted);
+            logger.star("{} {}  {}",
+                    AnsiUtils.bold("Update available:"),
+                    AnsiUtils.boldGreen(checkResult.getVersion()),
+                    AnsiUtils.dim(checkResult.getDownloadUrl()));
         }
     }
 
@@ -484,6 +485,7 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
         this.printStartupSummary(openAPI);
         this.initGlobalData(openAPI);
         this.initSchemaWalker(openAPI);
+        testCaseListener.setProgressLabel(resolveProgressLabel());
         testCaseListener.renderFuzzingHeader();
         if (diffScope == null) {
             this.startFuzzing(openAPI);
@@ -545,12 +547,12 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
     void printSuggestions() {
         try {
             if (executionStatisticsListener.areManyAuthErrors()) {
-                String message = AnsiUtils.boldYellow("There were {} tests failing with authorisation errors. Either supply authentication details or check if the supplied credentials are correct!");
-                logger.star(message, executionStatisticsListener.getAuthErrors());
+                String message = AnsiUtils.boldYellow("There were {} failing with authorisation errors. Either supply authentication details or check if the supplied credentials are correct!");
+                logger.star(message, ConsoleUtils.pluralize(executionStatisticsListener.getAuthErrors(), "test"));
             }
             if (executionStatisticsListener.areManyIoErrors()) {
-                String message = AnsiUtils.boldYellow("There were {} tests failing with i/o errors. Make sure that you have access to the service or that the --server url is correct!");
-                logger.star(message, executionStatisticsListener.getIoErrors());
+                String message = AnsiUtils.boldYellow("There were {} failing with i/o errors. Make sure that you have access to the service or that the --server url is correct!");
+                logger.star(message, ConsoleUtils.pluralize(executionStatisticsListener.getIoErrors(), "test"));
             }
             printLegacyExpressionsSuggestion();
         } catch (RuntimeException e) {
@@ -582,7 +584,7 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
                 return;
             }
             ConsoleUtils.emptyLine();
-            logger.info("{}", lines.getFirst());
+            logger.noFormat("{}", AnsiUtils.bold(lines.getFirst()));
             lines.stream().skip(1).forEach(line -> logger.noFormat("{}", line));
         } catch (RuntimeException e) {
             logger.debug("Unable to print unresolved parameters summary", e);
@@ -605,7 +607,8 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
         CatsConfiguration catsConfiguration = new CatsConfiguration(appVersion, apiArguments.getContract(), apiArguments.getServer(), filterArguments.getHttpMethods(),
                 filterArguments.getFirstPhaseFuzzersForPath().size() + filterArguments.getSecondPhaseFuzzers().size(), filterArguments.getTotalFuzzersOrLinters(),
                 filterArguments.getPathsToRun(openAPI).size(), openAPI.getPaths().size(), filterArguments.getProfile(),
-                apiArguments.getMaxRequestsPerMinute(), apiArguments.getMaxRateLimitRetries(), apiArguments.getMaxRetryAfterInSec());
+                apiArguments.getMaxRequestsPerMinute(), apiArguments.getMaxRateLimitRetries(), apiArguments.getMaxRetryAfterInSec(),
+                apiArguments.getEffectiveMaxRedirects());
 
         Set<String> refs = Collections.emptySet();
         if (filterArguments.isLinting()) {
@@ -734,7 +737,7 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
     private void printCompactBanner(OpenAPI openAPI) {
         String server = apiArguments.getServer();
         String contract = apiArguments.getContract();
-        String target = server == null || server.isBlank() || "empty".equalsIgnoreCase(server)
+        String target = filterArguments.isLinting() || server == null || server.isBlank() || "empty".equalsIgnoreCase(server)
                 ? contract
                 : "%s %s".formatted(server, AnsiUtils.dim("(" + contract + ")"));
         String version = Optional.ofNullable(appVersion).filter(v -> !v.isBlank()).map(v -> " " + AnsiUtils.dim(v)).orElse("");
@@ -743,21 +746,59 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
         int configuredFuzzers = filterArguments.getFirstPhaseFuzzersForPath().size()
                 + filterArguments.getSecondPhaseFuzzers().size();
 
-        String sep = " " + AnsiUtils.dim("·") + " ";
+        String sep = ConsoleUtils.dotSeparator();
         ConsoleUtils.renderLine("%s%s%s%s".formatted(AnsiUtils.bold("CATS"), version, sep, target));
-        if (filterArguments.isLinting()) {
-            ConsoleUtils.renderLine("%d paths%s%d operations%s%d linters"
-                    .formatted(configuredPaths, sep, totalOperations, sep, configuredFuzzers));
-        } else {
-            String profile = Optional.ofNullable(filterArguments.getProfile()).orElse("full");
-            ConsoleUtils.renderLine("%d paths%s%d operations%s%d fuzzers%sprofile %s%sseed %d"
-                    .formatted(configuredPaths, sep, totalOperations, sep, configuredFuzzers, sep, profile, sep, CatsRandom.getStoredSeed()));
-        }
+        ConsoleUtils.renderLine(formatBannerScope(configuredPaths, totalOperations, configuredFuzzers, sep));
 
         List<String> modifiers = collectActiveBannerModifiers();
         if (!modifiers.isEmpty()) {
             ConsoleUtils.renderLine(AnsiUtils.dim(String.join(" · ", modifiers)));
         }
+    }
+
+    private String formatBannerScope(int configuredPaths, int totalOperations, int configuredFuzzers, String sep) {
+        String pathsLabel = ConsoleUtils.pluralize(configuredPaths, "path");
+        String opsLabel = ConsoleUtils.pluralize(totalOperations, "operation");
+        if (filterArguments.isLinting()) {
+            return "%s%s%s%s%s".formatted(pathsLabel, sep, opsLabel, sep, ConsoleUtils.pluralize(configuredFuzzers, "linter"));
+        }
+        if (isOnlySpecialFuzzer(FuzzerTypes.FUNCTIONAL_FLOW)) {
+            String flowName = filesArguments != null && filesArguments.getFunctionalFlowFile() != null
+                    ? filesArguments.getFunctionalFlowFile().getName() : "functional flow";
+            return "flow%s%s%sseed %d".formatted(sep, flowName, sep, CatsRandom.getStoredSeed());
+        }
+        if (isOnlySpecialFuzzer(FuzzerTypes.SECURITY)) {
+            return "%s%s%s%ssecurity flow%sseed %d".formatted(pathsLabel, sep, opsLabel, sep, sep, CatsRandom.getStoredSeed());
+        }
+        if (isOnlySpecialFuzzer(FuzzerTypes.RANDOM)) {
+            return "%s%s%s%srandom%sseed %d".formatted(pathsLabel, sep, opsLabel, sep, sep, CatsRandom.getStoredSeed());
+        }
+        String profile = Optional.ofNullable(filterArguments.getProfile()).orElse("full");
+        return "%s%s%s%s%s%sprofile %s%sseed %d".formatted(
+                pathsLabel, sep, opsLabel, sep,
+                ConsoleUtils.pluralize(configuredFuzzers, "fuzzer"), sep,
+                profile, sep, CatsRandom.getStoredSeed());
+    }
+
+    private String resolveProgressLabel() {
+        if (filterArguments.isLinting()) {
+            return "Linting";
+        }
+        if (isOnlySpecialFuzzer(FuzzerTypes.FUNCTIONAL_FLOW)) {
+            return "Flow";
+        }
+        if (isOnlySpecialFuzzer(FuzzerTypes.SECURITY)) {
+            return "Security";
+        }
+        if (isOnlySpecialFuzzer(FuzzerTypes.RANDOM)) {
+            return "Random";
+        }
+        return "Fuzzing";
+    }
+
+    private boolean isOnlySpecialFuzzer(String fuzzerType) {
+        List<String> supplied = filterArguments.getSuppliedFuzzers();
+        return supplied.size() == 1 && fuzzerType.equalsIgnoreCase(supplied.getFirst());
     }
 
     private List<String> collectActiveBannerModifiers() {
@@ -797,6 +838,8 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
                 AnsiUtils.blue(apiArguments.getMaxRateLimitRetries()),
                 AnsiUtils.blue(apiArguments.getMaxRetryAfterInSec()));
         logger.config("Maximum captured response body: {} bytes", AnsiUtils.blue(apiArguments.getMaxResponseBytes()));
+        logger.config("Follow redirects: {}", AnsiUtils.blue(apiArguments.isFollowRedirectsEnabled()
+                ? "same-origin (max %d hops)".formatted(apiArguments.getEffectiveMaxRedirects()) : "disabled"));
         logger.config("Reporting path: {}", AnsiUtils.blue(reportingArguments.getOutputReportFolder()));
         logger.config("--insecure: {}", AnsiUtils.blue(authArguments.isInsecure()));
         logger.config("--showSecrets: {}", AnsiUtils.blue(reportingArguments.isShowSecrets()));

@@ -19,7 +19,7 @@ class ResponseCodeFamilyPredefinedTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"100", "101", "200", "201", "300", "301", "400", "500", "501", "000"})
+    @CsvSource({"100", "101", "200", "201", "300", "301", "302", "303", "304", "307", "308", "400", "500", "501", "000"})
     void givenA3CharacterCode_whenParsingIt_thenTheCorrectResponseCodeFamilyIsReturned(String code) {
         ResponseCodeFamily responseCodeFamily = ResponseCodeFamilyPredefined.from(code);
 
@@ -121,7 +121,14 @@ class ResponseCodeFamilyPredefinedTest {
 
     @Test
     void shouldBeValid3xxAllowedCodes() {
-        Assertions.assertThat(ResponseCodeFamilyPredefined.THREEXX.allowedResponseCodes()).containsOnly("300", "301", "302", "3XX");
+        Assertions.assertThat(ResponseCodeFamilyPredefined.THREEXX.allowedResponseCodes())
+                .containsOnly("300", "301", "302", "303", "304", "307", "308", "3XX");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"300,false", "301,true", "302,true", "303,true", "304,false", "307,true", "308,true", "200,false"})
+    void shouldRecognizeRedirectCodes(int code, boolean expected) {
+        Assertions.assertThat(ResponseCodeFamily.isRedirectCode(code)).isEqualTo(expected);
     }
 
     @Test

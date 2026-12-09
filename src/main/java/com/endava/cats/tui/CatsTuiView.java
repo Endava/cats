@@ -327,14 +327,17 @@ final class CatsTuiView {
         String identitiesSuffix = state.configuration().identities().isEmpty() ? ""
                 : " • Identities: " + state.configuration().identities().stream()
                         .map(CatsTuiView::display).collect(Collectors.joining(", "));
+        String redirectsSuffix = state.configuration().maxRedirects() > 0
+                ? " • Redirects: max %d".formatted(state.configuration().maxRedirects()) : "";
         return richLines(
                 labelled("OpenAPI specs: ", display(state.configuration().contract())),
                 labelled("API base url: ", display(state.configuration().basePath())),
-                labelled("Configured: ", "%d/%d paths • %d/%d fuzzers • HTTP methods in scope: %s • Rate: %d rpm (retries: %d, max wait: %ds)%s%s".formatted(
+                labelled("Configured: ", "%d/%d paths • %d/%d fuzzers • HTTP methods in scope: %s • Rate: %d rpm (retries: %d, max wait: %ds)%s%s%s".formatted(
                         state.configuration().configuredPaths(), state.configuration().totalPaths(),
                         state.configuration().configuredFuzzers(), state.configuration().totalFuzzers(), methods,
                         state.effectiveRpm(), state.configuration().maxRateLimitRetries(),
                         state.configuration().maxRetryAfterInSec(),
+                        redirectsSuffix,
                         identitiesSuffix,
                         state.configuration().blackbox() ? " • Blackbox: high-severity only" : "")),
                 labelled("Path / Fuzzer: ", "%s • %s".formatted(state.currentPath(), state.currentFuzzer())),

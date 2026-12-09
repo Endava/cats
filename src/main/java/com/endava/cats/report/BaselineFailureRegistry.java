@@ -1,5 +1,7 @@
 package com.endava.cats.report;
 
+import com.endava.cats.http.RedirectLocationClassifier;
+import com.endava.cats.http.ResponseCodeFamily;
 import com.endava.cats.model.CatsRequest;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.CatsResultFactory;
@@ -74,8 +76,14 @@ public class BaselineFailureRegistry {
 
     private static Optional<BaselineKey> computeKey(CatsTestCase testCase) {
         String operation = resolveOperation(testCase);
+        if (operation.isEmpty() || testCase.getResponse() == null) {
+            return Optional.empty();
+        }
+        if (ResponseCodeFamily.is3xxCode(testCase.getResponse().getResponseCode())) {
+            return computeRedirectBaselineKey(operation, testCase);
+        }
         String body = extractResponseBody(testCase.getResponse());
-        if (operation.isEmpty() || EmptyBody.isEmpty(body)) {
+        if (EmptyBody.isEmpty(body)) {
             return Optional.empty();
         }
         CatsRequest request = Optional.ofNullable(testCase.getRequest()).orElse(CatsRequest.empty());
@@ -88,6 +96,19 @@ public class BaselineFailureRegistry {
         }
         return Optional.of(new BaselineKey(operation, testCase.getResponse().getResponseCode(),
                 StringUtils.defaultString(testCase.getResultReason()), signatureHash(signature)));
+    }
+
+    private static Optional<BaselineKey> computeRedirectBaselineKey(String operation, CatsTestCase testCase) {
+        CatsResponse response = testCase.getResponse();
+        if (!ResponseCodeFamily.is3xxCode(response.getResponseCode())) {
+            return Optional.empty();
+        }
+        String locationKey = response.getLocationHeader()
+                .map(RedirectLocationClassifier::normalizeSignatureKey)
+                .filter(StringUtils::isNotBlank)
+                .orElse("redirect:none");
+        return Optional.of(new BaselineKey(operation, response.getResponseCode(),
+                StringUtils.defaultString(testCase.getResultReason()), locationKey));
     }
 
     private static boolean isEmptySignature(ErrorSignature signature) {

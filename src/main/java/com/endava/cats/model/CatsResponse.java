@@ -40,6 +40,8 @@ public class CatsResponse {
     private final JsonElement jsonBody;
     private final List<KeyValuePair<String, String>> headers;
     private final String responseContentType;
+    private final List<RedirectHop> redirectChain;
+    private final RedirectStopReason redirectStopReason;
     @Exclude
     private final String path;
     @Exclude
@@ -76,6 +78,66 @@ public class CatsResponse {
                 .body(sanitizedBody)
                 .jsonBody(sanitizedJsonBody)
                 .build();
+    }
+
+    /**
+     * Returns a copy of this response with its redirect hops replaced by sanitized entries.
+     *
+     * @param sanitizedHops sanitized redirect hops
+     * @return a new {@link CatsResponse} carrying the sanitized redirect chain
+     */
+    public CatsResponse withSanitizedRedirectChain(List<RedirectHop> sanitizedHops) {
+        return this.toBuilder()
+                .redirectChain(sanitizedHops)
+                .build();
+    }
+
+    public List<RedirectHop> getRedirectChain() {
+        return redirectChain == null ? List.of() : redirectChain;
+    }
+
+    public boolean hasRedirectChain() {
+        return redirectChain != null && !redirectChain.isEmpty();
+    }
+
+    public boolean isHasRedirectChain() {
+        return hasRedirectChain();
+    }
+
+    public List<String> getFormattedRedirectChain() {
+        return getRedirectChain().stream().map(RedirectHop::format).toList();
+    }
+
+    public RedirectStopReason getRedirectStopReason() {
+        return redirectStopReason == null ? RedirectStopReason.NONE : redirectStopReason;
+    }
+
+    public boolean isHasRedirectStopReason() {
+        return getRedirectStopReason() != RedirectStopReason.NONE;
+    }
+
+    public String getRedirectStopReasonDisplay() {
+        return switch (getRedirectStopReason()) {
+            case NONE -> "";
+            case CROSS_ORIGIN_BLOCKED -> "Cross-origin redirect blocked";
+            case PROTOCOL_DOWNGRADE_BLOCKED -> "HTTPS-to-HTTP downgrade blocked";
+            case MAX_REDIRECTS_EXCEEDED -> "Max redirects exceeded";
+            case REDIRECT_LOOP -> "Redirect loop detected";
+        };
+    }
+
+    public boolean isRedirectLimitOrLoop() {
+        return getRedirectStopReason().isLimitOrLoop();
+    }
+
+    public boolean isRedirectBlocked() {
+        return getRedirectStopReason().isBlocked();
+    }
+
+    public Optional<String> getLocationHeader() {
+        KeyValuePair<String, String> location = getHeader("Location");
+        return location == null || location.getValue() == null || location.getValue().isBlank()
+                ? Optional.empty() : Optional.of(location.getValue().trim());
     }
 
     /**

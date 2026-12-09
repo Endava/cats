@@ -25,6 +25,7 @@ import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.model.NoMediaType;
 import com.endava.cats.model.QueryParameterSerialization;
+import com.endava.cats.model.RedirectStopReason;
 import com.endava.cats.model.RequestTarget;
 import com.endava.cats.pool.RuntimeResourcePool;
 import com.endava.cats.report.TestCaseListener;
@@ -62,11 +63,15 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.Proxy;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -2687,6 +2692,371 @@ class ServiceCallerTest {
                 .build());
 
         Assertions.assertThat(response.getResponseCode()).isEqualTo(201);
+    }
+
+    @Test
+    void shouldNotFollowRedirectsByDefault() {
+        apiArguments.setFollowRedirects(null);
+        apiArguments.setMaxRedirects(null);
+        serviceCaller.initHttpClient();
+        serviceCaller.initRateLimiter();
+        wireMockServer.stubFor(WireMock.get(WireMock.urlEqualTo("/protected-default"))
+                .willReturn(WireMock.aResponse().withStatus(302).withHeader("Location", "/login-page")));
+        wireMockServer.stubFor(WireMock.get(WireMock.urlEqualTo("/login-page"))
+                .willReturn(WireMock.aResponse().withStatus(200).withBody("{\"login\":true}")));
+
+        CatsResponse response = serviceCaller.call(ServiceData.builder()
+                .relativePath("/protected-default")
+                .contractPath("/protected-default")
+                .httpMethod(HttpMethod.GET)
+                .headers(Set.of())
+                .contentType("application/json")
+                .build());
+
+        Assertions.assertThat(response.getResponseCode()).isEqualTo(302);
+        Assertions.assertThat(response.getLocationHeader()).contains("/login-page");
+        Assertions.assertThat(response.hasRedirectChain()).isFalse();
+        wireMockServer.verify(0, WireMock.getRequestedFor(WireMock.urlEqualTo("/login-page")));
+    }
+
+    @Test
+    void shouldFollowSameOriginRedirectsWhenEnabledAndRecordChain() {
+        try {
+            apiArguments.setFollowRedirects(true);
+            apiArguments.setMaxRedirects(5);
+            serviceCaller.initHttpClient();
+            serviceCaller.initRateLimiter();
+            wireMockServer.stubFor(WireMock.get(WireMock.urlEqualTo("/items"))
+                    .willReturn(WireMock.aResponse().withStatus(301).withHeader("Location", "/items/")));
+            wireMockServer.stubFor(WireMock.get(WireMock.urlEqualTo("/items/"))
+                    .willReturn(WireMock.aResponse().withStatus(200).withBody("{\"ok\":true}")));
+
+            CatsResponse response = serviceCaller.call(ServiceData.builder()
+                    .relativePath("/items")
+                    .contractPath("/items")
+                    .httpMethod(HttpMethod.GET)
+                    .headers(Set.of())
+                    .contentType("application/json")
+                    .build());
+
+            Assertions.assertThat(response.getResponseCode()).isEqualTo(200);
+            Assertions.assertThat(response.getRedirectChain()).hasSize(1);
+            Assertions.assertThat(response.getRedirectChain().getFirst().statusCode()).isEqualTo(301);
+            Assertions.assertThat(response.getRedirectChain().getFirst().location()).isEqualTo("/items/");
+            Assertions.assertThat(response.getRedirectStopReason()).isEqualTo(RedirectStopReason.NONE);
+            wireMockServer.verify(1, WireMock.getRequestedFor(WireMock.urlEqualTo("/items/")));
+        } finally {
+            apiArguments.setFollowRedirects(null);
+            apiArguments.setMaxRedirects(null);
+        }
+    }
+
+    @Test
+    void shouldBlockCrossOriginRedirectsEvenWhenFollowRedirectsEnabled() {
+        try {
+            apiArguments.setFollowRedirects(true);
+            apiArguments.setMaxRedirects(5);
+            serviceCaller.initHttpClient();
+            serviceCaller.initRateLimiter();
+            wireMockServer.stubFor(WireMock.get(WireMock.urlEqualTo("/open-redirect"))
+                    .willReturn(WireMock.aResponse().withStatus(302)
+                            .withHeader("Location", "http://169.254.169.254/latest/meta-data/")));
+
+            CatsResponse response = serviceCaller.call(ServiceData.builder()
+                    .relativePath("/open-redirect")
+                    .contractPath("/open-redirect")
+                    .httpMethod(HttpMethod.GET)
+                    .headers(Set.of(CatsHeader.builder().name("X-API-Key").value("top-secret").build()))
+                    .contentType("application/json")
+                    .build());
+
+            Assertions.assertThat(response.getResponseCode()).isEqualTo(302);
+            Assertions.assertThat(response.getRedirectStopReason()).isEqualTo(RedirectStopReason.CROSS_ORIGIN_BLOCKED);
+            Assertions.assertThat(response.hasRedirectChain()).isFalse();
+        } finally {
+            apiArguments.setFollowRedirects(null);
+            apiArguments.setMaxRedirects(null);
+        }
+    }
+
+    @Test
+    void shouldNotFollowRedirectsOnRedirectOnlyOperationsEvenWhenFollowRedirectsEnabled() {
+        try {
+            apiArguments.setFollowRedirects(true);
+            apiArguments.setMaxRedirects(5);
+            serviceCaller.initHttpClient();
+            serviceCaller.initRateLimiter();
+            wireMockServer.stubFor(WireMock.get(WireMock.urlEqualTo("/short/abc"))
+                    .willReturn(WireMock.aResponse().withStatus(302).withHeader("Location", "/target-page")));
+            wireMockServer.stubFor(WireMock.get(WireMock.urlEqualTo("/target-page"))
+                    .willReturn(WireMock.aResponse().withStatus(200).withBody("{}")));
+
+            CatsResponse response = serviceCaller.call(ServiceData.builder()
+                    .relativePath("/short/abc")
+                    .contractPath("/short/{id}")
+                    .httpMethod(HttpMethod.GET)
+                    .redirectOnlyOperation(true)
+                    .headers(Set.of())
+                    .contentType("application/json")
+                    .build());
+
+            Assertions.assertThat(response.getResponseCode()).isEqualTo(302);
+            wireMockServer.verify(0, WireMock.getRequestedFor(WireMock.urlEqualTo("/target-page")));
+        } finally {
+            apiArguments.setFollowRedirects(null);
+            apiArguments.setMaxRedirects(null);
+        }
+    }
+
+    @Test
+    void shouldPreservePostBodyOn308RedirectWhenEnabled() {
+        try {
+            apiArguments.setFollowRedirects(true);
+            apiArguments.setMaxRedirects(5);
+            serviceCaller.initHttpClient();
+            serviceCaller.initRateLimiter();
+            wireMockServer.stubFor(WireMock.post(WireMock.urlEqualTo("/orders"))
+                    .willReturn(WireMock.aResponse().withStatus(308).withHeader("Location", "/orders/")));
+            wireMockServer.stubFor(WireMock.post(WireMock.urlEqualTo("/orders/"))
+                    .willReturn(WireMock.aResponse().withStatus(201).withBody("{\"id\":1}")));
+
+            CatsResponse response = serviceCaller.call(ServiceData.builder()
+                    .relativePath("/orders")
+                    .contractPath("/orders")
+                    .payload("{\"item\":\"book\"}")
+                    .httpMethod(HttpMethod.POST)
+                    .headers(Set.of())
+                    .contentType("application/json")
+                    .build());
+
+            Assertions.assertThat(response.getResponseCode()).isEqualTo(201);
+            wireMockServer.verify(1, WireMock.postRequestedFor(WireMock.urlEqualTo("/orders/"))
+                    .withRequestBody(WireMock.equalTo("{\"item\":\"book\"}")));
+        } finally {
+            apiArguments.setFollowRedirects(null);
+            apiArguments.setMaxRedirects(null);
+        }
+    }
+
+    @Test
+    void shouldExcludeRateLimitPermitWaitFromResponseTimeInMs() {
+        try {
+            apiArguments.setFollowRedirects(null);
+            apiArguments.setMaxRedirects(null);
+            ReflectionTestUtils.setField(apiArguments, "maxRequestsPerMinute", 60);
+            serviceCaller.initHttpClient();
+            serviceCaller.initRateLimiter();
+            wireMockServer.stubFor(WireMock.get(WireMock.urlEqualTo("/fast-limited"))
+                    .willReturn(WireMock.aResponse().withStatus(200).withBody("{\"ok\":true}")));
+
+            ServiceData request = ServiceData.builder()
+                    .relativePath("/fast-limited")
+                    .contractPath("/fast-limited")
+                    .httpMethod(HttpMethod.GET)
+                    .headers(Set.of())
+                    .contentType("application/json")
+                    .build();
+            serviceCaller.call(request);
+            CatsResponse second = serviceCaller.call(request);
+
+            Assertions.assertThat(second.getResponseCode()).isEqualTo(200);
+            Assertions.assertThat(second.getResponseTimeInMs()).isLessThan(500L);
+        } finally {
+            ReflectionTestUtils.setField(apiArguments, "maxRequestsPerMinute", 10000);
+            serviceCaller.initRateLimiter();
+        }
+    }
+
+    @Test
+    void shouldPreserveRedirectChainWhenLaterHopTimesOut() {
+        int originalReadTimeout = apiArguments.getReadTimeout();
+        int originalCallTimeout = apiArguments.getCallTimeout();
+        try {
+            apiArguments.setFollowRedirects(true);
+            apiArguments.setMaxRedirects(5);
+            ReflectionTestUtils.setField(apiArguments, "readTimeout", 1);
+            apiArguments.setCallTimeout(2);
+            serviceCaller.initHttpClient();
+            serviceCaller.initRateLimiter();
+            wireMockServer.stubFor(WireMock.get(WireMock.urlEqualTo("/hop-start"))
+                    .willReturn(WireMock.aResponse().withStatus(302).withHeader("Location", "/hop-slow")));
+            wireMockServer.stubFor(WireMock.get(WireMock.urlEqualTo("/hop-slow"))
+                    .willReturn(WireMock.aResponse().withFixedDelay(1_500).withStatus(200).withBody("{}")));
+
+            CatsResponse response = serviceCaller.call(ServiceData.builder()
+                    .relativePath("/hop-start")
+                    .contractPath("/hop-start")
+                    .httpMethod(HttpMethod.GET)
+                    .headers(Set.of())
+                    .contentType("application/json")
+                    .build());
+
+            Assertions.assertThat(response.getResponseCode()).isIn(954, 959);
+            Assertions.assertThat(response.getRedirectChain()).singleElement().satisfies(hop -> {
+                Assertions.assertThat(hop.statusCode()).isEqualTo(302);
+                Assertions.assertThat(hop.location()).isEqualTo("/hop-slow");
+            });
+        } finally {
+            apiArguments.setFollowRedirects(null);
+            apiArguments.setMaxRedirects(null);
+            ReflectionTestUtils.setField(apiArguments, "readTimeout", originalReadTimeout);
+            apiArguments.setCallTimeout(originalCallTimeout);
+            serviceCaller.initHttpClient();
+        }
+    }
+
+    @Test
+    void shouldKeepRedirectTimeoutConsistentUnderRateLimiting() {
+        int originalCallTimeout = apiArguments.getCallTimeout();
+        try {
+            apiArguments.setFollowRedirects(true);
+            apiArguments.setMaxRedirects(5);
+            apiArguments.setCallTimeout(1);
+            ReflectionTestUtils.setField(apiArguments, "maxRequestsPerMinute", 40);
+            serviceCaller.initHttpClient();
+            serviceCaller.initRateLimiter();
+            wireMockServer.stubFor(WireMock.get(WireMock.urlEqualTo("/rl-start"))
+                    .willReturn(WireMock.aResponse().withStatus(302).withHeader("Location", "/rl-dest")));
+            wireMockServer.stubFor(WireMock.get(WireMock.urlEqualTo("/rl-dest"))
+                    .willReturn(WireMock.aResponse().withStatus(200).withBody("{\"ok\":true}")));
+
+            ServiceData req = ServiceData.builder()
+                    .relativePath("/rl-start")
+                    .contractPath("/rl-start")
+                    .httpMethod(HttpMethod.GET)
+                    .headers(Set.of())
+                    .contentType("application/json")
+                    .build();
+
+            CatsResponse first = serviceCaller.call(req);
+            CatsResponse second = serviceCaller.call(req);
+
+            Assertions.assertThat(first.getResponseCode()).isEqualTo(200);
+            Assertions.assertThat(second.getResponseCode()).isEqualTo(200);
+            Assertions.assertThat(second.getRedirectChain()).hasSize(1);
+        } finally {
+            apiArguments.setFollowRedirects(null);
+            apiArguments.setMaxRedirects(null);
+            apiArguments.setCallTimeout(originalCallTimeout);
+            ReflectionTestUtils.setField(apiArguments, "maxRequestsPerMinute", 10000);
+            serviceCaller.initHttpClient();
+            serviceCaller.initRateLimiter();
+        }
+    }
+
+    @Test
+    void shouldPreserveRedirectChainWhenReadingFinalResponseBodyTimesOut() throws IOException {
+        int originalReadTimeout = apiArguments.getReadTimeout();
+        int originalCallTimeout = apiArguments.getCallTimeout();
+        String originalServer = apiArguments.getServer();
+        try (ServerSocket server = new ServerSocket(0)) {
+            Thread serverThread = new Thread(() -> {
+                for (int i = 0; i < 2; i++) {
+                    try (Socket socket = server.accept()) {
+                        BufferedReader reader = new BufferedReader(
+                                new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+                        String requestLine = reader.readLine();
+                        String line;
+                        while ((line = reader.readLine()) != null && !line.isEmpty()) {
+                            // consume headers
+                        }
+                        OutputStream out = socket.getOutputStream();
+                        if (requestLine != null && requestLine.startsWith("GET /body-start ")) {
+                            out.write("HTTP/1.1 302 Found\r\nLocation: /body-stall\r\nContent-Length: 0\r\n\r\n"
+                                    .getBytes(StandardCharsets.UTF_8));
+                            out.flush();
+                        } else {
+                            out.write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{\"partial\":"
+                                    .getBytes(StandardCharsets.UTF_8));
+                            out.flush();
+                            Thread.sleep(1_600);
+                        }
+                    } catch (IOException | InterruptedException _) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+            });
+            serverThread.setDaemon(true);
+            serverThread.start();
+
+            apiArguments.setServer("http://localhost:" + server.getLocalPort());
+            apiArguments.setFollowRedirects(true);
+            apiArguments.setMaxRedirects(5);
+            ReflectionTestUtils.setField(apiArguments, "readTimeout", 1);
+            apiArguments.setCallTimeout(2);
+            serviceCaller.initHttpClient();
+            serviceCaller.initRateLimiter();
+
+            CatsResponse response = serviceCaller.call(ServiceData.builder()
+                    .relativePath("/body-start")
+                    .contractPath("/body-start")
+                    .httpMethod(HttpMethod.GET)
+                    .headers(Set.of())
+                    .contentType("application/json")
+                    .build());
+
+            Assertions.assertThat(response.getResponseCode()).isIn(954, 959);
+            Assertions.assertThat(response.getRedirectChain()).singleElement().satisfies(hop -> {
+                Assertions.assertThat(hop.statusCode()).isEqualTo(302);
+                Assertions.assertThat(hop.location()).isEqualTo("/body-stall");
+            });
+        } finally {
+            apiArguments.setServer(originalServer);
+            apiArguments.setFollowRedirects(null);
+            apiArguments.setMaxRedirects(null);
+            ReflectionTestUtils.setField(apiArguments, "readTimeout", originalReadTimeout);
+            apiArguments.setCallTimeout(originalCallTimeout);
+            serviceCaller.initHttpClient();
+        }
+    }
+
+    @Test
+    void shouldMeasureResponseTimeToHeadersWithoutFinalBodyDelay() throws IOException {
+        String originalServer = apiArguments.getServer();
+        try (ServerSocket server = new ServerSocket(0)) {
+            Thread serverThread = new Thread(() -> {
+                try (Socket socket = server.accept()) {
+                    BufferedReader reader = new BufferedReader(
+                            new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+                    String line;
+                    while ((line = reader.readLine()) != null && !line.isEmpty()) {
+                        // consume headers
+                    }
+                    OutputStream out = socket.getOutputStream();
+                    out.write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\n\r\n"
+                            .getBytes(StandardCharsets.UTF_8));
+                    out.flush();
+                    Thread.sleep(600);
+                    out.write("{\"ok\":true}".getBytes(StandardCharsets.UTF_8));
+                    out.flush();
+                } catch (IOException | InterruptedException _) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            serverThread.setDaemon(true);
+            serverThread.start();
+
+            apiArguments.setServer("http://localhost:" + server.getLocalPort());
+            apiArguments.setFollowRedirects(null);
+            apiArguments.setMaxRedirects(null);
+            serviceCaller.initHttpClient();
+            serviceCaller.initRateLimiter();
+
+            CatsResponse response = serviceCaller.call(ServiceData.builder()
+                    .relativePath("/delayed-body")
+                    .contractPath("/delayed-body")
+                    .httpMethod(HttpMethod.GET)
+                    .headers(Set.of())
+                    .contentType("application/json")
+                    .build());
+
+            Assertions.assertThat(response.getResponseCode()).isEqualTo(200);
+            Assertions.assertThat(response.getBody()).isEqualTo("{\"ok\":true}");
+            Assertions.assertThat(response.getResponseTimeInMs()).isLessThan(300L);
+        } finally {
+            apiArguments.setServer(originalServer);
+            serviceCaller.initHttpClient();
+        }
     }
 
     private List<Long> configureInstantRetryPolicy() {

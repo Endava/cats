@@ -197,6 +197,12 @@
                     <div class="response-detail"><span>Body capture</span><strong>Truncated at {{response.capturedBodyBytes}} bytes</strong></div>
                     <div class="response-detail"><span>Declared length</span><strong>{{response.declaredContentLengthDisplay}}</strong></div>
                     {{/response.bodyTruncated}}
+                    {{#response.hasRedirectStopReason}}
+                    <div class="response-detail"><span>Redirect status</span><strong>{{response.redirectStopReasonDisplay}}</strong></div>
+                    {{/response.hasRedirectStopReason}}
+                    {{#response.hasRedirectChain}}
+                    <div class="response-detail"><span>Redirects followed</span><strong>{{#response.formattedRedirectChain}}<div>{{.}}</div>{{/response.formattedRedirectChain}}</strong></div>
+                    {{/response.hasRedirectChain}}
                     <div class="response-detail"><span>Words</span><strong>{{response.numberOfWordsInResponse}}</strong></div>
                     <div class="response-detail"><span>Lines</span><strong>{{response.numberOfLinesInResponse}}</strong></div>
                 </div>
@@ -267,6 +273,12 @@
                 <div class="response-detail"><span>Body capture</span><strong>Truncated at {{response.capturedBodyBytes}} bytes</strong></div>
                 <div class="response-detail"><span>Declared length</span><strong>{{response.declaredContentLengthDisplay}}</strong></div>
                 {{/response.bodyTruncated}}
+                {{#response.hasRedirectStopReason}}
+                <div class="response-detail"><span>Redirect status</span><strong>{{response.redirectStopReasonDisplay}}</strong></div>
+                {{/response.hasRedirectStopReason}}
+                {{#response.hasRedirectChain}}
+                <div class="response-detail"><span>Redirects followed</span><strong>{{#response.formattedRedirectChain}}<div>{{.}}</div>{{/response.formattedRedirectChain}}</strong></div>
+                {{/response.hasRedirectChain}}
                 <div class="response-detail"><span>Words</span><strong>{{response.numberOfWordsInResponse}}</strong></div>
                 <div class="response-detail"><span>Lines</span><strong>{{response.numberOfLinesInResponse}}</strong></div>
             </div>

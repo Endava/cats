@@ -103,6 +103,8 @@ final class LiveClusterVerifier {
                     "A status-only replay cannot verify this response check; re-run CATS against the original contract.";
             case "RATE_LIMITED", "RESPONSE_TRUNCATED", "TRANSPORT_FAILURE", "CALL_TIMEOUT", "RESPONSE_TIME_LIMIT", "NON_HTTP_RESULT" ->
                     "Re-run CATS after resolving the recorded execution limit or transport failure; a status-only replay cannot establish the original test verdict.";
+            case "REDIRECT_LOOP", "MAX_REDIRECTS_EXCEEDED" ->
+                    "Re-run CATS with --followRedirects after fixing the redirect loop or hop chain; a single non-redirecting replay cannot verify a multi-hop chain.";
             default -> "Contract drift cannot be proven by a live replay; re-run CATS against the updated contract.";
         };
     }

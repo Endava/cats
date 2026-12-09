@@ -158,4 +158,37 @@ class ApiArgumentsTest {
         args.validateValidServer(null, null);
         Assertions.assertThat(args.getServer()).isEqualTo("http://api.com");
     }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("redirectOptionCombinations")
+    void shouldResolveEffectiveMaxRedirects(String description, String[] cliArgs, int expectedMaxRedirects) {
+        ApiArguments args = new ApiArguments();
+        new CommandLine(args).parseArgs(cliArgs);
+
+        Assertions.assertThat(args.getEffectiveMaxRedirects()).isEqualTo(expectedMaxRedirects);
+        Assertions.assertThat(args.isFollowRedirectsEnabled()).isEqualTo(expectedMaxRedirects > 0);
+    }
+
+    private static Stream<Arguments> redirectOptionCombinations() {
+        return Stream.of(
+                Arguments.of("default disables redirects", new String[]{}, 0),
+                Arguments.of("--followRedirects enables default hop cap", new String[]{"--followRedirects"}, ApiArguments.DEFAULT_MAX_REDIRECTS),
+                Arguments.of("--followRedirects with explicit --maxRedirects", new String[]{"--followRedirects", "--maxRedirects", "3"}, 3),
+                Arguments.of("--maxRedirects positive enables redirects", new String[]{"--maxRedirects", "4"}, 4),
+                Arguments.of("--maxRedirects 0 overrides --followRedirects", new String[]{"--followRedirects", "--maxRedirects", "0"}, 0),
+                Arguments.of("--no-followRedirects overrides --maxRedirects", new String[]{"--maxRedirects", "5", "--no-followRedirects"}, 0)
+        );
+    }
+
+    @Test
+    void shouldRejectNegativeMaxRedirects() {
+        CommandLine.Model.CommandSpec spec = Mockito.mock(CommandLine.Model.CommandSpec.class);
+        Mockito.when(spec.commandLine()).thenReturn(Mockito.mock(CommandLine.class));
+        ApiArguments args = new ApiArguments();
+        args.setMaxRedirects(-1);
+
+        Assertions.assertThatThrownBy(() -> args.validateResponseLimits(spec))
+                .isInstanceOf(CommandLine.ParameterException.class)
+                .hasMessageContaining("maxRedirects");
+    }
 }

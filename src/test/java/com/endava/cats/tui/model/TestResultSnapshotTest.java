@@ -4,6 +4,8 @@ import com.endava.cats.args.ReportingArguments;
 import com.endava.cats.model.CatsRequest;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.CatsTestCase;
+import com.endava.cats.model.RedirectHop;
+import com.endava.cats.model.RedirectStopReason;
 import com.endava.cats.model.RequestTarget;
 import com.endava.cats.model.ResourceCorrelation;
 import com.endava.cats.util.KeyValuePair;
@@ -81,6 +83,26 @@ class TestResultSnapshotTest {
 
         assertThat(snapshot.request().headers()).containsExactly(new TestResultSnapshot.HeaderSnapshot("Authorization", "Basic Y2F0czpjYXRz"));
     }
+
+    @Test
+    void shouldCarryFormattedRedirectChainAndStopReasonIntoSnapshot() {
+        CatsTestCase testCase = new CatsTestCase();
+        testCase.setTestId("Test 4");
+        testCase.setRequest(CatsRequest.builder().httpMethod("GET").url("http://api.test/a").headers(List.of()).maxRedirects(4).build());
+        testCase.setResponse(CatsResponse.builder()
+                .responseCode(302)
+                .headers(List.of(new KeyValuePair<>("Location", "https://evil.test/steal")))
+                .redirectChain(List.of(new RedirectHop(301, "GET", "http://api.test/a", "/b")))
+                .redirectStopReason(RedirectStopReason.CROSS_ORIGIN_BLOCKED)
+                .build());
+
+        TestResultSnapshot snapshot = TestResultSnapshot.from(testCase, automaticMasks());
+
+        assertThat(snapshot.replayCommand()).isEqualTo("cats replay Test4 --followRedirects --maxRedirects 4");
+        assertThat(snapshot.response().redirectChain()).containsExactly("301 GET http://api.test/a -> /b");
+        assertThat(snapshot.response().redirectStopReason()).isEqualTo("Cross-origin redirect blocked");
+    }
+
     private static ReportingArguments explicitMasks(String name) {
         ReportingArguments arguments = new ReportingArguments();
         ReflectionTestUtils.setField(arguments, "maskHeaders", Set.of(name));

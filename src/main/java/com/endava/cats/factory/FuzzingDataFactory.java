@@ -1299,12 +1299,20 @@ public class FuzzingDataFactory {
             }
             Content content = apiResponse.getContent();
             if (content == null || content.isEmpty()) {
+                if (is3xxResponseKey(responseCode)) {
+                    responses.put(responseCode, List.of());
+                    continue;
+                }
                 content = buildDefaultContent();
             }
             responses.put(responseCode, new ArrayList<>(content.keySet()));
         }
 
         return responses;
+    }
+
+    private static boolean is3xxResponseKey(String responseCode) {
+        return responseCode != null && responseCode.length() == 3 && responseCode.charAt(0) == '3';
     }
 
     /**

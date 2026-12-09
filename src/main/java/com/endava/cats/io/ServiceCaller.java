@@ -24,6 +24,8 @@ import com.endava.cats.io.util.MultipartEncoder;
 import com.endava.cats.model.CatsRequest;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.QueryParameterSerialization;
+import com.endava.cats.model.RedirectHop;
+import com.endava.cats.model.RedirectStopReason;
 import com.endava.cats.model.RequestTarget;
 import com.endava.cats.model.ResourceCorrelation;
 import com.endava.cats.pool.RuntimeResourcePool;
@@ -48,6 +50,7 @@ import com.endava.cats.logging.PrettyLoggerFactory;
 import jakarta.annotation.PostConstruct;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
+import okhttp3.Call;
 import okhttp3.ConnectionPool;
 import okhttp3.Headers;
 import okhttp3.HttpUrl;
@@ -90,6 +93,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.StringTokenizer;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.LongStream;
@@ -185,6 +189,8 @@ public class ServiceCaller {
                     .writeTimeout(apiArguments.getWriteTimeout(), TimeUnit.SECONDS)
                     .connectionPool(new ConnectionPool(10, 15, TimeUnit.MINUTES))
                     .retryOnConnectionFailure(true)
+                    .followRedirects(false)
+                    .followSslRedirects(false)
                     .protocols(processingArguments.isHttp2PriorKnowledge() ? List.of(Protocol.H2_PRIOR_KNOWLEDGE) : List.of(Protocol.HTTP_2, Protocol.HTTP_1_1));
 
             if (authArguments.isMutualTls() || authArguments.isInsecure()) {
@@ -300,6 +306,8 @@ public class ServiceCaller {
                 .omitRequestBody(!sendBody)
                 .preserveContentType(preserveContentType)
                 .expectsRateLimit(data.isExpectsRateLimit())
+                .redirectOnlyOperation(data.isRedirectOnlyOperation())
+                .maxRedirects(data.isRedirectOnlyOperation() ? 0 : apiArguments.getEffectiveMaxRedirects())
                 .build();
 
         long startTime = System.currentTimeMillis();
@@ -351,13 +359,20 @@ public class ServiceCaller {
         } catch (IOException | IllegalStateException e) {
             this.discardRuntimeCorrelations(resolvedRequest);
             long duration = System.currentTimeMillis() - startTime;
+            List<RedirectHop> partialRedirectChain = List.of();
+            Exception rootCause = e;
+            if (e instanceof HttpRedirectHandler.RedirectHopException hopException) {
+                partialRedirectChain = hopException.getRedirectChain();
+                rootCause = hopException.getCause();
+            }
 
-            CatsResponse.ExceptionalResponse exceptionalResponse = CatsResponse.getResponseByException(e);
+            CatsResponse.ExceptionalResponse exceptionalResponse = CatsResponse.getResponseByException(rootCause);
 
             CatsResponse catsResponse = CatsResponse.builder()
                     .body(exceptionalResponse.responseBody()).httpMethod(catsRequest.getHttpMethod())
                     .responseTimeInMs(duration).responseCode(exceptionalResponse.responseCode())
                     .declaredContentLength(-1).responseBodyLimit(apiArguments.getMaxResponseBytes())
+                    .redirectChain(partialRedirectChain.isEmpty() ? null : partialRedirectChain)
                     .jsonBody(JsonUtils.parseAsJsonElement(exceptionalResponse.responseBody()))
                     .responseValidationField(data.getResponseValidationFields()
                             .stream().findAny().map(el -> el.substring(el.lastIndexOf("#") + 1)).orElse(null))
@@ -1062,25 +1077,52 @@ public class ServiceCaller {
     }
 
     private CatsResponse executeOnce(Request request, CatsRequest catsRequest, Set<String> responseValidationFields) throws IOException {
-        acquireRateLimitPermit();
-        long startTime = System.currentTimeMillis();
-        testCaseListener.recordRequestAttempt();
-        try (Response response = okHttpClient.newCall(request).execute()) {
-            long endTime = System.currentTimeMillis();
-
+        AtomicLong networkTimeNanos = new AtomicLong();
+        int maxRedirects = catsRequest.isRedirectOnlyOperation() ? 0 : apiArguments.getEffectiveMaxRedirects();
+        HttpRedirectHandler.RedirectExecution execution = HttpRedirectHandler.execute(
+                request, maxRedirects, apiArguments.getCallTimeout(),
+                () -> TimeUnit.NANOSECONDS.toMillis(networkTimeNanos.get()),
+                networkTimeNanos::addAndGet,
+                (hopRequest, remainingTimeoutMillis) -> executeSingleHop(hopRequest, remainingTimeoutMillis, networkTimeNanos));
+        try (Response response = execution.finalResponse()) {
+            long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(networkTimeNanos.get());
             CatsResponse.CatsResponseBuilder catsResponseBuilder = this.populateCatsResponseFromHttpResponse(response);
+
             CatsResponse catsResponse = catsResponseBuilder.httpMethod(catsRequest.getHttpMethod())
-                    .responseTimeInMs(endTime - startTime)
+                    .responseTimeInMs(elapsedMillis)
                     .path(catsRequest.getUrl())
+                    .redirectChain(execution.redirectChain().isEmpty() ? null : execution.redirectChain())
+                    .redirectStopReason(execution.stopReason() == RedirectStopReason.NONE ? null : execution.stopReason())
                     .responseValidationField(responseValidationFields.stream().findAny()
                             .map(el -> el.substring(el.lastIndexOf("#") + 1)).orElse(null))
                     .build();
 
             logger.complete("Protocol: {}, Method: {}, ResponseCode: {}, ResponseTimeInMs: {}, ResponseLength: {}, ResponseWords: {}, ResponseLines: {}",
-                    response.protocol(), catsResponse.getHttpMethod(), catsResponse.responseCodeAsString(), endTime - startTime,
+                    response.protocol(), catsResponse.getHttpMethod(), catsResponse.responseCodeAsString(), elapsedMillis,
                     catsResponse.getContentLengthInBytes(), catsResponse.getNumberOfWordsInResponse(), catsResponse.getNumberOfLinesInResponse());
 
             return catsResponse;
+        } catch (IOException e) {
+            if (!execution.redirectChain().isEmpty()) {
+                throw new HttpRedirectHandler.RedirectHopException(e, execution.redirectChain());
+            }
+            throw e;
+        }
+    }
+
+    private Response executeSingleHop(Request hopRequest, long remainingTimeoutMillis,
+                                      AtomicLong networkTimeNanos) throws IOException {
+        acquireRateLimitPermit();
+        testCaseListener.recordRequestAttempt();
+        Call call = okHttpClient.newCall(hopRequest);
+        if (remainingTimeoutMillis > 0L) {
+            call.timeout().timeout(remainingTimeoutMillis, TimeUnit.MILLISECONDS);
+        }
+        long hopStartNanos = System.nanoTime();
+        try {
+            return call.execute();
+        } finally {
+            networkTimeNanos.addAndGet(System.nanoTime() - hopStartNanos);
         }
     }
 

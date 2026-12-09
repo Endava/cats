@@ -108,6 +108,17 @@ public interface ResponseCodeFamily {
     }
 
     /**
+     * Checks if the provided integer code is an HTTP redirection status code ({@code 301}, {@code 302}, {@code 303},
+     * {@code 307}, or {@code 308}, excluding {@code 304 Not Modified} and {@code 300 Multiple Choices}).
+     *
+     * @param code The integer response code to check.
+     * @return {@code true} if the code is a standard HTTP redirect code.
+     */
+    static boolean isRedirectCode(int code) {
+        return code == 301 || code == 302 || code == 303 || code == 307 || code == 308;
+    }
+
+    /**
      * Checks if the provided integer code corresponds to a 4xx HTTP response status code.
      *
      * @param code The integer response code to check.

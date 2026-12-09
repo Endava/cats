@@ -267,6 +267,12 @@ public class CatsTestReport {
             if (lower.contains("response time")) {
                 return "PERFORMANCE_THRESHOLD_EXCEEDED";
             }
+            if (lower.contains("redirect loop")) {
+                return "REDIRECT_LOOP";
+            }
+            if (lower.contains("max redirects") || lower.contains("redirect")) {
+                return "MAX_REDIRECTS_EXCEEDED";
+            }
             return "ASSERTION_FAILURE";
         }
 

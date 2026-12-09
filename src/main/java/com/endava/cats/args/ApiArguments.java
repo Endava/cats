@@ -69,6 +69,18 @@ public class ApiArguments {
             defaultValue = "10485760")
     private long maxResponseBytes = 10485760;
 
+    public static final int DEFAULT_MAX_REDIRECTS = 10;
+
+    @Setter
+    @CommandLine.Option(names = {"--followRedirects"}, negatable = true, fallbackValue = "true",
+            description = "Follow same-origin HTTP redirects (301, 302, 303, 307, 308) up to --maxRedirects hops. Cross-host redirects and HTTPS-to-HTTP downgrades are never followed. Default: @|bold,underline false|@")
+    private Boolean followRedirects;
+
+    @Setter
+    @CommandLine.Option(names = {"--maxRedirects"},
+            description = "Maximum number of same-origin HTTP redirects to follow per request. Setting a positive value enables redirect following unless --no-followRedirects is supplied; 0 disables redirects. Default: @|bold,underline 0|@ (or @|bold,underline 10|@ when --followRedirects is set)")
+    private Integer maxRedirects;
+
     @CommandLine.Option(names = {"--userAgent"},
             description = "The user agent to be set in the User-Agent HTTP header. Default: @|bold,underline cats/${app.version}|@")
     private String userAgent;
@@ -135,6 +147,33 @@ public class ApiArguments {
         if (maxRetryAfterInSec < 0) {
             throw new CommandLine.ParameterException(spec.commandLine(), "--maxRetryAfterInSec must be 0 or greater");
         }
+        if (maxRedirects != null && maxRedirects < 0) {
+            throw new CommandLine.ParameterException(spec.commandLine(), "--maxRedirects must be 0 or greater");
+        }
+    }
+
+    /**
+     * Computes the effective maximum number of same-origin redirects to follow per request.
+     *
+     * @return {@code 0} when redirects are disabled; otherwise the positive hop limit
+     */
+    public int getEffectiveMaxRedirects() {
+        if (Boolean.FALSE.equals(followRedirects)) {
+            return 0;
+        }
+        if (maxRedirects != null) {
+            return Math.max(0, maxRedirects);
+        }
+        return Boolean.TRUE.equals(followRedirects) ? DEFAULT_MAX_REDIRECTS : 0;
+    }
+
+    /**
+     * Checks whether same-origin redirect following is currently active.
+     *
+     * @return {@code true} when {@link #getEffectiveMaxRedirects()} is greater than zero
+     */
+    public boolean isFollowRedirectsEnabled() {
+        return getEffectiveMaxRedirects() > 0;
     }
 
     /**

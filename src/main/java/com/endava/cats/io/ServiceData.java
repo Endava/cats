@@ -106,6 +106,9 @@ public class ServiceData {
     /** Set when the test explicitly expects an HTTP 429 response and must not retry on rate limiting. */
     @Builder.Default
     private final boolean expectsRateLimit = false;
+    /** Set when the OpenAPI operation documents only 3xx redirect responses (no 2xx), so redirects are never auto-followed. */
+    @Builder.Default
+    private final boolean redirectOnlyOperation = false;
     /** Explicit override for whether the operation sends a request body (supports body-carrying GET/DELETE and body-less POST/PUT/PATCH). */
     private final Boolean sendsRequestBody;
     /** Optional WFC auth identity name to use for this call instead of the primary identity. */
@@ -154,6 +157,7 @@ public class ServiceData {
                 .parameterPropertyTypes(data.getParameterPropertyTypes() == null ? Map.of() : data.getParameterPropertyTypes())
                 .httpMethod(data.getMethod())
                 .sendsRequestBody(FuzzingData.sendsRequestBody(data))
+                .redirectOnlyOperation(data.isRedirectOnlyOperation())
                 .contentType(data.getFirstRequestContentType())
                 .acceptHeader(resolveAcceptHeader(data))
                 .pathParamsPayload(data.getPathParamsPayload());

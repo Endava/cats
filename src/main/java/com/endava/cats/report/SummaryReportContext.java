@@ -63,6 +63,7 @@ public final class SummaryReportContext {
     private final String qualityGateDescription;
     private final long randomSeed;
     private final String resourceReuseStatus;
+    private final String redirectPolicy;
     private final List<StopLimit> stopLimits;
     private final boolean hasStopLimits;
     private final List<ProcessingErrorEntry> processingErrors;
@@ -215,7 +216,12 @@ public final class SummaryReportContext {
                     .totalFuzzers(configuration.totalFuzzers())
                     .paths(configuration.pathsToRun())
                     .totalPaths(configuration.totalPaths())
-                    .profile(StringUtils.defaultIfBlank(configuration.profile(), "full"));
+                    .profile(StringUtils.defaultIfBlank(configuration.profile(), "full"))
+                    .redirectPolicy(configuration.maxRedirects() > 0
+                            ? "Same-origin (max %d hops)".formatted(configuration.maxRedirects())
+                            : "Disabled (default)");
+        } else {
+            builder.redirectPolicy("Disabled (default)");
         }
         return builder.build();
     }

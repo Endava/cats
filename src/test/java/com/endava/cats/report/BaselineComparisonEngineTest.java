@@ -104,7 +104,7 @@ class BaselineComparisonEngineTest {
 
     @Test
     void shouldReportAbsentFuzzersAsNotComparableInBothDirections() {
-        CatsTestReport absent = CatsTestReport.builder().problemKeyVersion(1).problems(List.of())
+        CatsTestReport absent = CatsTestReport.builder().problemKeyVersion(Problem.KEY_VERSION).problems(List.of())
                 .testCases(List.of(ComparisonFixtures.ran("HappyPath"))).build();
         Problem found = problem("a", ProblemKind.SERVER_ERROR, 1);
         Assertions.assertThat(compare(absent, report(found), false).notComparable()).hasSize(1);
@@ -180,7 +180,7 @@ class BaselineComparisonEngineTest {
     }
 
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(ints = {0, -1, 2})
+    @org.junit.jupiter.params.provider.ValueSource(ints = {0, -1, 1, 3})
     void shouldRejectOtherVersionsOnEitherSide(int version) {
         var old = CatsTestReport.builder().problemKeyVersion(version).problems(List.of()).testCases(List.of()).build();
         Assertions.assertThatThrownBy(() -> compare(old, report(), false))
@@ -197,7 +197,7 @@ class BaselineComparisonEngineTest {
         java.nio.file.Files.writeString(file, "{\"testCases\":[],\"problems\":[]}");
         Assertions.assertThatThrownBy(() -> BaselineComparisonEngine.loadReport(file))
                 .isInstanceOf(com.endava.cats.exception.UnsupportedReportException.class)
-                .hasMessageContaining("problemKeyVersion 0, expected 1");
+                .hasMessageContaining("problemKeyVersion 0, expected " + Problem.KEY_VERSION);
     }
 
     private static Problem accepted(List<Problem.FieldCount> fields) {

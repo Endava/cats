@@ -85,6 +85,22 @@ class ProblemKeyTest {
     }
 
     @Test
+    void shouldCollapseUnexpected3xxRedirectsAcrossFuzzersIntoSingleStatusCodeProblem() {
+        List<CatsTestCaseSummary> tests = List.of(
+                test(1).error().reason("Unexpected behaviour 302", 302).fuzzer("HappyPath").build(),
+                test(2).error().reason("Unexpected behaviour 302", 302).fuzzer("NullValuesInFields").build(),
+                test(3).error().reason("Unexpected behaviour 302", 302).fuzzer("BypassAuthentication").build());
+
+        List<Problem> problems = ProblemCatalog.build(tests, SCHEMAS);
+
+        Assertions.assertThat(problems).singleElement().satisfies(problem -> {
+            Assertions.assertThat(problem.kind()).isEqualTo(ProblemKind.STATUS_CODE);
+            Assertions.assertThat(problem.title()).isEqualTo("Unexpected behaviour: 302");
+            Assertions.assertThat(problem.testCount()).isEqualTo(3);
+        });
+    }
+
+    @Test
     void shouldKeySchemaMismatchesByTheDeclaredSchemaWithTheViolationsAsVariants() {
         String velocity = "Response does NOT match expected result. Validation errors: $: no matching schema found for discriminator value 'VELOCITY'";
         String nulls = "Response does NOT match expected result. Validation errors: $.name: null found, string expected";

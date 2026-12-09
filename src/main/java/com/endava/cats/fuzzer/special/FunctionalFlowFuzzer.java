@@ -1397,7 +1397,7 @@ public class FunctionalFlowFuzzer implements Fuzzer {
     private void evaluateAndReportStepResult(FunctionalFlowStep step, FuzzingData data, String requestPayload,
                                              CatsResponse response, ResponseCodeFamily expectedCodeFamily) {
         FunctionalFlowExpectation expect = step.expect();
-        if (response.isRateLimited() || response.isBodyTruncated()) {
+        if (response.isRateLimited() || response.isBodyTruncated() || response.isRedirectLimitOrLoop()) {
             testCaseListener.reportResult(logger, data, response, expectedCodeFamily, expect.matchesSchema(), true);
             return;
         }

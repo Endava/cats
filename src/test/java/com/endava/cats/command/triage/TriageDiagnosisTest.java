@@ -4,6 +4,7 @@ import com.endava.cats.model.ExpectedResponse;
 import com.endava.cats.model.FindingConfidence;
 import com.endava.cats.model.Problem;
 import com.endava.cats.util.JsonUtils;
+import com.endava.cats.util.KeyValuePair;
 import io.quarkus.test.junit.QuarkusTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -45,6 +46,8 @@ class TriageDiagnosisTest {
             "200|XSS payload accepted without validation|4XX|SECURITY_REVIEW|output encoding",
             "200|XSS payload reflected in response|4XX|SECURITY_REVIEW|executable XSS",
             "200|Unexpected response code: 200|4XX|VALIDATION_BYPASS_2XX|constraint tested",
+            "302|Redirect loop detected|2XX|REDIRECT_LOOP|routing cycle",
+            "302|Max redirects exceeded|2XX|MAX_REDIRECTS_EXCEEDED|--maxRedirects",
             "422|Unexpected response code: 422|405|CONTRACT_MISMATCH|validation order"
     }, delimiter = '|')
     void shouldTieTheNextCheckToTheRecordedFailure(int code, String reason, String expected, String category, String nextCheck) {
@@ -104,6 +107,53 @@ class TriageDiagnosisTest {
         assertThat(verification.status()).isEqualTo("INCONCLUSIVE");
         assertThat(verification.note()).contains("response check");
         assertThat(verification.statusCode()).isNull();
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "http://api.test/orders|/WebGoat/login|Do not use --followRedirects",
+            "http://api.test/items|/items/|--followRedirects",
+            "http://api.test/items|https://api.test/items|Update --server",
+            "http://api.test/items|https://evil.test/phish|never follows cross-host"
+    })
+    void shouldTailorUnexpected3xxRedirectTriageDiagnosisByLocationTarget(String reqUrl, String location, String expectedAdvice) {
+        TriageTestCase test = sample(302, "Unexpected behaviour 302", "2XX");
+        test.testCase().getRequest().setUrl(reqUrl);
+        test.testCase().setResponse(test.testCase().getResponse().toBuilder()
+                .headers(List.of(new KeyValuePair<>("Location", location)))
+                .build());
+
+        ClusterClassification result = classifier().classify(candidate(test));
+
+        assertThat(result.category()).isEqualTo("UNEXPECTED_REDIRECT_3XX");
+        assertThat(result.remediation()).contains(expectedAdvice);
+    }
+
+    @Test
+    void shouldExplainRedirectLoopVerificationLimitation() {
+        TriageTestCase test = sample(302, "Redirect loop detected", "2XX");
+        ClusterClassification result = classifier().classify(candidate(test));
+
+        LiveClusterVerifier.Verification verification = new LiveClusterVerifier(null, Map.of(), _ -> null).verify(result, test);
+
+        assertThat(result.category()).isEqualTo("REDIRECT_LOOP");
+        assertThat(verification.status()).isEqualTo("INCONCLUSIVE");
+        assertThat(verification.note()).contains("--followRedirects");
+    }
+
+    @Test
+    void shouldExplainBrowserLoginRedirectForBypassAuthenticationFuzzer() {
+        TriageTestCase test = sample(302, "Unexpected behaviour 302", "401, 403");
+        test.testCase().setFuzzer("BypassAuthentication");
+        test.testCase().getRequest().setUrl("http://api.test/admin");
+        test.testCase().setResponse(test.testCase().getResponse().toBuilder()
+                .headers(List.of(new KeyValuePair<>("Location", "/login")))
+                .build());
+
+        ClusterClassification result = classifier().classify(candidate(test));
+
+        assertThat(result.category()).isEqualTo("UNEXPECTED_REDIRECT_3XX");
+        assertThat(result.remediation()).contains("unauthenticated probe").doesNotContain("Configure valid credentials");
     }
 
     @ParameterizedTest

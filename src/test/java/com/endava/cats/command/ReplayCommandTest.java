@@ -11,6 +11,7 @@ import com.endava.cats.io.util.MultipartEncoder;
 import com.endava.cats.model.CatsRequest;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.CatsTestCase;
+import com.endava.cats.model.ExpectedResponse;
 import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.report.TestReportsGenerator;
 import com.endava.cats.util.KeyValuePair;
@@ -29,6 +30,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mockito;
 import org.springframework.test.util.ReflectionTestUtils;
 import picocli.CommandLine;
@@ -608,10 +610,8 @@ class ReplayCommandTest {
         Assertions.assertThat(replayCommand.getExitCode()).isEqualTo(CommandLine.ExitCode.OK);
 
         Mockito.verify(serviceCaller, Mockito.times(3)).callService(Mockito.any(), Mockito.anySet());
-        Mockito.verify(replayLog).star("Total tests replayed: {}", 3);
-        Mockito.verify(replayLog).star("Unchanged (same response code): {}", 1);
-        Mockito.verify(replayLog).complete("Improved (better response): {}", 1);
-        Mockito.verify(replayLog).error("Regressed (worse response): {}", 1);
+        Mockito.verify(replayLog).noFormat(Mockito.eq("{}{}{}"), Mockito.contains("Replay summary"), Mockito.any(), Mockito.contains("3 tests"));
+        Mockito.verify(replayLog).noFormat(Mockito.argThat(msg -> msg.contains("1 improved") && msg.contains("1 unchanged") && msg.contains("1 regressed")));
     }
 
     @Test
@@ -707,6 +707,180 @@ class ReplayCommandTest {
         Assertions.assertThat(curlCommand)
                 .startsWith("printf '%s' '" + Base64.getEncoder().encodeToString(encoded.body()) + "' | base64 --decode | curl -i -X POST ")
                 .endsWith(" --data-binary @- 'http://localhost/upload'");
+    }
+
+    @Test
+    void shouldForwardRedirectOptionsToApiArguments() {
+        ReflectionTestUtils.setField(replayCommand, "followRedirects", true);
+        ReflectionTestUtils.setField(replayCommand, "maxRedirects", 4);
+
+        ReflectionTestUtils.invokeMethod(replayCommand, "configureRuntimeEnvironment");
+
+        Mockito.verify(replayCommand.apiArguments).setFollowRedirects(true);
+        Mockito.verify(replayCommand.apiArguments).setMaxRedirects(4);
+        Mockito.verify(replayCommand.apiArguments).validateResponseLimits(Mockito.any());
+    }
+
+    @Test
+    void shouldPreserveRedirectOnlyPolicyAndCompareOldVsNewResponseBeforeWritingOutput(@TempDir Path outDir) throws Exception {
+        CatsTestCase original = new CatsTestCase();
+        original.setTestId("Test 5");
+        original.setResult("success");
+        original.recordExpectedResponse(new ExpectedResponse(List.of("302")));
+        original.setRequest(CatsRequest.builder().httpMethod("GET").url("http://localhost/short/1")
+                .headers(List.of()).redirectOnlyOperation(true).build());
+        original.setResponse(CatsResponse.builder().responseCode(302).body("").headers(List.of()).build());
+        Path inputFile = tempDir.resolve("Test5.json");
+        Files.writeString(inputFile, JsonUtils.GSON.toJson(original));
+
+        replayCommand.tests = new String[]{inputFile.toString()};
+        ReflectionTestUtils.setField(replayCommand, "outputReportFolder", outDir.toString());
+        Mockito.when(replayCommand.authArguments.getDynamicVariablesContext()).thenReturn(Map.of());
+        CatsResponse live200 = CatsResponse.builder().responseCode(200).body("{}").jsonBody(JsonParser.parseString("{}")).headers(List.of()).build();
+        Mockito.when(serviceCaller.callService(Mockito.any(), Mockito.anySet())).thenReturn(live200);
+
+        ReplayCommand spyReplay = Mockito.spy(replayCommand);
+        spyReplay.run();
+
+        ArgumentCaptor<CatsRequest> reqCaptor = ArgumentCaptor.forClass(CatsRequest.class);
+        Mockito.verify(serviceCaller).callService(reqCaptor.capture(), Mockito.anySet());
+        Assertions.assertThat(reqCaptor.getValue().isRedirectOnlyOperation()).isTrue();
+        InOrder order = Mockito.inOrder(spyReplay);
+        order.verify(spyReplay).showResponseCodesDifferences(Mockito.any(), Mockito.eq(live200));
+        order.verify(spyReplay).writeTestJsonsIfSupplied(Mockito.any(), Mockito.eq(live200));
+    }
+
+    @Test
+    void shouldNotOverrideRecordedFalseRedirectOnlyPolicyWhenTestExpected302() throws Exception {
+        CatsTestCase mixedOp = new CatsTestCase();
+        mixedOp.setTestId("Test 6");
+        mixedOp.setResult("success");
+        mixedOp.recordExpectedResponse(new ExpectedResponse(List.of("302")));
+        mixedOp.setRequest(CatsRequest.builder().httpMethod("GET").url("http://localhost/mixed")
+                .headers(List.of()).redirectOnlyOperation(false).build());
+        mixedOp.setResponse(CatsResponse.builder().responseCode(200).body("{}").headers(List.of()).build());
+        Path inputFile = tempDir.resolve("Test6.json");
+        Files.writeString(inputFile, JsonUtils.GSON.toJson(mixedOp));
+
+        replayCommand.tests = new String[]{inputFile.toString()};
+        Mockito.when(replayCommand.authArguments.getDynamicVariablesContext()).thenReturn(Map.of());
+        Mockito.when(serviceCaller.callService(Mockito.any(), Mockito.anySet()))
+                .thenReturn(CatsResponse.builder().responseCode(200).body("{}").jsonBody(JsonParser.parseString("{}")).headers(List.of()).build());
+
+        replayCommand.run();
+
+        ArgumentCaptor<CatsRequest> reqCaptor = ArgumentCaptor.forClass(CatsRequest.class);
+        Mockito.verify(serviceCaller).callService(reqCaptor.capture(), Mockito.anySet());
+        Assertions.assertThat(reqCaptor.getValue().isRedirectOnlyOperation()).isFalse();
+    }
+
+    @Test
+    void shouldInheritRecordedMaxRedirectsOnReplayUnlessOverriddenOnCli() throws Exception {
+        CatsTestCase recordedLoop = new CatsTestCase();
+        recordedLoop.setTestId("Test 7");
+        recordedLoop.setResult("error");
+        recordedLoop.setRequest(CatsRequest.builder().httpMethod("GET").url("http://localhost/loop")
+                .headers(List.of()).maxRedirects(6).build());
+        recordedLoop.setResponse(CatsResponse.builder().responseCode(302).body("").headers(List.of()).build());
+        Path inputFile = tempDir.resolve("Test7.json");
+        Files.writeString(inputFile, JsonUtils.GSON.toJson(recordedLoop));
+
+        replayCommand.tests = new String[]{inputFile.toString()};
+        Mockito.when(replayCommand.authArguments.getDynamicVariablesContext()).thenReturn(Map.of());
+        Mockito.when(serviceCaller.callService(Mockito.any(), Mockito.anySet()))
+                .thenReturn(CatsResponse.builder().responseCode(302).body("").headers(List.of()).build());
+
+        replayCommand.run();
+
+        InOrder order = Mockito.inOrder(replayCommand.apiArguments, serviceCaller);
+        order.verify(replayCommand.apiArguments).setFollowRedirects(true);
+        order.verify(replayCommand.apiArguments).setMaxRedirects(6);
+        order.verify(serviceCaller).callService(Mockito.any(), Mockito.anySet());
+        order.verify(replayCommand.apiArguments).setFollowRedirects(null);
+        order.verify(replayCommand.apiArguments).setMaxRedirects(null);
+
+        Mockito.reset(replayCommand.apiArguments, serviceCaller);
+        ReflectionTestUtils.setField(replayCommand, "followRedirects", false);
+        Mockito.when(serviceCaller.callService(Mockito.any(), Mockito.anySet()))
+                .thenReturn(CatsResponse.builder().responseCode(302).body("").headers(List.of()).build());
+
+        replayCommand.run();
+
+        Mockito.verify(replayCommand.apiArguments).setFollowRedirects(false);
+        Mockito.verify(replayCommand.apiArguments, Mockito.never()).setFollowRedirects(true);
+    }
+
+    @Test
+    void shouldPersistOverriddenMaxRedirectsInExportedReplayTestCase(@TempDir Path outDir) throws Exception {
+        ApiArguments realApiArgs = new ApiArguments();
+        ReflectionTestUtils.setField(replayCommand, "apiArguments", realApiArgs);
+        ReflectionTestUtils.setField(replayCommand, "maxRedirects", 3);
+        ReflectionTestUtils.setField(replayCommand, "outputReportFolder", outDir.toString());
+
+        CatsTestCase original = new CatsTestCase();
+        original.setTestId("Test 8");
+        original.setResult("warn");
+        original.setRequest(CatsRequest.builder().httpMethod("GET").url("http://localhost/chain")
+                .headers(List.of()).maxRedirects(1).build());
+        original.setResponse(CatsResponse.builder().responseCode(302).body("").headers(List.of()).build());
+        Path inputFile = tempDir.resolve("Test8.json");
+        Files.writeString(inputFile, JsonUtils.GSON.toJson(original));
+
+        replayCommand.tests = new String[]{inputFile.toString()};
+        Mockito.when(replayCommand.authArguments.getDynamicVariablesContext()).thenReturn(Map.of());
+        Mockito.when(serviceCaller.callService(Mockito.any(), Mockito.anySet()))
+                .thenReturn(CatsResponse.builder().responseCode(200).body("{}").jsonBody(JsonParser.parseString("{}")).headers(List.of()).build());
+
+        replayCommand.run();
+
+        ArgumentCaptor<CatsTestCase> written = ArgumentCaptor.forClass(CatsTestCase.class);
+        Mockito.verify(testCaseListener).writeIndividualTestCase(written.capture());
+        Assertions.assertThat(written.getValue().getRequest().getMaxRedirects()).isEqualTo(3);
+        Assertions.assertThat(written.getValue().getCatsReplay()).isEqualTo("cats replay Test8 --followRedirects --maxRedirects 3");
+    }
+
+    @Test
+    void shouldInheritRecordedRedirectPolicyForStatefulPrerequisiteProducers(@TempDir Path reportDir) throws Exception {
+        CatsTestCase producer = new CatsTestCase();
+        producer.setTestId("Test 1");
+        producer.setResult("success");
+        producer.setContractPath("/orders");
+        producer.setPath("/orders");
+        producer.setRequest(CatsRequest.builder().httpMethod("POST").url("http://localhost/orders")
+                .payload("{}").headers(List.of()).maxRedirects(4).build());
+        producer.setResponse(CatsResponse.builder().responseCode(200).body("{\"id\":\"old-1\"}")
+                .jsonBody(JsonParser.parseString("{\"id\":\"old-1\"}")).headers(List.of()).build());
+        Files.writeString(reportDir.resolve("Test1.json"), JsonUtils.GSON.toJson(producer));
+
+        CatsTestCase consumer = new CatsTestCase();
+        consumer.setTestId("Test 2");
+        consumer.setResult("error");
+        consumer.setContractPath("/orders/{id}");
+        consumer.setPath("/orders/old-1");
+        consumer.setRequest(CatsRequest.builder().httpMethod("GET").url("http://localhost/orders/old-1")
+                .headers(List.of()).maxRedirects(0).build());
+        consumer.setResponse(CatsResponse.builder().responseCode(404).body("").headers(List.of()).build());
+        Path consumerFile = reportDir.resolve("Test2.json");
+        Files.writeString(consumerFile, JsonUtils.GSON.toJson(consumer));
+
+        replayCommand.tests = new String[]{consumerFile.toString()};
+        replayCommand.stateful = true;
+        Mockito.when(replayCommand.authArguments.getDynamicVariablesContext()).thenReturn(Map.of());
+        Mockito.when(serviceCaller.callService(Mockito.any(), Mockito.anySet()))
+                .thenReturn(CatsResponse.builder().responseCode(200).body("{\"id\":\"fresh-9\"}")
+                        .jsonBody(JsonParser.parseString("{\"id\":\"fresh-9\"}")).headers(List.of()).build())
+                .thenReturn(CatsResponse.builder().responseCode(200).body("{}")
+                        .jsonBody(JsonParser.parseString("{}")).headers(List.of()).build());
+
+        replayCommand.run();
+
+        InOrder order = Mockito.inOrder(replayCommand.apiArguments, serviceCaller);
+        order.verify(replayCommand.apiArguments).setFollowRedirects(true);
+        order.verify(replayCommand.apiArguments).setMaxRedirects(4);
+        order.verify(serviceCaller).callService(Mockito.argThat(req -> "POST".equals(req.getHttpMethod())), Mockito.anySet());
+        order.verify(replayCommand.apiArguments).setFollowRedirects(null);
+        order.verify(replayCommand.apiArguments).setMaxRedirects(null);
+        order.verify(serviceCaller).callService(Mockito.argThat(req -> "http://localhost/orders/fresh-9".equals(req.getUrl())), Mockito.anySet());
     }
 
     @Test

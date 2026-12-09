@@ -3,10 +3,13 @@ package com.endava.cats.auth.wfc;
 import com.endava.cats.annotations.DryRun;
 import com.endava.cats.args.ApiArguments;
 import com.endava.cats.args.AuthArguments;
+import com.endava.cats.args.ReportingArguments;
 import com.endava.cats.exception.CatsException;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.http.ResponseCodeFamily;
 import com.endava.cats.io.BoundedResponseBodyReader;
+import com.endava.cats.io.HttpRedirectHandler;
+import com.endava.cats.util.SensitiveDataPolicy;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.webfuzzing.commons.auth.Auth;
@@ -19,6 +22,7 @@ import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
+import okhttp3.Call;
 import okhttp3.HttpUrl;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
@@ -42,6 +46,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 /**
@@ -61,6 +66,7 @@ public class WfcAuthProvider {
     private final ObjectMapper jsonMapper = new ObjectMapper();
     private final AuthArguments authArguments;
     private final ApiArguments apiArguments;
+    private final ReportingArguments reportingArguments;
     private File loadedFile;
     private String loadedAuthName;
     private List<String> loadedAuthUsers = List.of();
@@ -89,13 +95,25 @@ public class WfcAuthProvider {
     /**
      * Creates a new WFC auth provider.
      *
+     * @param authArguments      auth arguments
+     * @param apiArguments       API arguments
+     * @param reportingArguments reporting arguments for header and URL masking
+     */
+    @Inject
+    public WfcAuthProvider(AuthArguments authArguments, ApiArguments apiArguments, ReportingArguments reportingArguments) {
+        this.authArguments = authArguments;
+        this.apiArguments = apiArguments;
+        this.reportingArguments = reportingArguments != null ? reportingArguments : new ReportingArguments();
+    }
+
+    /**
+     * Creates a new WFC auth provider with default reporting masking settings.
+     *
      * @param authArguments auth arguments
      * @param apiArguments  API arguments
      */
-    @Inject
     public WfcAuthProvider(AuthArguments authArguments, ApiArguments apiArguments) {
-        this.authArguments = authArguments;
-        this.apiArguments = apiArguments;
+        this(authArguments, apiArguments, new ReportingArguments());
     }
 
     /**
@@ -706,38 +724,77 @@ public class WfcAuthProvider {
         // Disable automatic redirect following for cookie logins so the Set-Cookie header on a 302 login
         // response is captured directly without making an unauthenticated follow-up request that could
         // overwrite the session cookie or mask a redirect to /login?error.
-        OkHttpClient clientToUse = Boolean.TRUE.equals(login.getExpectCookies())
+        boolean expectCookies = Boolean.TRUE.equals(login.getExpectCookies());
+        OkHttpClient clientToUse = expectCookies
                 ? okHttpClient.newBuilder().followRedirects(false).followSslRedirects(false).build()
                 : okHttpClient;
+        int loginMaxRedirects = resolveLoginMaxRedirects(expectCookies);
 
         logger.note("Running WFC Auth login for entry {} at {}", auth.getName(), loginUrl);
-        try (Response response = clientToUse.newCall(request).execute()) {
-            BoundedResponseBodyReader.CapturedBody capturedBody = BoundedResponseBodyReader.read(response, apiArguments.getMaxResponseBytes());
-            if (capturedBody.truncated()) {
-                throw new CatsException("WFC Auth login response exceeded --maxResponseBytes=" + apiArguments.getMaxResponseBytes());
-            }
-            String responseBody = capturedBody.body();
-            List<String> cookies = response.headers(SET_COOKIE);
-            boolean cookieRedirect = Boolean.TRUE.equals(login.getExpectCookies()) && login.getToken() == null
-                    && ResponseCodeFamily.is3xxCode(response.code()) && !cookies.isEmpty() && !isErrorRedirect(response);
-            if (!response.isSuccessful() && !cookieRedirect) {
-                throw new CatsException("WFC Auth login failed for entry %s with HTTP %s and body %s".formatted(auth.getName(), response.code(), responseBody));
-            }
+        try {
+            HttpRedirectHandler.RedirectExecution execution = HttpRedirectHandler.execute(
+                    request, loginMaxRedirects, apiArguments.getCallTimeout(),
+                    (hopRequest, remainingTimeoutMillis) -> executeLoginHop(clientToUse, hopRequest, remainingTimeoutMillis));
+            try (Response response = execution.finalResponse()) {
+                BoundedResponseBodyReader.CapturedBody capturedBody = BoundedResponseBodyReader.read(response, apiArguments.getMaxResponseBytes());
+                if (capturedBody.truncated()) {
+                    throw new CatsException("WFC Auth login response exceeded --maxResponseBytes=" + apiArguments.getMaxResponseBytes());
+                }
+                String responseBody = capturedBody.body();
+                List<String> cookies = response.headers(SET_COOKIE);
+                boolean cookieRedirect = expectCookies && login.getToken() == null
+                        && ResponseCodeFamily.is3xxCode(response.code()) && !cookies.isEmpty() && !isErrorRedirect(response);
+                if (!response.isSuccessful() && !cookieRedirect) {
+                    String locationNote = formatMaskedLocationNote(response);
+                    throw new CatsException("WFC Auth login failed for entry %s with HTTP %s%s and body %s"
+                            .formatted(auth.getName(), response.code(), locationNote, responseBody));
+                }
 
-            Map<String, String> headers = fixedHeaders(auth);
-            Map<String, String> queryParams = new LinkedHashMap<>();
+                Map<String, String> headers = fixedHeaders(auth);
+                Map<String, String> queryParams = new LinkedHashMap<>();
 
-            if (login.getToken() != null) {
-                addTokenCredential(login.getToken(), response, responseBody, headers, queryParams);
-            }
-            if (Boolean.TRUE.equals(login.getExpectCookies())) {
-                headers.put(COOKIE, extractCookieHeader(cookies, auth.getName()));
-            }
+                if (login.getToken() != null) {
+                    addTokenCredential(login.getToken(), response, responseBody, headers, queryParams);
+                }
+                if (expectCookies) {
+                    headers.put(COOKIE, extractCookieHeader(cookies, auth.getName()));
+                }
 
-            return new WfcCredentials(headers, queryParams);
+                return new WfcCredentials(headers, queryParams);
+            }
         } catch (IOException e) {
             throw new CatsException("WFC Auth login failed for entry " + auth.getName(), e);
         }
+    }
+
+    private static Response executeLoginHop(OkHttpClient client, Request hopRequest,
+                                            long remainingTimeoutMillis) throws IOException {
+        Call call = client.newCall(hopRequest);
+        if (remainingTimeoutMillis > 0L && call.timeout() != null) {
+            call.timeout().timeout(remainingTimeoutMillis, TimeUnit.MILLISECONDS);
+        }
+        return call.execute();
+    }
+
+    private int resolveLoginMaxRedirects(boolean expectCookies) {
+        if (expectCookies || Boolean.FALSE.equals(apiArguments.getFollowRedirects())) {
+            return 0;
+        }
+        Integer configured = apiArguments.getMaxRedirects();
+        if (configured != null) {
+            return Math.max(0, configured);
+        }
+        return ApiArguments.DEFAULT_MAX_REDIRECTS;
+    }
+
+    private String formatMaskedLocationNote(Response response) {
+        if (!ResponseCodeFamily.is3xxCode(response.code()) || StringUtils.isBlank(response.header(LOCATION))) {
+            return "";
+        }
+        String masked = reportingArguments.shouldMaskHeader(LOCATION)
+                ? SensitiveDataPolicy.REDACTED
+                : SensitiveDataPolicy.maskUrlPreservingPathForDisplay(response.header(LOCATION), reportingArguments);
+        return " (Location: " + masked + ")";
     }
 
     private boolean isErrorRedirect(Response response) {

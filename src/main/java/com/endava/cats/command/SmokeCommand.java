@@ -20,6 +20,7 @@ import com.endava.cats.logging.PrettyLoggerFactory;
 import io.quarkus.arc.Unremovable;
 import jakarta.inject.Inject;
 import lombok.Getter;
+import org.fusesource.jansi.Ansi;
 import picocli.CommandLine;
 
 import java.util.ArrayList;
@@ -110,7 +111,7 @@ public class SmokeCommand implements Runnable, CommandLine.IExitCodeGenerator {
             return;
         }
         if (catsCommand.isSkippedDueToNoSpecChanges()) {
-            lastReport = new SmokeReport(List.of(), 0, 0, 0, 0, 0, 0, 0, List.of(), "NO_CHANGES_DETECTED");
+            lastReport = new SmokeReport(List.of(), 0, 0, 0, 0, 0, 0, 0, 0, 0, List.of(), "NO_CHANGES_DETECTED");
             exitCode = parentExitCode;
             renderReport(lastReport);
             return;
@@ -153,6 +154,8 @@ public class SmokeCommand implements Runnable, CommandLine.IExitCodeGenerator {
         }
         List<OperationProbe> probes = List.copyOf(byOperation.values());
         int ok2xx = (int) probes.stream().filter(p -> ResponseCodeFamily.is2xxCode(p.statusCode())).count();
+        int redirects3xx = (int) probes.stream().filter(p -> ResponseCodeFamily.is3xxCode(p.statusCode())).count();
+        int redirectLoops = (int) probes.stream().filter(p -> p.diagnosis() != null && p.diagnosis().contains("Redirect loop detected")).count();
         int authErrors = (int) probes.stream().filter(p -> p.statusCode() == 401 || p.statusCode() == 403).count();
         int notFound404 = (int) probes.stream().filter(p -> p.statusCode() == 404).count();
         int validation4xx = (int) probes.stream()
@@ -164,8 +167,8 @@ public class SmokeCommand implements Runnable, CommandLine.IExitCodeGenerator {
                 .filter(p -> !ResponseCodeFamily.isValidCode(String.valueOf(p.statusCode())))
                 .count();
         List<String> unresolved = collectUnresolvedParameters();
-        String verdict = determineVerdict(probes.size(), ok2xx, authErrors, server5xx, ioErrors);
-        return new SmokeReport(probes, probes.size(), ok2xx, authErrors, notFound404,
+        String verdict = determineVerdict(probes.size(), ok2xx, redirectLoops, authErrors, server5xx, ioErrors);
+        return new SmokeReport(probes, probes.size(), ok2xx, redirects3xx, redirectLoops, authErrors, notFound404,
                 validation4xx, server5xx, ioErrors, unresolved, verdict);
     }
 
@@ -178,7 +181,22 @@ public class SmokeCommand implements Runnable, CommandLine.IExitCodeGenerator {
         String path = test.contractPath() != null ? test.contractPath() : test.path();
         int code = test.response() != null ? test.response().responseCode() : 0;
         long timeMs = test.response() != null ? test.response().responseTimeInMs() : 0;
-        return new OperationProbe(method, path, code, timeMs, diagnoseStatusCode(code));
+        String diagnosis = diagnoseStatusCode(code);
+        if (ResponseCodeFamily.is3xxCode(code) && test.response() != null) {
+            String stopReason = test.response().redirectStopReason();
+            if (stopReason != null && !stopReason.isBlank()) {
+                diagnosis = diagnosis + " (" + stopReason + ")";
+            }
+            String location = test.response().headers().stream()
+                    .filter(h -> "Location".equalsIgnoreCase(h.name()) && h.value() != null && !h.value().isBlank())
+                    .map(TestResultSnapshot.HeaderSnapshot::value)
+                    .findFirst()
+                    .orElse("");
+            if (!location.isEmpty()) {
+                diagnosis = diagnosis + " -> " + location;
+            }
+        }
+        return new OperationProbe(method, path, code, timeMs, diagnosis);
     }
 
     private static boolean shouldReplaceProbe(OperationProbe existing, int newCode) {
@@ -220,7 +238,7 @@ public class SmokeCommand implements Runnable, CommandLine.IExitCodeGenerator {
         return "I/O / Connection Error";
     }
 
-    private static String determineVerdict(int total, int ok2xx, int authErrors, int server5xx, int ioErrors) {
+    private static String determineVerdict(int total, int ok2xx, int redirectLoops, int authErrors, int server5xx, int ioErrors) {
         if (total == 0) {
             return "NO_OPERATIONS_EXECUTED";
         }
@@ -233,6 +251,9 @@ public class SmokeCommand implements Runnable, CommandLine.IExitCodeGenerator {
         if (server5xx > 0) {
             return "SERVER_CRASHES_DETECTED";
         }
+        if (redirectLoops > 0) {
+            return "REDIRECT_LOOPS_DETECTED";
+        }
         if (ok2xx > 0) {
             return "READY";
         }
@@ -243,7 +264,7 @@ public class SmokeCommand implements Runnable, CommandLine.IExitCodeGenerator {
         if (report.totalOperations() == 0 || report.ioErrors() > 0) {
             return CatsExitCode.RUNTIME_ERROR;
         }
-        if (report.server5xx() > 0 || report.authErrors() == report.totalOperations()) {
+        if (report.server5xx() > 0 || report.redirectLoops() > 0 || report.authErrors() == report.totalOperations()) {
             return CatsExitCode.FINDINGS;
         }
         return CatsExitCode.OK;
@@ -255,24 +276,80 @@ public class SmokeCommand implements Runnable, CommandLine.IExitCodeGenerator {
             return;
         }
         logger.noFormat("");
-        logger.noFormat(AnsiUtils.bold("=== CATS Smoke Check Diagnostic Report ==="));
-        logger.noFormat(String.format("%-8s %-44s %-8s %-9s %s", "METHOD", "PATH", "STATUS", "LATENCY", "DIAGNOSIS"));
-        logger.noFormat("-".repeat(92));
-        for (OperationProbe probe : report.operations()) {
-            logger.noFormat(String.format("%-8s %-44s %-8d %-9s %s",
-                    probe.method(), truncate(probe.path(), 44), probe.statusCode(),
-                    probe.responseTimeMs() + "ms", probe.diagnosis()));
+        logger.noFormat(AnsiUtils.bold("Smoke check"));
+        if (!report.operations().isEmpty()) {
+            logger.noFormat(AnsiUtils.dim("%-7s  %-44s  %-6s  %7s  %s".formatted("METHOD", "PATH", "STATUS", "LATENCY", "DIAGNOSIS")));
+            logger.noFormat(ConsoleUtils.hairline(Math.min(ConsoleUtils.getTerminalWidth(), 92)));
+            report.operations().forEach(this::renderProbeRow);
+            logger.noFormat("");
         }
-        logger.noFormat("-".repeat(92));
-        logger.noFormat(String.format(
-                "Summary: %d operations probed | 2XX OK: %d | Auth (401/403): %d | 404 Not Found: %d | 4XX Validation: %d | 5XX Crash: %d | I/O Errors: %d",
-                report.totalOperations(), report.ok2xx(), report.authErrors(),
-                report.notFound404(), report.validation4xx(), report.server5xx(), report.ioErrors()));
-        logger.noFormat("Verdict: " + AnsiUtils.bold(report.verdict()));
+        logger.noFormat(formatSummaryLine(report));
+        logger.noFormat(formatVerdict(report.verdict()));
+        if (report.redirects3xx() > 0) {
+            logger.noFormat(AnsiUtils.dim("Note: CATS does not follow redirects by default; inspect 3XX Location targets or pass --followRedirects."));
+        }
         if (!report.unresolvedParameters().isEmpty()) {
-            logger.noFormat("Unresolved Operations (consider --urlParams or cats init):");
-            report.unresolvedParameters().forEach(line -> logger.noFormat("  - " + line));
+            logger.noFormat("");
+            logger.noFormat(AnsiUtils.bold("Unresolved operations") + " " + AnsiUtils.dim("(consider --urlParams or cats init)"));
+            report.unresolvedParameters().forEach(line -> logger.noFormat("  {} {}", AnsiUtils.dim("·"), line));
         }
+    }
+
+    private void renderProbeRow(OperationProbe probe) {
+        String methodAndPath = "%-7s  %-44s".formatted(probe.method(), truncate(probe.path(), 44));
+        String status = colorizeStatus(probe.statusCode(), "%-6d".formatted(probe.statusCode()));
+        String latency = AnsiUtils.dim("%7s".formatted(probe.responseTimeMs() + "ms"));
+        String diagnosis = colorizeStatus(probe.statusCode(), probe.diagnosis());
+        logger.noFormat("{}  {}  {}  {}", methodAndPath, status, latency, diagnosis);
+    }
+
+    private static String colorizeStatus(int code, String text) {
+        if (ResponseCodeFamily.is2xxCode(code)) {
+            return AnsiUtils.green(text);
+        }
+        if (ResponseCodeFamily.is3xxCode(code)) {
+            return AnsiUtils.color(text, Ansi.Color.CYAN);
+        }
+        if (ResponseCodeFamily.is4xxCode(code)) {
+            return AnsiUtils.boldColor(text, Ansi.Color.YELLOW);
+        }
+        return AnsiUtils.boldRed(text);
+    }
+
+    private static String formatSummaryLine(SmokeReport report) {
+        List<String> parts = new ArrayList<>();
+        parts.add(report.totalOperations() + (report.totalOperations() == 1 ? " operation" : " operations"));
+        if (report.ok2xx() > 0) {
+            parts.add(AnsiUtils.green("✔ " + report.ok2xx() + " ok"));
+        }
+        if (report.redirects3xx() > 0) {
+            parts.add(AnsiUtils.color(report.redirects3xx() + " redirect", Ansi.Color.CYAN));
+        }
+        if (report.authErrors() > 0) {
+            parts.add(AnsiUtils.boldColor("⚠ " + report.authErrors() + " auth", Ansi.Color.YELLOW));
+        }
+        if (report.notFound404() > 0) {
+            parts.add(AnsiUtils.boldColor("⚠ " + report.notFound404() + " not found", Ansi.Color.YELLOW));
+        }
+        if (report.validation4xx() > 0) {
+            parts.add(AnsiUtils.boldColor("⚠ " + report.validation4xx() + " validation", Ansi.Color.YELLOW));
+        }
+        if (report.server5xx() > 0) {
+            parts.add(AnsiUtils.boldRed("✖ " + report.server5xx() + " crash"));
+        }
+        if (report.ioErrors() > 0) {
+            parts.add(AnsiUtils.boldRed("✖ " + report.ioErrors() + " i/o"));
+        }
+        return String.join(ConsoleUtils.dotSeparator(), parts);
+    }
+
+    private static String formatVerdict(String verdict) {
+        return switch (verdict) {
+            case "READY" -> AnsiUtils.boldGreen("✔ " + verdict);
+            case "SERVER_CRASHES_DETECTED", "UNREACHABLE_SERVER",
+                 "AUTH_FAILURE_ALL_ENDPOINTS", "REDIRECT_LOOPS_DETECTED" -> AnsiUtils.boldRed("✖ " + verdict);
+            default -> AnsiUtils.boldColor("⚠ " + verdict, Ansi.Color.YELLOW);
+        };
     }
 
     private static String truncate(String value, int maxLen) {
@@ -291,8 +368,8 @@ public class SmokeCommand implements Runnable, CommandLine.IExitCodeGenerator {
     /**
      * Aggregated smoke check report.
      */
-    public record SmokeReport(List<OperationProbe> operations, int totalOperations, int ok2xx, int authErrors,
-                              int notFound404, int validation4xx, int server5xx, int ioErrors,
-                              List<String> unresolvedParameters, String verdict) {
+    public record SmokeReport(List<OperationProbe> operations, int totalOperations, int ok2xx, int redirects3xx,
+                              int redirectLoops, int authErrors, int notFound404, int validation4xx, int server5xx,
+                              int ioErrors, List<String> unresolvedParameters, String verdict) {
     }
 }

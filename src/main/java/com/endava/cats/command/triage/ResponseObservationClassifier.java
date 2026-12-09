@@ -35,6 +35,12 @@ final class ResponseObservationClassifier {
                     "Check service latency and --callTimeout; re-run with a suitable budget before assessing the response."));
             case RESPONSE_TIME_EXCEEDS_MAX -> Optional.of(observation(test, "RESPONSE_TIME_LIMIT", "The recorded response exceeded --maxResponseTimeInMs.",
                     "Compare the recorded latency with the configured limit and server traces; repeat under the intended load."));
+            case REDIRECT_LOOP -> Optional.of(observation(test, "REDIRECT_LOOP",
+                    "Following same-origin redirects entered a redirect cycle repeating a previously visited URL.",
+                    "Inspect redirectChain and Location headers in the sample test and fix the routing cycle on the server."));
+            case MAX_REDIRECTS_EXCEEDED -> Optional.of(observation(test, "MAX_REDIRECTS_EXCEEDED",
+                    "The redirect chain exceeded the configured --maxRedirects hop budget before reaching a final response.",
+                    "Inspect redirectChain in the sample test; shorten the redirect chain on the server or increase --maxRedirects."));
             default -> Optional.empty();
         };
     }

@@ -3,6 +3,7 @@ package com.endava.cats.command.triage;
 import com.endava.cats.fuzzer.fields.OnlyRequiredFieldsFuzzer;
 import com.endava.cats.fuzzer.http.BypassAuthenticationFuzzer;
 import com.endava.cats.fuzzer.http.HappyPathFuzzer;
+import com.endava.cats.http.RedirectLocationClassifier;
 import com.endava.cats.http.ResponseCodeFamily;
 import com.endava.cats.model.RequestTarget;
 import com.endava.cats.model.ResourceCorrelation;
@@ -40,6 +41,7 @@ final class ClusterClassifier {
                         SecurityTriageClassifier::classify,
                         ClusterClassifier::headerCollision,
                         ClusterClassifier::authGap,
+                        ClusterClassifier::unexpectedRedirect,
                         this::notFound,
                         ClusterClassifier::fieldDomainConstraint,
                         this::crossFieldConstraint,
@@ -104,6 +106,48 @@ final class ClusterClassifier {
                 new ClusterClassification.Explanation(
                         "Unexpected HTTP %d authentication or authorization rejection (%s)".formatted(code, candidate.message().signature()),
                         "Check credentials, permissions and gateway policies. Supply credentials via -H 'Authorization=$$API_AUTH' (the env placeholder must be the whole value), --headers, --wfcAuth or --basicAuth.")));
+    }
+
+    private static Optional<ClusterClassification> unexpectedRedirect(Candidate candidate) {
+        TriageTestCase testCase = candidate.testCase();
+        int code = testCase.statusCode();
+        if (!ResponseCodeFamily.isRedirectCode(code) || testCase.expected().allows(code)) {
+            return Optional.empty();
+        }
+        String location = testCase.testCase().getResponse() == null ? ""
+                : testCase.testCase().getResponse().getLocationHeader().orElse("");
+        String requestUrl = testCase.testCase().getRequest() == null ? ""
+                : StringUtils.defaultString(testCase.testCase().getRequest().getUrl());
+        boolean blocked = testCase.testCase().getResponse() != null && testCase.testCase().getResponse().isRedirectBlocked();
+        return Optional.of(ClusterClassification.of("UNEXPECTED_REDIRECT_3XX", 2, testCase,
+                buildRedirectExplanation(code, requestUrl, location, blocked, testCase.isFuzzer(BypassAuthenticationFuzzer.class))));
+    }
+
+    private static ClusterClassification.Explanation buildRedirectExplanation(int code, String requestUrl,
+                                                                              String location, boolean blocked,
+                                                                              boolean bypassAuthProbe) {
+        String target = StringUtils.isNotBlank(location) ? " -> " + location : " (missing Location header)";
+        if (blocked || RedirectLocationClassifier.isCrossOriginOrDowngrade(requestUrl, location)) {
+            return new ClusterClassification.Explanation(
+                    "Unexpected cross-origin or protocol-downgrade HTTP %d redirect%s".formatted(code, target),
+                    "CATS never follows cross-host redirects or HTTPS-to-HTTP downgrades. Inspect the Location target for unintended external redirects or open-redirect risk.");
+        }
+        if (RedirectLocationClassifier.isAuthRedirectLocation(location)) {
+            String advice = bypassAuthProbe
+                    ? "The endpoint redirected an unauthenticated probe to a login page instead of returning 401/403. Authentication appears enforced via browser redirect rather than REST 401/403; return 401/403 for API routes or document 302."
+                    : "Configure valid credentials via -H, --headers, --wfcAuth or --basicAuth (and consider returning 401/403 instead of 302 on REST endpoints). Do not use --followRedirects to mask login redirects.";
+            return new ClusterClassification.Explanation(
+                    "HTTP %d redirect to an authentication endpoint%s".formatted(code, target), advice);
+        }
+        if (RedirectLocationClassifier.isSchemeUpgradeRedirect(requestUrl, location)
+                || RedirectLocationClassifier.isTrailingSlashRedirect(requestUrl, location)) {
+            return new ClusterClassification.Explanation(
+                    "HTTP %d canonicalization/scheme redirect%s".formatted(code, target),
+                    "Update --server (e.g. https://) or the OpenAPI path trailing slash to match the canonical route, or pass --followRedirects (or --maxRedirects <N>) to follow same-origin redirects.");
+        }
+        return new ClusterClassification.Explanation(
+                "Unexpected HTTP %d redirect%s (redirects are not followed by default)".formatted(code, target),
+                "Inspect the Location header in the sample test. Document the 3xx response in the OpenAPI contract if intentional, or re-run with --followRedirects to follow same-origin redirects.");
     }
 
     private Optional<ClusterClassification> notFound(Candidate candidate) {

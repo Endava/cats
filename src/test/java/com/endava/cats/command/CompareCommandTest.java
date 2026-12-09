@@ -6,7 +6,9 @@ import com.endava.cats.model.ProblemKind;
 import com.endava.cats.util.JsonUtils;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.endava.cats.logging.PrettyLevel;
 import com.endava.cats.logging.PrettyLogger;
+import com.endava.cats.util.ConsoleUtils;
 import io.quarkus.test.junit.QuarkusTest;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Assumptions;
@@ -14,11 +16,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
+import org.slf4j.helpers.MessageFormatter;
 import org.springframework.test.util.ReflectionTestUtils;
 import picocli.CommandLine;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 
 import static com.endava.cats.report.ComparisonFixtures.occurrence;
@@ -39,22 +43,30 @@ class CompareCommandTest {
         Problem d = problem("d", ProblemKind.SERVER_ERROR, 1).toBuilder().occurrences(List.of(new Problem.Occurrence(
                 "GET /orders", List.of(), List.of("Test 4"), List.of(500), List.of("Absent")))).build();
         CompareCommand command = command(report(a, b), report(problem("a", ProblemKind.STATUS_CODE, 4), c, d));
-        PrettyLogger logger = Mockito.mock(PrettyLogger.class);
+        List<String> lines = new ArrayList<>();
+        PrettyLogger logger = new PrettyLogger() {
+            @Override
+            protected void log(PrettyLevel level, String message, Object... params) {
+                lines.add(ConsoleUtils.stripAnsi(MessageFormatter.arrayFormat(message, params).getMessage()));
+            }
+        };
         ReflectionTestUtils.setField(command, "logger", logger);
         command.run();
         Assertions.assertThat(command.getExitCode()).isEqualTo(1);
-        Mockito.verify(logger).noFormat("{} ({})", "New", 1);
-        Mockito.verify(logger).noFormat("{} ({})", "Fixed", 1);
-        Mockito.verify(logger).noFormat("{} ({})", "Not comparable", 1);
-        Mockito.verify(logger).noFormat("{} ({})", "Unchanged (test counts changed; 1 total unchanged)", 1);
-        Mockito.verify(logger).noFormat("Occurrences: {} new | {} fixed | {} unchanged | {} not comparable", 1, 1, 1, 1);
-        verifyLine(logger, c, " [body.note]", List.of("0 tests", "1 test"));
-        verifyLine(logger, b, "", List.of("1 test", "0 tests"));
-        verifyLine(logger, a, "", List.of("2 tests", "4 tests"));
-        Mockito.verify(logger).noFormat("  {} [{}] {}{}", "d", "ERROR", "GET /orders", "");
-        Mockito.verify(logger).noFormat("    Baseline: {} | Target: {}", "not observed", "1 test");
-        Mockito.verify(logger).noFormat("    Coverage: no saved {} results for {}.", "baseline", "Absent");
-        Mockito.verify(logger).noFormat("New regressions detected.");
+        Assertions.assertThat(lines)
+                .contains("New (1)", "Fixed (1)", "Not comparable (1)",
+                        "Unchanged · test counts changed (1 total) (1)",
+                        "1 new · 1 fixed · 1 unchanged · 1 not comparable",
+                        "  ✖ [ERROR] POST /orders [body.note]  c",
+                        "    baseline 0 tests · target 1 test",
+                        "  ✔ [ERROR] POST /orders  b",
+                        "    baseline 1 test · target 0 tests",
+                        "  ✖ [ERROR] POST /orders  a",
+                        "    baseline 2 tests · target 4 tests",
+                        "  ? [ERROR] GET /orders  d",
+                        "    baseline not observed · target 1 test",
+                        "    Coverage: no saved baseline results for Absent.",
+                        "✖ New regressions detected.");
     }
 
     @Test
@@ -72,7 +84,7 @@ class CompareCommandTest {
         Assertions.assertThat(json.keySet()).containsExactlyInAnyOrder("baseline", "target", "problemKeyVersion", "regression",
                 "newOccurrences", "fixedOccurrences", "unchangedOccurrences", "notComparable", "matchedByPattern");
         Assertions.assertThat(json.get("regression").getAsBoolean()).isFalse();
-        Assertions.assertThat(json.get("problemKeyVersion").getAsInt()).isEqualTo(1);
+        Assertions.assertThat(json.get("problemKeyVersion").getAsInt()).isEqualTo(Problem.KEY_VERSION);
         Assertions.assertThat(json.get("matchedByPattern").getAsInt()).isEqualTo(1);
         JsonObject delta = json.getAsJsonArray("unchangedOccurrences").get(0).getAsJsonObject();
         Assertions.assertThat(delta.keySet()).containsExactlyInAnyOrder("state", "problemId", "kind", "level", "title", "operation", "field",
@@ -90,7 +102,7 @@ class CompareCommandTest {
         CompareCommand fixed = command(report(a), report());
         fixed.run();
         Assertions.assertThat(fixed.getExitCode()).isZero();
-        var absent = CatsTestReport.builder().problemKeyVersion(1).problems(List.of()).testCases(List.of()).build();
+        var absent = CatsTestReport.builder().problemKeyVersion(Problem.KEY_VERSION).problems(List.of()).testCases(List.of()).build();
         CompareCommand incomparable = command(absent, report(a));
         incomparable.run();
         Assertions.assertThat(incomparable.getExitCode()).isZero();
@@ -111,7 +123,7 @@ class CompareCommandTest {
 
     @Test
     void shouldExitTwoForMissingInvalidOrIncompatibleReports() throws Exception {
-        for (String invalid : List.of("", "not json", "null", "{\"testCases\":[]}", "{\"problemKeyVersion\":2,\"problems\":[]}")) {
+        for (String invalid : List.of("", "not json", "null", "{\"testCases\":[]}", "{\"problemKeyVersion\":1,\"problems\":[]}")) {
             CompareCommand command = command(report(), report());
             Files.writeString(command.target.toPath(), invalid);
             command.run();
@@ -193,11 +205,5 @@ class CompareCommandTest {
         Files.writeString(command.baseline.toPath(), JsonUtils.GSON.toJson(baseline));
         Files.writeString(command.target.toPath(), JsonUtils.GSON.toJson(target));
         return command;
-    }
-
-    private static void verifyLine(PrettyLogger logger, Problem problem, String field, List<String> counts) {
-        Mockito.verify(logger).noFormat("  {} [{}] {}{}", problem.id(), "ERROR", "POST /orders", field);
-        Mockito.verify(logger).noFormat("    {}", problem.title());
-        Mockito.verify(logger).noFormat("    Baseline: {} | Target: {}", counts.getFirst(), counts.getLast());
     }
 }

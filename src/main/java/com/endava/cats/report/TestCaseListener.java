@@ -30,6 +30,7 @@ import com.endava.cats.model.FindingEvidence;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.model.Problem;
 import com.endava.cats.model.CatsTestReport;
+import com.endava.cats.model.RedirectStopReason;
 import com.endava.cats.report.problem.ProblemCatalog;
 import com.endava.cats.report.problem.ResponseSchemaNames;
 import com.endava.cats.model.RequestTarget;
@@ -181,7 +182,7 @@ public class TestCaseListener {
     }
 
     private static String separatorLine() {
-        return AnsiUtils.dim("─".repeat(Math.max(ConsoleUtils.getConsoleColumns(22), 20)));
+        return ConsoleUtils.hairline(Math.max(ConsoleUtils.getConsoleColumns(22), 20));
     }
 
     /**
@@ -574,10 +575,11 @@ public class TestCaseListener {
             int testNumber = NumberUtils.toInt(testId, 0);
             if (!reportingArguments.isColor() && reportingArguments.isSummaryInConsole()
                     && testNumber > 0 && testNumber % NO_COLOR_PROGRESS_INTERVAL == 0) {
-                ConsoleUtils.renderNewRow(testNumber + " tests executed [" + MDC.get(FUZZER_KEY) + "]"
-                        + ConsoleUtils.SEPARATOR + "E " + executionStatisticsListener.getErrors()
-                        + ", W " + executionStatisticsListener.getWarns()
-                        + ", S " + executionStatisticsListener.getSuccess(), ' ');
+                ConsoleUtils.renderLine("%d tests · %s · E %d, W %d, S %d".formatted(
+                        testNumber, MDC.get(FUZZER_KEY),
+                        executionStatisticsListener.getErrors(),
+                        executionStatisticsListener.getWarns(),
+                        executionStatisticsListener.getSuccess()));
             } else if (!filterArguments.isDryRun() && reportingArguments.isColor() && globalContext.getCatsConfiguration() != null) {
                 consoleProgressRenderer.onTestTick(currentTestCase.getContractPath(), MDC.get(FUZZER),
                         globalContext.getCatsConfiguration().pathsToRun());
@@ -662,6 +664,15 @@ public class TestCaseListener {
     }
 
     /**
+     * Configures the phase label shown on single-pass progress rows (e.g. {@code Linting}, {@code Random}, {@code Flow}, {@code Template}).
+     *
+     * @param label human-readable single-pass label
+     */
+    public void setProgressLabel(String label) {
+        consoleProgressRenderer.setSinglePassLabel(label);
+    }
+
+    /**
      * Notifies summary observers that a new execution wave has started.
      *
      * @param waveIndex  1-based index of the starting wave
@@ -689,15 +700,10 @@ public class TestCaseListener {
     }
 
     private void renderGlobalFuzzersStatistics() {
-        if (reportingArguments.isConsoleOutputSuppressed()) {
+        if (reportingArguments.isConsoleOutputSuppressed() || reportingArguments.isSummaryInConsole()) {
             return;
         }
-        long executions = executionStatisticsListener.getExecutionsPerPath("N/A");
-        if (executions > 0) {
-            String toRenderPreviousPath = "global" + ConsoleUtils.SEPARATOR + executionStatisticsListener.resultAsStringPerPath("N/A");
-            ConsoleUtils.renderRow("", toRenderPreviousPath, '✔');
-            ConsoleUtils.emptyLine();
-        }
+        consoleProgressRenderer.renderStandaloneGlobalRow();
     }
 
     private void markAllPathsAsDone() {
@@ -743,20 +749,16 @@ public class TestCaseListener {
             return;
         }
         ConsoleUtils.emptyLine();
-        String debugTag = reportingArguments.isDebug() ? " (debug: ALL)" : "";
+        String debugTag = reportingArguments.isDebug() ? " " + AnsiUtils.dim("(debug: ALL)") : "";
+        String sep = ConsoleUtils.dotSeparator();
+        String sessionLine = "%s %s%s%s%s%s%s".formatted(
+                AnsiUtils.bold(appName), AnsiUtils.dim(appVersion),
+                sep, AnsiUtils.dim("built " + appBuildTime + " UTC"),
+                sep, AnsiUtils.dim(osDetails), debugTag);
         if (reportingArguments.isPrintPerPathSummary()) {
-            logger.config("Starting {}-{}, build time {} UTC, platform {}",
-                    AnsiUtils.green(appName),
-                    AnsiUtils.green(appVersion),
-                    AnsiUtils.green(appBuildTime),
-                    AnsiUtils.green(osDetails));
+            logger.config("Starting {}", sessionLine);
         } else {
-            logger.start("Starting {}-{}, build time {} UTC, platform {}{}",
-                    AnsiUtils.green(appName),
-                    AnsiUtils.green(appVersion),
-                    AnsiUtils.green(appBuildTime),
-                    AnsiUtils.green(osDetails),
-                    debugTag);
+            logger.start("Starting {}", sessionLine);
         }
     }
 
@@ -1195,6 +1197,9 @@ public class TestCaseListener {
         if (shouldRecheckInfoResponse(testCase) && reportRateLimitedResponse(logger, null, catsResponse)) {
             return;
         }
+        if (shouldRecheckInfoResponse(testCase) && reportRedirectLimitOrLoopResponse(logger, null, catsResponse)) {
+            return;
+        }
         if (shouldRecheckInfoResponse(testCase) && reportTruncatedResponse(logger, null, catsResponse)) {
             return;
         }
@@ -1290,7 +1295,7 @@ public class TestCaseListener {
      * @param shouldMatchContentType      a flag indicating whether the response content type should match the one from the OpenAPI spec
      */
     public void reportResult(PrettyLogger logger, FuzzingData data, CatsResponse response, ResponseCodeFamily expectedResultCode, boolean shouldMatchToResponseSchema, boolean shouldMatchContentType) {
-        expectedResultCode = this.getExpectedResponseCodeConfiguredFor(MDC.get(FUZZER_KEY), data.getPath(), String.valueOf(data.getMethod()).toLowerCase(Locale.ROOT), expectedResultCode);
+        expectedResultCode = resolveEffectiveExpectedResponseCode(data, expectedResultCode);
         recordExpectedResponse(expectedResultCode);
         boolean isHead = data.getMethod() == HttpMethod.HEAD;
         boolean inferred = data.isInferredPath();
@@ -1316,6 +1321,8 @@ public class TestCaseListener {
             this.reportError(logger, CatsResultFactory.createExceptionalResponse(exceptionalResponse.get(), response.getResponseTimeInMs()));
         } else if (response.isRateLimited()) {
             this.reportRateLimitedResponse(logger, data, response);
+        } else if (response.isRedirectLimitOrLoop()) {
+            this.reportRedirectLimitOrLoopResponse(logger, data, response);
         } else if (response.isBodyTruncated() && !responseCodeExpected) {
             reportUnexpectedResponseCode(logger, response, expectedResultCode, assertions);
         } else if (response.isBodyTruncated()) {
@@ -1332,7 +1339,10 @@ public class TestCaseListener {
     private void reportContractResult(PrettyLogger logger, FuzzingData data, CatsResponse response,
                                       ResponseCodeFamily expectedResultCode, ResponseAssertions assertions,
                                       ResponseSchemaValidator.ValidationResult schemaValidation) {
-        if (assertions.isNotMatchingContentType() && !ignoreArguments.isIgnoreResponseContentTypeCheck()) {
+        boolean unexpectedRedirect = ResponseCodeFamily.is3xxCode(response.getResponseCode()) && !assertions.responseCodeExpected;
+        if (unexpectedRedirect) {
+            reportUnexpectedResponseCode(logger, response, expectedResultCode, assertions);
+        } else if (assertions.isNotMatchingContentType() && !ignoreArguments.isIgnoreResponseContentTypeCheck()) {
             this.logger.debug("Response content type not matching contract");
             CatsResultFactory.CatsResult contentTypeNotMatching = CatsResultFactory.createNotMatchingContentType(data.getContentTypesByResponseCode(response.responseCodeAsString()), response.getResponseContentType());
             this.reportResultWarn(logger, data, contentTypeNotMatching.reason(), contentTypeNotMatching.message());
@@ -1365,11 +1375,49 @@ public class TestCaseListener {
             this.reportResultWarn(logger, null, notImplementedResult.reason(), notImplementedResult.message());
         } else if (assertions.isResponseCodeDocumentedButNotExpected()) {
             this.logger.debug("Response code documented but not expected");
-            this.reportError(logger, CatsResultFactory.createUnexpectedResponseCode(response.responseCodeAsString(), expectedResultCode.allowedResponseCodes().toString()));
+            this.reportError(logger, CatsResultFactory.createUnexpectedResponseCode(
+                    response, expectedResultCode.allowedResponseCodes().toString(), maskedLocation(response)));
         } else {
             this.logger.debug("Unexpected behaviour");
-            this.reportError(logger, CatsResultFactory.createUnexpectedBehaviour(response.responseCodeAsString(), expectedResultCode.allowedResponseCodes().toString()));
+            this.reportError(logger, CatsResultFactory.createUnexpectedBehaviour(
+                    response, expectedResultCode.allowedResponseCodes().toString(), maskedLocation(response)));
         }
+    }
+
+    private ResponseCodeFamily resolveEffectiveExpectedResponseCode(FuzzingData data, ResponseCodeFamily defaultExpected) {
+        ResponseCodeFamily fallback = defaultExpected;
+        if (data != null && data.isRedirectOnlyOperation() && isPositive2xxExpectation(defaultExpected)) {
+            fallback = new ResponseCodeFamilyDynamic(data.getDocumentedRedirectCodes());
+        }
+        String path = data != null ? data.getPath() : null;
+        String method = data != null ? String.valueOf(data.getMethod()).toLowerCase(Locale.ROOT) : "";
+        return this.getExpectedResponseCodeConfiguredFor(MDC.get(FUZZER_KEY), path, method, fallback);
+    }
+
+    private static boolean isPositive2xxExpectation(ResponseCodeFamily expected) {
+        return expected == ResponseCodeFamilyPredefined.TWOXX
+                || expected == ResponseCodeFamilyPredefined.TWOXX_GENERIC;
+    }
+
+    public boolean reportRedirectLimitOrLoopResponse(PrettyLogger logger, FuzzingData data, CatsResponse response) {
+        if (response == null || !response.isRedirectLimitOrLoop()) {
+            return false;
+        }
+        if (response.getRedirectStopReason() == RedirectStopReason.REDIRECT_LOOP) {
+            this.reportError(logger, CatsResultFactory.createRedirectLoop(response, maskedLocation(response)));
+        } else {
+            CatsResultFactory.CatsResult maxExceeded = CatsResultFactory.createMaxRedirectsExceeded(response, maskedLocation(response));
+            this.reportResultWarn(logger, data, maxExceeded.reason(), maxExceeded.message());
+        }
+        return true;
+    }
+
+    private String maskedLocation(CatsResponse response) {
+        return response.getLocationHeader()
+                .map(loc -> reportingArguments != null && reportingArguments.shouldMaskHeader("Location")
+                        ? SensitiveDataPolicy.REDACTED
+                        : SensitiveDataPolicy.maskUrlPreservingPathForDisplay(loc, reportingArguments))
+                .orElse(null);
     }
 
     private static boolean hasForbiddenNoContentPayload(CatsResponse response) {
@@ -1404,14 +1452,17 @@ public class TestCaseListener {
     }
 
     private boolean isResponseContentTypeMatching(CatsResponse response, FuzzingData data) {
-        boolean noContentTypeDefinedForResponseCode = data.getResponseContentTypes().get(response.responseCodeAsString()) == null;
+        boolean declared = data.hasDeclaredContentTypes(response.responseCodeAsString(), response.responseCodeAsResponseRange());
+        if (ResponseCodeFamily.is3xxCode(response.getResponseCode()) && !declared) {
+            return true;
+        }
         boolean responseDoesNotHaveContentType = response.getResponseContentType() == null;
         boolean responseContentTypeDefined = data.getContentTypesByResponseCode(response.responseCodeAsString())
                 .stream()
                 .anyMatch(contentType -> areContentTypesEquivalent(response.getResponseContentType(), contentType));
         boolean unknownContentType = response.isUnknownContentType();
 
-        return (noContentTypeDefinedForResponseCode && responseDoesNotHaveContentType) || responseContentTypeDefined || unknownContentType;
+        return (!declared && responseDoesNotHaveContentType) || responseContentTypeDefined || unknownContentType;
     }
 
     boolean areContentTypesEquivalent(String firstContentType, String secondContentType) {
@@ -1533,7 +1584,9 @@ public class TestCaseListener {
 
     private ResponseSchemaValidator.ValidationResult validateResponseSchema(CatsResponse response, FuzzingData data) {
         try {
-            if (response.getBody() == null || response.isBodyTruncated() || isResponseContentTypeNotMatchable(response) || isNotTypicalDocumentedResponseCode(response)) {
+            if (response.getBody() == null || response.isBodyTruncated() || isResponseContentTypeNotMatchable(response)
+                    || isNotTypicalDocumentedResponseCode(response)
+                    || isBodylessDocumentedRedirect(response, data)) {
                 return ResponseSchemaValidator.ValidationResult.valid();
             }
 
@@ -1558,6 +1611,15 @@ public class TestCaseListener {
         }
     }
 
+    private boolean isBodylessDocumentedRedirect(CatsResponse response, FuzzingData data) {
+        if (!ResponseCodeFamily.isRedirectCode(response.getResponseCode())) {
+            return false;
+        }
+        return data.getResponseSchema(response.responseCodeAsString(), response.responseCodeAsResponseRange(),
+                        response.getResponseContentType()).isEmpty()
+                && CatsUtil.isEmpty(this.getExpectedResponsesByResponseCode(response, data));
+    }
+
     private boolean isResponseContentTypeNotMatchable(CatsResponse response) {
         return CONTENT_TYPE_DONT_MATCH_SCHEMA
                 .stream()
@@ -1570,14 +1632,12 @@ public class TestCaseListener {
 
     private List<String> getExpectedResponsesByResponseCode(CatsResponse response, FuzzingData data) {
         Map<String, List<String>> responsesMap = Optional.ofNullable(data.getResponses()).orElse(Collections.emptyMap());
-        List<String> responses = responsesMap.get(response.responseCodeAsString());
-
-        if (CatsUtil.isEmpty(responses)) {
-            return responsesMap.getOrDefault(response.responseCodeAsResponseRange(),
-                    responsesMap.get(response.responseCodeAsResponseRange().toLowerCase(Locale.ROOT)));
+        if (responsesMap.containsKey(response.responseCodeAsString())) {
+            return responsesMap.get(response.responseCodeAsString());
         }
 
-        return responses;
+        return responsesMap.getOrDefault(response.responseCodeAsResponseRange(),
+                responsesMap.get(response.responseCodeAsResponseRange().toLowerCase(Locale.ROOT)));
     }
 
     private boolean isActualResponseMatchingDocumentedResponses(CatsResponse response, List<String> responses) {

@@ -23,6 +23,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.gson.JsonParser;
 import io.quarkus.test.junit.QuarkusTest;
 import io.swagger.parser.OpenAPIParser;
+import io.swagger.v3.parser.OpenAPIV3Parser;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.Operation;
 import io.swagger.v3.oas.models.PathItem;
@@ -50,6 +51,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Properties;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -705,6 +707,54 @@ class FuzzingDataFactoryTest {
 
         Assertions.assertThat(firstDataIsArray).isTrue();
         Assertions.assertThat(zeroDataIsNotArray).isFalse();
+    }
+
+    @Test
+    void shouldNotInjectDefaultJsonContentTypeOrInherit3xxFallbackForExactBodyless302() {
+        OpenAPI openAPI = new OpenAPIV3Parser().readContents("""
+                openapi: 3.0.3
+                info:
+                  title: Redirect API
+                  version: 1.0.0
+                paths:
+                  /short/{id}:
+                    get:
+                      parameters:
+                        - name: id
+                          in: path
+                          required: true
+                          schema:
+                            type: string
+                      responses:
+                        '302':
+                          description: Bodyless exact redirect
+                          headers:
+                            Location:
+                              schema:
+                                type: string
+                        '3XX':
+                          description: Fallback redirect with payload
+                          content:
+                            application/json:
+                              schema:
+                                type: object
+                                required: [url]
+                                properties:
+                                  url:
+                                    type: string
+                """).getOpenAPI();
+        catsGlobalContext.init(openAPI, List.of("application/json"), new Properties(), null, Set.of(), Set.of());
+        PathItem pathItem = openAPI.getPaths().get("/short/{id}");
+
+        List<FuzzingData> dataList = fuzzingDataFactory.fromPathItem("/short/{id}", pathItem, openAPI);
+
+        Assertions.assertThat(dataList).singleElement().satisfies(d -> {
+            Assertions.assertThat(d.isRedirectOnlyOperation()).isTrue();
+            Assertions.assertThat(d.hasDeclaredContentTypes("302", "3XX")).isFalse();
+            Assertions.assertThat(d.getResponseSchema("302", "3XX", "text/html")).isEmpty();
+            Assertions.assertThat(d.hasDeclaredContentTypes("307", "3XX")).isTrue();
+            Assertions.assertThat(d.getContentTypesByResponseCode("307")).containsExactly("application/json");
+        });
     }
 
     @Test

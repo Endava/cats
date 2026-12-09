@@ -68,6 +68,48 @@ class SmokeCommandTest {
     }
 
     @Test
+    void shouldCount3xxRedirectsAndShowLocationInProbeDiagnosis() {
+        TestResultSnapshot redirectTest = new TestResultSnapshot("Test 1", "trace", "scenario", "2XX", "error",
+                "Unexpected behaviour 302", "details", "", "HappyPath", "/orders", "/orders", "/orders", "http://localhost", true,
+                new TestResultSnapshot.RequestSnapshot("GET", "http://localhost/orders", "now", "{}", List.of()),
+                new TestResultSnapshot.ResponseSnapshot(302, "GET", 10, 0, 0, false, 0, 0,
+                        "text/html", "", List.of(new TestResultSnapshot.HeaderSnapshot("Location", "/login"))),
+                "cats replay Test1");
+
+        SmokeCommand.SmokeReport report = smokeCommand.buildReport(List.of(redirectTest));
+
+        Assertions.assertThat(report.redirects3xx()).isEqualTo(1);
+        Assertions.assertThat(report.operations()).singleElement()
+                .extracting(SmokeCommand.OperationProbe::diagnosis)
+                .isEqualTo("3XX Redirect -> /login");
+    }
+
+    @Test
+    void shouldReportRedirectLoopsDetectedAndFindingsExitCodeEvenWithHealthyEndpoint() {
+        TestResultSnapshot healthy = snapshot("GET", "/health", 200, 5, "success");
+        TestResultSnapshot looped = new TestResultSnapshot("Test 2", "trace", "scenario", "2XX", "error",
+                "Redirect loop detected", "details", "", "HappyPath", "/loop", "/loop", "/loop", "http://localhost", true,
+                new TestResultSnapshot.RequestSnapshot("GET", "http://localhost/loop", "now", "{}", List.of()),
+                new TestResultSnapshot.ResponseSnapshot(302, "GET", 10, 0, 0, false, 0, 0,
+                        "text/html", "", List.of(new TestResultSnapshot.HeaderSnapshot("Location", "/loop")),
+                        List.of("302 GET http://localhost/loop -> /b"), "Redirect loop detected"),
+                "cats replay Test2");
+        Mockito.doAnswer(_ -> {
+            catsCommand.executionEventPublisher.publish(new CatsExecutionEvent.TestCompleted(Instant.now(), healthy));
+            catsCommand.executionEventPublisher.publish(new CatsExecutionEvent.TestCompleted(Instant.now(), looped));
+            return null;
+        }).when(catsCommand).run();
+
+        smokeCommand.run();
+
+        Assertions.assertThat(smokeCommand.getLastReport().redirectLoops()).isEqualTo(1);
+        Assertions.assertThat(smokeCommand.getLastReport().verdict()).isEqualTo("REDIRECT_LOOPS_DETECTED");
+        Assertions.assertThat(smokeCommand.getExitCode()).isEqualTo(CatsExitCode.FINDINGS);
+        Assertions.assertThat(smokeCommand.getLastReport().operations().get(1).diagnosis())
+                .contains("Redirect loop detected", "/loop");
+    }
+
+    @Test
     void shouldFailSmokeCheckOn5xxOrTotalAuthFailureAndSupportJsonMode() {
         ReflectionTestUtils.setField(smokeCommand.reportingArguments, "jsonOutput", true);
         smokeCommand.includeDelete = true;

@@ -68,7 +68,12 @@ public enum CatsWfcFaultCategory implements FaultCategory {
             929,
             "HEAD HTTP Semantics Violation",
             "headSemanticsViolation",
-            "A HEAD response violated RFC 9110 section 9.3.2 by returning a non-empty message body or a media type inconsistent with GET on the same endpoint.");
+            "A HEAD response violated RFC 9110 section 9.3.2 by returning a non-empty message body or a media type inconsistent with GET on the same endpoint."),
+    CATS_REDIRECT_LOOP(
+            930,
+            "HTTP Redirect Loop",
+            "httpRedirectLoop",
+            "Following same-origin HTTP redirects entered a redirect cycle repeating a previously visited URL.");
 
     private final int code;
     private final String descriptiveName;

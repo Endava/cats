@@ -1,5 +1,8 @@
 package com.endava.cats.model;
 
+import com.endava.cats.http.RedirectLocationClassifier;
+import com.endava.cats.http.ResponseCodeFamily;
+
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
@@ -143,6 +146,24 @@ public interface CatsResultFactory {
         return new CatsResult(message, Reason.RATE_LIMITED.value());
     }
 
+    static CatsResult createRedirectLoop(CatsResponse response, String maskedLocation) {
+        int hops = response.getRedirectChain().size();
+        String locationPart = maskedLocation != null && !maskedLocation.isBlank()
+                ? " pointing to [%s]".formatted(maskedLocation) : "";
+        String message = "Redirect loop detected after %d hop(s): HTTP %d%s repeated a previously visited URL"
+                .formatted(hops, response.getResponseCode(), locationPart);
+        return new CatsResult(message, Reason.REDIRECT_LOOP.value());
+    }
+
+    static CatsResult createMaxRedirectsExceeded(CatsResponse response, String maskedLocation) {
+        int hops = response.getRedirectChain().size();
+        String locationPart = maskedLocation != null && !maskedLocation.isBlank()
+                ? " pointing to [%s]".formatted(maskedLocation) : "";
+        String message = "Exceeded --maxRedirects (%d hop(s) followed): HTTP %d%s was not followed; the test verdict is unknown"
+                .formatted(hops, response.getResponseCode(), locationPart);
+        return new CatsResult(message, Reason.MAX_REDIRECTS_EXCEEDED.value());
+    }
+
     static CatsResult createExceptionalResponse(CatsResponse.ExceptionalResponse exceptional, long responseTimeInMs) {
         return switch (exceptional) {
             case EMPTY_BODY -> new CatsResult(
@@ -206,12 +227,18 @@ public interface CatsResultFactory {
      * @return a CatsResult to use in reporting
      */
     static CatsResult createUnexpectedBehaviour(String receivedResponseCode, String expectedResponseCode) {
+        return createUnexpectedBehaviour(null, receivedResponseCode, expectedResponseCode, null);
+    }
+
+    static CatsResult createUnexpectedBehaviour(CatsResponse response, String expectedResponseCode, String maskedLocation) {
+        return createUnexpectedBehaviour(response, response.responseCodeAsString(), expectedResponseCode, maskedLocation);
+    }
+
+    private static CatsResult createUnexpectedBehaviour(CatsResponse response, String receivedResponseCode,
+                                                        String expectedResponseCode, String maskedLocation) {
         String base = "Unexpected behaviour: expected %s, actual [%s] (response code is neither expected for this fuzzer nor documented in the OpenAPI contract)"
                 .formatted(expectedResponseCode, receivedResponseCode);
-        if (("401".equals(receivedResponseCode) || "403".equals(receivedResponseCode))
-                && !expectedResponseCode.contains(receivedResponseCode)) {
-            base += " — authentication/authorization failed; verify credentials supplied via --headers, --user, or --wfcAuth";
-        }
+        base += unexpectedStatusHint(response, receivedResponseCode, expectedResponseCode, maskedLocation);
         String reason = Reason.UNEXPECTED_BEHAVIOUR.value() + " %s".formatted(receivedResponseCode);
 
         return new CatsResult(base, reason);
@@ -225,15 +252,50 @@ public interface CatsResultFactory {
      * @return a CatsResult to use in reporting
      */
     static CatsResult createUnexpectedResponseCode(String receivedResponseCode, String expectedResponseCode) {
+        return createUnexpectedResponseCode(null, receivedResponseCode, expectedResponseCode, null);
+    }
+
+    static CatsResult createUnexpectedResponseCode(CatsResponse response, String expectedResponseCode, String maskedLocation) {
+        return createUnexpectedResponseCode(response, response.responseCodeAsString(), expectedResponseCode, maskedLocation);
+    }
+
+    private static CatsResult createUnexpectedResponseCode(CatsResponse response, String receivedResponseCode,
+                                                           String expectedResponseCode, String maskedLocation) {
         String message = "Response does NOT match expected result. Response code is NOT from a list of expected codes for this FUZZER: expected %s, actual [%s] (response code is documented in the contract, but unexpected for this scenario)"
                 .formatted(expectedResponseCode, receivedResponseCode);
-        if (("401".equals(receivedResponseCode) || "403".equals(receivedResponseCode))
-                && !expectedResponseCode.contains(receivedResponseCode)) {
-            message += " — authentication/authorization failed; verify credentials supplied via --headers, --user, or --wfcAuth";
-        }
+        message += unexpectedStatusHint(response, receivedResponseCode, expectedResponseCode, maskedLocation);
         String reason = Reason.UNEXPECTED_RESPONSE_CODE.value() + ": %s".formatted(receivedResponseCode);
 
         return new CatsResult(message, reason);
+    }
+
+    private static String unexpectedStatusHint(CatsResponse response, String receivedResponseCode,
+                                               String expectedResponseCode, String maskedLocation) {
+        if (("401".equals(receivedResponseCode) || "403".equals(receivedResponseCode))
+                && !expectedResponseCode.contains(receivedResponseCode)) {
+            return " — authentication/authorization failed; verify credentials supplied via --headers, --user, or --wfcAuth";
+        }
+        if (response != null && ResponseCodeFamily.isRedirectCode(response.getResponseCode())) {
+            return redirectHint(response, maskedLocation);
+        }
+        return "";
+    }
+
+    private static String redirectHint(CatsResponse response, String maskedLocation) {
+        String target = maskedLocation != null && !maskedLocation.isBlank() ? maskedLocation : "<missing>";
+        if (response.getRedirectStopReason() == RedirectStopReason.CROSS_ORIGIN_BLOCKED) {
+            return " — cross-origin redirect to [%s] was not followed for security".formatted(target);
+        }
+        if (response.getRedirectStopReason() == RedirectStopReason.PROTOCOL_DOWNGRADE_BLOCKED) {
+            return " — HTTPS-to-HTTP redirect downgrade to [%s] was not followed for security".formatted(target);
+        }
+        if (maskedLocation == null || maskedLocation.isBlank()) {
+            return " — redirect response had no Location header";
+        }
+        if (RedirectLocationClassifier.isAuthRedirectLocation(maskedLocation)) {
+            return " — redirect to [%s] looks like an authentication redirect; verify credentials supplied via --headers, --user, or --wfcAuth".formatted(target);
+        }
+        return " — redirect to [%s] was not followed; use --followRedirects (or --maxRedirects <N>) to follow same-origin redirects".formatted(target);
     }
 
     /**
@@ -343,7 +405,9 @@ public interface CatsResultFactory {
         AUTHENTICATED_REJECTED_AS_ANONYMOUS("Authenticated user rejected as anonymous", "A request carrying proven-valid credentials received 401 Unauthorized instead of 403 Forbidden, while the same credentials succeeded on another protected operation (RFC 9110 section 15.5.2)"),
         RESOURCE_EXISTENCE_LEAKED("Resource existence leaked via 403 vs 404", "A GET item endpoint returned 403 Forbidden for one resource identifier and 404 Not Found for another, allowing callers to enumerate which resources exist (RFC 9110 section 15.5.4)"),
         ANONYMOUS_ACCESS_WHERE_DENIED("Protected endpoint accessible anonymously", "An operation that returned 401 or 403 to proven-valid credentials returned 2xx when credentials were removed"),
-        RATE_LIMITED("Rate limited", "The API kept answering 429 Too Many Requests after N retries; the test verdict is unknown");
+        RATE_LIMITED("Rate limited", "The API kept answering 429 Too Many Requests after N retries; the test verdict is unknown"),
+        REDIRECT_LOOP("Redirect loop detected", "Following same-origin HTTP redirects entered a cycle repeating a previously visited URL"),
+        MAX_REDIRECTS_EXCEEDED("Max redirects exceeded", "The redirect chain exceeded the configured --maxRedirects hop budget before reaching a final response; the test verdict is unknown");
 
 
         private final String value;

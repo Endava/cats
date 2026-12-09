@@ -33,7 +33,7 @@ public record Problem(String id, ProblemKind kind, String title, String discrimi
     /**
      * The version of the rules that compute the problem key. Readers must not compare problem ids across versions.
      */
-    public static final int KEY_VERSION = 1;
+    public static final int KEY_VERSION = 2;
 
     /**
      * Whether any test of the problem is an error.

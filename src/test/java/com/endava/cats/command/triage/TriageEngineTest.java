@@ -1,6 +1,7 @@
 package com.endava.cats.command.triage;
 
 import com.endava.cats.exception.UnsupportedReportException;
+import com.endava.cats.model.Problem;
 import com.endava.cats.model.ProblemKind;
 import com.endava.cats.util.JsonUtils;
 import io.quarkus.test.junit.QuarkusTest;
@@ -160,7 +161,7 @@ class TriageEngineTest {
         Assertions.assertThat(errorsOnly.problems()).extracting(TriageProblem::kind).containsExactly(ProblemKind.SERVER_ERROR);
         Assertions.assertThat(withWarnings.problems()).extracting(TriageProblem::kind).containsExactly(ProblemKind.SERVER_ERROR, ProblemKind.ACCEPTED_REQUEST);
         Assertions.assertThat(withWarnings.totalOccurrences()).isEqualTo(2);
-        Assertions.assertThat(withWarnings.problemKeyVersion()).isEqualTo(1);
+        Assertions.assertThat(withWarnings.problemKeyVersion()).isEqualTo(Problem.KEY_VERSION);
     }
 
     @Test
@@ -193,7 +194,7 @@ class TriageEngineTest {
 
         TriageEngine incompatibleReportEngine = new TriageEngine(OPTIONS);
         Assertions.assertThatThrownBy(() -> incompatibleReportEngine.triage(dir, null)).isInstanceOf(UnsupportedReportException.class)
-                .hasMessageContaining("problemKeyVersion 0, expected 1").hasMessageContaining("re-run");
+                .hasMessageContaining("problemKeyVersion 0, expected " + Problem.KEY_VERSION).hasMessageContaining("re-run");
     }
 
     private static Map<String, Object> summaryWithTemplate(String templateId, String template, int tests) {
@@ -203,7 +204,7 @@ class TriageEngineTest {
         List<Map<String, Object>> occurrences = java.util.stream.IntStream.rangeClosed(1, tests).mapToObj(number -> Map.<String, Object>of(
                 "operation", "POST /op" + number, "fields", List.of(), "testIds", List.of("Test " + number), "statuses", List.of(400),
                 "fuzzers", List.of("ControlCharsInStringFields"))).toList();
-        return Map.of("testCases", testCases, "problemKeyVersion", 1, "problems", List.of(Map.of("id", "0badc0de", "kind", "ERROR_MESSAGE",
+        return Map.of("testCases", testCases, "problemKeyVersion", Problem.KEY_VERSION, "problems", List.of(Map.of("id", "0badc0de", "kind", "ERROR_MESSAGE",
                 "title", "Request rejected (HTTP 400): " + template, "level", "error", "reasons", List.of("Unexpected response code: 400"),
                 "testCount", tests, "errorTemplateId", templateId, "errorTemplate", template, "occurrences", occurrences)));
     }

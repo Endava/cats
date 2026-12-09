@@ -11,7 +11,7 @@ public record RunConfigurationSnapshot(String version, String contract, String b
                                        List<String> httpMethods, int configuredFuzzers, long totalFuzzers,
                                        int configuredPaths, int totalPaths,
                                        int maxRequestsPerMinute, int maxRateLimitRetries, int maxRetryAfterInSec,
-                                       boolean blackbox, List<String> identities) {
+                                       boolean blackbox, List<String> identities, int maxRedirects) {
     public RunConfigurationSnapshot {
         identities = identities == null ? List.of() : List.copyOf(identities);
     }
@@ -20,9 +20,18 @@ public record RunConfigurationSnapshot(String version, String contract, String b
                                     List<String> httpMethods, int configuredFuzzers, long totalFuzzers,
                                     int configuredPaths, int totalPaths,
                                     int maxRequestsPerMinute, int maxRateLimitRetries, int maxRetryAfterInSec,
+                                    boolean blackbox, List<String> identities) {
+        this(version, contract, basePath, httpMethods, configuredFuzzers, totalFuzzers, configuredPaths, totalPaths,
+                maxRequestsPerMinute, maxRateLimitRetries, maxRetryAfterInSec, blackbox, identities, 0);
+    }
+
+    public RunConfigurationSnapshot(String version, String contract, String basePath,
+                                    List<String> httpMethods, int configuredFuzzers, long totalFuzzers,
+                                    int configuredPaths, int totalPaths,
+                                    int maxRequestsPerMinute, int maxRateLimitRetries, int maxRetryAfterInSec,
                                     boolean blackbox) {
         this(version, contract, basePath, httpMethods, configuredFuzzers, totalFuzzers, configuredPaths, totalPaths,
-                maxRequestsPerMinute, maxRateLimitRetries, maxRetryAfterInSec, blackbox, List.of());
+                maxRequestsPerMinute, maxRateLimitRetries, maxRetryAfterInSec, blackbox, List.of(), 0);
     }
 
     public RunConfigurationSnapshot(String version, String contract, String basePath,
@@ -30,14 +39,14 @@ public record RunConfigurationSnapshot(String version, String contract, String b
                                     int configuredPaths, int totalPaths,
                                     int maxRequestsPerMinute, int maxRateLimitRetries, int maxRetryAfterInSec) {
         this(version, contract, basePath, httpMethods, configuredFuzzers, totalFuzzers, configuredPaths, totalPaths,
-                maxRequestsPerMinute, maxRateLimitRetries, maxRetryAfterInSec, false, List.of());
+                maxRequestsPerMinute, maxRateLimitRetries, maxRetryAfterInSec, false, List.of(), 0);
     }
 
     public RunConfigurationSnapshot(String version, String contract, String basePath,
                                     List<String> httpMethods, int configuredFuzzers, long totalFuzzers,
                                     int configuredPaths, int totalPaths) {
         this(version, contract, basePath, httpMethods, configuredFuzzers, totalFuzzers, configuredPaths, totalPaths,
-                10000, 3, 30, false, List.of());
+                10000, 3, 30, false, List.of(), 0);
     }
 
     /**
@@ -59,6 +68,6 @@ public record RunConfigurationSnapshot(String version, String contract, String b
                 configuration.httpMethods().stream().map(Enum::name).toList(), configuration.fuzzers(),
                 configuration.totalFuzzers(), configuration.pathsToRun(), configuration.totalPaths(),
                 configuration.maxRequestsPerMinute(), configuration.maxRateLimitRetries(),
-                configuration.maxRetryAfterInSec(), blackbox, identities);
+                configuration.maxRetryAfterInSec(), blackbox, identities, configuration.maxRedirects());
     }
 }

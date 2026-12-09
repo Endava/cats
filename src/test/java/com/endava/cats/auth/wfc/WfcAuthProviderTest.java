@@ -3,7 +3,9 @@ package com.endava.cats.auth.wfc;
 import com.endava.cats.args.ApiArguments;
 import com.endava.cats.args.AuthArguments;
 import com.endava.cats.args.FilterArguments;
+import com.endava.cats.args.ReportingArguments;
 import com.endava.cats.exception.CatsException;
+import picocli.CommandLine;
 import com.sun.net.httpserver.HttpServer;
 import okhttp3.Call;
 import okhttp3.OkHttpClient;
@@ -24,6 +26,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import java.io.File;
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -240,6 +243,186 @@ class WfcAuthProviderTest {
             Assertions.assertThatThrownBy(() -> provider.getHeaders(realClient))
                     .isInstanceOf(CatsException.class)
                     .hasMessageContaining("HTTP 302");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void shouldFollowSameOriginRedirectForNonCookieTokenLoginAndMaskSecretsWhenDisabled() throws IOException {
+        HttpServer server = HttpServer.create(new InetSocketAddress(0), 0);
+        server.createContext("/auth/token", exchange -> {
+            exchange.getResponseHeaders().add("Location", "/auth/token/");
+            exchange.sendResponseHeaders(307, -1);
+            exchange.close();
+        });
+        server.createContext("/auth/token/", exchange -> {
+            byte[] body = "{\"access_token\":\"jwt-from-redirect\"}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.createContext("/auth/secret-redirect", exchange -> {
+            exchange.getResponseHeaders().add("Location", "http://alice:topsecret@localhost/cb?api_key=k123#access_token=frag999");
+            exchange.sendResponseHeaders(302, -1);
+            exchange.close();
+        });
+        server.start();
+        try {
+            int port = server.getAddress().getPort();
+            OkHttpClient nonRedirectingClient = new OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).build();
+            File tokenConfig = config("""
+                    auth:
+                      - name: token-redirect
+                        loginEndpointAuth:
+                          endpoint: /auth/token
+                          verb: POST
+                          contentType: application/json
+                          payloadRaw: '{"u":"a","p":"b"}'
+                          token:
+                            extractFrom: BODY
+                            extractSelector: /access_token
+                            sendIn: HEADER
+                            sendName: Authorization
+                            sendTemplate: "Bearer {token}"
+                    """);
+            enable(tokenConfig, "token-redirect");
+            Mockito.when(apiArguments.getServer()).thenReturn("http://localhost:" + port);
+            Mockito.when(apiArguments.getMaxResponseBytes()).thenReturn(10240L);
+            Mockito.when(apiArguments.getFollowRedirects()).thenReturn(null);
+            Mockito.when(apiArguments.getMaxRedirects()).thenReturn(null);
+
+            Assertions.assertThat(provider.getHeaders(nonRedirectingClient))
+                    .containsEntry("Authorization", "Bearer jwt-from-redirect");
+
+            File blockedConfig = config("""
+                    auth:
+                      - name: secret-loc
+                        loginEndpointAuth:
+                          endpoint: /auth/secret-redirect
+                          verb: POST
+                          contentType: application/json
+                          payloadRaw: '{}'
+                          token:
+                            extractFrom: BODY
+                            extractSelector: /access_token
+                            sendIn: HEADER
+                            sendName: Authorization
+                            sendTemplate: "Bearer {token}"
+                    """);
+            enable(blockedConfig, "secret-loc");
+            Mockito.when(apiArguments.getFollowRedirects()).thenReturn(false);
+
+            Assertions.assertThatThrownBy(() -> provider.getHeaders(nonRedirectingClient))
+                    .isInstanceOf(CatsException.class)
+                    .hasMessageContaining("HTTP 302")
+                    .hasMessageNotContaining("topsecret")
+                    .hasMessageNotContaining("k123")
+                    .hasMessageNotContaining("frag999");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void shouldEnforceTotalCallTimeoutAcrossTokenLoginRedirectHops() throws IOException {
+        HttpServer server = HttpServer.create(new InetSocketAddress(0), 0);
+        server.createContext("/slow-login", exchange -> {
+            sleepQuietly(650);
+            exchange.getResponseHeaders().add("Location", "/slow-login-2");
+            exchange.sendResponseHeaders(307, -1);
+            exchange.close();
+        });
+        server.createContext("/slow-login-2", exchange -> {
+            sleepQuietly(650);
+            byte[] body = "{\"access_token\":\"too-late\"}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.start();
+        try {
+            int port = server.getAddress().getPort();
+            OkHttpClient nonRedirectingClient = new OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).build();
+            File slowConfig = config("""
+                    auth:
+                      - name: slow-token
+                        loginEndpointAuth:
+                          endpoint: /slow-login
+                          verb: POST
+                          contentType: application/json
+                          payloadRaw: '{}'
+                          token:
+                            extractFrom: BODY
+                            extractSelector: /access_token
+                            sendIn: HEADER
+                            sendName: Authorization
+                            sendTemplate: "Bearer {token}"
+                    """);
+            enable(slowConfig, "slow-token");
+            Mockito.when(apiArguments.getServer()).thenReturn("http://localhost:" + port);
+            Mockito.when(apiArguments.getMaxResponseBytes()).thenReturn(10240L);
+            Mockito.when(apiArguments.getCallTimeout()).thenReturn(1);
+            Mockito.when(apiArguments.getFollowRedirects()).thenReturn(null);
+            Mockito.when(apiArguments.getMaxRedirects()).thenReturn(null);
+
+            Assertions.assertThatThrownBy(() -> provider.getHeaders(nonRedirectingClient))
+                    .isInstanceOf(CatsException.class)
+                    .hasMessageContaining("slow-token");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private static void sleepQuietly(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    @Test
+    void shouldRedactLocationInWfcLoginFailureWhenMaskHeadersLocationIsSet() throws IOException {
+        HttpServer server = HttpServer.create(new InetSocketAddress(0), 0);
+        server.createContext("/auth/masked-login", exchange -> {
+            exchange.getResponseHeaders().add("Location", "/token");
+            exchange.sendResponseHeaders(302, -1);
+            exchange.close();
+        });
+        server.start();
+        try {
+            int port = server.getAddress().getPort();
+            ReportingArguments reportingArguments = new ReportingArguments();
+            new CommandLine(reportingArguments).parseArgs("--maskHeaders=Location");
+            WfcAuthProvider maskedProvider = new WfcAuthProvider(authArguments, apiArguments, reportingArguments);
+            OkHttpClient nonRedirectingClient = new OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).build();
+            File cfg = config("""
+                    auth:
+                      - name: masked-loc
+                        loginEndpointAuth:
+                          endpoint: /auth/masked-login
+                          verb: POST
+                          contentType: application/json
+                          payloadRaw: '{}'
+                          token:
+                            extractFrom: BODY
+                            extractSelector: /access_token
+                            sendIn: HEADER
+                            sendName: Authorization
+                            sendTemplate: "Bearer {token}"
+                    """);
+            enable(cfg, "masked-loc");
+            Mockito.when(apiArguments.getServer()).thenReturn("http://localhost:" + port);
+            Mockito.when(apiArguments.getMaxResponseBytes()).thenReturn(10240L);
+            Mockito.when(apiArguments.getFollowRedirects()).thenReturn(false);
+
+            Assertions.assertThatThrownBy(() -> maskedProvider.getHeaders(nonRedirectingClient))
+                    .isInstanceOf(CatsException.class)
+                    .hasMessageContaining("(Location: [REDACTED])")
+                    .hasMessageNotContaining("/token");
         } finally {
             server.stop(0);
         }

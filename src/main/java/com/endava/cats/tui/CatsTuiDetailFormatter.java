@@ -61,6 +61,13 @@ final class CatsTuiDetailFormatter {
                     ? "unknown" : test.response().declaredContentLength() + " bytes";
             lines.add("Response body truncated    Declared Content Length: " + declaredLength);
         }
+        if (test.response().redirectStopReason() != null && !test.response().redirectStopReason().isBlank()) {
+            add(lines, "Redirect Status", test.response().redirectStopReason(), terminalColumns);
+        }
+        if (test.response().redirectChain() != null && !test.response().redirectChain().isEmpty()) {
+            lines.add("Redirects Followed:");
+            test.response().redirectChain().forEach(hop -> appendWrappedLine(lines, "  " + safe(hop), terminalColumns));
+        }
         lines.add("Number of Words: %d    Number of Lines: %d".formatted(
                 test.response().numberOfWords(), test.response().numberOfLines()));
         lines.add("Headers:");

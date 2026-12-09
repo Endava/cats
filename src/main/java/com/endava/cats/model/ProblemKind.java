@@ -22,7 +22,7 @@ public enum ProblemKind {
      */
     STATUS_CODE,
     /**
-     * A 2xx/3xx response where the fuzzer expected a rejection or another outcome. The body is evidence, never identity.
+     * A 2xx response where the fuzzer expected a rejection or another outcome. The body is evidence, never identity.
      */
     ACCEPTED_REQUEST,
     /**
@@ -33,7 +33,7 @@ public enum ProblemKind {
     /**
      * Returns the kind of a failing or warning test. Precedence: any 5xx response is a {@link #SERVER_ERROR}; then
      * the verdict of the result reason decides; for outcomes (rejected, accepted, crashed) the status class does: a 4xx
-     * is an {@link #ERROR_MESSAGE}, a 2xx/3xx an {@link #ACCEPTED_REQUEST}, anything else a {@link #NO_RESPONSE}.
+     * is an {@link #ERROR_MESSAGE}, a 3xx a {@link #STATUS_CODE}, a 2xx an {@link #ACCEPTED_REQUEST}, anything else a {@link #NO_RESPONSE}.
      *
      * @param statusCode   the HTTP status code of the response
      * @param resultReason the result reason as written in reports, matched by prefix
@@ -64,7 +64,10 @@ public enum ProblemKind {
         if (statusCode >= 400 && statusCode < 500) {
             return ERROR_MESSAGE;
         }
-        return statusCode >= 200 && statusCode < 400 ? ACCEPTED_REQUEST : NO_RESPONSE;
+        if (statusCode >= 300 && statusCode < 400) {
+            return STATUS_CODE;
+        }
+        return statusCode >= 200 && statusCode < 300 ? ACCEPTED_REQUEST : NO_RESPONSE;
     }
 
     /**
@@ -101,9 +104,11 @@ public enum ProblemKind {
                      RESPONSE_MATCHES_ARGUMENTS, RESPONSE_TIME_EXCEEDS_MAX, RESPONSE_BODY_TRUNCATED,
                      NO_CONTENT_RESPONSE_WITH_BODY, HEAD_RESPONSE_WITH_BODY, HEAD_GET_CONTENT_TYPE_MISMATCH -> RESPONSE_CONTENT;
                 case UNDOCUMENTED_RESPONSE_CODE, NOT_IMPLEMENTED, MISSING_ALLOW_HEADER, WRONG_ALLOW_HEADER,
-                     OPTIONS_ALLOW_MISMATCH, AUTHENTICATED_REJECTED_AS_ANONYMOUS, RESOURCE_EXISTENCE_LEAKED -> STATUS_CODE;
+                     OPTIONS_ALLOW_MISMATCH, AUTHENTICATED_REJECTED_AS_ANONYMOUS, RESOURCE_EXISTENCE_LEAKED,
+                     REDIRECT_LOOP -> STATUS_CODE;
                 case CALL_TIMEOUT_EXCEEDED, UNEXPECTED_EXCEPTION, EMPTY_REPLY_FROM_SERVER, CONNECTION_REFUSED, READ_TIMEOUT,
-                     WRITE_TIMEOUT, CONNECTION_TIMEOUT, HTTP_PROTOCOL_EXCEPTION, CONNECTION_RESET, RATE_LIMITED -> TRANSPORT;
+                     WRITE_TIMEOUT, CONNECTION_TIMEOUT, HTTP_PROTOCOL_EXCEPTION, CONNECTION_RESET, RATE_LIMITED,
+                     MAX_REDIRECTS_EXCEEDED -> TRANSPORT;
                 case ALL_GOOD, NOT_FOUND, UNEXPECTED_RESPONSE_CODE, UNEXPECTED_BEHAVIOUR, MASS_ASSIGNMENT_DETECTED,
                      UNDECLARED_FIELD_ACCEPTED, SERVER_ERROR, SSRF_REFLECTED, INTERNAL_TARGET_REFLECTED_SSRF,
                      CLOUD_METADATA_REFLECTED_SSRF, FILE_CONTENT_EXPOSED_SSRF, NETWORK_ERROR_SSRF, DNS_RESOLUTION_SSRF,

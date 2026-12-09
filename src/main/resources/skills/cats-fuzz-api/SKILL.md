@@ -132,6 +132,11 @@ cats -c <spec> -s <url> --stopAfterTimeInSec 120 --stopAfterErrors 50
 # Set --maxRequestsPerMinute to stay under known gateway quotas, or --maxRateLimitRetries 0 to disable retries:
 cats -c <spec> -s <url> --maxRequestsPerMinute 300 --maxRateLimitRetries 3 --maxRetryAfterInSec 30
 
+# Redirects: CATS does NOT follow HTTP redirects (301/302/303/307/308) by default, matching curl/mitmproxy and avoiding
+# false-positive 2XX/auth-bypass results on login redirects or cross-host credential leaks.
+# Opt in to bounded same-origin redirect following (never follows cross-host or HTTPS->HTTP downgrades, and stops on redirect-only OpenAPI operations):
+cats -c <spec> -s <url> --followRedirects --maxRedirects 5
+
 # Blackbox mode: retain 5XX (except 501) and high-severity security findings; -k drops suppressed results/successes
 cats -c <spec> -s <url> -b -k
 ```

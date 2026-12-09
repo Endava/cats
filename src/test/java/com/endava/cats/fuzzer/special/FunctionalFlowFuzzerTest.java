@@ -7,6 +7,7 @@ import com.endava.cats.io.ServiceData;
 import com.endava.cats.model.CatsHeader;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.FuzzingData;
+import com.endava.cats.model.RedirectStopReason;
 import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.report.TestReportsGenerator;
 import com.endava.cats.util.KeyValuePair;
@@ -625,6 +626,35 @@ class FunctionalFlowFuzzerTest {
         Mockito.verify(listener).reportResult(Mockito.any(), Mockito.eq(data), Mockito.same(truncated), Mockito.any(), Mockito.anyBoolean(), Mockito.eq(true));
         Assertions.assertThat(flow.getVariables()).doesNotContainKeys("createdId", "steps.filtered.response")
                 .containsEntry("steps.truncated.status", "201");
+    }
+
+    @Test
+    void shouldDelegateRedirectLoopToListenerEvenWithCustomHeaderAssertionAndMatchesSchemaFalse() {
+        TestCaseListener listener = flowListener();
+        Mockito.when(listener.shouldContinueExecution(Mockito.any(), Mockito.any())).thenReturn(true);
+        FunctionalFlowFuzzer flow = new FunctionalFlowFuzzer(filesArguments, serviceCaller, listener);
+        FuzzingData data = flowData();
+        flow.fuzz(data);
+        CatsResponse looped = CatsResponse.builder()
+                .responseCode(302)
+                .body("")
+                .headers(List.of(new KeyValuePair<>("Location", "/billing-plans")))
+                .redirectStopReason(RedirectStopReason.REDIRECT_LOOP)
+                .build();
+        Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(looped);
+
+        flow.executeDocument(FunctionalFlowParser.parseContent("""
+                steps:
+                  - POST: /billing-plans
+                    status: 302
+                    expect:
+                      matchesSchema: false
+                      headers:
+                        Location: /billing-plans
+                """), "redirect-loop-flow", flow);
+
+        Mockito.verify(listener).reportResult(Mockito.any(), Mockito.eq(data), Mockito.same(looped), Mockito.any(), Mockito.eq(false), Mockito.eq(true));
+        Mockito.verify(listener, Mockito.never()).reportResultInfo(Mockito.any(), Mockito.any(), Mockito.anyString());
     }
 
     @ParameterizedTest

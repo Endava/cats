@@ -87,14 +87,28 @@ public record TestResultSnapshot(String id, String traceId, String scenario, Str
     public record ResponseSnapshot(int responseCode, String httpMethod, long responseTimeInMs,
                                    long contentLengthInBytes, long declaredContentLength, boolean bodyTruncated,
                                    long numberOfWords, long numberOfLines, String contentType, String body,
-                                   List<HeaderSnapshot> headers) {
+                                   List<HeaderSnapshot> headers, List<String> redirectChain, String redirectStopReason) {
+        public ResponseSnapshot {
+            redirectChain = redirectChain == null ? List.of() : List.copyOf(redirectChain);
+        }
+
+        public ResponseSnapshot(int responseCode, String httpMethod, long responseTimeInMs,
+                                long contentLengthInBytes, long declaredContentLength, boolean bodyTruncated,
+                                long numberOfWords, long numberOfLines, String contentType, String body,
+                                List<HeaderSnapshot> headers) {
+            this(responseCode, httpMethod, responseTimeInMs, contentLengthInBytes, declaredContentLength, bodyTruncated,
+                    numberOfWords, numberOfLines, contentType, body, headers, List.of(), "");
+        }
+
         private static ResponseSnapshot from(CatsResponse response, HeaderPresentation headers) {
             CatsResponse source = Optional.ofNullable(response).orElseGet(CatsResponse::empty);
             return new ResponseSnapshot(source.getResponseCode(), source.getHttpMethod(), source.getResponseTimeInMs(),
                     source.getContentLengthInBytes(), source.getDeclaredContentLength(), source.isBodyTruncated(),
                     source.getNumberOfWordsInResponse(), source.getNumberOfLinesInResponse(), source.getResponseContentType(),
                     headers.responseBody(source),
-                    snapshotHeaders(headers.responseHeaders(source)));
+                    snapshotHeaders(headers.responseHeaders(source)),
+                    source.getFormattedRedirectChain(),
+                    source.getRedirectStopReasonDisplay());
         }
     }
 

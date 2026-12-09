@@ -5,6 +5,7 @@ import com.endava.cats.args.ReportingArguments.RuntimeSensitiveField;
 import com.endava.cats.model.CatsRequest;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.CatsTestCase;
+import com.endava.cats.model.RedirectHop;
 import com.endava.cats.model.RequestProvenance;
 import com.endava.cats.model.RequestTarget;
 import com.google.gson.JsonArray;
@@ -175,6 +176,7 @@ public final class SensitiveDataPolicy {
         if (testCase.getResponse() != null) {
             sanitizeResponseHeaders(testCase.getResponse(), reportingArguments);
             sanitizeResponsePayload(testCase, reportingArguments);
+            sanitizeRedirectChain(testCase, reportingArguments);
         }
     }
 
@@ -199,8 +201,35 @@ public final class SensitiveDataPolicy {
                 reportingArguments.registerSensitiveHeaders(Set.of(header.getKey()));
                 reportingArguments.registerSensitiveValue(header.getValue());
                 header.setValue(REDACTED);
+            } else if ("Location".equalsIgnoreCase(header.getKey()) && StringUtils.isNotBlank(header.getValue())) {
+                header.setValue(maskUrlPreservingPathForDisplay(header.getValue(), reportingArguments));
             }
         }
+    }
+
+    private static void sanitizeRedirectChain(CatsTestCase testCase, ReportingArguments reportingArguments) {
+        CatsResponse response = testCase.getResponse();
+        if (!response.hasRedirectChain()) {
+            return;
+        }
+        boolean maskLocation = reportingArguments.shouldMaskHeader("Location");
+        List<RedirectHop> sanitized = response.getRedirectChain().stream()
+                .map(hop -> new RedirectHop(
+                        hop.statusCode(),
+                        hop.method(),
+                        maskUrlPreservingPathForDisplay(hop.fromUrl(), reportingArguments),
+                        sanitizeRedirectLocation(hop.location(), maskLocation, reportingArguments)))
+                .toList();
+        testCase.setResponse(response.withSanitizedRedirectChain(sanitized));
+    }
+
+    private static String sanitizeRedirectLocation(String location, boolean maskLocation,
+                                                   ReportingArguments reportingArguments) {
+        if (maskLocation && StringUtils.isNotBlank(location)) {
+            reportingArguments.registerSensitiveValue(location);
+            return REDACTED;
+        }
+        return maskUrlPreservingPathForDisplay(location, reportingArguments);
     }
 
     public static String maskPayloadForDisplay(String payload, ReportingArguments reportingArguments) {
@@ -812,15 +841,53 @@ public final class SensitiveDataPolicy {
         if (StringUtils.isBlank(urlOrTarget)) {
             return urlOrTarget;
         }
-        int queryStart = urlOrTarget.indexOf('?');
-        if (queryStart < 0) {
+        String sanitized = maskUrlUserInfo(urlOrTarget, reportingArguments);
+        int queryStart = sanitized.indexOf('?');
+        int fragmentStart = sanitized.indexOf('#');
+        int firstSuffix = firstPositiveIndex(queryStart, fragmentStart);
+        if (firstSuffix < 0) {
+            return sanitized;
+        }
+        String prefix = sanitized.substring(0, firstSuffix);
+        String suffix = sanitized.substring(firstSuffix);
+        String maskedSynthetic = maskUrl("http://cats.invalid/" + suffix,
+                reportingArguments, mutatedQueryParams, registerReplayVars);
+        int maskedSuffixStart = firstPositiveIndex(maskedSynthetic.indexOf('?'), maskedSynthetic.indexOf('#'));
+        return maskedSuffixStart >= 0 ? prefix + maskedSynthetic.substring(maskedSuffixStart) : sanitized;
+    }
+
+    private static int firstPositiveIndex(int a, int b) {
+        if (a < 0) {
+            return b;
+        }
+        return b < 0 ? a : Math.min(a, b);
+    }
+
+    private static String maskUrlUserInfo(String urlOrTarget, ReportingArguments reportingArguments) {
+        if ((reportingArguments != null && reportingArguments.isShowSecrets()) || !urlOrTarget.contains("@")) {
             return urlOrTarget;
         }
-        String prefix = urlOrTarget.substring(0, queryStart);
-        String maskedSynthetic = maskUrl("http://cats.invalid/" + urlOrTarget.substring(queryStart),
-                reportingArguments, mutatedQueryParams, registerReplayVars);
-        int maskedQueryStart = maskedSynthetic.indexOf('?');
-        return maskedQueryStart >= 0 ? prefix + maskedSynthetic.substring(maskedQueryStart) : urlOrTarget;
+        int schemeEnd = urlOrTarget.indexOf("://");
+        if (schemeEnd < 0) {
+            return urlOrTarget;
+        }
+        int authorityStart = schemeEnd + 3;
+        int authorityEnd = findAuthorityEnd(urlOrTarget, authorityStart);
+        int atIndex = urlOrTarget.lastIndexOf('@', authorityEnd - 1);
+        if (atIndex < authorityStart) {
+            return urlOrTarget;
+        }
+        return urlOrTarget.substring(0, authorityStart) + REDACTED + urlOrTarget.substring(atIndex);
+    }
+
+    private static int findAuthorityEnd(String value, int fromIndex) {
+        for (int i = fromIndex; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            if (ch == '/' || ch == '?' || ch == '#') {
+                return i;
+            }
+        }
+        return value.length();
     }
 
     private static String maskUrl(String url, ReportingArguments reportingArguments,
@@ -831,13 +898,55 @@ public final class SensitiveDataPolicy {
         try {
             HttpUrl parsed = HttpUrl.get(url);
             HttpUrl.Builder builder = parsed.newBuilder();
-            new LinkedHashSet<>(parsed.queryParameterNames()).stream()
-                    .filter(name -> shouldMaskQueryParam(name, mutatedQueryParams, reportingArguments))
-                    .forEach(name -> maskQueryParam(parsed, builder, name, reportingArguments, registerReplayVars));
-            return builder.build().toString().replace("%24%24", "$$");
+            boolean hideSecrets = reportingArguments == null || !reportingArguments.isShowSecrets();
+            if (hideSecrets && (!parsed.username().isEmpty() || !parsed.password().isEmpty())) {
+                builder.username(REDACTED).password("");
+            }
+            if (reportingArguments != null) {
+                new LinkedHashSet<>(parsed.queryParameterNames()).stream()
+                        .filter(name -> shouldMaskQueryParam(name, mutatedQueryParams, reportingArguments))
+                        .forEach(name -> maskQueryParam(parsed, builder, name, reportingArguments, registerReplayVars));
+            }
+            if (StringUtils.isNotBlank(parsed.fragment())) {
+                builder.fragment(maskFragment(parsed.fragment(), reportingArguments, mutatedQueryParams, registerReplayVars));
+            }
+            return builder.build().toString().replace("%24%24", "$$").replace("%5BREDACTED%5D", REDACTED);
         } catch (IllegalArgumentException _) {
-            return url;
+            return maskUrlUserInfo(url, reportingArguments);
         }
+    }
+
+    private static String maskFragment(String fragment, ReportingArguments reportingArguments,
+                                       Set<String> mutatedQueryParams, boolean registerReplayVars) {
+        if (!fragment.contains("=")) {
+            return fragment;
+        }
+        String[] pairs = fragment.split("&", -1);
+        List<String> masked = new ArrayList<>(pairs.length);
+        for (String pair : pairs) {
+            int eq = pair.indexOf('=');
+            if (eq <= 0) {
+                masked.add(pair);
+                continue;
+            }
+            String key = pair.substring(0, eq);
+            String val = pair.substring(eq + 1);
+            boolean maskParam = reportingArguments != null
+                    ? shouldMaskQueryParam(key, mutatedQueryParams, reportingArguments)
+                    : isSensitiveQueryParam(key, Set.of(), false);
+            if (maskParam) {
+                String placeholder = registerReplayVars && reportingArguments != null
+                        ? placeholder(queryEnvironmentVariable(key)) : REDACTED;
+                if (registerReplayVars && reportingArguments != null) {
+                    reportingArguments.registerReplayEnvironmentVariable(queryEnvironmentVariable(key));
+                    reportingArguments.registerSensitiveValue(val);
+                }
+                masked.add(key + "=" + placeholder);
+            } else {
+                masked.add(pair);
+            }
+        }
+        return String.join("&", masked);
     }
 
     private static boolean shouldMaskQueryParam(String queryName, Set<String> mutatedQueryParams,

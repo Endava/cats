@@ -37,6 +37,8 @@ public class CatsRequest {
     boolean preserveContentType;
     @Exclude
     boolean expectsRateLimit;
+    boolean redirectOnlyOperation;
+    int maxRedirects;
 
     @Builder.Default
     String timestamp = DateTimeFormatter.RFC_1123_DATE_TIME.format(OffsetDateTime.now(ZoneId.of("UTC")));

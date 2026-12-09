@@ -1,11 +1,17 @@
 package com.endava.cats.util;
 
 import com.endava.cats.args.ReportingArguments;
+import com.endava.cats.model.CatsRequest;
+import com.endava.cats.model.CatsResponse;
+import com.endava.cats.model.CatsTestCase;
+import com.endava.cats.model.RedirectHop;
 import com.google.gson.JsonParser;
 import io.quarkus.test.junit.QuarkusTest;
 import org.junit.jupiter.api.Test;
 import picocli.CommandLine;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -51,5 +57,63 @@ class SensitiveDataPolicyTest {
         assertThat(SensitiveDataPolicy.isSensitiveQueryParam("access-token", Set.of(), false)).isTrue();
         assertThat(SensitiveDataPolicy.isSensitiveQueryParam(null, Set.of(), false)).isFalse();
         assertThat(SensitiveDataPolicy.isSensitiveHeader(null, Set.of(), false)).isFalse();
+    }
+
+    @Test
+    void shouldMaskSensitiveQueryParamsInRelativeLocationAndRedirectChain() {
+        ReportingArguments options = new ReportingArguments();
+        CatsTestCase testCase = new CatsTestCase();
+        testCase.setRequest(CatsRequest.builder().httpMethod("GET").url("http://api.test/start").headers(List.of()).build());
+        testCase.setResponse(CatsResponse.builder()
+                .responseCode(302)
+                .headers(new ArrayList<>(List.of(
+                        new KeyValuePair<>("Location", "/callback?access_token=supersecret&page=1"))))
+                .redirectChain(List.of(new RedirectHop(
+                        301, "GET", "http://api.test/start?api_key=mykey", "/next?token=tok123")))
+                .build());
+
+        SensitiveDataPolicy.sanitize(testCase, options);
+
+        assertThat(testCase.getResponse().getHeader("Location").getValue())
+                .doesNotContain("supersecret")
+                .contains("/callback?")
+                .contains("page=1");
+        assertThat(testCase.getResponse().getRedirectChain().getFirst().fromUrl()).doesNotContain("mykey");
+        assertThat(testCase.getResponse().getRedirectChain().getFirst().location()).doesNotContain("tok123");
+    }
+
+    @Test
+    void shouldRedactRedirectChainLocationWhenLocationHeaderIsExplicitlyMasked() {
+        ReportingArguments options = new ReportingArguments();
+        new CommandLine(options).parseArgs("--maskHeaders=Location");
+        CatsTestCase testCase = new CatsTestCase();
+        testCase.setRequest(CatsRequest.builder().httpMethod("GET").url("http://api.test/start").headers(List.of()).build());
+        testCase.setResponse(CatsResponse.builder()
+                .responseCode(200)
+                .headers(new ArrayList<>(List.of(new KeyValuePair<>("Location", "https://secret.internal/dest"))))
+                .redirectChain(List.of(new RedirectHop(302, "GET", "http://api.test/start", "https://secret.internal/hop")))
+                .build());
+
+        SensitiveDataPolicy.sanitize(testCase, options);
+
+        assertThat(testCase.getResponse().getHeader("Location").getValue()).isEqualTo("[REDACTED]");
+        assertThat(testCase.getResponse().getRedirectChain().getFirst().location()).isEqualTo("[REDACTED]");
+    }
+
+    @Test
+    void shouldMaskUrlUserInfoAndSensitiveFragmentParametersOnAbsoluteAndRelativeLocations() {
+        ReportingArguments options = new ReportingArguments();
+
+        String absMasked = SensitiveDataPolicy.maskUrlPreservingPathForDisplay(
+                "https://alice:supersecret@api.test/oauth/cb?state=ok#access_token=jwt123&id_token=id456&tab=home", options);
+        assertThat(absMasked)
+                .doesNotContain("alice", "supersecret", "jwt123", "id456")
+                .contains("[REDACTED]@api.test", "state=ok", "tab=home");
+
+        String relMasked = SensitiveDataPolicy.maskUrlPreservingPathForDisplay(
+                "/oauth/cb#access_token=relSecret&state=keep", options);
+        assertThat(relMasked)
+                .doesNotContain("relSecret")
+                .contains("/oauth/cb#", "state=keep");
     }
 }

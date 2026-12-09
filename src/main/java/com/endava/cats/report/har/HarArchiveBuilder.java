@@ -2,9 +2,11 @@ package com.endava.cats.report.har;
 
 import com.endava.cats.args.ReportingArguments;
 import com.endava.cats.http.HttpMethod;
+import com.endava.cats.io.HttpRedirectHandler;
 import com.endava.cats.model.CatsRequest;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.CatsTestCase;
+import com.endava.cats.model.RedirectHop;
 import com.endava.cats.report.har.HarModels.HarArchive;
 import com.endava.cats.report.har.HarModels.HarCatsMetadata;
 import com.endava.cats.report.har.HarModels.HarContent;
@@ -28,6 +30,7 @@ import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
 import com.google.gson.JsonSyntaxException;
 import com.google.gson.stream.JsonWriter;
+import okhttp3.HttpUrl;
 import org.apache.commons.lang3.StringUtils;
 
 import java.io.IOException;
@@ -68,8 +71,7 @@ public final class HarArchiveBuilder {
      */
     public static HarArchive build(List<CatsTestCase> testCases, String appVersion, ReportingArguments reportingArguments) {
         List<HarEntry> entries = Optional.ofNullable(testCases).orElse(List.of()).stream()
-                .map(tc -> toEntry(tc, reportingArguments))
-                .flatMap(Optional::stream)
+                .flatMap(tc -> toEntries(tc, reportingArguments).stream())
                 .toList();
         HarCreator creator = new HarCreator(CREATOR_NAME, StringUtils.defaultIfBlank(appVersion, "1.0.0"));
         return new HarArchive(new HarLog(HarModels.HAR_VERSION, creator, entries));
@@ -97,12 +99,103 @@ public final class HarArchiveBuilder {
             writer.name("entries");
             writer.beginArray();
             for (CatsTestCase tc : (Iterable<CatsTestCase>) testCases::iterator) {
-                toEntry(tc, reportingArguments).ifPresent(entry -> HAR_GSON.toJson(entry, HarEntry.class, writer));
+                for (HarEntry entry : toEntries(tc, reportingArguments)) {
+                    HAR_GSON.toJson(entry, HarEntry.class, writer);
+                }
             }
             writer.endArray();
             writer.endObject();
             writer.endObject();
         }
+    }
+
+    /**
+     * Converts a {@link CatsTestCase} to one or more {@link HarEntry} records, emitting intermediate redirect hops
+     * before the final resolved exchange when {@link CatsResponse#hasRedirectChain()} is true.
+     */
+    public static List<HarEntry> toEntries(CatsTestCase testCase, ReportingArguments reportingArguments) {
+        if (!hasHttpExchange(testCase)) {
+            return List.of();
+        }
+        CatsResponse response = testCase.getResponse();
+        if (response == null || !response.hasRedirectChain()) {
+            return toEntry(testCase, reportingArguments).map(List::of).orElse(List.of());
+        }
+        ReportingArguments effectiveArgs = reportingArguments != null ? reportingArguments : new ReportingArguments();
+        CatsRequest request = testCase.getRequest();
+        String startedDateTime = toIso8601Utc(request.getTimestamp());
+        HarCatsMetadata metadata = buildMetadata(testCase);
+        List<HarEntry> entries = new ArrayList<>(response.getRedirectChain().size() + 1);
+        CatsRequest currentRequest = request;
+        for (RedirectHop hop : response.getRedirectChain()) {
+            entries.add(buildRedirectHopEntry(hop, currentRequest, startedDateTime, metadata, effectiveArgs));
+            String nextUrl = resolveRedirectTarget(hop.fromUrl(), hop.location());
+            boolean rewriteToGet = HttpRedirectHandler.shouldRewriteToGet(hop.method(), hop.statusCode());
+            String nextMethod = rewriteToGet ? "GET" : hop.method();
+            currentRequest = buildHopRequest(currentRequest, nextMethod, nextUrl, !rewriteToGet);
+        }
+        long timeMs = Math.max(0L, response.getResponseTimeInMs());
+        entries.add(new HarEntry(startedDateTime, timeMs, buildRequest(currentRequest, effectiveArgs),
+                buildResponse(response, effectiveArgs), Map.of(), new HarTimings(0L, timeMs, 0L), metadata));
+        return List.copyOf(entries);
+    }
+
+    private static HarEntry buildRedirectHopEntry(RedirectHop hop, CatsRequest hopRequest, String startedDateTime,
+                                                  HarCatsMetadata metadata, ReportingArguments reportingArguments) {
+        String rawLocation = StringUtils.defaultString(hop.location());
+        String maskedLocation = reportingArguments.shouldMaskHeader("Location") && StringUtils.isNotBlank(rawLocation)
+                ? SensitiveDataPolicy.REDACTED
+                : SensitiveDataPolicy.maskUrlPreservingPathForDisplay(rawLocation, reportingArguments);
+        List<HarNameValue> respHeaders = StringUtils.isBlank(maskedLocation)
+                ? List.of() : List.of(new HarNameValue("Location", maskedLocation));
+        HarResponse hopResponse = new HarResponse(hop.statusCode(), reasonPhrase(hop.statusCode()), HTTP_VERSION,
+                List.of(), respHeaders, new HarContent(0L, DEFAULT_MIME_TYPE, ""), maskedLocation, -1, 0L);
+        return new HarEntry(startedDateTime, 0L, buildRequest(hopRequest, reportingArguments),
+                hopResponse, Map.of(), new HarTimings(0L, 0L, 0L), metadata);
+    }
+
+    private static CatsRequest buildHopRequest(CatsRequest original, String method, String url, boolean keepBody) {
+        List<KeyValuePair<String, Object>> hopHeaders = keepBody || original.getHeaders() == null
+                ? original.getHeaders()
+                : original.getHeaders().stream()
+                        .filter(h -> h.getKey() == null
+                                || (!"Content-Type".equalsIgnoreCase(h.getKey())
+                                && !"Content-Length".equalsIgnoreCase(h.getKey())
+                                && !"Transfer-Encoding".equalsIgnoreCase(h.getKey())))
+                        .toList();
+        return original.toBuilder()
+                .httpMethod(method)
+                .url(url)
+                .headers(hopHeaders)
+                .rawRequestTarget(null)
+                .payload(keepBody ? original.getPayload() : null)
+                .encodedBody(keepBody ? original.getEncodedBody() : null)
+                .omitRequestBody(!keepBody || original.isOmitRequestBody())
+                .sendBody(keepBody && original.isSendBody())
+                .build();
+    }
+
+    private static String resolveRedirectTarget(String fromUrl, String location) {
+        if (StringUtils.isBlank(location)) {
+            return fromUrl;
+        }
+        HttpUrl base = HttpUrl.parse(fromUrl);
+        if (base != null) {
+            HttpUrl resolved = base.resolve(location.trim());
+            if (resolved != null) {
+                return resolved.toString();
+            }
+        }
+        return location.trim();
+    }
+
+    private static HarCatsMetadata buildMetadata(CatsTestCase testCase) {
+        return new HarCatsMetadata(
+                StringUtils.defaultString(testCase.getTestId()),
+                StringUtils.defaultString(testCase.getFuzzer()),
+                StringUtils.defaultString(testCase.getResult()),
+                StringUtils.defaultString(testCase.getResultReason()),
+                StringUtils.isBlank(testCase.getIdentity()) ? null : testCase.getIdentity());
     }
 
     /**
@@ -121,12 +214,7 @@ public final class HarArchiveBuilder {
         HarRequest harRequest = buildRequest(request, effectiveArgs);
         HarResponse harResponse = buildResponse(response, effectiveArgs);
         HarTimings timings = new HarTimings(0L, timeMs, 0L);
-        HarCatsMetadata metadata = new HarCatsMetadata(
-                StringUtils.defaultString(testCase.getTestId()),
-                StringUtils.defaultString(testCase.getFuzzer()),
-                StringUtils.defaultString(testCase.getResult()),
-                StringUtils.defaultString(testCase.getResultReason()),
-                StringUtils.isBlank(testCase.getIdentity()) ? null : testCase.getIdentity());
+        HarCatsMetadata metadata = buildMetadata(testCase);
 
         return Optional.of(new HarEntry(startedDateTime, timeMs, harRequest, harResponse, Map.of(), timings, metadata));
     }

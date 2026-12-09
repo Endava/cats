@@ -324,12 +324,19 @@ public class CatsTestCase {
     }
 
     /**
-     * Returns the cats replay command
+     * Returns the cats replay command, preserving the recorded redirect policy when redirect following was active.
      *
      * @return cats replay command
      */
     public String getCatsReplay() {
-        return CATS_REPLAY.formatted(testId.replace(" ", ""));
+        String base = CATS_REPLAY.formatted(testId.replace(" ", ""));
+        if (request != null && !request.isRedirectOnlyOperation() && request.getMaxRedirects() > 0) {
+            return base + " --followRedirects --maxRedirects " + request.getMaxRedirects();
+        }
+        if (response != null && (response.hasRedirectChain() || response.isRedirectLimitOrLoop() || response.isRedirectBlocked())) {
+            return base + " --followRedirects";
+        }
+        return base;
     }
 
     /**

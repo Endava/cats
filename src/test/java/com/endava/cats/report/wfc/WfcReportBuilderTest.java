@@ -27,6 +27,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 @QuarkusTest
 class WfcReportBuilderTest {
@@ -269,6 +270,83 @@ class WfcReportBuilderTest {
                                 "GET /api/v2/routes/{routeOwner}/rules"),
                         Assertions.tuple(DefinedFaultCategory.SECURITY_HIDDEN_ACCESSIBLE_ENDPOINT.getCode(),
                                 "GET /api/v1/routes/{routeOwner}/rules/{ruleId}"));
+    }
+
+    @Test
+    void shouldRecord3xxInCoveredHttpStatusWithoutInflating2xxCoverage() {
+        String yaml = """
+                openapi: 3.0.3
+                info:
+                  title: Redirect API
+                  version: 1.0.0
+                paths:
+                  /protected:
+                    get:
+                      responses:
+                        '200':
+                          description: ok
+                  /short:
+                    get:
+                      responses:
+                        '302':
+                          description: redirect
+                """;
+        OpenAPI openAPI = parseOpenApi(yaml);
+        CatsTestCase protected302 = buildTestCase("Test 1", "GET", "/protected", 302, "error",
+                "Unexpected behaviour 302", "BypassAuthenticationFuzzer");
+        CatsTestCase short302 = buildTestCase("Test 2", "GET", "/short", 302, "success",
+                Reason.ALL_GOOD.value(), "HappyPathFuzzer");
+
+        Report report = WfcReportBuilder.build(
+                List.of(CatsTestCaseSummary.fromCatsTestCase(protected302), CatsTestCaseSummary.fromCatsTestCase(short302)),
+                null, openAPI, List.of(), null, "1.0.0", 1L);
+
+        Assertions.assertThat(report.getProblemDetails().getRest().getCoveredHttpStatus())
+                .extracting(ce -> ce.getEndpointId(), ce -> ce.getHttpStatus())
+                .containsExactlyInAnyOrder(
+                        Assertions.tuple("GET:/protected", Set.of(302)),
+                        Assertions.tuple("GET:/short", Set.of(302)));
+        Assertions.assertThat(report.getExtra().getFirst().getCriteria())
+                .anySatisfy(c -> {
+                    Assertions.assertThat(c.getName()).isEqualTo("Documented Operations Returning 2XX");
+                    Assertions.assertThat(c.getCovered()).isZero();
+                });
+        Assertions.assertThat(report.getFaults().getFoundFaults())
+                .singleElement()
+                .satisfies(ff -> Assertions.assertThat(ff.getFaultCategories())
+                        .extracting(FaultCategoryId::getCode)
+                        .containsExactly(CatsWfcFaultCategory.CATS_UNEXPECTED_BEHAVIOUR.getCode()));
+    }
+
+    @Test
+    void shouldDeduplicateRedirectLoopFaultsPerOperation() {
+        String yaml = """
+                openapi: 3.0.3
+                info:
+                  title: Loop API
+                  version: 1.0.0
+                paths:
+                  /loop:
+                    get:
+                      responses:
+                        '200':
+                          description: ok
+                """;
+        OpenAPI openAPI = parseOpenApi(yaml);
+        CatsTestCase first = buildTestCase("Test 1", "GET", "/loop", 302, "error",
+                Reason.REDIRECT_LOOP.value(), "HappyPathFuzzer");
+        CatsTestCase second = buildTestCase("Test 2", "GET", "/loop", 302, "error",
+                Reason.REDIRECT_LOOP.value(), "DummyRequestHeadersFuzzer");
+
+        Report report = WfcReportBuilder.build(
+                List.of(CatsTestCaseSummary.fromCatsTestCase(first), CatsTestCaseSummary.fromCatsTestCase(second)),
+                null, openAPI, List.of(), null, "1.0.0", 1L);
+
+        Assertions.assertThat(report.getFaults().getTotalNumber()).isEqualTo(1);
+        Assertions.assertThat(report.getFaults().getFoundFaults())
+                .flatMap(ff -> ff.getFaultCategories())
+                .extracting(FaultCategoryId::getCode, FaultCategoryId::getContext)
+                .containsOnly(Assertions.tuple(CatsWfcFaultCategory.CATS_REDIRECT_LOOP.getCode(), null));
     }
 
     private static CatsTestCase buildTestCase(String testId, String method, String path, int statusCode,

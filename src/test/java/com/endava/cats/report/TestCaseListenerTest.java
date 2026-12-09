@@ -31,6 +31,9 @@ import com.endava.cats.model.ExecutionSummary;
 import com.endava.cats.model.ExpectedResponse;
 import com.endava.cats.model.FindingConfidence;
 import com.endava.cats.model.FuzzingData;
+import com.endava.cats.model.Problem;
+import com.endava.cats.model.RedirectHop;
+import com.endava.cats.model.RedirectStopReason;
 import com.endava.cats.model.RequestTarget;
 import com.endava.cats.model.ResourceCorrelation;
 import com.endava.cats.model.RunOutcome;
@@ -1815,6 +1818,214 @@ class TestCaseListenerTest {
         MDC.remove(TestCaseListener.ID);
     }
 
+    @Test
+    void shouldReportUnexpected302InsteadOfContentTypeMismatchWhenHtmlRedirectReturned() {
+        Mockito.when(ignoreArguments.isNotIgnoredResponse(Mockito.any())).thenReturn(true);
+        CatsResponse response = CatsResponse.builder()
+                .responseCode(302)
+                .body("<html>Redirecting...</html>")
+                .responseContentType("text/html; charset=utf-8")
+                .headers(List.of(new KeyValuePair<>("Location", "/WebGoat/login")))
+                .build();
+        FuzzingData data = FuzzingData.builder()
+                .path("/orders").method(HttpMethod.GET)
+                .responseCodes(Set.of("200"))
+                .responseContentTypes(Map.of("200", List.of("application/json")))
+                .build();
+
+        prepareTestCaseListenerSimpleSetup(response,
+                () -> testCaseListener.reportResult(logger, data, response, ResponseCodeFamilyPredefined.TWOXX));
+
+        CatsTestCaseSummary summary = testCaseListener.testCaseSummaryDetails.getLast();
+        Assertions.assertThat(summary.getError()).isTrue();
+        Assertions.assertThat(summary.getResultReason()).isEqualTo("Unexpected behaviour 302");
+        Assertions.assertThat(summary.getResultDetails())
+                .contains("/WebGoat/login")
+                .contains("authentication redirect");
+        MDC.remove(TestCaseListener.ID);
+    }
+
+    @Test
+    void shouldAcceptDocumented302OnRedirectOnlyOperationEvenWithHtmlBody() {
+        Mockito.when(ignoreArguments.isNotIgnoredResponse(Mockito.any())).thenReturn(true);
+        CatsResponse response = CatsResponse.builder()
+                .responseCode(302)
+                .body("<html>Found</html>")
+                .responseContentType("text/html")
+                .headers(List.of(new KeyValuePair<>("Location", "https://target.example.com/page")))
+                .build();
+        FuzzingData data = FuzzingData.builder()
+                .path("/short/{code}").method(HttpMethod.GET)
+                .responseCodes(Set.of("302", "404"))
+                .responseContentTypes(Map.of())
+                .build();
+
+        prepareTestCaseListenerSimpleSetup(response,
+                () -> testCaseListener.reportResult(logger, data, response, ResponseCodeFamilyPredefined.TWOXX));
+
+        CatsTestCaseSummary summary = testCaseListener.testCaseSummaryDetails.getLast();
+        Assertions.assertThat(summary.getResult()).isEqualTo("success");
+        Assertions.assertThat(summary.getExpectedResponseCodes()).containsExactly("302");
+        MDC.remove(TestCaseListener.ID);
+    }
+
+    @Test
+    void shouldReportTooManyRedirectsWhenRedirectLoopDetected() {
+        Mockito.when(ignoreArguments.isNotIgnoredResponse(Mockito.any())).thenReturn(true);
+        CatsResponse response = CatsResponse.builder()
+                .responseCode(302)
+                .body("")
+                .headers(List.of(new KeyValuePair<>("Location", "/a")))
+                .redirectChain(List.of(new RedirectHop(302, "GET", "http://localhost/a", "/b")))
+                .redirectStopReason(RedirectStopReason.REDIRECT_LOOP)
+                .build();
+        FuzzingData data = FuzzingData.builder()
+                .path("/a").method(HttpMethod.GET)
+                .responseCodes(Set.of("200"))
+                .build();
+
+        prepareTestCaseListenerSimpleSetup(response,
+                () -> testCaseListener.reportResult(logger, data, response, ResponseCodeFamilyPredefined.TWOXX));
+
+        CatsTestCaseSummary summary = testCaseListener.testCaseSummaryDetails.getLast();
+        Assertions.assertThat(summary.getError()).isTrue();
+        Assertions.assertThat(summary.getResultReason()).isEqualTo(Reason.REDIRECT_LOOP.value());
+        Assertions.assertThat(summary.getResultDetails()).contains("Redirect loop detected").contains("/a");
+        MDC.remove(TestCaseListener.ID);
+    }
+
+    @Test
+    void shouldWarnOnMaxRedirectsExceededAndPreventCustomReportInfoFromHidingLoop() {
+        Mockito.when(ignoreArguments.isNotIgnoredResponse(Mockito.any())).thenReturn(true);
+        CatsResponse maxExceeded = CatsResponse.builder()
+                .responseCode(302)
+                .body("")
+                .headers(List.of(new KeyValuePair<>("Location", "/step3")))
+                .redirectChain(List.of(new RedirectHop(302, "GET", "http://localhost/step1", "/step2")))
+                .redirectStopReason(RedirectStopReason.MAX_REDIRECTS_EXCEEDED)
+                .build();
+        FuzzingData data = FuzzingData.builder()
+                .path("/step1").method(HttpMethod.GET)
+                .responseCodes(Set.of("200"))
+                .build();
+
+        prepareTestCaseListenerSimpleSetup(maxExceeded,
+                () -> testCaseListener.reportResult(logger, data, maxExceeded, ResponseCodeFamilyPredefined.TWOXX));
+        CatsTestCaseSummary warnSummary = testCaseListener.testCaseSummaryDetails.getLast();
+        Assertions.assertThat(warnSummary.getWarning()).isTrue();
+        Assertions.assertThat(warnSummary.getResultReason()).isEqualTo(Reason.MAX_REDIRECTS_EXCEEDED.value());
+        MDC.remove(TestCaseListener.ID);
+
+        CatsResponse loop = maxExceeded.toBuilder()
+                .redirectStopReason(RedirectStopReason.REDIRECT_LOOP).build();
+        prepareTestCaseListenerSimpleSetup(loop,
+                () -> testCaseListener.reportResultInfo(logger, data, "Custom flow matched 302"));
+        CatsTestCaseSummary loopSummary = testCaseListener.testCaseSummaryDetails.getLast();
+        Assertions.assertThat(loopSummary.getError()).isTrue();
+        Assertions.assertThat(loopSummary.getResultReason()).isEqualTo(Reason.REDIRECT_LOOP.value());
+        MDC.remove(TestCaseListener.ID);
+    }
+
+    @Test
+    void shouldMatchDeclared3xxRangeContentTypeFor302Response() {
+        Mockito.when(ignoreArguments.isNotIgnoredResponse(Mockito.any())).thenReturn(true);
+        CatsResponse response = CatsResponse.builder()
+                .responseCode(302)
+                .body("Found")
+                .responseContentType("text/plain")
+                .headers(List.of(new KeyValuePair<>("Location", "/dest")))
+                .build();
+        FuzzingData data = FuzzingData.builder()
+                .path("/short").method(HttpMethod.GET)
+                .responseCodes(Set.of("3XX"))
+                .responseContentTypes(Map.of("3XX", List.of("text/plain")))
+                .build();
+
+        prepareTestCaseListenerSimpleSetup(response,
+                () -> testCaseListener.reportResult(logger, data, response, ResponseCodeFamilyPredefined.TWOXX));
+
+        CatsTestCaseSummary summary = testCaseListener.testCaseSummaryDetails.getLast();
+        Assertions.assertThat(summary.getResult()).isEqualTo("success");
+        MDC.remove(TestCaseListener.ID);
+    }
+
+    @Test
+    void shouldNotInherit3xxFallbackSampleWhenExact302IsDeclaredBodyless() {
+        Mockito.when(ignoreArguments.isNotIgnoredResponse(Mockito.any())).thenReturn(true);
+        CatsResponse response = CatsResponse.builder()
+                .responseCode(302)
+                .body("<html>Redirecting...</html>")
+                .responseContentType("text/html")
+                .headers(List.of(new KeyValuePair<>("Location", "/dest")))
+                .build();
+        FuzzingData data = FuzzingData.builder()
+                .path("/short").method(HttpMethod.GET)
+                .responseCodes(Set.of("302", "3XX"))
+                .responseContentTypes(Map.of("302", List.of(), "3XX", List.of("application/json")))
+                .responses(Map.of("302", List.of(), "3XX", List.of("{\"url\":\"https://example.com\"}")))
+                .build();
+
+        prepareTestCaseListenerSimpleSetup(response,
+                () -> testCaseListener.reportResult(logger, data, response, ResponseCodeFamilyPredefined.TWOXX));
+
+        CatsTestCaseSummary summary = testCaseListener.testCaseSummaryDetails.getLast();
+        Assertions.assertThat(summary.getResult()).isEqualTo("success");
+        MDC.remove(TestCaseListener.ID);
+    }
+
+    @Test
+    void shouldMentionCrossOriginBlockInUnexpectedRedirectDetails() {
+        Mockito.when(ignoreArguments.isNotIgnoredResponse(Mockito.any())).thenReturn(true);
+        CatsResponse response = CatsResponse.builder()
+                .responseCode(302)
+                .body("")
+                .headers(List.of(new KeyValuePair<>("Location", "https://evil.example/steal")))
+                .redirectStopReason(RedirectStopReason.CROSS_ORIGIN_BLOCKED)
+                .build();
+        FuzzingData data = FuzzingData.builder()
+                .path("/items").method(HttpMethod.GET)
+                .responseCodes(Set.of("200", "302"))
+                .build();
+
+        prepareTestCaseListenerSimpleSetup(response,
+                () -> testCaseListener.reportResult(logger, data, response, ResponseCodeFamilyPredefined.TWOXX));
+
+        CatsTestCaseSummary summary = testCaseListener.testCaseSummaryDetails.getLast();
+        Assertions.assertThat(summary.getError()).isTrue();
+        Assertions.assertThat(summary.getResultReason()).isEqualTo("Unexpected response code: 302");
+        Assertions.assertThat(summary.getResultDetails()).contains("cross-origin redirect");
+        MDC.remove(TestCaseListener.ID);
+    }
+
+    @Test
+    void shouldRedactLocationInRedirectDiagnosticsWhenLocationHeaderIsMasked() {
+        Mockito.when(ignoreArguments.isNotIgnoredResponse(Mockito.any())).thenReturn(true);
+        Mockito.when(reportingArguments.shouldMaskHeader("Location")).thenReturn(true);
+        try {
+            CatsResponse response = CatsResponse.builder()
+                    .responseCode(302)
+                    .body("")
+                    .headers(List.of(new KeyValuePair<>("Location", "https://secret.internal/private-token-999")))
+                    .build();
+            FuzzingData data = FuzzingData.builder()
+                    .path("/items").method(HttpMethod.GET)
+                    .responseCodes(Set.of("200"))
+                    .build();
+
+            prepareTestCaseListenerSimpleSetup(response,
+                    () -> testCaseListener.reportResult(logger, data, response, ResponseCodeFamilyPredefined.TWOXX));
+
+            CatsTestCaseSummary summary = testCaseListener.testCaseSummaryDetails.getLast();
+            Assertions.assertThat(summary.getError()).isTrue();
+            Assertions.assertThat(summary.getResultDetails())
+                    .doesNotContain("secret.internal", "private-token-999")
+                    .contains("[REDACTED]");
+        } finally {
+            Mockito.when(reportingArguments.shouldMaskHeader("Location")).thenReturn(false);
+            MDC.remove(TestCaseListener.ID);
+        }
+    }
+
     @ParameterizedTest
     @CsvSource({"application/json,application/v1+json,true", "application/v2+json,application/v3+json,false", "application/v3+json,application/json,true",
             "application/vnd+json,application/json,true", "application/json,application/xml,false", "application/json; charset=utf,application/json; charset=iso,true",
@@ -2185,7 +2396,7 @@ class TestCaseListenerTest {
     @Test
     void shouldEvaluateAndPrintBaselineComparisonAndMatchAdditionalPropertiesResponse(@TempDir Path tempDir) throws Exception {
         Path baselineFile = tempDir.resolve("cats-summary-report.json");
-        Files.writeString(baselineFile, "{\"problemKeyVersion\":1,\"problems\":[],\"testCases\":[]}", StandardCharsets.UTF_8);
+        Files.writeString(baselineFile, "{\"problemKeyVersion\":" + Problem.KEY_VERSION + ",\"problems\":[],\"testCases\":[]}", StandardCharsets.UTF_8);
 
         QualityGateArguments qgArgs = new QualityGateArguments();
         ReflectionTestUtils.setField(qgArgs, "baseline", baselineFile.toFile());

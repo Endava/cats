@@ -10,16 +10,20 @@ import com.endava.cats.exception.CatsException;
 import com.endava.cats.fuzzer.special.FieldCorrelationEvaluator;
 import com.endava.cats.fuzzer.special.FunctionalFlowFuzzer;
 import com.endava.cats.http.ResponseCodeFamily;
+import com.endava.cats.io.HttpRedirectHandler;
 import com.endava.cats.io.ServiceCaller;
 import com.endava.cats.model.CatsRequest;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.CatsResultFactory;
 import com.endava.cats.model.CatsTestCase;
+import com.endava.cats.model.RedirectHop;
 import com.endava.cats.model.ResourceCorrelation;
 import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.report.har.HarArchiveBuilder;
 import com.endava.cats.report.har.HarModels.HarArchive;
+import com.endava.cats.util.AnsiUtils;
 import com.endava.cats.util.CatsUtil;
+import com.endava.cats.util.ConsoleUtils;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.KeyValuePair;
 import com.endava.cats.util.SensitiveDataPolicy;
@@ -31,6 +35,7 @@ import io.quarkus.runtime.annotations.RegisterForReflection;
 import jakarta.inject.Inject;
 import org.apache.commons.lang3.StringUtils;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
+import org.fusesource.jansi.Ansi;
 import picocli.CommandLine;
 
 import java.io.File;
@@ -139,6 +144,14 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
             description = "Maximum number of decompressed response-body bytes to capture. Use 0 to disable. Default: @|bold,underline ${DEFAULT-VALUE}|@",
             defaultValue = "10485760")
     private long maxResponseBytes = 10485760;
+
+    @CommandLine.Option(names = {"--followRedirects"}, negatable = true, fallbackValue = "true",
+            description = "Follow same-origin HTTP redirects (301, 302, 303, 307, 308) up to --maxRedirects hops. Default: @|bold,underline false|@")
+    private Boolean followRedirects;
+
+    @CommandLine.Option(names = {"--maxRedirects"},
+            description = "Maximum number of same-origin HTTP redirects to follow per request. Default: @|bold,underline 0|@ (or @|bold,underline 10|@ when --followRedirects is set)")
+    private Integer maxRedirects;
 
     @CommandLine.Option(names = {"-o", "--output"},
             description = "If supplied, it will create TestXXX.json files within the given folder with the updated responses received when replaying the tests")
@@ -293,26 +306,52 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
             List<ProducerLink> producers = findUpstreamProducerLinks(testCase, reportDir);
             executeStatefulProducersAndSubstitute(testCase, producers);
         }
-        logger.start("Calling service endpoint: {}", testCase.getRequest().effectiveUrl());
+        logger.start("{}  {} {}", AnsiUtils.bold(testCaseFileName),
+                AnsiUtils.dim(StringUtils.defaultIfBlank(testCase.getRequest().getHttpMethod(), "")),
+                testCase.getRequest().effectiveUrl());
 
-        CatsResponse response = invokeServiceSafely(testCase.getRequest());
+        CatsResponse response = invokeWithRecordedRedirectPolicy(testCase);
         if (verbose) {
-            logger.complete("Response body: \n{}", response.getBody());
+            logger.noFormat("  {}  {}", AnsiUtils.dim("Response"), response.getBody());
         }
-        this.writeTestJsonsIfSupplied(testCase, response);
         this.showResponseCodesDifferences(testCase, response);
         this.updateStats(testCase, response, stats);
+        this.writeTestJsonsIfSupplied(testCase, response);
+    }
+
+    private CatsResponse invokeWithRecordedRedirectPolicy(CatsTestCase testCase) {
+        boolean inheritRecorded = followRedirects == null && maxRedirects == null
+                && testCase.getRequest() != null && !testCase.getRequest().isRedirectOnlyOperation()
+                && testCase.getRequest().getMaxRedirects() > 0;
+        if (!inheritRecorded) {
+            return invokeServiceSafely(testCase.getRequest());
+        }
+        apiArguments.setFollowRedirects(true);
+        apiArguments.setMaxRedirects(testCase.getRequest().getMaxRedirects());
+        try {
+            return invokeServiceSafely(testCase.getRequest());
+        } finally {
+            apiArguments.setFollowRedirects(null);
+            apiArguments.setMaxRedirects(null);
+        }
     }
 
     private CatsResponse invokeServiceSafely(CatsRequest request) {
         try {
             return serviceCaller.callService(request, Collections.emptySet());
         } catch (IOException e) {
-            CatsResponse.ExceptionalResponse exceptionalResponse = CatsResponse.getResponseByException(e);
+            List<RedirectHop> partialRedirectChain = List.of();
+            IOException rootCause = e;
+            if (e instanceof HttpRedirectHandler.RedirectHopException hopException) {
+                partialRedirectChain = hopException.getRedirectChain();
+                rootCause = hopException.getCause();
+            }
+            CatsResponse.ExceptionalResponse exceptionalResponse = CatsResponse.getResponseByException(rootCause);
             return CatsResponse.builder()
                     .jsonBody(JsonUtils.parseAsJsonElement(exceptionalResponse.responseBody()))
                     .body(exceptionalResponse.responseBody())
                     .responseCode(exceptionalResponse.responseCode())
+                    .redirectChain(partialRedirectChain.isEmpty() ? null : partialRedirectChain)
                     .build();
         }
     }
@@ -435,7 +474,7 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
             resolveRequestPayload(copy.getRequest());
             logger.info("Replaying upstream producer [{}] {} {}",
                     link.producerTest().getTestId(), copy.getRequest().getHttpMethod(), copy.getRequest().getUrl());
-            CatsResponse liveResp = invokeServiceSafely(copy.getRequest());
+            CatsResponse liveResp = invokeWithRecordedRedirectPolicy(copy);
             if (ResponseCodeFamily.is2xxCode(liveResp.getResponseCode()) && !liveResp.isBodyTruncated()) {
                 String freshVal = FunctionalFlowFuzzer.extractResponseValue(liveResp, link.sourceSelector());
                 if (StringUtils.isNotBlank(freshVal) && !JsonUtils.isNotSet(freshVal)) {
@@ -603,23 +642,50 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
     }
 
     void showResponseCodesDifferences(CatsTestCase catsTestCase, CatsResponse response) {
-        logger.noFormat("");
-        logger.star("Old response code: {}", catsTestCase.getResponse().getResponseCode());
-        logger.star("New response code: {}", response.getResponseCode());
-        logger.noFormat("");
+        int oldCode = catsTestCase.getResponse() != null ? catsTestCase.getResponse().getResponseCode() : 0;
+        int newCode = response != null ? response.getResponseCode() : 0;
+        logger.noFormat("  {} {} {}", colorizeCode(oldCode), AnsiUtils.dim("→"), colorizeCode(newCode));
+        logRedirectSummary("Old", catsTestCase.getResponse());
+        logRedirectSummary("New", response);
 
         if (verbose) {
-            logger.star("Old response body: {}", catsTestCase.getResponse().getJsonBody());
-            logger.star("New response body: {}", response.getJsonBody());
-            logger.noFormat("");
+            logger.noFormat("  {}  {}", AnsiUtils.dim("Old body"),
+                    catsTestCase.getResponse() != null ? catsTestCase.getResponse().getJsonBody() : "");
+            logger.noFormat("  {}  {}", AnsiUtils.dim("New body"), response != null ? response.getJsonBody() : "");
         }
+    }
+
+    private static String colorizeCode(int code) {
+        String text = String.valueOf(code);
+        if (ResponseCodeFamily.is2xxCode(code)) {
+            return AnsiUtils.green(text);
+        }
+        if (ResponseCodeFamily.is3xxCode(code)) {
+            return AnsiUtils.color(text, Ansi.Color.CYAN);
+        }
+        if (ResponseCodeFamily.is4xxCode(code)) {
+            return AnsiUtils.boldColor(text, Ansi.Color.YELLOW);
+        }
+        return AnsiUtils.boldRed(text);
+    }
+
+    private void logRedirectSummary(String label, CatsResponse response) {
+        if (response == null || (!response.hasRedirectChain() && !response.isHasRedirectStopReason())) {
+            return;
+        }
+        String stop = response.isHasRedirectStopReason() ? response.getRedirectStopReasonDisplay() : "followed";
+        logger.noFormat("  {}  {} {}", AnsiUtils.dim(label + " redirect"), stop,
+                AnsiUtils.dim("(" + response.getRedirectChain().size() + " hop(s))"));
     }
 
     void writeTestJsonsIfSupplied(CatsTestCase catsTestCase, CatsResponse response) {
         if (StringUtils.isBlank(this.outputReportFolder)) {
             return;
         }
-
+        if (catsTestCase.getRequest() != null && (followRedirects != null || maxRedirects != null)) {
+            int effective = catsTestCase.getRequest().isRedirectOnlyOperation() ? 0 : apiArguments.getEffectiveMaxRedirects();
+            catsTestCase.getRequest().setMaxRedirects(effective);
+        }
         catsTestCase.setResponse(response);
         testCaseListener.writeIndividualTestCase(catsTestCase);
     }
@@ -760,13 +826,15 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
     private void configureRuntimeEnvironment() {
         if (debug) {
             CatsUtil.setCatsLogLevel("ALL");
-            logger.fav("Setting CATS log level to ALL!");
+            logger.debug("Setting CATS log level to ALL!");
         }
         apiArguments.setCallTimeout(callTimeout);
         apiArguments.setMaxResponseBytes(maxResponseBytes);
+        apiArguments.setFollowRedirects(followRedirects);
+        apiArguments.setMaxRedirects(maxRedirects);
         apiArguments.validateResponseLimits(spec);
         authArguments.getEnvironmentVariables();
-        logger.config("Environment file: {}", authArguments.getEnvironmentFileStatus());
+        logger.debug("Environment file: {}", authArguments.getEnvironmentFileStatus());
     }
 
     private boolean hasNoReplaySelection() {
@@ -836,14 +904,7 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
 
     private boolean executeSingleReplayTest(String testCaseFileName, ReplayStats stats) {
         try {
-            if (!curl) {
-                logger.noFormat("");
-                logger.start("Executing {}", testCaseFileName);
-            }
             this.executeTestCase(testCaseFileName, stats);
-            if (!curl) {
-                logger.complete("Finish executing {}", testCaseFileName);
-            }
             return true;
         } catch (IOException e) {
             exitCode = CatsExitCode.RUNTIME_ERROR;
@@ -869,21 +930,17 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
     }
 
     private void printSummary(ReplayStats stats, int totalReplayed) {
+        String sep = ConsoleUtils.dotSeparator();
+        String improved = stats.improved > 0 ? AnsiUtils.green("✔ " + stats.improved + " improved") : AnsiUtils.dim("✔ 0 improved");
+        String unchanged = stats.unchanged > 0 ? stats.unchanged + " unchanged" : AnsiUtils.dim("0 unchanged");
+        String regressed = stats.regressed > 0 ? AnsiUtils.boldRed("✖ " + stats.regressed + " regressed") : AnsiUtils.dim("✖ 0 regressed");
+
         logger.noFormat("");
-        logger.noFormat("─".repeat(60));
-        logger.info("Replay Summary");
-        logger.noFormat("─".repeat(60));
-        logger.star("Total tests replayed: {}", totalReplayed);
-        logger.star("Initial errors in report: {}", stats.initialErrors);
-        logger.star("Initial warnings in report: {}", stats.initialWarnings);
-        logger.noFormat("");
-        logger.star("Unchanged (same response code): {}", stats.unchanged);
-        logger.complete("Improved (better response): {}", stats.improved);
-        if (stats.regressed > 0) {
-            logger.error("Regressed (worse response): {}", stats.regressed);
-        } else {
-            logger.star("Regressed (worse response): {}", stats.regressed);
-        }
-        logger.noFormat("─".repeat(60));
+        logger.noFormat("{}{}{}", AnsiUtils.bold("Replay summary"), sep,
+                AnsiUtils.dim(totalReplayed + (totalReplayed == 1 ? " test" : " tests")));
+        logger.noFormat(AnsiUtils.dim("Initial report: %s · %s".formatted(
+                ConsoleUtils.pluralize(stats.initialErrors, "error"),
+                ConsoleUtils.pluralize(stats.initialWarnings, "warning"))));
+        logger.noFormat(improved + sep + unchanged + sep + regressed);
     }
 }

@@ -104,6 +104,7 @@ public final class WfcFaultClassifier {
         map.put(Reason.AUTHENTICATED_REJECTED_AS_ANONYMOUS.value(), DefinedFaultCategory.SECURITY_NOT_RECOGNIZED_AUTHENTICATED);
         map.put(Reason.RESOURCE_EXISTENCE_LEAKED.value(), DefinedFaultCategory.SECURITY_EXISTENCE_LEAKAGE);
         map.put(Reason.ANONYMOUS_ACCESS_WHERE_DENIED.value(), DefinedFaultCategory.SECURITY_IGNORE_ANONYMOUS);
+        map.put(Reason.REDIRECT_LOOP.value(), CatsWfcFaultCategory.CATS_REDIRECT_LOOP);
         return Map.copyOf(map);
     }
 
@@ -145,7 +146,7 @@ public final class WfcFaultClassifier {
         classifyPassiveProtocolFaults(summary, fullTestCase, code, method, faults);
         classifyAuthSchemaFaults(code, effectiveContract, faults);
         if ((summary.getError() || summary.getWarning())
-                && !Reason.RATE_LIMITED.value().equals(summary.getResultReason())) {
+                && !isNonFaultTransportReason(summary.getResultReason())) {
             findingFaults(FindingEvidence.from(summary)).stream()
                     .map(fault -> contextualFault(fault, summary))
                     .forEach(faults::add);
@@ -153,10 +154,15 @@ public final class WfcFaultClassifier {
         classifyPassiveAllowHeaderContractFault(fullTestCase, code, method, effectiveAllowContract, faults);
 
         if (faults.isEmpty() && summary.getError() && !summary.is9xxResponse()
-                && !Reason.RATE_LIMITED.value().equals(summary.getResultReason())) {
+                && !isNonFaultTransportReason(summary.getResultReason())) {
             faults.add(faultId(CatsWfcFaultCategory.CATS_UNEXPECTED_BEHAVIOUR, summary.getResultReason()));
         }
         return Set.copyOf(faults);
+    }
+
+    private static boolean isNonFaultTransportReason(String resultReason) {
+        return Reason.RATE_LIMITED.value().equals(resultReason)
+                || Reason.MAX_REDIRECTS_EXCEEDED.value().equals(resultReason);
     }
 
     /** Returns the shared finding categories, without report-specific contexts or passive protocol checks. */
@@ -187,6 +193,9 @@ public final class WfcFaultClassifier {
         if (fault.category() == DefinedFaultCategory.SECURITY_HIDDEN_ACCESSIBLE_ENDPOINT
                 && Reason.UNDOCUMENTED_PATH_ACCESSIBLE.value().equals(summary.getResultReason())) {
             return "%s %s".formatted(optionalUpper(summary.getHttpMethod()), StringUtils.defaultIfBlank(summary.getPath(), "/").trim());
+        }
+        if (fault.category() == CatsWfcFaultCategory.CATS_REDIRECT_LOOP) {
+            return null;
         }
         return fault.context();
     }
