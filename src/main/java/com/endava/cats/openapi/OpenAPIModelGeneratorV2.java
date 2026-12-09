@@ -15,7 +15,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import io.swagger.v3.oas.models.media.Discriminator;
 import io.swagger.v3.oas.models.media.Schema;
 import lombok.Getter;
-import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.jetbrains.annotations.Nullable;
 
@@ -55,7 +54,6 @@ import java.util.stream.Stream;
  *     <li>uri/url</li>
  * </ul>
  */
-@Slf4j
 public class OpenAPIModelGeneratorV2 {
     public static final String SYNTH_SCHEMA_NAME = CatsModelUtils.SYNTH_SCHEMA_NAME;
     public static final String DEFAULT_STRING_WHEN_GENERATION_FAILS = "addOrChangeOrSimplifyThePattern";

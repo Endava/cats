@@ -70,7 +70,6 @@
         <wfc-commons.version>0.13.0</wfc-commons.version>
         <maven-enforcer-plugin.version>3.7.0</maven-enforcer-plugin.version>
         <regexp-gen.version>3.0.0</regexp-gen.version>
-        <slf4j-ext.version>2.0.20</slf4j-ext.version>
         <kotlin-reflect.version>2.1.20</kotlin-reflect.version>
         <jackson.version>2.23.0</jackson.version>
         <pitest-maven.version>1.30.2</pitest-maven.version>
@@ -622,11 +621,6 @@
             <groupId>org.cornutum.regexp</groupId>
             <artifactId>regexp-gen</artifactId>
             <version>${regexp-gen.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>org.slf4j</groupId>
-            <artifactId>slf4j-ext</artifactId>
-            <version>${slf4j-ext.version}</version>
         </dependency>
         <dependency>
             <groupId>com.fasterxml.jackson.datatype</groupId>
