@@ -13,8 +13,8 @@ This will result in huge reports and long-running times (i.e. minutes, rather th
 Below are some recommended strategies on how you can separate the tests in chunks which can be executed as stages in a deployment pipeline, one after the other.
 
 :::caution
-Running CATS with **all** Fuzzers and `--verbosity=DETAILED` will produce a significant amount of logging. 
-Please make sure you have a purging strategy in place, especially when choosing to store the output in files. Additionally, you can control the logging level using the `--log` argument or suppress progress output with `-q` / `--quiet`.
+Running CATS with **all** Fuzzers and `-vv` / `-vvv` will produce a significant amount of logging.
+Please make sure you have a purging strategy in place, especially when choosing to store the output in files. Additionally, you can control the logging level using the `--log` argument, keep the default compact wave output, or suppress progress output with `-q` / `--quiet`.
 :::
 
 ## Slice by Endpoints

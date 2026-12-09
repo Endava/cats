@@ -61,7 +61,7 @@ Include the YAML Language Server header at the top of `cats.yml` (added automati
 
 ## Relative path resolution
 
-Relative file paths configured in `cats.yml` (such as `contract`, `headers`, `refData`, `queryParams`, `correlations`, `wfcAuth`, `baseline`, `target`, `envFile`, `profileFile`, `functionalFlow`, `securityFlow`, `sslKeystore`, `mutators`, `operationPrefixMapFile`, `output`, `report`, `words`, `exportHar`, `exportFlow`, `exportRefData`, `exportCorrelations`, `exportContractPatch`, `exportReproducers`, `authRefreshScript` paths containing `/` or `\`, and `@file` values for `template.data`) are resolved relative to the directory containing `cats.yml`—not the caller's current working directory.
+Relative file paths configured in `cats.yml` (such as `contract`, `overlay`, `headers`, `refData`, `queryParams`, `correlations`, `wfcAuth`, `baseline`, `target`, `envFile`, `profileFile`, `functionalFlow`, `securityFlow`, `sslKeystore`, `mutators`, `operationPrefixMapFile`, `output`, `report`, `words`, `exportHar`, `exportFlow`, `exportRefData`, `exportCorrelations`, `exportContractPatch`, `exportReproducers`, `markdownOut`, `authRefreshScript` paths containing `/` or `\`, and `@file` values for `template.data`) are resolved relative to the directory containing `cats.yml`—not the caller's current working directory.
 
 ## Full `cats.yml` reference
 
@@ -69,6 +69,8 @@ Relative file paths configured in `cats.yml` (such as `contract`, `headers`, `re
 # yaml-language-server: $schema=https://endava.github.io/cats/schemas/cats-config.schema.json
 
 contract: "./openapi.yml"
+overlay:
+  - "./domain.overlay.yml"
 server: "http://localhost:8080"
 profile: ci
 

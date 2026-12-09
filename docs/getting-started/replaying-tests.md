@@ -69,7 +69,7 @@ You can enable reporting by supplying an `--output` argument with the location f
 individual `TestXXX.json` and `TestXXX.html` files.
 
 The `replay` sub-command also supports replacing the base URL of the service. This is useful when replaying the test(s) on a different environment than they originally ran against.
-This is achieved using the `--server` argument. You can also adjust `--callTimeout` and `--maxResponseBytes` for replayed requests. 
+This is achieved using the `--server` argument. You can also adjust `--callTimeout`, `--maxResponseBytes`, and opt-in same-origin redirect following (`--followRedirects` / `--maxRedirects`) for replayed requests. When a saved test used a raw non-normalized request target (such as `PathNormalizationAclBypassFuzzer` or raw-target `PathTraversalInStringFieldsFuzzer`), `cats replay` preserves the exact wire path and `--curl` automatically includes `--path-as-is`.
 
 :::note
 Please note that you only need to provide the base URL of the service in the `--server` argument.

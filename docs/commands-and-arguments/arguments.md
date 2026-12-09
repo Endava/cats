@@ -18,8 +18,12 @@ All canonical long CLI options use **camelCase** (e.g., `--skipFuzzers`, `--expo
 
 - `-c, --contract=FILE` supplies the OpenAPI contract.
 - `-s, --server=URL` supplies the base URL of the service.
+- `--overlay=FILE,...` applies one or more OpenAPI Overlay 1.0/1.1 YAML/JSON files to the contract in supplied order (repeatable or comma-separated; also supported via top-level `overlay:` in `cats.yml`).
+- `--strictOverlay` fails fast with exit code `2` if any OpenAPI Overlay action target matches zero nodes. Default: `false`.
 - `--configFile=FILE` loads unified schema-validated project configuration from a YAML file (`cats.yml` / `cats.yaml`). Supported uniformly across all subcommands. If `--configFile` is not supplied, CATS automatically discovers `cats.yml` / `cats.yaml` in the local contract directory or walking upward from the working directory to `.git`. Legacy `.properties` config files are no longer supported in 16.0.0. See [Project Configuration (`cats.yml`)](../getting-started/project-config.md).
 - `--contentType=TYPE` overrides the MIME type used for content-type negotiation versioning.
+- `--[no-]followRedirects` enables opt-in same-origin HTTP redirect following (`301`, `302`, `303`, `307`, `308`) up to `--maxRedirects` hops. Cross-origin redirects and `https -> http` downgrades are never followed. Default: `false`.
+- `--maxRedirects=NUMBER` sets the maximum number of same-origin HTTP redirects to follow per request. Setting a positive value enables redirect following unless `--no-followRedirects` is supplied; `0` disables redirects. Default: `0` (or `10` when `--followRedirects` is set).
 - `--callTimeout=SECONDS` sets the maximum total time for an HTTP call (`0` disables the limit). Default: `20`.
 - `--connectionTimeout=SECONDS` sets the connection timeout. Default: `10`.
 - `--readTimeout=SECONDS` sets the maximum response read inactivity. Default: `10`.
@@ -51,7 +55,8 @@ All canonical long CLI options use **camelCase** (e.g., `--skipFuzzers`, `--expo
 - `--skipStepTags=TAG,...` (`--skipStepTag`) excludes functional or security flow steps matching any listed tag (overrides flow-level `skipStepTags:`).
 - `--exportRefData=FILE` writes a `--refData` YAML file populated with variables captured by `FunctionalFlowFuzzer`.
 - `--wfcAuth=FILE` loads a Web Fuzzing Commons authentication YAML/JSON file. CATS resolves the selected entry and applies its headers, cookies, or query parameters.
-- `--wfcAuthName=NAME` selects an entry from `--wfcAuth`; if omitted, CATS starts with the first entry and switches to subsequent entries on HTTP `401` or `403`.
+- `--wfcAuthName=NAME` selects a single entry from `--wfcAuth`; if neither `--wfcAuthName` nor `--wfcAuthUsers` is provided, CATS starts with the first entry, rotates entries per operation on HTTP `401`/`403`, and runs multi-identity access-policy oracles across all entries.
+- `--wfcAuthUsers=NAME,...|all` activates multiple WFC auth entries concurrently (first entry pinned as primary for fuzzing; remaining entries used as secondaries for access-policy oracles; cannot be combined with `--wfcAuthName`).
 
 See [Authentication](../getting-started/authentication) for the built-in
 authentication options and [WFC authentication](../getting-started/wfc-auth)
@@ -76,7 +81,9 @@ for Web Fuzzing Commons configuration.
 - `--skipOperationIds=ID,...` (`--skipOperationId`) excludes operation IDs.
 - `-t, --tags=TAG,...` (`--tag`) limits execution to selected tags.
 - `--skipTags=TAG,...` (`--skipTag`) excludes tags.
-- `-X, --httpMethods=METHOD,...` (`--httpMethod`) limits execution to selected HTTP methods (`POST, PUT, GET, DELETE, PATCH, HEAD` by default; `TRACE` is also supported when explicitly included).
+- `--changedSince=SOURCE` scopes fuzzing to OpenAPI operations added or modified since the given base spec (local file, URL, or `git:<ref>:<path>` such as `git:main:openapi.yml`, including transitive `$ref` edits). Upstream producers are automatically run in `SEED_ONLY` mode to populate `RuntimeResourcePool`. Cannot be combined with `--inferUndocumentedPaths`.
+- `--failOnBreakingChanges` exits with code `1` when `--changedSince` detects high-confidence breaking contract changes. Default: `false`.
+- `-X, --httpMethods=METHOD,...` (`--httpMethod`) limits execution to selected HTTP methods (`POST, PUT, GET, DELETE, PATCH, HEAD, OPTIONS` by default; `TRACE` is also supported when explicitly included).
 - `--skipHttpMethods=METHOD,...` (`--skipHttpMethod`) excludes HTTP methods.
 - `--skipDeprecatedOperations` excludes deprecated API operations. Default: `false`.
 - `--skipFields=FIELD,...` (`--skipField`) excludes the specified fields and their nested subfields from all fuzzers. Use dot notation (`address.city`; `#` notation is also supported).
@@ -102,8 +109,10 @@ for Web Fuzzing Commons configuration.
 - `--[no-]usePropertyExamples`, `--[no-]useRequestBodyExamples`, `--[no-]useResponseBodyExamples`, and `--[no-]useSchemaExamples` control individual example sources. Default: `true` for all four.
 - `--[no-]cachePayloads` reuses generated payload examples for the same schema. Default: `true`.
 - `--[no-]reuseSuccessfulResources` controls whether successful request baselines and correlated resource values from `2XX` responses are reused in later requests. Default: `true`. See [Runtime resource reuse](../advanced-topics/runtime-resource-reuse).
-- `--preseedCollectionGets` runs selected unparameterized collection `GET` operations without required parameters before normal path fuzzing to capture existing resource identifiers. Default: `false`.
+- `--[no-]preseedCollectionGets` runs selected unparameterized collection `GET` operations without required parameters before normal path fuzzing to capture existing resource identifiers. Default: `true`.
 - `--maxPreseedCollectionGets=NUMBER` limits the number of collection `GET` requests sent by `--preseedCollectionGets` (`0` sends none). Default: `20`.
+- `--[no-]inferUndocumentedPaths` enables opt-in Wave 5 to infer undocumented partial/ancestor and previous-version (`v(N-1)`) paths from the OpenAPI contract, filter soft-404/SPA catch-alls with sibling canaries, report accessible shadow endpoints (WFC `310`), and run targeted security/HTTP fuzzers on confirmed live hits. Default: `false`.
+- `--maxInferredPaths=NUMBER` limits the number of inferred undocumented paths probed by `--inferUndocumentedPaths` (`0` probes none). Default: `25`.
 - `--[no-]strictTypes` expects `4XX` for type-coercion scenarios; `--no-strictTypes` permits both `4XX` and `2XX` responses. Default: `true`.
 - `--allowInvalidEnumValues` expects `2XX` when invalid enum values are sent. Default: `false`.
 - `--[no-]allowDifferentCaseEnumValues` controls whether `EnumCaseVariantFieldsFuzzer` expects `2XX` (`true`) or `4XX` (`false`) when sending case-variant enum values. Default: `false`.
@@ -136,12 +145,11 @@ The non-YAML standalone file flags `--fuzzersConfig`, `-K`/`--errorLeaksKeywords
 - `--printProgress` prints URLs matching the configured filters.
 - `--tui` runs OpenAPI fuzzing in the interactive terminal interface (cannot be combined with `--dryRun`, `--json`, or `--quiet`).
 - `--tuiMaxResults=NUMBER` controls how many recent test details the TUI retains. Default: `10000`.
-- `--verbosity=SUMMARY|DETAILED` controls console logging detail. Default: `SUMMARY`.
+- `-v, --verbose` increases console output verbosity (replaces `--verbosity` and `-D`/`--debug` in 16.0.0). Repeat for more detail: default (compact 2-line banner + hairline wave progress + distinct problems preview), `-v` (full configuration, per-path summary, top fuzzers, unresolved parameters), `-vv` (per-test execution log), `-vvv` (full debug trace with all internal logs and stacktraces).
 - `--[no-]checkUpdate` controls startup version checks. Default: `false`.
 - `--[no-]color` enables or disables coloured console output. Automatically respects `NO_COLOR`, `FORCE_COLOR`, `TERM=dumb`, and TTY detection.
 - `-j, --json` outputs structured execution results to `stdout` in JSON format and suppresses human console progress on `stderr` (supported on every command including root `cats`, `lint`, `run`, `random`, and `template`).
 - `-q, --quiet` suppresses non-essential console progress, configuration, and summary output.
-- `-D, --debug` enables all CATS log levels.
 - `-l, --log=PACKAGE:LEVEL,...` sets custom package log levels.
 - `-O, --onlyLog=LEVEL,...` includes only selected log levels.
 - `-g, --skipLog=LEVEL,...` excludes selected log levels.
@@ -155,7 +163,7 @@ The non-YAML standalone file flags `--fuzzersConfig`, `-K`/`--errorLeaksKeywords
 
 - `--failOn=error,warn` makes CATS exit with code `1` when any selected result type is reported. Default: `error`.
 - `--qualityGate="errors<5,warns<20"` sets numeric thresholds. Supported metrics are `errors`, `warns`, and `warnings` (non-negative integer thresholds); quality-gate thresholds take precedence over `--failOn`.
-- `--baseline=FILE_OR_DIR` compares persisted problem occurrences against a baseline report directory or summary JSON file with `problemKeyVersion: 1`. New error occurrences fail the gate.
+- `--baseline=FILE_OR_DIR` compares persisted problem occurrences against a baseline report directory or summary JSON file with `problemKeyVersion: 2`. New error occurrences fail the gate.
 - `--failOnNewWarnings` when used with `--baseline`, also fails the build if new warnings are introduced compared to the baseline.
 - `--stopAfterErrors=NUMBER` (`--se`) stops after the specified number of error results.
 - `--stopAfterTests=NUMBER` (`--stopAfterMutations`, `--sm`) stops after the specified number of executed test cases (excluding pre-execution skips where a fuzzer marks a field or case as not applicable).
@@ -200,17 +208,17 @@ cats random --help
 
 Every subcommand supports `--configFile=FILE` in addition to the options below:
 
-- `cats analyze` (alias `blueprint`) requires `-c, --contract=FILE` and supports `--mermaid` and `-j, --json`.
+- `cats analyze` (alias `blueprint`) requires `-c, --contract=FILE` and supports `--overlay`, `--strictOverlay`, `--changedSince`, `--failOnBreakingChanges`, `--mermaid`, and `-j, --json`.
 - `cats init` supports `-c, --contract=FILE` (to scaffold unified `cats.yml` and `functionalTests.yml`), `--skills [devin,codex,claude,opencode,cursor,all]` (to install the bundled CATS AI coding agent skills), `--global` (install skills into home config directories), `-o, --output=DIR`, `--force`, and `-j, --json`.
-- `cats smoke` (alias `probe`) supports the standard contract, server, authentication, files, filter, and reporting options plus `--includeDelete` and `-j, --json`.
-- `cats triage` (aliases `diagnose`, `doctor`) supports `-r, --report=DIR` (default: `cats-report`), `-c, --contract=FILE`, `-s, --server=URL`, `-H, --header=NAME=VALUE`, `--verify` (replays one representative request per problem occurrence and reports `FIXED`, `STILL_FAILING`, or `INCONCLUSIVE`), `--includeWarnings`, `--showReproducers`, `--exportRefData=FILE`, `--exportCorrelations=FILE`, `--exportContractPatch=FILE` (writes an OpenAPI Overlay 1.0.0 document), `--exportReproducers=FILE`, and `-j, --json`.
-- `cats compare` (alias `diff`) requires `--baseline=FILE_OR_DIR` and `--target=FILE_OR_DIR`, and supports `--failOnNewWarnings` and `-j, --json`. New error occurrences always fail comparison.
+- `cats smoke` (alias `probe`) supports the standard contract, `--overlay`/`--strictOverlay`, server, `--followRedirects`/`--maxRedirects`, authentication, files, filter, and reporting options plus `--includeDelete` and `-j, --json`.
+- `cats triage` (aliases `diagnose`, `doctor`) supports `-r, --report=DIR` (default: `cats-report`), `-c, --contract=FILE`, `--overlay`, `--strictOverlay`, `-s, --server=URL`, `-H, --header=NAME=VALUE`, `--verify` (replays one representative request per problem occurrence and reports `FIXED`, `STILL_FAILING`, or `INCONCLUSIVE`), `--includeWarnings`, `--showReproducers`, `--exportRefData=FILE`, `--exportCorrelations=FILE`, `--exportContractPatch=FILE` (writes an OpenAPI Overlay 1.0.0 document), `--includeResponseFields` (includes undeclared top-level `2XX` JSON response properties in `--exportContractPatch`), `--exportReproducers=FILE`, and `-j, --json`.
+- `cats compare` (alias `diff`) requires `--baseline=FILE_OR_DIR` and `--target=FILE_OR_DIR`, and supports `--failOnNewWarnings`, `--markdown` (GitHub-flavored Markdown on `stdout`, capped at 60 KB; mutually exclusive with `-j`), `--markdownOut=FILE` (combinable with `-j`), and `-j, --json`. New error occurrences always fail comparison.
 - `cats list` supports `-f, --fuzzers`, `--linters`, `--profiles`, `--formats`, `-m, --mutators`, `--customMutatorTypes` (`--cmt`), `--fieldsFuzzingStrategies`, and `-p, --paths` (with `-c, --contract`, `--path`, `-t, --tag`, and `--executionOrder` / `--dependencyOrder`), plus `-j, --json`.
 - `cats explain` requires `--type=fuzzer|linter|mutator|profile|response_code|error_reason` and the target name/code.
-- `cats generate` requires `-c, --contract=FILE` and `-p, --path=PATH`, and supports `-X, --httpMethod`, `--limit`, `--pretty`, `--contentType`, `-L, --selfReferenceDepth` (default: `2`), `--useExamples`, `--seed`, and `-D, --debug`.
-- `cats replay` supports `-r, --report=DIR`, `-H, --header`, `-R, --refDataParam`, `-s, --server`, `-o, --output`, `--errors`, `--warnings`, `--curl`, `--stateful`, `--exportFlow=FILE`, `--exportHar=FILE` (exports selected tests to HAR 1.2 without HTTP calls), `--callTimeout`, `--maxResponseBytes`, `-v, --verbose`, and `-D, --debug`.
+- `cats generate` requires `-c, --contract=FILE` and `-p, --path=PATH`, and supports `--overlay`, `--strictOverlay`, `-X, --httpMethod`, `--limit`, `--pretty`, `--contentType`, `-L, --selfReferenceDepth` (default: `2`), `--useExamples`, `--seed`, and `-D, --debug`.
+- `cats replay` supports `-r, --report=DIR`, `-H, --header`, `-R, --refDataParam`, `-s, --server`, `-o, --output`, `--errors`, `--warnings`, `--curl`, `--stateful`, `--exportFlow=FILE`, `--exportHar=FILE` (exports selected tests to HAR 1.2 without HTTP calls), `--followRedirects`, `--maxRedirects`, `--callTimeout`, `--maxResponseBytes`, `-v, --verbose`, and `-D, --debug`.
 - `cats stats` requires `-c, --contract=FILE` and supports `--detailed`, `--skip`, and `-j, --json`.
-- `cats validate` requires `-c, --contract=FILE` and supports `--detailed` and `-j, --json`.
-- `cats template` supports `-X, --httpMethod`, `--data=BODY|@FILE`, `--targetFields=FIELD,...`, `-H, --header`, `--headers=FILE`, `--correlations=FILE`, `--random`, `--seed`, plus standard auth, ignore, match, reporting, stop, and `-w, --words` options.
-- `cats random` supports `-p, --path`, `-X, --httpMethod`, `--contentType`, `--oneOfSelection` / `--anyOfSelection`, `--seed`, `-m, --mutators`, and stop/match/ignore/reporting options.
-- `cats lint` requires `-c, --contract=FILE` and supports `--linters`, `--skipLinters`, `-p, --paths`, `--skipPaths`, `-t, --tags`, `--skipTags`, `--operationIds`, `--skipOperationIds`, `-X, --httpMethods`, `--skipHttpMethods`, `--skipDeprecatedOperations`, `--skipLintersForExtension`, naming options (`--pathNaming`, `--strict`, etc.), quality-gate options, and reporting options (`-j, --json`, `-q, --quiet`, `-o, --output`, `--reportFormat`).
+- `cats validate` requires `-c, --contract=FILE` and supports `--overlay`, `--strictOverlay`, `--detailed`, and `-j, --json`.
+- `cats template` supports `-X, --httpMethod`, `--data=BODY|@FILE`, `--targetFields=FIELD,...`, `-H, --header`, `--headers=FILE`, `--correlations=FILE`, `--followRedirects`, `--maxRedirects`, `--random`, `--seed`, plus standard auth, ignore, match, reporting, stop, and `-w, --words` options.
+- `cats random` supports `-p, --path`, `-X, --httpMethod`, `--overlay`, `--strictOverlay`, `--followRedirects`, `--maxRedirects`, `--contentType`, `--oneOfSelection` / `--anyOfSelection`, `--seed`, `-m, --mutators`, and stop/match/ignore/reporting options.
+- `cats lint` requires `-c, --contract=FILE` and supports `--overlay`, `--strictOverlay`, `--linters`, `--skipLinters`, `-p, --paths`, `--skipPaths`, `-t, --tags`, `--skipTags`, `--operationIds`, `--skipOperationIds`, `-X, --httpMethods`, `--skipHttpMethods`, `--skipDeprecatedOperations`, `--skipLintersForExtension`, naming options (`--pathNaming`, `--strict`, etc.), quality-gate options, and reporting options (`-j, --json`, `-q, --quiet`, `-o, --output`, `--reportFormat`).

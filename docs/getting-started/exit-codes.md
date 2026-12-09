@@ -26,7 +26,7 @@ In CATS 15.x, runtime and I/O errors returned exit code `1` alongside quality-ga
 ## `stdout` vs `stderr` separation
 
 - **`stderr`**: Receives human-oriented progress bars, banners, configuration summaries, and diagnostic logs.
-- **`stdout`**: Reserved exclusively for structured machine-readable output (`-j` / `--json` on every command, `cats generate`, and `cats replay --curl`).
+- **`stdout`**: Reserved exclusively for structured machine-readable output (`-j` / `--json` on every command, `cats compare --markdown`, `cats generate`, and `cats replay --curl`).
 
 This lets you pipe CATS output directly into `jq` or scripts without stripping log lines:
 
@@ -43,6 +43,17 @@ If you want to capture human progress logs into a file, redirect `stderr` as wel
 ```bash
 cats -c openapi.yml -s http://localhost:8080 > run.log 2>&1
 ```
+
+## Console verbosity (`-v` / `-vv` / `-vvv`)
+
+CATS 16.0.0 replaces `--verbosity` and `-D`/`--debug` with repeatable `-v` (`--verbose`) flags and a unified flush-left console layout:
+
+| Flag | Console output on `stderr` |
+| --- | --- |
+| *(default)* | Compact 2-line startup banner, live hairline wave progress (`1/4 Seed` through `4/4 Full`), errors by reason, final counts, top distinct problems preview, quality gate, and report link. |
+| `-v` | Full startup configuration, final per-path summary table, top 5 fuzzers with most errors, and unresolved parameters summary. |
+| `-vv` | Per-test execution log (equivalent to the former `--verbosity=DETAILED`). |
+| `-vvv` | Full diagnostic debug trace including internal logs and stacktraces (replaces `-D` / `--debug`). |
 
 ## Quiet mode (`-q` / `--quiet`) and root JSON output (`-j` / `--json`)
 

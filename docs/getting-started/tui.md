@@ -12,11 +12,11 @@ results interactively:
 cats -c openapi.yml -s http://localhost:8080 --tui
 ```
 
-The overview includes live path/wave progress, run configuration, response time,
+The overview includes live path/wave progress, run configuration (including active WFC identities and redirect settings), response time,
 response-code counts, result counts, and the fuzzers that ran. Use `j`/`k` or
 the arrow keys to select a fuzzer, reason, path, or test and press `Enter` to
 drill down or inspect the full-screen test detail view (including request,
-response, result, runtime correlations, and equivalent `curl` command).
+response, active identity, redirect chain, result, runtime correlations, and equivalent `curl` command).
 
 Useful keys include:
 

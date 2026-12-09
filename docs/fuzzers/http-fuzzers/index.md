@@ -2,7 +2,9 @@
 
 See `cats list --fuzzers` for the full list in your installed version.
 
-- `BypassAuthentication` - remove authentication headers and check access control
+- `AnonymousAccessWhereDenied` - second-phase access-policy oracle (WFC 307) checking that removing credentials never grants `2XX` access to an endpoint that denied proven-valid credentials with `401`/`403`
+- `AuthenticatedRejectedAsAnonymous` - second-phase access-policy oracle (WFC 305) checking that proven-valid credentials are not answered with `401 Unauthorized` instead of `403 Forbidden`
+- `BypassAuthentication` - remove all configured authentication headers, `--basicAuth`, and WFC query-param auth and check access control
 - `CheckDeletedResourcesNotAvailable` - verify resources are unavailable after successful deletes
 - `CheckReadsStillWork` - repeat GET requests that succeeded before fuzzing, after all fuzzers finished for a path, to detect fuzzed writes that break reads
 - `ConditionalEtag` - test `If-None-Match` on GET and stale `If-Match` on PUT/PATCH with previously observed ETags
@@ -14,7 +16,8 @@ See `cats list --fuzzers` for the full list in your installed version.
 - `EmptyJsonArrayBody` - send an empty JSON array body
 - `EmptyJsonBody` - send an empty JSON object body
 - `HappyPath` - send a request with all fields and headers populated
-- `HttpMethodOverrideTunneling` - sends POST requests with HTTP method-override headers targeting undocumented verbs to detect verb tunneling
+- `HeadGetParityAndAuthBypass` - probe documented `GET` endpoints with authenticated and unauthenticated `HEAD` to detect verb-based auth bypasses, non-empty `HEAD` bodies, crashes, and `Content-Type` divergence
+- `HttpMethodOverrideTunneling` - send `POST` (and documented `GET`/`HEAD` when mutating verbs exist) requests with HTTP method-override headers to detect verb tunneling
 - `HttpMethods` - send undocumented HTTP methods
 - `IdempotencyKeyConflict` - replays the same Idempotency-Key header with a modified request payload to verify the server rejects conflicting replays with 4XX
 - `InsecureDirectObjectReferences` - detect heuristic IDOR signals by replacing ID fields and verifying alternative IDs in successful responses
@@ -32,6 +35,7 @@ See `cats list --fuzzers` for the full list in your installed version.
 - `NullUnicodeSymbolBody` - send a Unicode null-symbol body
 - `PaginationLimitHonored` - sends `limit=1` (or `size=1` / `pageSize=1` / `per_page=1`) on GET collection endpoints and warns if the returned array contains more than 1 item
 - `PatchOmittedFieldsClobber` - send a partial PATCH omitting a populated optional field on an owned resource and warn if the omitted field is wiped on a subsequent GET
+- `PathNormalizationAclBypass` - probe protected endpoints (`401`/`403` on canonical path) with raw non-normalized path variants (`/../`, `/%2e%2e/`, `/..;/`, `//`, trailing/encoded slash) to detect router/gateway ACL bypasses
 - `PutIdempotency` - repeat a successful PUT twice on a resource created in the current run and compare resulting GET state
 - `RandomDummyInvalidJsonBody` - send dummy invalid JSON
 - `RandomNegativeDecimalBody` - send a random negative decimal body
@@ -52,6 +56,7 @@ See `cats list --fuzzers` for the full list in your installed version.
 - `OptionsAllowConformance` - checks the Allow header from one OPTIONS request per contract path.
 - `PartialUpdatePut` - checks replacement semantics for PUT on a resource created during the run.
 - `RejectedUpdateSideEffects` - checks whether a rejected PUT or PATCH changed an owned resource.
+- `ResourceExistenceLeakage` - second-phase access-policy oracle (WFC 304) checking that `GET` item endpoints do not leak resource existence via `403` vs. `404` under the same identity.
 
 Run only these fuzzers with `--checkHttp`.
 

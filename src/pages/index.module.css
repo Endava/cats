@@ -1,6 +1,5 @@
 .hero {
-  position: relative;
-  padding: 4.5rem 0 4rem;
+  padding: 4rem 0 3.5rem;
   border-bottom: 1px solid var(--cats-border);
   background-color: var(--ifm-background-color);
 }
@@ -8,198 +7,89 @@
 .heroInner {
   max-width: 1020px;
   margin: 0 auto;
-  text-align: center;
-}
-
-.badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.55rem;
-  padding: 0.3rem 0.85rem 0.3rem 0.45rem;
-  border-radius: 999px;
-  border: 1px solid var(--cats-border-strong);
-  background: var(--cats-surface);
-  color: var(--ifm-font-color-secondary) !important;
-  font-size: 0.8rem;
-  font-weight: 500;
-  letter-spacing: -0.01em;
-  text-decoration: none !important;
-  margin-bottom: 1.6rem;
-  transition: border-color 0.15s ease;
-}
-
-.badge:hover {
-  border-color: var(--ifm-color-primary);
-}
-
-.badgeVersion {
-  font-family: var(--ifm-font-family-monospace);
-  font-size: 0.72rem;
-  font-weight: 700;
-  color: var(--ifm-background-color);
-  background-color: var(--ifm-color-primary);
-  padding: 0.08rem 0.48rem;
-  border-radius: 999px;
-}
-
-.badgeArrow {
-  color: var(--ifm-color-primary);
-  font-weight: 600;
+  text-align: left;
 }
 
 .heroTitle {
-  font-size: clamp(2.45rem, 5.4vw, 4.15rem);
-  font-weight: 740;
-  letter-spacing: -0.045em;
-  line-height: 1.06;
+  font-size: clamp(2.15rem, 4.4vw, 3.35rem);
+  font-weight: 720;
+  letter-spacing: -0.038em;
+  line-height: 1.08;
   color: var(--ifm-heading-color);
-  margin: 0 auto 1.25rem;
-  max-width: 820px;
-}
-
-.heroTitleAccent {
-  color: var(--ifm-color-primary);
+  margin: 0 0 1rem;
+  max-width: 760px;
 }
 
 .heroSubtitle {
-  font-size: clamp(1.02rem, 1.7vw, 1.18rem);
+  font-size: clamp(1rem, 1.5vw, 1.12rem);
   line-height: 1.62;
-  letter-spacing: -0.012em;
+  letter-spacing: -0.01em;
   color: var(--ifm-font-color-secondary);
   max-width: 680px;
-  margin: 0 auto 2rem;
+  margin: 0 0 1.65rem;
 }
 
 .actions {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 0.75rem;
+  gap: 1.25rem;
   flex-wrap: wrap;
-  margin-bottom: 2rem;
+  margin-bottom: 1.5rem;
 }
 
 .primaryButton {
   display: inline-flex;
   align-items: center;
-  gap: 0.45rem;
-  padding: 0.74rem 1.45rem;
-  border-radius: 8px;
+  padding: 0.68rem 1.3rem;
+  border-radius: 7px;
   background-color: var(--ifm-heading-color);
   color: var(--ifm-background-color) !important;
-  font-size: 0.94rem;
+  font-size: 0.92rem;
   font-weight: 600;
   letter-spacing: -0.01em;
   text-decoration: none !important;
-  transition: opacity 0.15s ease, transform 0.15s ease;
+  transition: opacity 0.14s ease;
 }
 
 .primaryButton:hover {
-  opacity: 0.88;
-  transform: translateY(-1px);
+  opacity: 0.86;
 }
 
-.buttonArrow {
-  transition: transform 0.15s ease;
-}
-
-.primaryButton:hover .buttonArrow {
-  transform: translateX(2px);
-}
-
-.secondaryButton {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.72rem 1.3rem;
-  border-radius: 8px;
-  border: 1px solid var(--cats-border-strong);
-  background-color: var(--cats-surface);
-  color: var(--ifm-heading-color) !important;
-  font-size: 0.94rem;
-  font-weight: 560;
-  letter-spacing: -0.01em;
-  text-decoration: none !important;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
-}
-
-.secondaryButton:hover {
-  background-color: var(--cats-surface-subtle);
-  border-color: var(--ifm-color-primary);
-}
-
-.ghostButton {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.72rem 1rem;
-  border-radius: 8px;
-  color: var(--ifm-font-color-secondary) !important;
+.textLink {
   font-size: 0.92rem;
-  font-weight: 520;
+  font-weight: 540;
+  color: var(--ifm-font-color-secondary) !important;
   text-decoration: none !important;
-  transition: color 0.15s ease, background-color 0.15s ease;
+  transition: color 0.14s ease;
 }
 
-.ghostButton:hover {
+.textLink:hover {
   color: var(--ifm-heading-color) !important;
-  background-color: var(--cats-surface-subtle);
+  text-decoration: underline !important;
+  text-underline-offset: 4px;
 }
 
-/* Install Bar */
-.installBar {
-  max-width: 780px;
-  margin: 0 auto 2.25rem;
-  border-radius: 10px;
+/* Compact inline install command */
+.installRow {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-bottom: 2.25rem;
+}
+
+.installBox {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.45rem 0.55rem 0.45rem 0.85rem;
+  border-radius: 7px;
   border: 1px solid var(--cats-border-strong);
   background: var(--cats-surface);
-  overflow: hidden;
-  text-align: left;
-}
-
-.installTabs {
-  display: flex;
-  align-items: center;
-  gap: 0.2rem;
-  padding: 0.4rem 0.55rem;
-  background: var(--cats-surface-subtle);
-  border-bottom: 1px solid var(--cats-border);
-  overflow-x: auto;
-}
-
-.installTab {
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--ifm-font-color-secondary);
-  font-family: var(--ifm-font-family-monospace);
-  font-size: 0.74rem;
-  font-weight: 560;
-  padding: 0.24rem 0.62rem;
-  border-radius: 6px;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background-color 0.12s ease, color 0.12s ease;
-}
-
-.installTab:hover {
-  color: var(--ifm-heading-color);
-}
-
-.installTabActive {
-  background: var(--cats-surface);
-  border-color: var(--cats-border);
-  color: var(--ifm-heading-color);
-}
-
-.installCmdRow {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding: 0.65rem 0.85rem 0.65rem 1rem;
+  max-width: 100%;
 }
 
 .installCode {
-  flex: 1;
-  min-width: 0;
   background: transparent;
   border: none;
   padding: 0;
@@ -225,14 +115,14 @@
 .installCopy {
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
-  padding: 0.28rem 0.68rem;
-  border-radius: 6px;
-  border: 1px solid var(--cats-border-strong);
+  gap: 0.32rem;
+  padding: 0.24rem 0.58rem;
+  border-radius: 5px;
+  border: 1px solid var(--cats-border);
   background: var(--cats-surface-subtle);
   color: var(--ifm-font-color-base);
   font-family: var(--ifm-font-family-monospace);
-  font-size: 0.73rem;
+  font-size: 0.72rem;
   font-weight: 560;
   cursor: pointer;
   flex-shrink: 0;
@@ -245,33 +135,45 @@
   color: var(--ifm-color-primary);
 }
 
+.installAlt {
+  font-size: 0.84rem;
+  color: var(--ifm-font-color-secondary);
+}
+
+.installAlt a {
+  color: var(--ifm-font-color-base);
+  text-decoration: underline;
+  text-decoration-color: var(--cats-border-strong);
+  text-underline-offset: 3px;
+}
+
+.installAlt a:hover {
+  color: var(--ifm-color-primary);
+}
+
 /* ==========================================================================
-   Authentic 3-Surface Showcase (CLI · TUI · HTML Report)
+   3-Surface Showcase (CLI · TUI · HTML Report)
    ========================================================================== */
 .showcase {
   text-align: left;
-  border-radius: 12px;
+  border-radius: 8px;
   border: 1px solid var(--cats-border-strong);
   background: var(--cats-surface);
-  box-shadow: var(--cats-shadow-md);
   overflow: hidden;
-  margin-bottom: 2.25rem;
 }
 
 .showcaseBar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding: 0.55rem 0.9rem;
+  padding: 0.45rem 0.75rem;
   background: var(--cats-surface-subtle);
   border-bottom: 1px solid var(--cats-border);
-  flex-wrap: wrap;
 }
 
 .surfaceTabs {
   display: inline-flex;
   gap: 0.25rem;
+  flex-wrap: wrap;
 }
 
 .surfaceTab {
@@ -280,9 +182,9 @@
   color: var(--ifm-font-color-secondary);
   font-family: var(--ifm-font-family-monospace);
   font-size: 0.76rem;
-  font-weight: 600;
-  padding: 0.32rem 0.72rem;
-  border-radius: 6px;
+  font-weight: 580;
+  padding: 0.3rem 0.7rem;
+  border-radius: 5px;
   cursor: pointer;
   transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
 }
@@ -295,12 +197,6 @@
   background: var(--cats-surface);
   border-color: var(--cats-border-strong);
   color: var(--ifm-heading-color);
-}
-
-.showcaseCaption {
-  font-family: var(--ifm-font-family-monospace);
-  font-size: 0.72rem;
-  color: var(--ifm-font-color-secondary);
 }
 
 /* Shared dark terminal surface for CLI & TUI */
@@ -332,7 +228,7 @@
   overflow-x: auto;
 }
 
-/* Real CATS ANSI colors */
+/* CATS ANSI colors */
 .ansiWhite {
   color: #f3f4f6;
 }
@@ -371,7 +267,7 @@
   font-weight: 600;
 }
 
-/* Real CATS --tui preview (matches CatsTuiView.java rounded panels & layout) */
+/* CATS --tui preview */
 .tuiCanvas {
   padding: 1rem 1.15rem;
   display: flex;
@@ -494,9 +390,9 @@
   color: #9ca3af;
 }
 
-/* Real CATS HTML Report preview (matches summary.mustache & styles.css) */
+/* CATS HTML Report preview */
 .reportShell {
-  background-color: #f5f5f5;
+  background-color: #ffffff;
   color: #111318;
   font-family: var(--ifm-font-family-base);
 }
@@ -528,14 +424,8 @@
   align-items: center;
   gap: 0.75rem;
   padding: 0.7rem 1.15rem;
-  background-color: #ffffff;
-  border-bottom: 1px solid rgba(17, 19, 24, 0.08);
+  border-bottom: 1px solid var(--cats-border);
   flex-wrap: wrap;
-}
-
-[data-theme='dark'] .reportHeader {
-  background-color: #1a1d25;
-  border-bottom-color: rgba(255, 255, 255, 0.08);
 }
 
 .reportBrand {
@@ -555,8 +445,8 @@
   color: inherit;
   font-size: 0.76rem;
   font-weight: 600;
-  padding: 0.28rem 0.7rem;
-  border-radius: 6px;
+  padding: 0.26rem 0.68rem;
+  border-radius: 5px;
   cursor: pointer;
 }
 
@@ -579,35 +469,24 @@
 .reportOverviewRow {
   display: grid;
   grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.35fr);
-  gap: 0.9rem;
+  gap: 1.5rem;
+  padding-bottom: 1rem;
   margin-bottom: 0.9rem;
+  border-bottom: 1px solid var(--cats-border);
 }
 
-.reportCard {
-  background-color: #ffffff;
-  border: 1px solid rgba(17, 19, 24, 0.08);
-  border-radius: 10px;
-  padding: 0.95rem 1.05rem;
-}
-
-[data-theme='dark'] .reportCard {
-  background-color: #1a1d25;
-  border-color: rgba(255, 255, 255, 0.08);
-}
-
-.reportCardTag {
-  font-size: 0.68rem;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  color: #7c7c7c;
-  margin-bottom: 0.25rem;
+.reportSectionTitle {
+  font-size: 0.78rem;
+  font-weight: 620;
+  color: var(--ifm-font-color-secondary);
+  margin-bottom: 0.3rem;
 }
 
 .reportBigNum {
-  font-size: 1.35rem;
+  font-size: 1.3rem;
   font-weight: 700;
   letter-spacing: -0.02em;
-  margin-bottom: 0.6rem;
+  margin-bottom: 0.55rem;
 }
 
 .reportDonutRow {
@@ -624,7 +503,7 @@
 .reportLegend {
   display: flex;
   flex-direction: column;
-  gap: 0.3rem;
+  gap: 0.28rem;
   font-size: 0.8rem;
 }
 
@@ -660,13 +539,9 @@
   justify-content: space-between;
   align-items: center;
   gap: 0.75rem;
-  padding: 0.42rem 0;
-  border-bottom: 1px solid rgba(17, 19, 24, 0.07);
+  padding: 0.4rem 0;
+  border-bottom: 1px solid var(--cats-border);
   font-size: 0.8rem;
-}
-
-[data-theme='dark'] .reportDiagRow {
-  border-bottom-color: rgba(255, 255, 255, 0.07);
 }
 
 .reportDiagRow:last-child {
@@ -675,19 +550,12 @@
 }
 
 .reportDiagRow small {
-  color: #7c7c7c;
+  color: var(--ifm-font-color-secondary);
 }
 
 .reportList {
-  background-color: #ffffff;
-  border: 1px solid rgba(17, 19, 24, 0.08);
-  border-radius: 10px;
-  overflow: hidden;
-}
-
-[data-theme='dark'] .reportList {
-  background-color: #1a1d25;
-  border-color: rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
 }
 
 .reportProblemRow {
@@ -695,17 +563,14 @@
   grid-template-columns: 68px 58px 115px minmax(0, 1fr) auto;
   align-items: center;
   gap: 0.65rem;
-  padding: 0.58rem 0.9rem;
-  border-bottom: 1px solid rgba(17, 19, 24, 0.07);
+  padding: 0.55rem 0.25rem;
+  border-bottom: 1px solid var(--cats-border);
   font-size: 0.8rem;
-}
-
-[data-theme='dark'] .reportProblemRow {
-  border-bottom-color: rgba(255, 255, 255, 0.07);
 }
 
 .reportProblemRow:last-child {
   border-bottom: none;
+  padding-bottom: 0;
 }
 
 .reportTestId {
@@ -732,7 +597,7 @@
 .reportMeta {
   font-family: var(--ifm-font-family-monospace);
   font-size: 0.72rem;
-  color: #7c7c7c;
+  color: var(--ifm-font-color-secondary);
   white-space: nowrap;
 }
 
@@ -781,47 +646,6 @@
   color: #2a7d00;
 }
 
-/* Metrics Strip */
-.statsGrid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  border: 1px solid var(--cats-border-strong);
-  border-radius: 10px;
-  background-color: var(--cats-surface);
-  overflow: hidden;
-}
-
-.statCell {
-  padding: 1.25rem 1rem;
-  border-right: 1px solid var(--cats-border);
-}
-
-.statCell:last-child {
-  border-right: none;
-}
-
-.statValue {
-  font-size: 1.8rem;
-  font-weight: 740;
-  letter-spacing: -0.04em;
-  color: var(--ifm-heading-color);
-  line-height: 1.1;
-}
-
-.statLabel {
-  margin-top: 0.28rem;
-  font-size: 0.84rem;
-  font-weight: 600;
-  color: var(--ifm-heading-color);
-}
-
-.statNote {
-  margin-top: 0.14rem;
-  font-family: var(--ifm-font-family-monospace);
-  font-size: 0.71rem;
-  color: var(--ifm-font-color-secondary);
-}
-
 @media screen and (max-width: 900px) {
   .reportOverviewRow {
     grid-template-columns: 1fr;
@@ -839,25 +663,6 @@
 
 @media screen and (max-width: 768px) {
   .hero {
-    padding: 3rem 0 2.5rem;
-  }
-
-  .badge {
-    font-size: 0.74rem;
-    flex-wrap: wrap;
-    justify-content: center;
-  }
-
-  .statsGrid {
-    grid-template-columns: repeat(2, 1fr);
-  }
-
-  .statCell:nth-child(2) {
-    border-right: none;
-  }
-
-  .statCell:nth-child(1),
-  .statCell:nth-child(2) {
-    border-bottom: 1px solid var(--cats-border);
+    padding: 2.75rem 0 2.5rem;
   }
 }

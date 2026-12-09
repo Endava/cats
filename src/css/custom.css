@@ -1,5 +1,5 @@
 /* ==========================================================================
-   CATS Documentation — Linear & Apple Notes Design System
+   CATS Documentation Theme
    Applies site-wide across landing page, docs, fuzzer tables, cards & search
    ========================================================================== */
 
@@ -93,29 +93,10 @@ body {
    Navbar & Algolia Search
    ========================================================================== */
 .navbar {
-  background-color: transparent;
+  background-color: var(--ifm-background-color);
   border-bottom: 1px solid var(--cats-border);
   box-shadow: none;
   padding: 0 1.25rem;
-}
-
-/* Apply frosted-glass blur on a pseudo-element rather than .navbar itself.
-   Putting backdrop-filter directly on .navbar creates a CSS containing block
-   that traps position:fixed descendants (.navbar-sidebar & backdrop) inside
-   the 3.6rem navbar height on mobile. */
-.navbar::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background-color: rgba(251, 251, 253, 0.86);
-  backdrop-filter: saturate(180%) blur(16px);
-  -webkit-backdrop-filter: saturate(180%) blur(16px);
-}
-
-[data-theme='dark'] .navbar::before {
-  background-color: rgba(9, 10, 13, 0.84);
 }
 
 .navbar__toggle {

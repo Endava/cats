@@ -52,21 +52,23 @@ cats list --paths -c contract.yml --executionOrder
 To maximize coverage and resource availability across the run, CATS executes
 fuzzers in breadth-first waves across all selected paths:
 
-1. **Optional collection `GET` preseeding**: When `--preseedCollectionGets` is enabled, CATS calls up to `--maxPreseedCollectionGets` (default `20`) unparameterized collection `GET` operations without required query parameters before normal fuzzing to capture existing resource IDs.
-2. **Seed wave**: Runs `HappyPath` and `OnlyRequiredFields` across all paths (`POST` and `GET` before `PUT`, `PATCH`, and `HEAD`) so runtime resources and baselines are populated before negative mutations run. `HappyPath` `DELETE` requests are postponed until the end of the run so created resources stay available.
-3. **Coverage wave**: Runs the fuzzers from the `coverage` profile across all paths. If new resources are discovered during the coverage wave, CATS automatically retries `HappyPath` on safe seed operations that had not yet succeeded.
-4. **Crash wave**: Runs the fuzzers from the `crash` profile across all paths.
-5. **Remaining first-phase and path-level second-phase fuzzers**: Runs the remaining first-phase fuzzers and second-phase stateful HTTP checks (`CheckReadsStillWork`, `CreatedResourceLocation`, `UpdateReadConsistency`, `PatchOmittedFieldsClobber`, `ConditionalEtag`, `PutIdempotency`, `PartialUpdatePut`, `MisleadingCreatePut`, `RejectedUpdateSideEffects`, `FilterParameterHonored`, `CrossParentResourceIsolation`, and `CheckDeletedResourcesNotAvailable`).
-6. **Deferred `HappyPath` `DELETE` requests**: Runs postponed `HappyPath` `DELETE` requests in reverse path order (child resources before parent resources), followed by `CheckDeletedResourcesNotAvailable`.
-7. **Time-bounded random continuation**: When `--stopAfterTimeInSec` is combined with `--fillTimeBudget` (`--withRandom`) or `-f RandomFuzzer` and time remains after all deterministic waves finish, CATS continues with `RandomFuzzer` rounds until the time budget expires.
+1. **Collection `GET` preseeding (enabled by default)**: Unless `--no-preseedCollectionGets` is supplied, CATS calls up to `--maxPreseedCollectionGets` (default `20`) unparameterized collection `GET` operations without required query parameters before normal fuzzing to capture existing resource IDs.
+2. **Seed wave (`1/4 Seed`)**: Runs `HappyPath` and `OnlyRequiredFields` across all paths (`POST` and `GET` before `PUT`, `PATCH`, `HEAD`, and `OPTIONS`) so runtime resources and baselines are populated before negative mutations run. `HappyPath` `DELETE` requests and session/server-disrupting operations (such as logout, password-change, token-revocation, or admin maintenance-toggle writes) are postponed until the end of the run so created resources and active sessions stay intact.
+3. **Coverage wave (`2/4 Coverage`)**: Runs the fuzzers from the `coverage` profile across all paths. If new resources are discovered during the coverage wave, CATS automatically retries `HappyPath` on safe seed operations that had not yet succeeded.
+4. **Crash wave (`3/4 Crash`)**: Runs the fuzzers from the `crash` profile across all paths.
+5. **Full wave & second-phase checks (`4/4 Full`)**: Runs the remaining first-phase fuzzers and second-phase stateful HTTP checks (`CheckReadsStillWork`, `CreatedResourceLocation`, `UpdateReadConsistency`, `PatchOmittedFieldsClobber`, `ConditionalEtag`, `PutIdempotency`, `PartialUpdatePut`, `MisleadingCreatePut`, `RejectedUpdateSideEffects`, `FilterParameterHonored`, `CrossParentResourceIsolation`, `ResourceExistenceLeakage`, `AuthenticatedRejectedAsAnonymous`, `AnonymousAccessWhereDenied`, and `CheckDeletedResourcesNotAvailable`). Throughout the run, CATS passively learns volatile response fields (timestamps, nonces, monotonic counters) so stateful comparison oracles ignore non-deterministic fields automatically.
+6. **Optional Wave 5 (`--inferUndocumentedPaths`)**: When opted in (bounded by `--maxInferredPaths`, default `25`), CATS infers undocumented partial/ancestor and previous-version (`v(N-1)`) paths from the contract, filters soft-404/SPA catch-alls with sibling canaries backed by `RuntimeResourcePool`, reports live shadow endpoints (WFC `310`), and runs targeted high-confidence security and HTTP fuzzers on confirmed hits.
+7. **Deferred `HappyPath` `DELETE` and disruptive operations**: Runs postponed `HappyPath` `DELETE` requests in reverse path order (child resources before parent resources), followed by `CheckDeletedResourcesNotAvailable` and any deferred session/server-disrupting operations.
+8. **Time-bounded random continuation**: When `--stopAfterTimeInSec` is combined with `--fillTimeBudget` (`--withRandom`) or `-f RandomFuzzer` and time remains after all deterministic waves finish, CATS continues with `RandomFuzzer` rounds until the time budget expires.
 
 ## Diagnostics and reporting
 
 When CATS applies a learned value, the individual test report records the source
 request and response location, the target request field, and the reused value.
-The summary report also shows whether runtime resource reuse was enabled.
+The summary report also shows whether runtime resource reuse was enabled and
+lists any passively learned `volatileFields`.
 
-When running with `-D` / `--debug`, CATS prints an end-of-run summary of any
+When running with `-v` (or `-vv`/`-vvv`), CATS prints an end-of-run summary of any
 documented operations that never succeeded with unmodified requests because of
 unresolved identifier parameters, along with a suggested `--refData` YAML
 snippet.

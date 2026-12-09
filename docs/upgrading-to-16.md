@@ -93,6 +93,8 @@ You can still type kebab-case long options on the command line (such as `--skip-
 | `--fuzzersConfig` | `fuzzersConfig:` in `cats.yml` |
 | `-K`, `--errorLeaksKeywords` | `errorLeaksKeywords:` in `cats.yml` |
 | `--pathsRunOrder` | `pathsRunOrder:` in `cats.yml` |
+| `--verbosity=SUMMARY\|DETAILED` | Repeatable `-v` / `--verbose` (default compact waves, `-v` full config + per-path summary, `-vv` per-test log, `-vvv` debug trace) |
+| `-D`, `--debug` *(on root `cats`, `lint`, `run`, `random`, `template`)* | `-vvv` (full diagnostic debug trace) |
 | `--filterResponseCodes` (`--fc`), `--filterResponseSize` (`--fs`), `--filterResponseWords` (`--fw`), `--filterResponseLines` (`--fl`), `--filterResponseRegex` (`--fr`) | `--ignoreResponseCodes` (`-i`), `--ignoreResponseSize` (`--is`), `--ignoreResponseWords` (`--iw`), `--ignoreResponseLines` (`--il`), `--ignoreResponseRegex` (`--ir`) combined with `-k` (`--skipReportingForIgnored`) |
 | `--healthCheck` | `cats smoke` or `--profile health-check` |
 | `--createRefData` | `--exportRefData <file>` on `cats run` or `cats triage` |
@@ -133,9 +135,10 @@ CATS 16.0.0 establishes a uniform five-code exit contract across all commands:
 
 Update CI scripts that checked specifically for `exit code == 1` to detect crashes/I/O failures: check `!= 0` for any failure, `== 1` for API findings/gate failures, and `== 3` for runtime/infrastructure errors.
 
-### `stdout` vs `stderr`, `-q`/`--quiet`, and root `-j`/`--json`
+### `stdout` vs `stderr`, `-v`/`-vv`/`-vvv`, `-q`/`--quiet`, and root `-j`/`--json`
 
-- **Stream separation**: Diagnostic logs, progress bars, banners, and human summaries now write to **`stderr`**. Machine-readable structured output (`-j`/`--json` on every command, `cats generate`, and `cats replay --curl`) writes cleanly to **`stdout`** so it can be piped directly to `jq`. If an existing script captures human logs with `cats ... > run.log`, switch to `cats ... > run.log 2>&1` or use `-j`.
+- **Stream separation**: Diagnostic logs, progress bars, banners, and human summaries now write to **`stderr`**. Machine-readable structured output (`-j`/`--json` on every command, `cats compare --markdown`, `cats generate`, and `cats replay --curl`) writes cleanly to **`stdout`** so it can be piped directly to `jq`. If an existing script captures human logs with `cats ... > run.log`, switch to `cats ... > run.log 2>&1` or use `-j`.
+- **Unified flush-left console UI & repeatable `-v`/`-vv`/`-vvv`**: `--verbosity` and `-D`/`--debug` (on fuzzing/linting commands) are replaced by repeatable `-v` (`--verbose`) flags. The default compact output prints a 2-line startup banner, live hairline wave progress (`1/4 Seed` through `4/4 Full`), errors by reason, final counts, and a top distinct problems preview — removing the legacy `[][]` log prefixes and `====` banners. Pass `-v` for full startup configuration, per-path summary, top fuzzers, and unresolved parameters; `-vv` for per-test logs; and `-vvv` for full debug trace. Update any shell scripts that scraped `[][]` lines from `stderr` to consume `-j` / `--json` or `cats-summary-report.json` instead.
 - **Root `-j` / `--json`**: Passing `-j` / `--json` to `cats`, `cats lint`, `cats run`, `cats random`, or `cats template` suppresses human progress output and emits a structured JSON summary (`exitCode`, `status`, `reportPath`, `requestsAttempted`, `reportedResults`, `success`, `warnings`, `errors`, `skippedFromReporting`, `qualityGatePassed`, `qualityGateDescription`, `problems`) to `stdout`. Counters are JSON numbers.
 - **`-q` / `--quiet`**: Suppresses non-essential console progress, configuration, and summary output. Neither `--quiet` nor `--json` may be combined with `--tui` (exits with code `2`).
 - **Terminal color policy**: ANSI colors are now disabled automatically when non-TTY, when `NO_COLOR` is non-empty, or when `TERM=dumb`. Set `FORCE_COLOR=1` or pass `--color` / `--no-color` (accepted on every command) to override.
@@ -225,7 +228,7 @@ See [Dynamic Values](./advanced-topics/dynamic-values.md).
 
 - Replace `--reportFormat HTML_JS_CLUSTERS` with `--reportFormat HTML_JS`, or use `HTML_ONLY` for a static report. Both formats include a **Problems** view alongside **All tests**. If your format list already contains `HTML_JS`, remove the `HTML_JS_CLUSTERS` entry.
 - Update report integrations that load `error-templates.js`. `HTML_JS` test pages now share problem metadata through `problems.js`. Use `cats-summary-report.json` for automation. `HTML_JS` renders the test table progressively.
-- Summaries persist `problems`, the `problemId` on associated test records, and `problemKeyVersion: 1`. Regenerate old reports with 16.0.0 before triage or baseline comparison. CATS uses the identities stored in the reports, so regenerate both sides when comparing builds that used older problem normalization, including development builds that grouped echoed root JSON strings differently.
+- Summaries persist `problems`, the `problemId` on associated test records, `volatileFields` (passively learned non-deterministic response paths), and `problemKeyVersion: 2` (v2 reclassified `3xx` outcomes from `ACCEPTED_REQUEST` to `STATUS_CODE`). Regenerate old reports — including earlier 16.0 development builds that wrote `problemKeyVersion: 1` — before triage or baseline comparison. CATS uses the identities stored in the reports, so regenerate both sides when comparing builds that used older problem normalization, including development builds that grouped echoed root JSON strings differently.
 - **JUnit XML (`--reportFormat JUNIT`)**: `junit.xml` now emits UTF-8 encoding, sanitizes illegal XML 1.0 control characters/surrogates, uses `Locale.ROOT` dot-decimal durations, includes HTTP methods in `<testcase name="TestN - METHOD /path">`, emits semantic `type` attributes (`SERVER_ERROR_5XX`, `TRANSPORT_ERROR`, `CONTRACT_LINT`, `SecurityFindingType` names, `SCHEMA_VALIDATION_FAILURE`, `UNEXPECTED_RESPONSE_CODE`, `UNEXPECTED_BEHAVIOUR`, `PERFORMANCE_THRESHOLD_EXCEEDED`, `ASSERTION_FAILURE`) instead of generic `type="error"`, adds `type="warning"` and `message="WARN - <reason>"` on `<skipped>`, and classifies **`5XX` server crashes and `9XX` transport/I/O errors** as `<error>` (previously only `9XX` errors), while contract/validation/assertion/linter errors are `<failure>`. Update CI parsers if they relied on `5XX` crashes appearing under `<failure>` or on `type="error"`.
 - **New report formats (`SARIF`, `HAR`) & offline HAR export**: `--reportFormat` now also supports `SARIF` (OASIS SARIF 2.1.0 `cats-report.sarif` with deduplicated rules, WFC/OWASP tags, `security-severity`, `ProblemKey`-backed `partialFingerprints`, OpenAPI line/column locations, and secret redaction) and `HAR` (constant-memory streaming HTTP Archive 1.2 `cats-report.har` with full header/cookie/URL/body masking), combinable in a single run (e.g., `--reportFormat HTML_JS,JUNIT,SARIF,HAR`). You can also export selected saved tests offline with `cats replay Test12 --exportHar reproducer.har` (combinable with `--exportFlow`).
 
@@ -238,7 +241,7 @@ See [Interpreting Results](./getting-started/interpreting-results.md).
 - Triage now focuses on **error** problems by default. Pass `--includeWarnings` to include warning problems too (`-w` was removed).
 - Migrate consumers of `cats triage -j` from `clusters` to `problems[].occurrences[]`, and from `noiseReductionPercent` to `groupingReductionPercent`. Live verification now replays one representative request per occurrence. Keep the referenced `Test*.json` files with the summary.
 - Add `--showReproducers` if your workflow expects full `curl` commands in console output. JSON output and `--exportReproducers` continue to include them.
-- **`--exportContractPatch` now emits OpenAPI Overlay 1.0.0**: Instead of a raw `paths:` YAML fragment, `cats triage --exportContractPatch contract-overlay.yml` writes a spec-compliant OpenAPI Overlay 1.0.0 document (`overlay: "1.0.0"`, `info`, `actions[].target` with RFC 9535 JSONPath escaping + `update`) for undocumented `2XX`–`4XX` status codes. Update tooling that merged the old raw `paths:` snippet directly.
+- **`--exportContractPatch` now emits OpenAPI Overlay 1.0.0**: Instead of a raw `paths:` YAML fragment, `cats triage --exportContractPatch contract-overlay.yml` writes a spec-compliant OpenAPI Overlay 1.0.0 document (`overlay: "1.0.0"`, `info`, `actions[].target` with RFC 9535 JSONPath escaping + `update`) covering undocumented `2XX`–`4XX` status codes, undocumented response `Content-Type`s, and (when `--includeResponseFields` is passed) undeclared top-level `2XX` JSON response properties. You can apply overlay files directly on any contract-loading command with `--overlay contract-overlay.yml` (or top-level `overlay:` in `cats.yml`). Update tooling that merged the old raw `paths:` snippet directly.
 - Triage returns exit code `2` for an incompatible summary or missing referenced test evidence, and exit code `3` for I/O or internal execution errors.
 
 ---
@@ -247,9 +250,10 @@ See [Interpreting Results](./getting-started/interpreting-results.md).
 
 - Remove `--compareScope` and `--failOnNewErrors`. A new error occurrence always fails comparison. Use `--failOnNewWarnings` to gate on new warnings as well.
 - `cats compare` returns exit code `2` for a missing, malformed, or incompatible report and `3` when an existing report cannot be read.
-- Replace `-b` and `-t` with `--baseline` and `--target`:
+- Replace `-b` and `-t` with `--baseline` and `--target` (and optionally pass `--markdown` for PR comments / `$GITHUB_STEP_SUMMARY` or `--markdownOut <file>` alongside `-j`):
   ```bash
   cats compare --baseline baseline-report --target current-report
+  cats compare --baseline baseline-report --target current-report --markdown
   ```
 - Replace count and scope fields in `cats compare -j` consumers with `newOccurrences`, `fixedOccurrences`, `unchangedOccurrences`, and `notComparable`. The output also contains `baseline`, `target`, `problemKeyVersion`, `regression`, and `matchedByPattern`.
 - Review the first comparison after regenerating the baseline. The gate uses problem occurrences keyed by problem and operation, with separate occurrences per mutated field for accepted requests. Changes in the number of tests alone are informational. An incompatible baseline returns exit code `2`.
@@ -270,6 +274,12 @@ See [Functional Flow Fuzzer](./fuzzers/special-fuzzers/functional-fuzzer.md#migr
 
 ## Default value and behavior changes
 
+- **Declared `OPTIONS` operations are now included in default `--httpMethods` (`-X`)**: Default methods are now `POST, PUT, GET, DELETE, PATCH, HEAD, OPTIONS` (previously `OPTIONS` was excluded). Pass `--skipHttpMethods OPTIONS` if your contract declares `OPTIONS` endpoints you want to exclude.
+- **`--preseedCollectionGets` now defaults to `true`**: Before normal fuzzing waves, CATS automatically runs up to `--maxPreseedCollectionGets` (default `20`) unparameterized collection `GET` operations to harvest existing resource IDs into `RuntimeResourcePool`. Pass `--no-preseedCollectionGets` to disable.
+- **HTTP redirects (`301`/`302`/`303`/`307`/`308`) are not followed by default**: Opt in to bounded same-origin redirect following with `--followRedirects` / `--maxRedirects <N>` (cross-origin redirects and `https -> http` downgrades are never followed; redirect loops are reported as `Redirect loop detected`, WFC `930`, and full hop chains are saved in `Test*.json`, HTML, HAR 1.2, and TUI).
+- **Multi-identity `--wfcAuth` behavior**: When neither `--wfcAuthName` nor `--wfcAuthUsers` is passed, CATS continues to rotate entries per operation on `401`/`403` **and** now automatically activates multi-identity access-policy oracles (`ResourceExistenceLeakage`, `AuthenticatedRejectedAsAnonymous`, `AnonymousAccessWhereDenied`) across all entries in the WFC file. Pass `--wfcAuthName <name>` to restrict to one identity, or `--wfcAuthUsers <u1,u2|all>` to pin primary + secondary identities without per-operation rotation.
+- **Session- and server-disrupting operations are automatically deferred**: Operations identified as session-invalidating (`logout`, password change, token revocation, self/session deletes) or server-disrupting (admin maintenance toggles) are automatically deferred until after normal waves and continuous exploration (unless an explicit `pathsRunOrder:` is configured).
+- **`GET`, `DELETE`, and `OPTIONS` request bodies**: Operations that declare a supported `requestBody` on `GET`, `DELETE`, or `OPTIONS` now generate and send request payloads.
 - **`--allowDifferentCaseEnumValues` now defaults to `false`**: `EnumCaseVariantFieldsFuzzer` expects `4XX` by default (matching OpenAPI case sensitivity and `--strictTypes`). Pass `--allowDifferentCaseEnumValues` if your API intentionally accepts case-insensitive enum values.
 - **`--useRequestBodyExamples` and `--useSchemaExamples` now default to `true`**: All four OpenAPI example sources (request body, response body, schema, and property examples) are enabled by default and can be disabled together with `--no-useExamples` or individually with `--no-useRequestBodyExamples`, `--no-useResponseBodyExamples`, `--no-useSchemaExamples`, and `--no-usePropertyExamples`.
 - **`--checkUpdate` now defaults to `false`**: Pass `--checkUpdate` explicitly to enable startup version checks.
@@ -315,5 +325,11 @@ Update category mappings and review changes in distinct-fault totals. These dedi
 | Server-side template injection | `907` | `913 CATS_SSTI` |
 | XML external entity injection | `907` | `914 CATS_XXE` |
 | Path traversal | `309` | `915 CATS_PATH_TRAVERSAL` |
+| Path normalization ACL bypass | *(new)* | `927 CATS_PATH_NORMALIZATION_ACL_BYPASS` |
+| `HEAD` authentication bypass | *(new)* | `928 CATS_HEAD_AUTH_BYPASS` |
+| `HEAD` HTTP semantics violation | *(new)* | `929 CATS_HEAD_SEMANTICS_VIOLATION` |
+| HTTP redirect loop | *(new)* | `930 CATS_REDIRECT_LOOP` |
+
+CATS 16.0.0 also adds passive WFC `105`/`111` (`204`/`205` non-zero `Content-Length`), passive WFC `201` (`Allow` header contract conformance on `405` and `2XX` `OPTIONS`), WFC `304`/`305`/`307` (access-policy oracles), and WFC `310` (opt-in Wave 5 `--inferUndocumentedPaths`, attributed to the originating declared operation).
 
 For OpenAPI runs, WFC endpoint IDs and coverage now use declared operations. Eligible faults from a synthetic HTTP method can be attributed to a declared operation on the same path. The underlying test is still available in the report evidence. HTTP 500 fault contexts also mask echoed root-primitive JSON string inputs as `<INPUT>` consistently with structured JSON payloads.

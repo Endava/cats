@@ -87,7 +87,7 @@ cats triage -r cats-report --verify -s https://api.example.com -H 'Authorization
 |:--|:--|:--|
 | **Field Fuzzers** | Numeric/string boundaries, `exclusiveMinimum`/`Maximum`, `multipleOf`, `minItems`/`maxItems`, `minProperties`, `const`/`not`, merged `oneOf` branches, type coercion (`NaN`/`Infinity`), cross-field business logic (confirmation fields, mutually exclusive fields, arithmetic totals, path-vs-body IDs), search/filter & cursor tokens, timezone/locale/ISO codes, SQL/NoSQL/LDAP/Command/SSTI/XXE/XSS/SSRF/Path Traversal injections, `readOnly` & undeclared Mass Assignment, HTTP Parameter Pollution, and Unicode edge cases. | [Field Fuzzers](/docs/fuzzers/field-fuzzers) |
 | **Header Fuzzers** | Content negotiation (`Accept`, `Content-Type`), `Content-Length`/`Transfer-Encoding`, CRLF injection, security headers, duplicate/extra headers, and Unicode/control-character header mutations. | [Header Fuzzers](/docs/fuzzers/header-fuzzers) |
-| **HTTP Fuzzers** | `HappyPath`, authentication bypass, BOLA/IDOR, HTTP verb tampering & method-override tunneling (`X-HTTP-Method-Override`), `Idempotency-Key` conflict detection, `PUT` idempotency, partial `PATCH` omitted-field preservation, `GET` pagination limit enforcement, `ETag` preconditions, cross-parent isolation, and post-delete availability. | [HTTP Fuzzers](/docs/fuzzers/http-fuzzers) |
+| **HTTP Fuzzers** | `HappyPath`, authentication & path-normalization ACL bypass, `HEAD`/`GET` parity, multi-identity access-policy oracles (WFC 304/305/307), BOLA/IDOR, HTTP verb tampering & method-override tunneling (`X-HTTP-Method-Override`), `Idempotency-Key` conflict detection, `PUT` idempotency, partial `PATCH` omitted-field preservation, `GET` pagination limit enforcement, `ETag` preconditions, cross-parent isolation, post-delete availability, and opt-in Wave 5 undocumented shadow-path inference (`--inferUndocumentedPaths`). | [HTTP Fuzzers](/docs/fuzzers/http-fuzzers) |
 | **Stateful Functional Flows** | Declarative `steps:` YAML workflows with schema-backed payload generation, cross-step `$steps` / `save` correlation, `expect.that` assertions, `poll` / `delayMs` async helpers, `repeat`, `forEach` data tables, and `correlate` rules. | [Functional Flow Fuzzer](/docs/fuzzers/special-fuzzers/functional-fuzzer) |
 | **Continuous & Spec-less Fuzzing** | Time- or count-bounded mutation fuzzing with 44 built-in mutators (`cats random`), custom dictionary fuzzing (`SecurityFuzzer`), and template-based fuzzing without an OpenAPI spec (`cats template`). | [Mutators](/docs/getting-started/mutators) · [Template Fuzzer](/docs/fuzzers/special-fuzzers/template-fuzzer) |
 | **Contract Linters (`58`)** | Offline OpenAPI 3.0/3.1 structural, semantic, and REST naming checks: ambiguous `oneOf` variants, default/example schema conformance, contradictory bounds, request/response symmetry, pagination & error consistency, and REST path role analysis. | [Contract Linters](/docs/fuzzers/linters) |
@@ -102,12 +102,13 @@ cats triage -r cats-report --verify -s https://api.example.com -H 'Authorization
 | Scaffold unified `cats.yml` project config and starter `functionalTests.yml` | `cats init -c openapi.yml` |
 | Install CATS skills for Devin, Claude Code, Codex, OpenCode, or Cursor | `cats init --skills` |
 | Verify server reachability and auth (1 request per endpoint) | `cats smoke -c openapi.yml -s http://localhost:8080` |
-| Run fast PR/CI fuzzing suite | `cats -c openapi.yml -s http://localhost:8080 --profile ci` |
+| Run fast PR/CI fuzzing suite (full or changed operations only) | `cats -c openapi.yml -s http://localhost:8080 --profile ci --changedSince git:main:openapi.yml` |
+| Apply OpenAPI Overlay 1.0/1.1 files on top of the contract | `cats -c openapi.yml --overlay domain.overlay.yml -s http://localhost:8080` |
 | Run OWASP API Security Top 10 audit | `cats -c openapi.yml -s http://localhost:8080 --profile security` |
 | Execute stateful YAML functional or security flows | `cats run -c openapi.yml -s http://localhost:8080 flow.yml` |
 | Triage report problems & verify fixes live | `cats triage -r cats-report --verify -s http://localhost:8080` |
 | Replay a test with its upstream `2XX` producer chain | `cats replay Test42 --stateful` |
 | Export a failing test + producer chain as a runnable `steps:` flow | `cats replay Test42 --exportFlow reproducer.yml` |
-| Gate CI against a previous baseline report | `cats compare --baseline ./baseline-report --target ./cats-report` |
+| Gate CI against a baseline report (console, JSON, or Markdown) | `cats compare --baseline ./baseline-report --target ./cats-report --markdown` |
 | Lint OpenAPI contract offline | `cats lint -c openapi.yml --strict` |
 | Explain any fuzzer, linter, profile, mutator, or error reason | `cats explain --type fuzzer ReadOnlyFieldsMassAssignment` |

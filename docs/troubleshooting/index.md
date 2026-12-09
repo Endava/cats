@@ -10,7 +10,7 @@ These are some of the common reasons why CATS might appear to be stuck:
 - **Usage of `anyOf`/`oneOf` in request schemas**: If the request schema contains `anyOf` or `oneOf`, CATS generates tests for possible combinations. Limit combinations with `--limitXxxOfCombinations=10`.
 - **Self-reference in the request schema**: If the request schema contains self-references, limit the depth using `-L` / `--selfReferenceDepth` (default: `2`).
 
-When running in default mode, CATS prints progress on `stderr` as it processes paths and displays the current fuzzer. If the same fuzzer appears stuck for a long time, press `Ctrl+C` (exits with `130`) and re-run with `--verbosity=DETAILED --debug` to inspect details.
+When running in default mode, CATS prints live hairline wave progress on `stderr` with the current path and fuzzer. If the same fuzzer appears stuck for a long time, press `Ctrl+C` (exits with `130`) and re-run with `-vv` (per-test execution log) or `-vvv` (full debug trace) to inspect details.
 
 ## CATS is not generating meaningful values in the request
 

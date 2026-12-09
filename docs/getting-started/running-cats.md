@@ -146,13 +146,38 @@ It was an intentional decision to also report the `skipped` tests in order to sh
 Skipped tests are not included in the final report.
 :::
 
+## OpenAPI Overlays and PR Diff Scoping (`--overlay`, `--changedSince`)
+
+Apply one or more **OpenAPI Overlay 1.0/1.1** files on top of your contract across any contract-loading command (`cats`, `analyze`, `lint`, `validate`, `generate`, `triage`, `smoke`, `run`, `random`) using `--overlay` (repeatable or comma-separated, or `overlay:` in `cats.yml`). Pass `--strictOverlay` to fail fast (exit code `2`) if any JSONPath target matches zero nodes:
+
+```bash
+cats -c openapi.yaml --overlay domain.overlay.yml,drift.overlay.yml --strictOverlay -s http://localhost:8080
+```
+
+For fast pull-request CI pipelines, scope fuzzing to operations added or modified since a base contract (local file, URL, or `git:<ref>:<path>`) with `--changedSince`. CATS detects transitive `$ref` edits, automatically runs upstream producers in `SEED_ONLY` mode so `RuntimeResourcePool` obtains live IDs, and fails with exit code `1` when `--failOnBreakingChanges` detects high-confidence breaking contract changes:
+
+```bash
+cats analyze -c openapi.yaml --changedSince git:main:openapi.yaml --failOnBreakingChanges
+cats -c openapi.yaml -s http://localhost:8080 --changedSince git:main:openapi.yaml --profile ci --failOnBreakingChanges
+```
+
+*(Note: `--changedSince` scopes to OpenAPI contract changes, not implementation-only PRs; pair it with scheduled full runs. It cannot be combined with `--inferUndocumentedPaths`.)*
+
+## HTTP Redirect Following (`--followRedirects`)
+
+CATS does **not** follow HTTP redirects (`301`, `302`, `303`, `307`, `308`) by default, avoiding false-positive `2XX`/auth-bypass findings on login redirects or unintended cross-host credential leakage. Opt in to bounded same-origin redirect following when testing APIs with canonical trailing-slash or path redirects:
+
+```bash
+cats -c openapi.yaml -s http://localhost:8080 --followRedirects --maxRedirects 5
+```
+
+Cross-origin redirects and `https -> http` downgrades are never followed. Redirect chains are recorded in `Test*.json`, HTML reports, HAR 1.2 archives, and the TUI detail view; redirect cycles are flagged as `Redirect loop detected` (WFC `930`).
+
 ## Notes on Console Output
 :::caution
-When running with `--verbosity DETAILED` CATS produces a significant amount of logging.
-If the output is redirected to a file please make sure you do proper cleanup when not needing it.
-A simple run can produce tens of MB of data. 
-You have several options to control the logging level using: `--log, --skipLog, --onlyLog` arguments. 
-For example `--log=error` will only log errors. Or you can keep the default `--verbosity SUMMARY` which has a very condensed output. 
+By default, CATS displays a compact 2-line banner, live hairline wave progress, and a concise end-of-run summary with a preview of distinct problems. Use repeatable `-v` flags to increase detail: `-v` (full configuration, per-path summary, top fuzzers, unresolved parameters), `-vv` (per-test execution log), or `-vvv` (full diagnostic debug trace).
+
+When running with `-vv` or `-vvv`, CATS produces a significant amount of logging (a simple run can produce tens of MB of data). You can fine-tune log filtering with `--log`, `--skipLog`, `--onlyLog`, or suppress human console output with `-q` / `--quiet`.
 :::
 
 :::tip

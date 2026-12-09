@@ -88,6 +88,12 @@ Understanding the `Result Reason` values:
 - `Stale If-Match accepted`, `Stale If-Match caused server error`, `Conditional GET ignored`, `Conditional GET caused server error` - reported by `ConditionalEtagFuzzer` when `If-None-Match` or stale `If-Match` preconditions are ignored or cause `5XX` errors
 - `Created resource unavailable` - reported as `warn` by `CreatedResourceLocationFuzzer` when a `POST` `201` `Location` returns `404` or `410` on `GET`
 - `Potential cross-parent resource exposure`, `Cross-parent request caused server error` - reported by `CrossParentResourceIsolationFuzzer` when a child resource is exposed or causes `5XX` under a swapped parent ID
+- `204/205 response with content` - passive RFC 9110 §15.3.5/§15.3.6 check reporting `204 No Content` or `205 Reset Content` responses that declare a non-zero `Content-Length` or include a response body (WFC `105`/`111`)
+- `HEAD bypassed GET authentication`, `HEAD response returned body`, `HEAD and GET Content-Type mismatch` - reported by `HeadGetParityAndAuthBypassFuzzer` (WFC `928`/`929`) when unauthenticated `HEAD` bypasses `GET` auth or violates RFC 9110 §9.3.2
+- `Path normalization ACL bypass` - reported as `error` by `PathNormalizationAclBypassFuzzer` (WFC `927`) when a raw non-canonical path variant (`/../`, `/%2e%2e/`, `/..;/`, `//`, etc.) returns `2XX` while the canonical path returned `401`/`403`
+- `Resource existence leaked via 403 vs 404` (WFC `304`, `warn`), `Authenticated user rejected as anonymous` (WFC `305`, `warn`), `Protected endpoint accessible anonymously` (WFC `307`, `CONFIRMED` `error`) - reported by the second-phase access-policy oracles (`ResourceExistenceLeakageFuzzer`, `AuthenticatedRejectedAsAnonymousFuzzer`, `AnonymousAccessWhereDeniedFuzzer`)
+- `Undocumented path is accessible` - reported by opt-in Wave 5 (`--inferUndocumentedPaths`, WFC `310`) when a live undocumented partial/ancestor or previous-version shadow endpoint passes soft-404 canary checks
+- `Redirect loop detected` (WFC `930`, `error`) and `Max redirects exceeded` (`warn`) - reported when opt-in `--followRedirects` / `--maxRedirects` hits a redirect cycle or exhausts the hop budget; full hop chains (`redirectChain`) are recorded in test details and HAR 1.2 archives
 - `Empty reply from server`, `Connection refused`, `Read timeout`, `Write timeout`, `Connection timeout`, `HTTP protocol exception`, `Connection reset` - explicit I/O error reasons corresponding to `9XX` communication codes
 
 The following examples show the request, response, and result sections of an individual test page.
@@ -133,11 +139,14 @@ If you want to have history for CATS runs you can use the `--timestampReports` a
 Run `cats triage` (aliases `diagnose`, `doctor`) to review persisted problems, export remediation artifacts, or verify fixes. Triage focuses on **error** problems by default; pass `--includeWarnings` to include warnings as well.
 
 ```bash
-# Review error problems and export remediation artifacts (`--exportContractPatch` writes OpenAPI Overlay 1.0.0)
+# Review error problems and export remediation artifacts
+# (`--exportContractPatch` writes OpenAPI Overlay 1.0.0 covering undocumented status codes,
+# response Content-Types, and with `--includeResponseFields` undeclared top-level 2XX properties)
 cats triage -r cats-report -c openapi.yml \
   --exportRefData refData.yml \
   --exportCorrelations correlations.yml \
   --exportContractPatch contract-overlay.yml \
+  --includeResponseFields \
   --exportReproducers reproducers.sh
 
 # Include warnings as well, or output JSON to stdout
@@ -167,7 +176,7 @@ need the full evidence for triage.
 ## Execution summary
 
 Recent reports also include the active fuzzer profile (`--profile`), configured
-quality-gate status, stop-condition status, and execution summaries. A run can
+quality-gate status, stop-condition status, redirect configuration, a **Volatile Fields** section listing response JSON paths passively detected as non-deterministic across identical reads (also stored in `cats-summary-report.json` under `volatileFields`), and execution summaries. A run can
 stop before all generated tests are executed because of `--stopAfterTests`,
 `--stopAfterErrors`, or `--stopAfterTimeInSec`; tests already executed remain
 included in the summary.

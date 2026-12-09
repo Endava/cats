@@ -3,114 +3,95 @@
 }
 
 .section {
-  padding: 4.5rem 0;
+  padding: 4rem 0;
   border-bottom: 1px solid var(--cats-border);
 }
 
-.sectionAlt {
-  padding: 4.5rem 0 3.75rem;
+.sectionInner {
+  max-width: 1020px;
+  margin: 0 auto;
 }
 
 .sectionHeader {
   max-width: 640px;
-  margin: 0 auto 3rem;
-  text-align: center;
-}
-
-.eyebrow {
-  font-family: var(--ifm-font-family-monospace);
-  font-size: 0.74rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--ifm-color-primary);
-  margin-bottom: 0.5rem;
+  margin: 0 0 2.25rem;
+  text-align: left;
 }
 
 .sectionTitle {
-  font-size: clamp(1.7rem, 3vw, 2.3rem);
+  font-size: clamp(1.5rem, 2.6vw, 2rem);
   font-weight: 700;
-  letter-spacing: -0.032em;
-  line-height: 1.15;
+  letter-spacing: -0.03em;
+  line-height: 1.18;
   color: var(--ifm-heading-color);
-  margin: 0 0 0.75rem;
+  margin: 0 0 0.55rem;
 }
 
 .sectionSubtitle {
-  font-size: 1rem;
+  font-size: 0.98rem;
   line-height: 1.6;
   color: var(--ifm-font-color-secondary);
   margin: 0;
 }
 
-/* Interactive 4-Step Workflow */
+/* 4-Step Workflow */
 .workflowStage {
   display: grid;
-  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.18fr);
-  gap: 1.5rem;
+  grid-template-columns: minmax(0, 0.88fr) minmax(0, 1.22fr);
+  gap: 2rem;
   align-items: start;
-  max-width: 1060px;
-  width: 100%;
-  margin: 0 auto;
 }
 
 .stepRail {
   display: flex;
   flex-direction: column;
-  gap: 0.45rem;
+  border-top: 1px solid var(--cats-border);
 }
 
 .railItem {
   display: block;
   width: 100%;
   text-align: left;
-  padding: 0.95rem 1.1rem;
-  border-radius: 10px;
-  border: 1px solid transparent;
+  padding: 0.95rem 0.85rem 0.95rem 1rem;
+  border: none;
+  border-bottom: 1px solid var(--cats-border);
+  border-left: 2px solid transparent;
   background: transparent;
   cursor: pointer;
   font-family: var(--ifm-font-family-base);
-  transition: background-color 0.14s ease, border-color 0.14s ease;
+  transition: border-left-color 0.12s ease, background-color 0.12s ease;
 }
 
 .railItem:hover {
   background-color: var(--cats-surface-hover);
-  border-color: var(--cats-border);
 }
 
 .railItemActive {
+  border-left-color: var(--ifm-color-primary);
   background-color: var(--cats-surface);
-  border-color: var(--cats-border-strong);
-  box-shadow: var(--cats-shadow-sm);
 }
 
 .railHeader {
   display: flex;
-  align-items: center;
-  gap: 0.65rem;
-  margin-bottom: 0.35rem;
+  align-items: baseline;
+  gap: 0.45rem;
+  margin-bottom: 0.3rem;
 }
 
 .stepNumber {
   font-family: var(--ifm-font-family-monospace);
-  font-size: 0.72rem;
-  font-weight: 680;
-  padding: 0.12rem 0.44rem;
-  border-radius: 5px;
-  border: 1px solid var(--cats-border);
-  background-color: var(--cats-surface-subtle);
+  font-size: 0.84rem;
+  font-weight: 640;
   color: var(--ifm-font-color-secondary);
 }
 
-.stepNumberActive {
+.railItemActive .stepNumber {
   color: var(--ifm-color-primary);
-  border-color: var(--ifm-color-primary);
-  background-color: var(--ifm-menu-color-background-active);
 }
 
 .railTitle {
   font-size: 0.98rem;
-  font-weight: 640;
+  font-weight: 630;
   letter-spacing: -0.015em;
   color: var(--ifm-heading-color);
 }
@@ -124,8 +105,8 @@
 
 .railDocLink {
   display: inline-block;
-  margin-top: 0.6rem;
-  font-size: 0.82rem;
+  margin-top: 0.55rem;
+  font-size: 0.84rem;
   font-weight: 600;
   color: var(--ifm-color-primary);
   text-decoration: none !important;
@@ -138,92 +119,16 @@
 .stagePanel {
   position: sticky;
   top: calc(var(--ifm-navbar-height) + 1.5rem);
-  border-radius: 10px;
+  border-radius: 8px;
   border: 1px solid var(--cats-border-strong);
   background-color: #0c0e13;
   color: #e5e7eb;
-  box-shadow: var(--cats-shadow-md);
   overflow: hidden;
   min-width: 0;
-}
-
-.stageHeader {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding: 0.68rem 0.9rem 0.68rem 1.05rem;
-  background-color: #11141c;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-}
-
-.stageTitleGroup {
-  display: flex;
-  align-items: center;
-  gap: 0.55rem;
-  min-width: 0;
-}
-
-.stageStepPill {
-  font-family: var(--ifm-font-family-monospace);
-  font-size: 0.7rem;
-  font-weight: 650;
-  color: #4ade80;
-  border: 1px solid rgba(74, 222, 128, 0.35);
-  padding: 0.1rem 0.45rem;
-  border-radius: 4px;
-  white-space: nowrap;
-}
-
-.stageLabel {
-  font-family: var(--ifm-font-family-monospace);
-  font-size: 0.75rem;
-  color: #8b92a2;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.stageNav {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  flex-shrink: 0;
-}
-
-.stageCounter {
-  font-family: var(--ifm-font-family-monospace);
-  font-size: 0.72rem;
-  color: #8b92a2;
-  min-width: 2.3rem;
-  text-align: center;
-}
-
-.stageNavBtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 5px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: transparent;
-  color: #d1d5db;
-  font-size: 0.78rem;
-  cursor: pointer;
-}
-
-.stageNavBtn:hover:not(:disabled) {
-  border-color: #4ade80;
-  color: #ffffff;
-}
-
-.stageNavBtn:disabled {
-  opacity: 0.3;
-  cursor: default;
 }
 
 .stageCommands {
+  background-color: #11141c;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 
@@ -299,11 +204,11 @@
 }
 
 .stageOutput {
-  padding: 1.1rem 1.1rem 1.2rem;
+  padding: 1.1rem 1.15rem 1.25rem;
   font-family: var(--ifm-font-family-monospace);
   font-size: 0.78rem;
   line-height: 1.7;
-  min-height: 215px;
+  min-height: 225px;
   overflow-x: auto;
 }
 
@@ -345,247 +250,108 @@
   color: #d1d5db;
 }
 
-/* Capabilities Grid (Clean Hairline Matrix) */
-.capGrid {
+/* Typographic 2-column capability list (hairline dividers, no card boxes) */
+.capList {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 1.1rem;
-  max-width: 1060px;
-  width: 100%;
-  margin: 0 auto;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 3rem;
+  row-gap: 2.25rem;
 }
 
-.capCard {
-  display: flex;
-  flex-direction: column;
+.capItem {
+  padding-top: 1.15rem;
+  border-top: 1px solid var(--cats-border);
   min-width: 0;
-  padding: 1.45rem;
-  border-radius: 10px;
-  border: 1px solid var(--cats-border);
-  background-color: var(--cats-surface);
-  text-decoration: none !important;
-  transition: border-color 0.15s ease, transform 0.15s ease;
-}
-
-.capCard:hover {
-  border-color: var(--ifm-color-primary);
-  transform: translateY(-1px);
-}
-
-.capKicker {
-  font-family: var(--ifm-font-family-monospace);
-  font-size: 0.68rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  color: var(--ifm-color-primary);
-  margin-bottom: 0.45rem;
 }
 
 .capTitle {
   font-size: 1.04rem;
-  font-weight: 650;
+  font-weight: 640;
   letter-spacing: -0.016em;
+  margin: 0 0 0.4rem;
+}
+
+.capTitle a {
   color: var(--ifm-heading-color);
-  margin: 0 0 0.45rem;
+  text-decoration: none;
+}
+
+.capTitle a:hover {
+  color: var(--ifm-color-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .capBody {
-  font-size: 0.88rem;
-  line-height: 1.58;
+  font-size: 0.9rem;
+  line-height: 1.6;
   color: var(--ifm-font-color-secondary);
-  margin: 0 0 1.15rem;
-}
-
-.capFooter {
-  margin-top: auto;
-  padding-top: 0.75rem;
-  border-top: 1px solid var(--cats-border);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
+  margin: 0 0 0.65rem;
 }
 
 .capMeta {
+  display: inline-block;
   font-family: var(--ifm-font-family-monospace);
-  font-size: 0.72rem;
+  font-size: 0.74rem;
   color: var(--ifm-font-color-secondary);
   background: transparent;
   border: none;
   padding: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.capArrow {
-  color: var(--ifm-color-primary);
-  font-weight: 600;
-  flex-shrink: 0;
-  transition: transform 0.14s ease;
+/* Quiet closing row */
+.closingSection {
+  padding: 2.25rem 0 3rem;
 }
 
-.capCard:hover .capArrow {
-  transform: translateX(3px);
-}
-
-.inlineCode {
-  font-family: var(--ifm-font-family-monospace);
-  font-size: 0.84em;
-  padding: 0.1rem 0.34rem;
-  border-radius: 5px;
-  border: 1px solid var(--cats-border);
-  background-color: var(--cats-surface-subtle);
-  color: var(--ifm-font-color-base);
-}
-
-/* Solid Closing CTA Band */
-.ctaSection {
-  padding: 1rem 0 4.75rem;
-}
-
-.ctaCard {
-  max-width: 1060px;
+.closingInner {
+  max-width: 1020px;
   margin: 0 auto;
-  padding: 2.5rem;
-  border-radius: 12px;
-  border: 1px solid var(--cats-border-strong);
-  background-color: var(--cats-surface);
-  display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
-  gap: 2rem;
-  align-items: center;
-}
-
-.ctaTitle {
-  font-size: clamp(1.45rem, 2.6vw, 1.9rem);
-  font-weight: 700;
-  letter-spacing: -0.03em;
-  line-height: 1.18;
-  color: var(--ifm-heading-color);
-  margin: 0 0 0.6rem;
-}
-
-.ctaSubtitle {
-  font-size: 0.94rem;
-  line-height: 1.58;
-  color: var(--ifm-font-color-secondary);
-  margin: 0;
-}
-
-.ctaRight {
-  display: flex;
-  flex-direction: column;
-  gap: 0.85rem;
-}
-
-.ctaCmdBox {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.75rem;
-  padding: 0.65rem 0.75rem 0.65rem 0.95rem;
-  border-radius: 8px;
-  background-color: #0c0e13;
-  color: #f3f4f6;
-  border: 1px solid var(--cats-border-strong);
-}
-
-.ctaCmdBox code {
-  background: transparent;
-  border: none;
-  padding: 0;
-  font-family: var(--ifm-font-family-monospace);
-  font-size: 0.82rem;
-  color: #f3f4f6;
-  white-space: nowrap;
-  overflow-x: auto;
-}
-
-.ctaCopyBtn {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.32rem;
-  padding: 0.25rem 0.6rem;
-  border-radius: 5px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: transparent;
-  color: #e5e7eb;
-  font-family: var(--ifm-font-family-monospace);
-  font-size: 0.72rem;
-  font-weight: 600;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.ctaCopyBtn:hover {
-  border-color: #4ade80;
-  color: #4ade80;
-}
-
-.ctaActions {
-  display: flex;
-  gap: 0.7rem;
+  gap: 1rem 2rem;
   flex-wrap: wrap;
 }
 
-.ctaPrimaryBtn {
-  display: inline-flex;
+.closingNote {
+  font-size: 0.85rem;
+  color: var(--ifm-font-color-secondary);
+}
+
+.closingLinks {
+  display: flex;
   align-items: center;
-  padding: 0.68rem 1.25rem;
-  border-radius: 8px;
-  background-color: var(--ifm-heading-color);
-  color: var(--ifm-background-color) !important;
-  font-size: 0.9rem;
-  font-weight: 600;
-  text-decoration: none !important;
-  transition: opacity 0.14s ease;
+  gap: 1.25rem;
+  flex-wrap: wrap;
+  font-size: 0.86rem;
+  font-weight: 540;
 }
 
-.ctaPrimaryBtn:hover {
-  opacity: 0.88;
+.closingLinks a {
+  color: var(--ifm-heading-color);
+  text-decoration: none;
 }
 
-.ctaSecondaryBtn {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.66rem 1.15rem;
-  border-radius: 8px;
-  border: 1px solid var(--cats-border-strong);
-  background: transparent;
-  color: var(--ifm-heading-color) !important;
-  font-size: 0.9rem;
-  font-weight: 560;
-  text-decoration: none !important;
-  transition: border-color 0.14s ease, background-color 0.14s ease;
-}
-
-.ctaSecondaryBtn:hover {
-  border-color: var(--ifm-color-primary);
-  background-color: var(--cats-surface-subtle);
+.closingLinks a:hover {
+  color: var(--ifm-color-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 @media screen and (max-width: 996px) {
-  .workflowStage,
-  .ctaCard {
+  .workflowStage {
     grid-template-columns: 1fr;
   }
 
   .stagePanel {
     position: static;
   }
-
-  .capGrid {
-    grid-template-columns: repeat(2, 1fr);
-  }
 }
 
-@media screen and (max-width: 640px) {
-  .capGrid {
+@media screen and (max-width: 680px) {
+  .capList {
     grid-template-columns: 1fr;
-  }
-
-  .ctaCard {
-    padding: 1.75rem 1.25rem;
+    row-gap: 1.75rem;
   }
 }

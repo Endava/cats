@@ -55,11 +55,15 @@ Compatible server-message patterns can match when the two runs generalized
 messages differently. Test-count changes are informational.
 
 You can also compare existing report directories or `cats-summary-report.json`
-files offline using `cats compare` (alias `cats diff`):
+files offline using `cats compare` (alias `cats diff`) in console, JSON (`-j`),
+or GitHub-flavored Markdown (`--markdown` on `stdout`, capped at 60 KB for PR
+comments and `$GITHUB_STEP_SUMMARY`, or `--markdownOut <file>` combinable with `-j`):
 
 ```bash
 cats compare --baseline ./baseline-cats-report --target ./cats-report
 cats compare --baseline ./baseline-cats-report --target ./cats-report --failOnNewWarnings -j
+cats compare --baseline ./baseline-cats-report --target ./cats-report --markdown >> "$GITHUB_STEP_SUMMARY"
+cats compare --baseline ./baseline-cats-report --target ./cats-report -j --markdownOut pr-comment.md
 ```
 
 | State | Meaning |
@@ -76,7 +80,7 @@ verify the finding before treating `FIXED` as a confirmed fix.
 `cats compare` exits with `0` when there is no regression, `1` for new errors
 (or new warnings with `--failOnNewWarnings`), `2` for invalid input (a missing,
 malformed, or incompatible report), and `3` when an existing report cannot be read.
-Both reports must contain persisted problems with `problemKeyVersion: 1`.
+Both reports must contain persisted problems with `problemKeyVersion: 2`.
 A run using `--baseline` also exits with `2` if CATS cannot load the baseline.
 See the [16.0.0 migration guide](../upgrading-to-16.md) for JSON and CLI changes.
 
