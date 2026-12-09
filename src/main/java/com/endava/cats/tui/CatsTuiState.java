@@ -5,6 +5,7 @@ import com.endava.cats.model.RunOutcome;
 import com.endava.cats.tui.event.CatsExecutionEvent;
 import com.endava.cats.tui.model.RunConfigurationSnapshot;
 import com.endava.cats.tui.model.TestResultSnapshot;
+import com.endava.cats.util.ConsoleUtils;
 import dev.tamboui.toolkit.event.EventResult;
 import dev.tamboui.tui.event.KeyCode;
 import dev.tamboui.tui.event.KeyEvent;
@@ -122,6 +123,7 @@ final class CatsTuiState {
                 startedAt = started.occurredAt();
                 status = "Loading configuration";
             }
+            case CatsExecutionEvent.ReportCleanupProgress cleanup -> acceptCleanupProgress(cleanup);
             case CatsExecutionEvent.ConfigurationLoaded loaded -> {
                 configuration = loaded.configuration();
                 if (effectiveRpm == 0 && configuration != null) {
@@ -181,6 +183,19 @@ final class CatsTuiState {
                 status = "Failed";
             }
         }
+    }
+
+    private void acceptCleanupProgress(CatsExecutionEvent.ReportCleanupProgress cleanup) {
+        if (cleanup.finished()) {
+            if (status.startsWith("Cleaning ")) {
+                status = configuration == null ? "Loading configuration" : "Fuzzing";
+            }
+            return;
+        }
+        String folder = singleLine(cleanup.folder());
+        status = cleanup.removedFiles() > 0L
+                ? "Cleaning %s (%s files)".formatted(folder, ConsoleUtils.formatNumber(cleanup.removedFiles()))
+                : "Cleaning " + folder;
     }
 
     EventResult handleKey(KeyEvent event) {

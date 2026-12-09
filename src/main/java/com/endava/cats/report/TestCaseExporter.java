@@ -33,7 +33,6 @@ import org.apache.commons.lang3.StringUtils;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.fusesource.jansi.Ansi;
 
-import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.StringWriter;
@@ -103,10 +102,15 @@ public abstract class TestCaseExporter {
 
     private VolatileFieldRegistry volatileFieldRegistry;
     private List<String> addedOperations = List.of();
+    private ReportDirectoryCleaner directoryCleaner = new ReportDirectoryCleaner();
 
     @Inject
     void setVolatileFieldRegistry(VolatileFieldRegistry volatileFieldRegistry) {
         this.volatileFieldRegistry = volatileFieldRegistry;
+    }
+
+    void setDirectoryCleaner(ReportDirectoryCleaner directoryCleaner) {
+        this.directoryCleaner = Objects.requireNonNull(directoryCleaner);
     }
 
     public void setAddedOperations(List<String> addedOperations) {
@@ -143,6 +147,17 @@ public abstract class TestCaseExporter {
      * @throws IOException If an I/O error occurs during file or directory operations.
      */
     public void initPath(String folder) throws IOException {
+        initPath(folder, ReportCleanupProgressObserver.NOOP);
+    }
+
+    /**
+     * Initializes the reporting path for the test reports, reporting cleanup progress to the given observer.
+     *
+     * @param folder   The custom output folder path. If not provided (or blank), the default folder from reporting arguments is used.
+     * @param observer Progress observer notified when cleanup runs in the foreground.
+     * @throws IOException If an I/O error occurs during file or directory operations.
+     */
+    public void initPath(String folder, ReportCleanupProgressObserver observer) throws IOException {
         String outputFolder = reportingArguments.getOutputReportFolder();
         if (!StringUtils.isBlank(folder)) {
             outputFolder = folder;
@@ -150,32 +165,30 @@ public abstract class TestCaseExporter {
         String subFolder = reportingArguments.isTimestampReports() ? String.valueOf(System.currentTimeMillis()) : "";
         reportingPath = Paths.get(outputFolder, subFolder);
 
-        if (!reportingArguments.isTimestampReports() && reportingPath.toFile().exists()) {
-            deleteFiles(reportingPath);
+        if (!reportingArguments.isTimestampReports() && Files.exists(reportingPath)) {
+            logger.debug("Start cleaning up {} folder ...", reportingPath);
+            directoryCleaner.clean(reportingPath, observer);
+            logger.debug("Cleanup complete!");
         }
-        if (!reportingPath.toFile().exists()) {
+        if (!Files.exists(reportingPath)) {
             Files.createDirectories(reportingPath);
         }
 
         t0 = System.currentTimeMillis();
     }
 
+    /**
+     * Waits for any asynchronous background report directory cleanup initiated by {@link #initPath} to complete.
+     *
+     * @param observer Progress observer notified if cleanup is still running.
+     */
+    public void awaitPendingCleanup(ReportCleanupProgressObserver observer) {
+        directoryCleaner.awaitPendingCleanup(observer);
+    }
+
     void shareReportingPath(Path sharedPath, long sharedT0) {
         this.reportingPath = sharedPath;
         this.t0 = sharedT0;
-    }
-
-    private void deleteFiles(Path path) throws IOException {
-        logger.debug("Start cleaning up cats-report folder ...");
-        File[] files = path.toFile().listFiles();
-        if (files != null) {
-            for (File file : files) {
-                if (!file.isDirectory()) {
-                    Files.delete(file.toPath());
-                }
-            }
-        }
-        logger.debug("Cleanup complete!");
     }
 
     /**

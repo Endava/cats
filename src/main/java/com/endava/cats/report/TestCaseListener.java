@@ -36,6 +36,7 @@ import com.endava.cats.report.problem.ResponseSchemaNames;
 import com.endava.cats.model.RequestTarget;
 import com.endava.cats.model.RequestVocabulary;
 import com.endava.cats.model.ResourceCorrelation;
+import com.endava.cats.model.RunOutcome;
 import com.endava.cats.model.SecurityFinding;
 import com.endava.cats.report.error.contract.ErrorResponseContract;
 import com.endava.cats.report.error.contract.ErrorResponseContracts;
@@ -78,6 +79,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
@@ -172,6 +174,46 @@ public class TestCaseListener {
         this.executionSummaryProvider = executionSummaryProvider;
         this.responseSchemaValidator = new ResponseSchemaValidator();
         this.consoleProgressRenderer = new ConsoleProgressRenderer(reportingArguments, er);
+    }
+
+    private final class CleanupProgressBridge implements ReportCleanupProgressObserver {
+        private static final long TUI_THROTTLE_NANOS = 100_000_000L;
+        private final AtomicLong lastTuiEventNanos = new AtomicLong();
+
+        @Override
+        public void onCleanupStarted(Path reportingPath) {
+            String label = formatCleanupFolder(reportingPath);
+            consoleProgressRenderer.onCleanupStarted(label);
+            lastTuiEventNanos.set(System.nanoTime());
+            publishCleanupEvent(label, 0L, false);
+        }
+
+        @Override
+        public void onCleanupProgress(Path reportingPath, long removedFiles) {
+            consoleProgressRenderer.onCleanupProgress(removedFiles);
+            long now = System.nanoTime();
+            long previous = lastTuiEventNanos.get();
+            if (now - previous >= TUI_THROTTLE_NANOS && lastTuiEventNanos.compareAndSet(previous, now)) {
+                publishCleanupEvent(formatCleanupFolder(reportingPath), removedFiles, false);
+            }
+        }
+
+        @Override
+        public void onCleanupFinished(Path reportingPath, long removedFiles) {
+            consoleProgressRenderer.onCleanupFinished(removedFiles);
+            publishCleanupEvent(formatCleanupFolder(reportingPath), removedFiles, true);
+        }
+
+        private void publishCleanupEvent(String folder, long removedFiles, boolean finished) {
+            if (executionEventPublisher != null && executionEventPublisher.hasSubscribers()) {
+                executionEventPublisher.publish(new CatsExecutionEvent.ReportCleanupProgress(
+                        Instant.now(), folder, removedFiles, finished));
+            }
+        }
+    }
+
+    private static String formatCleanupFolder(Path reportingPath) {
+        return reportingPath == null ? "cats-report" : reportingPath.toString();
     }
 
     private static String replaceBrackets(String message, Object... params) {
@@ -706,6 +748,14 @@ public class TestCaseListener {
         consoleProgressRenderer.renderStandaloneGlobalRow();
     }
 
+    private void awaitPendingReportCleanupIfNotCancelled(ExecutionSummary executionSummary) {
+        boolean cancelled = Thread.currentThread().isInterrupted()
+                || (executionSummary != null && executionSummary.outcome().status() == RunOutcome.Status.CANCELLED);
+        if (!cancelled) {
+            awaitPendingReportCleanup();
+        }
+    }
+
     private void markAllPathsAsDone() {
         consoleProgressRenderer.finishSession();
     }
@@ -768,6 +818,7 @@ public class TestCaseListener {
      * @throws IOException if an I/O error occurs during the initialization process
      */
     public void initReportingPath() throws IOException {
+        testReportsGenerator.setCleanupProgressObserver(new CleanupProgressBridge());
         testReportsGenerator.initPath(null);
         reportingInitialized = true;
     }
@@ -779,8 +830,18 @@ public class TestCaseListener {
      * @throws IOException if an I/O error occurs during the initialization process
      */
     public void initReportingPath(String folder) throws IOException {
+        testReportsGenerator.setCleanupProgressObserver(new CleanupProgressBridge());
         testReportsGenerator.initPath(folder);
         reportingInitialized = true;
+    }
+
+    /**
+     * Waits for any asynchronous background report directory cleanup to finish.
+     */
+    public void awaitPendingReportCleanup() {
+        if (testReportsGenerator != null) {
+            testReportsGenerator.awaitPendingCleanup();
+        }
     }
 
     /**
@@ -819,6 +880,7 @@ public class TestCaseListener {
         try {
             markAllPathsAsDone();
             renderGlobalFuzzersStatistics();
+            awaitPendingReportCleanupIfNotCancelled(executionSummary);
             reportingArguments.enableAdditionalLoggingIfSummary();
             testReportsGenerator.writeHelperFiles();
             testReportsGenerator.writeErrorsByReason(testCaseSummaryDetails);

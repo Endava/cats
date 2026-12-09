@@ -479,10 +479,10 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
         }
         apiArguments.validateValidServer(spec, openAPI);
         filterArguments.validateValidPaths(openAPI);
+        this.printStartupSummary(openAPI);
         //reporting path is initialized only if OpenAPI spec is successfully parsed
         testCaseListener.initReportingPath();
         reportingArguments.registerSensitiveQueryParams(SensitiveDataPolicy.openApiQueryApiKeyNames(openAPI));
-        this.printStartupSummary(openAPI);
         this.initGlobalData(openAPI);
         this.initSchemaWalker(openAPI);
         testCaseListener.setProgressLabel(resolveProgressLabel());

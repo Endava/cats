@@ -458,12 +458,92 @@ class ConsoleProgressRendererTest {
     }
 
     @Test
+    void shouldKeepFastCleanupSilentBelowDisplayDelayThreshold() {
+        ReportingArguments args = parseArgs();
+        ExecutionStatisticsListener stats = new ExecutionStatisticsListener();
+        long[] clockNanos = {1_000_000_000L};
+        ConsoleProgressRenderer renderer = new ConsoleProgressRenderer(args, stats, () -> clockNanos[0]);
+
+        String output = captureStderr(() -> {
+            renderer.onCleanupStarted("cats-report");
+            clockNanos[0] += 100_000_000L;
+            renderer.onCleanupProgress(120L);
+            clockNanos[0] += 50_000_000L;
+            renderer.onCleanupFinished(180L);
+        });
+
+        Assertions.assertThat(output).isEmpty();
+    }
+
+    @Test
+    void shouldRenderHairlineLiveAndSettledCleanupRowWhenSlow() {
+        ReportingArguments args = parseArgs();
+        ExecutionStatisticsListener stats = new ExecutionStatisticsListener();
+        long[] clockNanos = {1_000_000_000L};
+        ConsoleProgressRenderer renderer = new ConsoleProgressRenderer(args, stats, () -> clockNanos[0]);
+
+        String output = captureStderr(() -> {
+            renderer.onCleanupStarted("cats-report");
+            clockNanos[0] += ConsoleProgressRenderer.CLEANUP_DISPLAY_DELAY_NANOS + 50_000_000L;
+            renderer.onCleanupProgress(14_200L);
+            clockNanos[0] += 2_000_000_000L;
+            renderer.onCleanupFinished(50_000L);
+        });
+
+        String plain = ConsoleUtils.stripAnsi(output);
+        Assertions.assertThat(plain)
+                .contains("━━──────")
+                .contains("Cleanup")
+                .contains("14k files")
+                .contains("━━━━━━━━")
+                .contains("50k files")
+                .contains("2.3s")
+                .contains("cats-report")
+                .contains("✔");
+        Assertions.assertThat(output).endsWith(System.lineSeparator());
+    }
+
+    @Test
+    void shouldRenderPlainCleanupLinesWithoutCarriageReturnsWhenNoColorEnabled() {
+        ReportingArguments args = parseArgs("--no-color");
+        ExecutionStatisticsListener stats = new ExecutionStatisticsListener();
+        long[] clockNanos = {1_000_000_000L};
+        ConsoleProgressRenderer renderer = new ConsoleProgressRenderer(args, stats, () -> clockNanos[0]);
+        boolean previousAnsi = Ansi.isEnabled();
+        Ansi.setEnabled(false);
+        try {
+            String output = captureStderr(() -> {
+                renderer.onCleanupStarted("cats-report");
+                clockNanos[0] += ConsoleProgressRenderer.CLEANUP_NON_COLOR_DELAY_NANOS + 100_000_000L;
+                renderer.onCleanupProgress(8_000L);
+                clockNanos[0] += 1_000_000_000L;
+                renderer.onCleanupFinished(25_000L);
+            });
+
+            Assertions.assertThat(output)
+                    .doesNotContain("\r")
+                    .doesNotContain("\u001B[")
+                    .contains("Cleaning cats-report...")
+                    .contains("Cleanup")
+                    .contains("25k files")
+                    .contains("✔");
+        } finally {
+            Ansi.setEnabled(previousAnsi);
+        }
+    }
+
+    @Test
     void shouldSuppressOutputWhenNotInSummaryConsoleMode() {
         ReportingArguments args = parseArgs("--quiet");
         ExecutionStatisticsListener stats = new ExecutionStatisticsListener();
-        ConsoleProgressRenderer renderer = new ConsoleProgressRenderer(args, stats, System::nanoTime);
+        long[] clockNanos = {1_000_000_000L};
+        ConsoleProgressRenderer renderer = new ConsoleProgressRenderer(args, stats, () -> clockNanos[0]);
 
         String output = captureStderr(() -> {
+            renderer.onCleanupStarted("cats-report");
+            clockNanos[0] += 5_000_000_000L;
+            renderer.onCleanupProgress(50_000L);
+            renderer.onCleanupFinished(50_000L);
             renderer.onWaveStarted(1, 4, "Seed");
             renderer.onProgress("/a", "HP", 1);
             renderer.finishSession();

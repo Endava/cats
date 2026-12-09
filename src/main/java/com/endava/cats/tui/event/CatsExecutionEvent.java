@@ -25,6 +25,13 @@ public sealed interface CatsExecutionEvent {
     }
 
     /**
+     * Signals progress while an existing report output directory is being cleaned.
+     */
+    record ReportCleanupProgress(Instant occurredAt, String folder, long removedFiles, boolean finished)
+            implements CatsExecutionEvent {
+    }
+
+    /**
      * Signals that the effective run configuration is available.
      */
     record ConfigurationLoaded(Instant occurredAt,

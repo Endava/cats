@@ -820,7 +820,13 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
         if (testCases.isEmpty() || exportSelectedTestsIfRequested(testCases) || !this.initReportingPath()) {
             return;
         }
-        executeReplayTests(testCases, stats);
+        try {
+            executeReplayTests(testCases, stats);
+        } finally {
+            if (StringUtils.isNotBlank(this.outputReportFolder)) {
+                testCaseListener.awaitPendingReportCleanup();
+            }
+        }
     }
 
     private void configureRuntimeEnvironment() {

@@ -27,6 +27,7 @@ import java.util.stream.Collectors;
 public class TestReportsGenerator {
     private final Map<ReportingArguments.ReportFormat, TestCaseExporter> exportersByFormat;
     private final ReportingArguments reportingArguments;
+    private volatile ReportCleanupProgressObserver cleanupProgressObserver = ReportCleanupProgressObserver.NOOP;
 
     /**
      * Constructs a new TestReportsGenerator with the specified test case exporters and reporting arguments.
@@ -71,6 +72,15 @@ public class TestReportsGenerator {
     }
 
     /**
+     * Attaches an observer to receive report-folder cleanup progress callbacks.
+     *
+     * @param observer progress observer, or {@code null} to disable notifications
+     */
+    public void setCleanupProgressObserver(ReportCleanupProgressObserver observer) {
+        this.cleanupProgressObserver = observer != null ? observer : ReportCleanupProgressObserver.NOOP;
+    }
+
+    /**
      * Initializes the path for the test case exporters to write reports.
      *
      * @param folder the folder where the reports will be written
@@ -80,16 +90,23 @@ public class TestReportsGenerator {
         reportingArguments.resetSensitiveData();
         List<TestCaseExporter> currentExporters = resolveSelectedExporters();
         TestCaseExporter currentPrimary = currentExporters.getFirst();
-        currentPrimary.initPath(folder);
+        currentPrimary.initPath(folder, cleanupProgressObserver);
         for (TestCaseExporter exporter : currentExporters) {
             if (exporter != currentPrimary) {
                 if (currentPrimary.getReportingPath() != null) {
                     exporter.shareReportingPath(currentPrimary.getReportingPath(), currentPrimary.getT0());
                 } else {
-                    exporter.initPath(folder);
+                    exporter.initPath(folder, cleanupProgressObserver);
                 }
             }
         }
+    }
+
+    /**
+     * Waits for any asynchronous background report directory cleanup to finish before session exit.
+     */
+    public void awaitPendingCleanup() {
+        resolvePrimaryExporter().awaitPendingCleanup(cleanupProgressObserver);
     }
 
     /**

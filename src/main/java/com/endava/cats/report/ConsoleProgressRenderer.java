@@ -37,6 +37,9 @@ final class ConsoleProgressRenderer {
     private static final int ELLIPSIS_MIN_WIDTH = 4;
     private static final long NANOS_PER_MILLI = 1_000_000L;
     static final long ANIMATION_INTERVAL_MS = 80L;
+    static final long CLEANUP_DISPLAY_DELAY_NANOS = 250_000_000L;
+    static final long CLEANUP_NON_COLOR_DELAY_NANOS = 1_500_000_000L;
+    private static final String CLEANUP_LABEL = "Cleanup";
     private static final long ANIMATION_INTERVAL_NANOS = ANIMATION_INTERVAL_MS * NANOS_PER_MILLI;
     private static final long DATA_REDRAW_THROTTLE_NANOS = 40_000_000L;
 
@@ -52,6 +55,7 @@ final class ConsoleProgressRenderer {
     private String singlePassLabel = DEFAULT_SINGLE_PASS_LABEL;
     private WaveSnapshot activeWave;
     private LiveFrameState latestLiveState;
+    private CleanupState activeCleanup;
     private ScheduledExecutorService tickerExecutor;
     private ScheduledFuture<?> tickerTask;
     private long scopeStartNanos;
@@ -70,6 +74,13 @@ final class ConsoleProgressRenderer {
     private record LiveFrameState(String path, int pathIndex, int denominator, String fuzzerPlain,
                                   WaveSnapshot wave, long errors, long warns, long success,
                                   long startedAtNanos) {
+    }
+
+    private record CleanupState(String folderLabel, long removedFiles, long startedAtNanos,
+                                boolean visible, boolean nonColorNoticePrinted) {
+        CleanupState withProgress(long removed, boolean nowVisible, boolean noticePrinted) {
+            return new CleanupState(folderLabel, removed, startedAtNanos, nowVisible, noticePrinted);
+        }
     }
 
     ConsoleProgressRenderer(ReportingArguments reportingArguments,
@@ -102,6 +113,7 @@ final class ConsoleProgressRenderer {
             singlePassLabel = DEFAULT_SINGLE_PASS_LABEL;
             activeWave = null;
             latestLiveState = null;
+            activeCleanup = null;
             scopeStartNanos = 0L;
             lastAnimationNanos = 0L;
             lastDataRenderNanos = 0L;
@@ -121,6 +133,49 @@ final class ConsoleProgressRenderer {
     void stopTicker() {
         synchronized (renderLock) {
             shutdownTickerLocked();
+        }
+    }
+
+    void onCleanupStarted(String folderLabel) {
+        if (reportingArguments.isConsoleOutputSuppressed()) {
+            return;
+        }
+        long now = nanoClock.getAsLong();
+        synchronized (renderLock) {
+            progressBar.resetWave();
+            activeCleanup = new CleanupState(normalizeFolderLabel(folderLabel), 0L, now, false, false);
+            lastAnimationNanos = now;
+            lastDataRenderNanos = 0L;
+            ensureTickerRunningLocked();
+        }
+    }
+
+    void onCleanupProgress(long removedFiles) {
+        if (reportingArguments.isConsoleOutputSuppressed()) {
+            return;
+        }
+        long now = nanoClock.getAsLong();
+        synchronized (renderLock) {
+            if (activeCleanup == null) {
+                return;
+            }
+            updateCleanupProgressLocked(removedFiles, now);
+        }
+    }
+
+    void onCleanupFinished(long removedFiles) {
+        if (reportingArguments.isConsoleOutputSuppressed()) {
+            return;
+        }
+        long now = nanoClock.getAsLong();
+        synchronized (renderLock) {
+            CleanupState finished = activeCleanup;
+            activeCleanup = null;
+            shutdownTickerLocked();
+            if (finished == null) {
+                return;
+            }
+            renderCleanupCompletionLocked(finished, removedFiles, now);
         }
     }
 
@@ -239,10 +294,14 @@ final class ConsoleProgressRenderer {
 
     private void onTickerBeat() {
         synchronized (renderLock) {
+            long now = nanoClock.getAsLong();
+            if (activeCleanup != null) {
+                renderCleanupBeatLocked(now);
+                return;
+            }
             if (!liveRowOpen || latestLiveState == null) {
                 return;
             }
-            long now = nanoClock.getAsLong();
             progressBar.advanceFrame();
             lastAnimationNanos = now;
             renderLiveStateLocked(latestLiveState, now);
@@ -250,7 +309,7 @@ final class ConsoleProgressRenderer {
     }
 
     private void ensureTickerRunningLocked() {
-        if (!backgroundTickerEnabled || !reportingArguments.isColor() || !liveRowOpen) {
+        if (!backgroundTickerEnabled || !reportingArguments.isColor() || (!liveRowOpen && activeCleanup == null)) {
             return;
         }
         if (tickerExecutor == null || tickerExecutor.isShutdown()) {
@@ -315,6 +374,99 @@ final class ConsoleProgressRenderer {
             waveHasActivity = false;
             anyRowRendered = true;
         }
+    }
+
+    private void updateCleanupProgressLocked(long removedFiles, long nowNanos) {
+        long elapsed = nowNanos - activeCleanup.startedAtNanos();
+        if (!reportingArguments.isColor()) {
+            boolean noticePrinted = activeCleanup.nonColorNoticePrinted();
+            if (!noticePrinted && elapsed >= CLEANUP_NON_COLOR_DELAY_NANOS) {
+                ConsoleUtils.renderLine("Cleaning %s...".formatted(activeCleanup.folderLabel()));
+                noticePrinted = true;
+            }
+            activeCleanup = activeCleanup.withProgress(removedFiles, false, noticePrinted);
+            return;
+        }
+        if (elapsed < CLEANUP_DISPLAY_DELAY_NANOS) {
+            activeCleanup = activeCleanup.withProgress(removedFiles, activeCleanup.visible(), false);
+            return;
+        }
+        boolean shouldAdvanceInPlace = !backgroundTickerEnabled && activeCleanup.visible()
+                && nowNanos - lastAnimationNanos >= ANIMATION_INTERVAL_NANOS;
+        if (shouldAdvanceInPlace) {
+            progressBar.advanceFrame();
+            lastAnimationNanos = nowNanos;
+        }
+        boolean newlyVisible = !activeCleanup.visible();
+        activeCleanup = activeCleanup.withProgress(removedFiles, true, false);
+        if (newlyVisible || shouldAdvanceInPlace || nowNanos - lastDataRenderNanos >= DATA_REDRAW_THROTTLE_NANOS) {
+            renderLiveCleanupLocked(activeCleanup, newlyVisible, nowNanos);
+            lastDataRenderNanos = nowNanos;
+        }
+    }
+
+    private void renderCleanupBeatLocked(long nowNanos) {
+        if (nowNanos - activeCleanup.startedAtNanos() < CLEANUP_DISPLAY_DELAY_NANOS) {
+            return;
+        }
+        boolean newlyVisible = !activeCleanup.visible();
+        if (!newlyVisible) {
+            progressBar.advanceFrame();
+        }
+        lastAnimationNanos = nowNanos;
+        activeCleanup = activeCleanup.withProgress(activeCleanup.removedFiles(), true, false);
+        renderLiveCleanupLocked(activeCleanup, newlyVisible, nowNanos);
+    }
+
+    private void renderLiveCleanupLocked(CleanupState state, boolean newlyVisible, long nowNanos) {
+        String prefix = newlyVisible ? firstRowPrefix() : "\r";
+        ConsoleUtils.renderRawRow(prefix, formatLiveCleanupRow(state, nowNanos));
+        liveRowOpen = true;
+        anyRowRendered = true;
+    }
+
+    private void renderCleanupCompletionLocked(CleanupState state, long removedFiles, long nowNanos) {
+        if (state.visible()) {
+            ConsoleUtils.renderRawRow("\r", formatCompletedCleanupRow(state, removedFiles, nowNanos));
+            ConsoleUtils.emptyLine();
+            liveRowOpen = false;
+            anyRowRendered = true;
+            return;
+        }
+        if (!reportingArguments.isColor() && state.nonColorNoticePrinted()) {
+            ConsoleUtils.renderLine(formatCompletedCleanupRow(state, removedFiles, nowNanos));
+            anyRowRendered = true;
+        }
+    }
+
+    private String formatLiveCleanupRow(CleanupState state, long nowNanos) {
+        String countCol = formatCountColumn(state.removedFiles(), state.removedFiles() == 1L ? "file" : "files");
+        String elapsedCol = "%6s".formatted(formatDuration(nowNanos - state.startedAtNanos()));
+        String fixed = progressBar.renderLive()
+                + COLUMN_GAP + AnsiUtils.bold(padRight(CLEANUP_LABEL, SINGLE_PASS_WIDTH))
+                + COLUMN_GAP + countCol
+                + COLUMN_GAP + elapsedCol;
+        int tailBudget = Math.min(Math.max(ConsoleUtils.getTerminalWidth() - RIGHT_MARGIN, 1)
+                - ConsoleUtils.visibleLength(fixed) - COLUMN_GAP.length(), MAX_TAIL_WIDTH);
+        String tail = tailBudget > 0 ? AnsiUtils.dim(truncatePath(state.folderLabel(), tailBudget)) : "";
+        return tail.isEmpty() ? fixed : fixed + COLUMN_GAP + tail;
+    }
+
+    private String formatCompletedCleanupRow(CleanupState state, long removedFiles, long nowNanos) {
+        String countCol = formatCountColumn(removedFiles, removedFiles == 1L ? "file" : "files");
+        String elapsedCol = "%6s".formatted(formatDuration(nowNanos - state.startedAtNanos()));
+        String core = AnsiUtils.bold(padRight(CLEANUP_LABEL, SINGLE_PASS_WIDTH))
+                + COLUMN_GAP + countCol
+                + COLUMN_GAP + elapsedCol
+                + COLUMN_GAP + AnsiUtils.dim(truncatePath(state.folderLabel(), MAX_TAIL_WIDTH))
+                + COLUMN_GAP + AnsiUtils.green(DONE_MARK);
+        return reportingArguments.isColor()
+                ? progressBar.renderFinalized(0L, 0L, 1L) + COLUMN_GAP + core
+                : core;
+    }
+
+    private static String normalizeFolderLabel(String folderLabel) {
+        return folderLabel == null || folderLabel.isBlank() ? "cats-report" : folderLabel.strip();
     }
 
     private void renderLiveStateLocked(LiveFrameState state, long nowNanos) {

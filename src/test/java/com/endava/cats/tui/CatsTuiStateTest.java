@@ -453,6 +453,29 @@ class CatsTuiStateTest {
     }
 
     @Test
+    void shouldTrackReportDirectoryCleanupStatusAndRestorePreviousPhase() {
+        CatsTuiState state = new CatsTuiState();
+        state.accept(new CatsExecutionEvent.SessionStarted(NOW, "cats", "1", "today", "test"));
+
+        state.accept(new CatsExecutionEvent.ReportCleanupProgress(NOW, "cats-report", 0L, false));
+        Assertions.assertThat(state.status()).isEqualTo("Cleaning cats-report");
+
+        state.accept(new CatsExecutionEvent.ReportCleanupProgress(NOW, "cats-report", 12_500L, false));
+        Assertions.assertThat(state.status()).isEqualTo("Cleaning cats-report (12,500 files)");
+
+        state.accept(new CatsExecutionEvent.ReportCleanupProgress(NOW, "cats-report", 50_000L, true));
+        Assertions.assertThat(state.status()).isEqualTo("Loading configuration");
+
+        state.accept(new CatsExecutionEvent.ConfigurationLoaded(NOW,
+                new RunConfigurationSnapshot("1", "openapi.yml", "http://localhost", List.of("GET"), 1, 1, 1, 1)));
+        state.accept(new CatsExecutionEvent.ReportCleanupProgress(NOW, "cats-report", 100L, false));
+        Assertions.assertThat(state.status()).isEqualTo("Cleaning cats-report (100 files)");
+
+        state.accept(new CatsExecutionEvent.ReportCleanupProgress(NOW, "cats-report", 100L, true));
+        Assertions.assertThat(state.status()).isEqualTo("Fuzzing");
+    }
+
+    @Test
     void shouldHandleAllNavigationDirectionsAndBoundaries() {
         CatsTuiState state = new CatsTuiState();
         state.updateViewport(80, 24);
