@@ -1635,8 +1635,7 @@ class CatsCommandTest {
             String bannerText = bannerOut.toString(StandardCharsets.UTF_8);
             Assertions.assertThat(bannerText)
                     .contains("CATS")
-                    .contains("Scope:")
-                    .contains("Active:")
+                    .contains("paths")
                     .contains("stop=")
                     .doesNotContain("[][]");
             Mockito.verify(output, Mockito.never()).config(Mockito.anyString(), Mockito.any());

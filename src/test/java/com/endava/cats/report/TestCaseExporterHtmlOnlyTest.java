@@ -51,7 +51,7 @@ class TestCaseExporterHtmlOnlyTest {
         CatsTestCaseSummary errorSummary = ProblemReportFixtures.summaries(ProblemReportFixtures.injectionRun()).getFirst();
         exporter.writeTopFuzzers(List.of(errorSummary));
         exporter.writePerformanceReport(List.of());
-        Mockito.verify(mockLogger, Mockito.never()).info(Mockito.contains("Top 5 fuzzers"));
+        Mockito.verify(mockLogger, Mockito.never()).noFormat(Mockito.contains("Top 5 fuzzers"));
         Mockito.verify(mockLogger, Mockito.never()).info(Mockito.contains("Skip printing time execution statistics"));
         Mockito.verify(mockLogger).debug(Mockito.contains("Skip printing time execution statistics"));
 
@@ -60,7 +60,7 @@ class TestCaseExporterHtmlOnlyTest {
                 ComparisonFixtures.problem("p1", ProblemKind.SERVER_ERROR, 2),
                 ComparisonFixtures.problem("p2", ProblemKind.STATUS_CODE, 1));
         exporter.printExecutionDetails(execSummary, problems);
-        Mockito.verify(mockLogger).complete(Mockito.argThat(msg ->
+        Mockito.verify(mockLogger).noFormat(Mockito.argThat(msg ->
                 msg.contains("Distinct problems:") && msg.contains("2") && msg.contains("1 server crash")));
 
         ReportingArguments verboseArgs = new ReportingArguments();
@@ -71,7 +71,7 @@ class TestCaseExporterHtmlOnlyTest {
         PrettyLogger verboseLogger = Mockito.mock(PrettyLogger.class);
         ReflectionTestUtils.setField(verboseExporter, "logger", verboseLogger);
         verboseExporter.writeTopFuzzers(List.of(errorSummary));
-        Mockito.verify(verboseLogger).info("Top 5 fuzzers with most errors:");
+        Mockito.verify(verboseLogger).noFormat(Mockito.contains("Top 5 fuzzers with most errors"));
     }
 
     @Test

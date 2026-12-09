@@ -143,8 +143,10 @@ final class InferredPathWaveExecutor {
         if (command.testCaseListener != null) {
             command.testCaseListener.notifySummaryWaveStarted(totalWaves, totalWaves, WAVE_NAME);
         }
-        logger.start(AnsiUtils.bold("Starting Wave {} ({}) — {} inferred candidate path(s)"),
-                totalWaves, WAVE_NAME, candidates.size());
+        logger.start("{} {} {} {}", AnsiUtils.dim("──"),
+                AnsiUtils.bold("%d/%d %s".formatted(totalWaves, totalWaves, WAVE_NAME)),
+                AnsiUtils.dim("(%d candidate path(s))".formatted(candidates.size())),
+                AnsiUtils.dim("─".repeat(16)));
         if (command.filterArguments.isDryRun()) {
             logDryRunCandidates(candidates);
             return;

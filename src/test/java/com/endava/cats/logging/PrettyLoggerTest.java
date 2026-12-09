@@ -9,6 +9,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.Mockito;
 import org.slf4j.Logger;
+import org.slf4j.MDC;
 
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
@@ -266,6 +267,38 @@ class PrettyLoggerTest {
 
         Assertions.assertThat(outBuffer.toString(StandardCharsets.UTF_8)).contains("stdout-line");
         Assertions.assertThat(errBuffer.toString(StandardCharsets.UTF_8)).contains("✖ stderr-line");
+    }
+
+    @Test
+    void shouldFormatMdcTestContextAndDebugClassSourceWithoutEmptyBrackets() {
+        Logger mockSlf4j = Mockito.mock(Logger.class);
+        Mockito.when(mockSlf4j.isEnabledForLevel(Mockito.any())).thenReturn(true);
+        Mockito.when(mockSlf4j.getName()).thenReturn("com.endava.cats.io.ServiceCaller");
+        PrettyLogger logger = new Slf4jPrettyLogger(mockSlf4j);
+        PrettyLogger.disableColors();
+
+        try {
+            MDC.clear();
+            logger.info("outside");
+            logger.debug("raw debug");
+
+            MDC.put("fuzzer", "DCTH");
+            logger.start("starting fuzzer");
+
+            MDC.put("id", "42");
+            logger.info("inside test");
+            logger.debug("inside debug");
+            logger.noFormat("plain summary");
+        } finally {
+            MDC.clear();
+        }
+
+        Mockito.verify(mockSlf4j).info("ℹ outside", new Object[0]);
+        Mockito.verify(mockSlf4j).debug("◯ ServiceCaller · raw debug", new Object[0]);
+        Mockito.verify(mockSlf4j).info("DCTH   ▶ starting fuzzer", new Object[0]);
+        Mockito.verify(mockSlf4j).info("#42   DCTH   ℹ inside test", new Object[0]);
+        Mockito.verify(mockSlf4j).debug("#42   DCTH   ◯ ServiceCaller · inside debug", new Object[0]);
+        Mockito.verify(mockSlf4j).info("plain summary", new Object[0]);
     }
 
     @ParameterizedTest

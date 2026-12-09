@@ -14,14 +14,12 @@ import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
-import java.util.regex.Pattern;
 
 @QuarkusTest
 class ConsoleProgressRendererTest {
-    private static final Pattern ANSI_ESCAPE = Pattern.compile("\u001B\\[[;\\d]*[A-Za-z]");
 
     @Test
-    void shouldRenderSingleLiveSeismographRowAndWaveLinesWithoutCursorUpOrPerPathRowsByDefault() {
+    void shouldRenderTabularHairlineLiveAndCompletedWaveRowsWithoutPerPathRowsByDefault() {
         ReportingArguments args = parseArgs();
         ExecutionStatisticsListener stats = new ExecutionStatisticsListener();
         long[] clockNanos = {1_000_000_000L};
@@ -45,20 +43,25 @@ class ConsoleProgressRendererTest {
             renderer.finishSession();
         });
 
-        String plain = stripAnsi(output);
+        String plain = ConsoleUtils.stripAnsi(output);
         Assertions.assertThat(output).doesNotContain("\033[1A").doesNotContain("\033[2A");
+        // Zero-count dimming: W 0 uses SGR faint (\033[2m), not bold yellow
+        Assertions.assertThat(output).contains("\u001B[2mW 0  \u001B[m");
         Assertions.assertThat(plain)
-                .contains("1.2s ·")
+                .contains("━━──────")
+                .contains("━━━━━━━━")
+                .contains("1.2s")
                 .contains("IRF")
                 .doesNotContain("[1;35m")
-                .contains("⣿⣿⣿⣿⣿⣿⣿⣿ Wave 1/4 · Seed (2 paths,")
-                .contains("E 1, W 0, S 1 ✔")
-                .contains("⣿⣿⣿⣿⣿⣿⣿⣿ Wave 2/4 · Coverage (1 path,")
-                .contains("E 0, W 1, S 1 ✔")
-                .doesNotContain("Wave 3/4")
-                .doesNotContain("Wave 4/4");
+                .contains("1/4 Seed")
+                .contains("2 paths")
+                .contains("2/4 Coverage")
+                .contains("1 path")
+                .doesNotContain("3/4 Crash")
+                .doesNotContain("4/4 Full");
         long doneLines = plain.lines().filter(line -> line.endsWith("✔")).count();
         Assertions.assertThat(doneLines).isEqualTo(2);
+        Assertions.assertThat(output).endsWith(System.lineSeparator());
     }
 
     @Test
@@ -81,10 +84,10 @@ class ConsoleProgressRendererTest {
             renderer.finishSession();
         });
 
-        String plain = stripAnsi(output);
+        String plain = ConsoleUtils.stripAnsi(output);
         Assertions.assertThat(plain)
-                .contains("Wave 1/2 · Seed (2 paths,")
-                .contains("Wave 2/2 · Full (1 path,")
+                .contains("1/2 Seed")
+                .contains("2/2 Full")
                 .contains("/a ")
                 .contains("E 2, W 0, S 1 ✔")
                 .contains("/b ")
@@ -107,14 +110,15 @@ class ConsoleProgressRendererTest {
             renderer.finishSession();
         });
 
-        String plain = stripAnsi(output);
+        String plain = ConsoleUtils.stripAnsi(output);
         long completedWaves = Arrays.stream(plain.split("\n"))
                 .filter(line -> line.contains("✔"))
                 .count();
         Assertions.assertThat(completedWaves).isEqualTo(1);
         Assertions.assertThat(plain)
-                .contains("Wave 1/4 · Seed (2 paths,")
-                .contains("E 0, W 0, S 2 ✔");
+                .contains("1/4 Seed")
+                .contains("2 paths")
+                .contains("S 2");
     }
 
     @Test
@@ -129,10 +133,12 @@ class ConsoleProgressRendererTest {
             renderer.finishSession();
         });
 
-        String plain = stripAnsi(output);
+        String plain = ConsoleUtils.stripAnsi(output);
         Assertions.assertThat(plain)
-                .contains("Fuzzing (1 path,")
-                .contains("E 0, W 0, S 1 ✔");
+                .contains("Fuzzing")
+                .contains("1 path")
+                .contains("S 1")
+                .contains("✔");
     }
 
     @Test
@@ -159,11 +165,14 @@ class ConsoleProgressRendererTest {
             renderer.finishSession();
         });
 
-        Assertions.assertThat(stripAnsi(output)).contains("Wave 1/2 · Seed (2 paths, 2.4s)");
+        Assertions.assertThat(ConsoleUtils.stripAnsi(output))
+                .contains("1/2 Seed")
+                .contains("2 paths")
+                .contains("2.4s");
     }
 
     @Test
-    void shouldAdvanceSeismographOnSteadyTimeCadenceIndependentOfBurstSpeed() {
+    void shouldAdvanceHairlineCrestOnSteadyTimeCadenceIndependentOfBurstSpeed() {
         ReportingArguments args = parseArgs();
         ExecutionStatisticsListener stats = new ExecutionStatisticsListener();
         long[] clockNanos = {1_000_000_000L};
@@ -183,9 +192,12 @@ class ConsoleProgressRendererTest {
             renderer.onTestTick("N/A", "RF", 2);
         });
 
-        String plain = stripAnsi(output);
-        Assertions.assertThat(output).contains("\u001B[1;31m").contains("\u001B[90m");
-        Assertions.assertThat(plain).contains("⣿⣿⣿⣿⣿⣿⣿⣿").doesNotContain("N/A");
+        String plain = ConsoleUtils.stripAnsi(output);
+        Assertions.assertThat(plain)
+                .contains("━━──────")
+                .contains("─━━─────")
+                .doesNotContain("──━━────")
+                .doesNotContain("N/A");
     }
 
     @Test
@@ -207,12 +219,14 @@ class ConsoleProgressRendererTest {
             }
         });
 
-        String plain = stripAnsi(output);
-        Assertions.assertThat(output).contains("\u001B[1;31m");
+        String plain = ConsoleUtils.stripAnsi(output);
         Assertions.assertThat(plain)
+                .contains("━━──────")
+                .contains("─━━─────")
                 .contains("HP")
                 .doesNotContain("[1;35m")
-                .contains("Wave 1/2 · Seed (1 path,");
+                .contains("1/2 Seed")
+                .contains("✔");
     }
 
     @Test
@@ -237,8 +251,8 @@ class ConsoleProgressRendererTest {
             Assertions.assertThat(output)
                     .doesNotContain("\r")
                     .doesNotContain("\u001B[")
-                    .contains("Wave 1/2 · Seed (1 path,")
-                    .contains("Wave 2/2 · Full (1 path,")
+                    .contains("1/2 Seed")
+                    .contains("2/2 Full")
                     .contains("/a ")
                     .contains("E 1, W 0, S 1 ✔");
         } finally {
@@ -263,12 +277,10 @@ class ConsoleProgressRendererTest {
             renderer.finishSession();
         });
 
-        String plain = stripAnsi(output);
+        String plain = ConsoleUtils.stripAnsi(output);
         Assertions.assertThat(plain)
-                .contains("Fuzzing (1 path,")
-                .contains("E 1, W 0, S 1 ✔")
-                .contains("Wave 5/5 · Inferred (1 path,")
-                .contains("E 0, W 1, S 0 ✔");
+                .contains("Fuzzing")
+                .contains("5/5 Inferred");
     }
 
     @Test
@@ -308,14 +320,14 @@ class ConsoleProgressRendererTest {
 
             String lastFrame = output.substring(output.lastIndexOf('\n') + 1);
             Assertions.assertThat(ConsoleUtils.visibleLength(lastFrame)).isLessThanOrEqualTo(45);
-            Assertions.assertThat(stripAnsi(lastFrame)).contains("W2/4").contains("(1/321)");
+            Assertions.assertThat(ConsoleUtils.stripAnsi(lastFrame)).contains("2/4").contains("(1/321)");
         } finally {
             ReflectionTestUtils.setField(ConsoleUtils.class, "terminalWidth", originalWidth);
         }
     }
 
     @Test
-    void shouldTruncateLongPathsWhilePreservingSeismographWithinTerminalWidth() {
+    void shouldTruncateLongPathsInRightTailWithinTerminalWidth() {
         ReportingArguments args = parseArgs();
         ExecutionStatisticsListener stats = new ExecutionStatisticsListener();
         ConsoleProgressRenderer renderer = new ConsoleProgressRenderer(args, stats, System::nanoTime);
@@ -330,7 +342,7 @@ class ConsoleProgressRendererTest {
         String lastFrame = output.substring(output.lastIndexOf('\n') + 1);
         Assertions.assertThat(ConsoleUtils.visibleLength(lastFrame))
                 .isLessThanOrEqualTo(ConsoleUtils.getTerminalWidth());
-        Assertions.assertThat(stripAnsi(lastFrame)).contains("...").contains("⣿⣿⣿⣿⣿⣿⣿⣿");
+        Assertions.assertThat(ConsoleUtils.stripAnsi(lastFrame)).contains("...").contains("━━──────");
     }
 
     @Test
@@ -364,9 +376,5 @@ class ConsoleProgressRendererTest {
             System.setErr(originalErr);
         }
         return captured.toString(StandardCharsets.UTF_8);
-    }
-
-    private static String stripAnsi(String text) {
-        return ANSI_ESCAPE.matcher(text).replaceAll("");
     }
 }

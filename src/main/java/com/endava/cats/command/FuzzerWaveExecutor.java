@@ -50,7 +50,9 @@ import java.util.stream.Stream;
  * time-budget filling with {@link RandomFuzzer}.
  */
 final class FuzzerWaveExecutor {
-    private static final String SEPARATOR = "-".repeat(ConsoleUtils.getConsoleColumns(22));
+    private static String separatorLine() {
+        return AnsiUtils.dim("─".repeat(Math.max(ConsoleUtils.getConsoleColumns(22), 20)));
+    }
     private static final int MAX_CONTINUOUS_RANDOM_ROUNDS = 200;
     private static final long MAX_CLEANUP_GRACE_MILLIS = 5_000;
     private static final long CLEANUP_GRACE_BUDGET_DIVISOR = 20;
@@ -330,7 +332,8 @@ final class FuzzerWaveExecutor {
         if (command.testCaseListener != null) {
             command.testCaseListener.notifySummaryWaveStarted(waveIndex, totalWaves, waveName);
         }
-        logger.start(AnsiUtils.bold("Starting Wave {}/{} ({})"), waveIndex, totalWaves, waveName);
+        logger.start("{} {} {}", AnsiUtils.dim("──"), AnsiUtils.bold("%d/%d %s".formatted(waveIndex, totalWaves, waveName)),
+                AnsiUtils.dim("─".repeat(24)));
     }
 
     private void runSeedWave(List<PreparedPath> preparedPaths) {
@@ -964,7 +967,7 @@ final class FuzzerWaveExecutor {
 
     private void logFuzzerEnd(Fuzzer fuzzer, FuzzingData data) {
         logger.complete("Finishing Fuzzer {}, http method {}, path {}", AnsiUtils.green(fuzzer.toString()), data.getMethod(), data.getPath());
-        logger.info("{}", SEPARATOR);
+        logger.info("{}", separatorLine());
     }
 
     private void logFuzzerStart(Fuzzer fuzzer, FuzzingData data) {

@@ -37,6 +37,7 @@ import com.endava.cats.model.RunOutcome;
 import com.endava.cats.model.SecurityFinding;
 import com.endava.cats.tui.event.CatsExecutionEvent;
 import com.endava.cats.tui.event.CatsExecutionEventPublisher;
+import com.endava.cats.util.ConsoleUtils;
 import com.endava.cats.util.KeyValuePair;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
@@ -1937,10 +1938,10 @@ class TestCaseListenerTest {
             System.setErr(originalErr);
         }
 
-        String output = captured.toString(StandardCharsets.UTF_8);
+        String output = ConsoleUtils.stripAnsi(captured.toString(StandardCharsets.UTF_8));
         Assertions.assertThat(output)
-                .contains("Wave 1/2 · Seed")
-                .contains("Wave 2/2 · Full")
+                .contains("1/2 Seed")
+                .contains("2/2 Full")
                 .contains("E 1, W 2, S 5")
                 .contains("E 2, W 1, S 6");
     }

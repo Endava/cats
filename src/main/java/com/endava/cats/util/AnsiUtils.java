@@ -126,13 +126,13 @@ public abstract class AnsiUtils {
     }
 
     /**
-     * Formats text in muted dark gray (bright black foreground).
+     * Formats text using SGR faint/dim ({@code \u001B[2m}), which adapts cleanly to both dark and light terminal themes.
      *
      * @param value the value to format
      * @return ANSI-formatted string
      */
     public static String dim(Object value) {
-        return ansi().fgBrightBlack().a(value).reset().toString();
+        return ansi().a(Ansi.Attribute.INTENSITY_FAINT).a(value).reset().toString();
     }
 
     /**

@@ -60,7 +60,6 @@ import lombok.Builder;
 import lombok.Getter;
 import org.apache.commons.lang3.math.NumberUtils;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
-import org.fusesource.jansi.Ansi;
 import org.slf4j.MDC;
 import org.slf4j.event.Level;
 
@@ -95,11 +94,9 @@ import static com.endava.cats.model.CatsTestCase.SKIP_REPORTING;
 @ApplicationScoped
 @DryRun
 public class TestCaseListener {
-    private static final String DEFAULT = "*******";
     static final String ID = "id";
     private static final String FUZZER_KEY = "fuzzerKey";
     private static final String FUZZER = "fuzzer";
-    private static final String ID_ANSI = "id_ansi";
     private static final int NO_COLOR_PROGRESS_INTERVAL = 500;
     private static final List<String> NOT_NECESSARILY_DOCUMENTED = Arrays.asList("406", "415", "414", "501", "413", "431");
     private static final String RECEIVED_RESPONSE_IS_MARKED_AS_IGNORED_SKIPPING = "Received response is marked as ignored... skipping!";
@@ -115,7 +112,6 @@ public class TestCaseListener {
     final AtomicInteger testCounter = new AtomicInteger(0);
     final Map<String, CatsTestCase> testCaseMap = new HashMap<>();
     private final PrettyLogger logger = PrettyLoggerFactory.getLogger(TestCaseListener.class);
-    private static final String SEPARATOR = "-".repeat(ConsoleUtils.getConsoleColumns(22));
     private final ExecutionStatisticsListener executionStatisticsListener;
     private final TestReportsGenerator testReportsGenerator;
     private final CatsGlobalContext globalContext;
@@ -184,8 +180,8 @@ public class TestCaseListener {
         return message;
     }
 
-    private String getKeyDefault() {
-        return reportingArguments.isSummaryInConsole() ? "" : DEFAULT;
+    private static String separatorLine() {
+        return AnsiUtils.dim("─".repeat(Math.max(ConsoleUtils.getConsoleColumns(22), 20)));
     }
 
     /**
@@ -195,7 +191,7 @@ public class TestCaseListener {
      */
     public void beforeFuzz(Class<?> fuzzer, String path, String httpMethod) {
         String clazz = ConsoleUtils.removeFuzzerSuffix(fuzzer.getSimpleName()).replaceAll("[a-z]", "");
-        MDC.put(FUZZER, ConsoleUtils.centerWithAnsiColor(clazz, getKeyDefault().length(), Ansi.Color.MAGENTA));
+        MDC.put(FUZZER, clazz);
         MDC.put(FUZZER_KEY, ConsoleUtils.removeFuzzerSuffix(fuzzer.getSimpleName()));
         MDC.put(CONTRACT_PATH, path);
         MDC.put(HTTP_METHOD, httpMethod);
@@ -214,8 +210,8 @@ public class TestCaseListener {
         executionEventPublisher.publish(new CatsExecutionEvent.FuzzerCompleted(Instant.now(),
                 MDC.get(FUZZER_KEY), path, MDC.get(HTTP_METHOD)));
 
-        MDC.put(FUZZER, this.getKeyDefault());
-        MDC.put(FUZZER_KEY, this.getKeyDefault());
+        MDC.remove(FUZZER);
+        MDC.remove(FUZZER_KEY);
         MDC.remove(CONTRACT_PATH);
         MDC.remove(HTTP_METHOD);
     }
@@ -309,7 +305,6 @@ public class TestCaseListener {
     private void startTestCase(FuzzingData data) {
         String testId = String.valueOf(testCounter.incrementAndGet());
         MDC.put(ID, testId);
-        MDC.put(ID_ANSI, ConsoleUtils.centerWithAnsiColor(testId, 7, Ansi.Color.MAGENTA));
 
         CatsTestCase testCase = new CatsTestCase();
         testCase.setTestId("Test " + testId);
@@ -587,7 +582,7 @@ public class TestCaseListener {
                 consoleProgressRenderer.onTestTick(currentTestCase.getContractPath(), MDC.get(FUZZER),
                         globalContext.getCatsConfiguration().pathsToRun());
             }
-            logger.info(SEPARATOR);
+            logger.info(separatorLine());
             CatsExecutionCancelledException.check();
         } finally {
             CatsTestCase completed = testCaseMap.remove(testId);
@@ -596,7 +591,6 @@ public class TestCaseListener {
                 completed.setResponse(CatsResponse.empty());
             }
             MDC.remove(ID);
-            MDC.put(ID_ANSI, this.getKeyDefault());
         }
     }
 
@@ -701,7 +695,8 @@ public class TestCaseListener {
         long executions = executionStatisticsListener.getExecutionsPerPath("N/A");
         if (executions > 0) {
             String toRenderPreviousPath = "global" + ConsoleUtils.SEPARATOR + executionStatisticsListener.resultAsStringPerPath("N/A");
-            ConsoleUtils.renderNewRow(toRenderPreviousPath, '✔');
+            ConsoleUtils.renderRow("", toRenderPreviousPath, '✔');
+            ConsoleUtils.emptyLine();
         }
     }
 
@@ -736,9 +731,8 @@ public class TestCaseListener {
         consoleProgressRenderer.reset();
         testCounter.set(0);
         MDC.remove(ID);
-        MDC.put(ID_ANSI, this.getKeyDefault());
-        MDC.put(FUZZER, this.getKeyDefault());
-        MDC.put(FUZZER_KEY, this.getKeyDefault());
+        MDC.remove(FUZZER);
+        MDC.remove(FUZZER_KEY);
 
         String osDetails = System.getProperty("os.name") + "-" + System.getProperty("os.version") + "-" + System.getProperty("os.arch");
 
@@ -857,12 +851,10 @@ public class TestCaseListener {
     }
 
     /**
-     * Renders a FUZZING header if logging is SUMMARY.
+     * Prepares console separation before fuzzing begins in summary verbosity.
      */
     public void renderFuzzingHeader() {
-        if (reportingArguments.isSummaryInConsole()) {
-            ConsoleUtils.renderHeader(" FUZZING ");
-        }
+        // Summary output uses clean tabular whitespace rather than a full-width banner.
     }
 
     private ComparisonResult lastBaselineComparison;

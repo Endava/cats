@@ -166,16 +166,26 @@ public abstract class ConsoleUtils {
     }
 
     /**
-     * Returns the visible character length of a string after stripping ANSI SGR escape sequences.
+     * Strips ANSI CSI escape sequences from the given text.
+     *
+     * @param text the input text, possibly containing ANSI escape sequences
+     * @return plain text with ANSI sequences removed
+     */
+    public static String stripAnsi(String text) {
+        if (text == null || text.isEmpty()) {
+            return "";
+        }
+        return ANSI_REMOVE_PATTERN.matcher(text).replaceAll("");
+    }
+
+    /**
+     * Returns the visible character length of a string after stripping ANSI CSI escape sequences.
      *
      * @param text the input text, possibly containing ANSI escape sequences
      * @return the number of visible characters
      */
     public static int visibleLength(String text) {
-        if (text == null || text.isEmpty()) {
-            return 0;
-        }
-        return ANSI_REMOVE_PATTERN.matcher(text).replaceAll("").length();
+        return stripAnsi(text).length();
     }
 
     /**

@@ -4,71 +4,45 @@ import com.endava.cats.util.AnsiUtils;
 import org.fusesource.jansi.Ansi;
 
 /**
- * Renders a fixed 8-cell uniform full-height Braille ({@code ⣿}) indicator pinned at columns 1–8:
- * while a wave is running, a smooth 3-cell glowing wave tinted by live outcomes glides across a
- * muted-gray {@code ⣿⣿⣿⣿} track; when the wave finishes, the 8 cells lock into a proportional
- * {@code E / W / S} (red / yellow / green) color breakdown.
+ * Renders a restrained 8-cell hairline bar pinned at columns 1–8:
+ * while a wave is running, a calm 2-cell heavy cyan crest ({@code ━━}) glides smoothly across
+ * a muted light hairline ({@code ─}); when the wave finishes, the 8 heavy hairline cells ({@code ━})
+ * settle into a proportional {@code E / W / S} (red / amber / green) breakdown.
  */
 final class WaveProgressBar {
     static final int CELLS = 8;
-    private static final String FULL_CELL = "⣿";
+    private static final String LIGHT_HAIRLINE = "─";
+    private static final String HEAVY_HAIRLINE = "━";
+    private static final int CREST_WIDTH = 2;
 
     private int tick;
-    private long lastErrors;
-    private long lastWarns;
-    private long lastSuccess;
-    private Ansi.Color activeColor = Ansi.Color.CYAN;
-    private Ansi.Color pendingActiveColor;
 
     void resetSession() {
         resetWave();
-        lastErrors = 0L;
-        lastWarns = 0L;
-        lastSuccess = 0L;
     }
 
     void resetWave() {
         tick = 0;
-        activeColor = Ansi.Color.CYAN;
-        pendingActiveColor = null;
-    }
-
-    void recordOutcome(long errors, long warns, long success) {
-        Ansi.Color observed = observeOutcomeColor(errors, warns, success);
-        if (observed != null && (pendingActiveColor == null || colorPriority(observed) >= colorPriority(pendingActiveColor))) {
-            pendingActiveColor = observed;
-            activeColor = observed;
-        }
-        lastErrors = errors;
-        lastWarns = warns;
-        lastSuccess = success;
     }
 
     void advanceFrame() {
         tick++;
-        activeColor = pendingActiveColor != null ? pendingActiveColor : Ansi.Color.CYAN;
-        pendingActiveColor = null;
     }
 
     String renderLive() {
-        int span = CELLS - 1;
-        int phase = Math.floorMod(tick, 2 * span);
-        int head = phase <= span ? phase : 2 * span - phase;
+        int maxStart = CELLS - CREST_WIDTH;
+        int phase = Math.floorMod(tick, 2 * maxStart);
+        int start = phase <= maxStart ? phase : 2 * maxStart - phase;
+        int end = start + CREST_WIDTH;
 
-        StringBuilder out = new StringBuilder(CELLS * 12);
-        int dimStart = -1;
-        for (int cell = 0; cell < CELLS; cell++) {
-            int dist = Math.abs(cell - head);
-            if (dist <= 1) {
-                dimStart = flushDimRun(out, dimStart, cell);
-                out.append(dist == 0
-                        ? AnsiUtils.boldColor(FULL_CELL, activeColor)
-                        : AnsiUtils.color(FULL_CELL, activeColor));
-            } else if (dimStart < 0) {
-                dimStart = cell;
-            }
+        StringBuilder out = new StringBuilder(CELLS * 8);
+        if (start > 0) {
+            out.append(AnsiUtils.dim(LIGHT_HAIRLINE.repeat(start)));
         }
-        flushDimRun(out, dimStart, CELLS);
+        out.append(AnsiUtils.boldColor(HEAVY_HAIRLINE.repeat(CREST_WIDTH), Ansi.Color.CYAN));
+        if (end < CELLS) {
+            out.append(AnsiUtils.dim(LIGHT_HAIRLINE.repeat(CELLS - end)));
+        }
         return out.toString();
     }
 
@@ -78,13 +52,13 @@ final class WaveProgressBar {
         long success = Math.max(0L, waveSuccess);
         long total = errors + warns + success;
         if (total == 0L) {
-            return AnsiUtils.dim(FULL_CELL.repeat(CELLS));
+            return AnsiUtils.dim(LIGHT_HAIRLINE.repeat(CELLS));
         }
         int[] shares = allocateProportionalCells(errors, warns, success, total);
-        StringBuilder out = new StringBuilder(CELLS * 12);
-        appendColoredRun(out, shares[0], Ansi.Color.RED);
-        appendColoredRun(out, shares[1], Ansi.Color.YELLOW);
-        appendColoredRun(out, shares[2], Ansi.Color.GREEN);
+        StringBuilder out = new StringBuilder(CELLS * 8);
+        appendRun(out, shares[0], Ansi.Color.RED, true);
+        appendRun(out, shares[1], Ansi.Color.YELLOW, true);
+        appendRun(out, shares[2], Ansi.Color.GREEN, false);
         return out.toString();
     }
 
@@ -142,36 +116,11 @@ final class WaveProgressBar {
         return best;
     }
 
-    private Ansi.Color observeOutcomeColor(long errors, long warns, long success) {
-        if (errors > lastErrors) {
-            return Ansi.Color.RED;
+    private static void appendRun(StringBuilder out, int count, Ansi.Color color, boolean bold) {
+        if (count <= 0) {
+            return;
         }
-        if (warns > lastWarns) {
-            return Ansi.Color.YELLOW;
-        }
-        return success > lastSuccess ? Ansi.Color.GREEN : null;
-    }
-
-    private static void appendColoredRun(StringBuilder out, int count, Ansi.Color color) {
-        if (count > 0) {
-            out.append(AnsiUtils.boldColor(FULL_CELL.repeat(count), color));
-        }
-    }
-
-    private static int flushDimRun(StringBuilder out, int dimStart, int endIndex) {
-        if (dimStart >= 0 && endIndex > dimStart) {
-            out.append(AnsiUtils.dim(FULL_CELL.repeat(endIndex - dimStart)));
-        }
-        return -1;
-    }
-
-    private static int colorPriority(Ansi.Color color) {
-        if (color == Ansi.Color.RED) {
-            return 3;
-        }
-        if (color == Ansi.Color.YELLOW) {
-            return 2;
-        }
-        return color == Ansi.Color.GREEN ? 1 : 0;
+        String segment = HEAVY_HAIRLINE.repeat(count);
+        out.append(bold ? AnsiUtils.boldColor(segment, color) : AnsiUtils.color(segment, color));
     }
 }

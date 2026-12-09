@@ -735,46 +735,45 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
         String server = apiArguments.getServer();
         String contract = apiArguments.getContract();
         String target = server == null || server.isBlank() || "empty".equalsIgnoreCase(server)
-                ? AnsiUtils.blue(contract)
-                : "%s (%s)".formatted(AnsiUtils.blue(server), AnsiUtils.blue(contract));
-        String version = Optional.ofNullable(appVersion).filter(v -> !v.isBlank()).map(v -> " " + AnsiUtils.boldGreen(v)).orElse("");
+                ? contract
+                : "%s %s".formatted(server, AnsiUtils.dim("(" + contract + ")"));
+        String version = Optional.ofNullable(appVersion).filter(v -> !v.isBlank()).map(v -> " " + AnsiUtils.dim(v)).orElse("");
         int configuredPaths = filterArguments.getPathsToRun(openAPI).size();
         int totalOperations = OpenApiUtils.getNumberOfOperations(openAPI);
         int configuredFuzzers = filterArguments.getFirstPhaseFuzzersForPath().size()
                 + filterArguments.getSecondPhaseFuzzers().size();
 
-        ConsoleUtils.renderLine("%s%s · %s".formatted(AnsiUtils.boldGreen("CATS"), version, target));
+        String sep = " " + AnsiUtils.dim("·") + " ";
+        ConsoleUtils.renderLine("%s%s%s%s".formatted(AnsiUtils.bold("CATS"), version, sep, target));
         if (filterArguments.isLinting()) {
-            ConsoleUtils.renderLine("Scope: %s paths · %s operations · %s linters".formatted(
-                    AnsiUtils.blue(configuredPaths), AnsiUtils.blue(totalOperations), AnsiUtils.blue(configuredFuzzers)));
+            ConsoleUtils.renderLine("%d paths%s%d operations%s%d linters"
+                    .formatted(configuredPaths, sep, totalOperations, sep, configuredFuzzers));
         } else {
             String profile = Optional.ofNullable(filterArguments.getProfile()).orElse("full");
-            ConsoleUtils.renderLine("Scope: %s paths · %s operations · %s fuzzers (profile: %s) · seed: %s".formatted(
-                    AnsiUtils.blue(configuredPaths), AnsiUtils.blue(totalOperations),
-                    AnsiUtils.blue(configuredFuzzers), AnsiUtils.blue(profile),
-                    AnsiUtils.blue(CatsRandom.getStoredSeed())));
+            ConsoleUtils.renderLine("%d paths%s%d operations%s%d fuzzers%sprofile %s%sseed %d"
+                    .formatted(configuredPaths, sep, totalOperations, sep, configuredFuzzers, sep, profile, sep, CatsRandom.getStoredSeed()));
         }
 
         List<String> modifiers = collectActiveBannerModifiers();
         if (!modifiers.isEmpty()) {
-            ConsoleUtils.renderLine("Active: " + String.join(" · ", modifiers));
+            ConsoleUtils.renderLine(AnsiUtils.dim(String.join(" · ", modifiers)));
         }
     }
 
     private List<String> collectActiveBannerModifiers() {
         return Stream.of(
                         configOptions != null && configOptions.getResolvedConfigFile() != null
-                                ? "config=" + AnsiUtils.blue(configOptions.getResolvedConfigFile()) : null,
+                                ? "config=" + configOptions.getResolvedConfigFile() : null,
                         wfcAuthProvider != null && wfcAuthProvider.isEnabled()
-                                ? "auth=" + AnsiUtils.blue(authArguments.getWfcAuthFile()) : null,
+                                ? "auth=" + authArguments.getWfcAuthFile() : null,
                         lastSpecDiffSummary != null
-                                ? "changedSince=" + AnsiUtils.blue(lastSpecDiffSummary.base()) : null,
+                                ? "changedSince=" + lastSpecDiffSummary.base() : null,
                         stopArguments != null && stopArguments.isAnyStopConditionProvided()
                                 ? formatStopModifier() : null,
                         ignoreArguments != null && ignoreArguments.isBlackbox()
-                                ? AnsiUtils.blue("blackbox") : null,
+                                ? "blackbox" : null,
                         filterArguments.isDryRun()
-                                ? AnsiUtils.blue("dryRun") : null)
+                                ? "dryRun" : null)
                 .filter(Objects::nonNull)
                 .toList();
     }
@@ -786,7 +785,7 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
                         stopArguments.getStopAfterMutations() > 0 ? stopArguments.getStopAfterMutations() + " tests" : null)
                 .filter(Objects::nonNull)
                 .toList();
-        return "stop=" + AnsiUtils.blue(String.join(", ", limits));
+        return "stop=" + String.join(", ", limits);
     }
 
     private void printConfiguration(OpenAPI openAPI) {

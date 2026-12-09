@@ -31,6 +31,7 @@ import jakarta.inject.Inject;
 import lombok.Getter;
 import org.apache.commons.lang3.StringUtils;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
+import org.fusesource.jansi.Ansi;
 
 import java.io.File;
 import java.io.IOException;
@@ -195,9 +196,9 @@ public abstract class TestCaseExporter {
         }
         String redCross = AnsiUtils.red("✖");
         emptyConsoleLine();
-        logger.info("Errors by reason:");
+        logger.noFormat(AnsiUtils.bold("Errors by reason"));
         resultReasonCounts.forEach((reason, count) ->
-                logger.noFormat(" {} {}: {} errors", redCross, reason, count));
+                logger.noFormat("  {} {}  {}", redCross, reason, AnsiUtils.dim(count + (count == 1 ? " error" : " errors"))));
     }
 
     /**
@@ -308,36 +309,41 @@ public abstract class TestCaseExporter {
 
         emptyConsoleLine();
 
-        String catsFinished = AnsiUtils.blue("CATS finished in {}. ");
-        String execution = AnsiUtils.blue("Tests reported: {}, HTTP requests sent: {}. ");
-        String passed = AnsiUtils.boldGreen("✔ Passed {}, ");
-        String warnings = AnsiUtils.boldYellow("⚠ warnings: {}, ");
-        String errors = AnsiUtils.boldRed("‼ errors: {}");
-        logger.complete(catsFinished + execution, duration,
-                executionSummary.reportedResults(), executionSummary.requestsAttempted());
-        logger.complete(passed + warnings + errors, executionSummary.success(),
-                executionSummary.warnings(), executionSummary.errors());
+        String sep = " " + AnsiUtils.dim("·") + " ";
+        logger.noFormat("Finished in %s%s%d tests reported%s%d requests sent"
+                .formatted(duration, sep, executionSummary.reportedResults(), sep, executionSummary.requestsAttempted()));
+        logger.noFormat(formatFinalResultCounts(executionSummary));
         printDistinctProblemsSummary(problems);
         if (executionSummary.skippedFromReporting() > 0) {
-            logger.complete(AnsiUtils.blue("Total tests executed: {}. Not reported due to reporting options: {}."),
-                    executionSummary.totalTestsExecuted(), executionSummary.skippedFromReporting());
+            logger.noFormat(AnsiUtils.dim("Total tests executed: %d · omitted from report: %d"
+                    .formatted(executionSummary.totalTestsExecuted(), executionSummary.skippedFromReporting())));
         }
         if (StringUtils.isNotBlank(executionSummary.throttlingSummary())) {
-            logger.complete(AnsiUtils.yellow("{}."), executionSummary.throttlingSummary());
+            logger.noFormat(AnsiUtils.yellow(executionSummary.throttlingSummary() + "."));
         }
         if (StringUtils.isNotBlank(executionSummary.rateLimitedOperationsHint())) {
-            logger.complete(AnsiUtils.yellow("{}"), executionSummary.rateLimitedOperationsHint());
+            logger.noFormat(AnsiUtils.yellow(executionSummary.rateLimitedOperationsHint()));
         }
 
-        // Print quality gate result
         String qualityGateStatus = executionSummary.qualityGatePassed()
                 ? AnsiUtils.boldGreen("✔ Quality gate PASSED")
                 : AnsiUtils.boldRed("✖ Quality gate FAILED");
-        String qualityGateDescription = AnsiUtils.blue(" [{}]");
-        logger.complete(qualityGateStatus + qualityGateDescription, executionSummary.qualityGateDescription());
+        logger.noFormat(qualityGateStatus + " " + AnsiUtils.dim("[" + executionSummary.qualityGateDescription() + "]"));
+        logger.noFormat(AnsiUtils.dim("Report: ") + reportingPath.toUri() + getSummaryReportTitle());
+    }
 
-        String check = AnsiUtils.blue(String.format("You can open the report here: %s ", reportingPath.toUri() + getSummaryReportTitle()));
-        logger.complete(check);
+    private static String formatFinalResultCounts(ExecutionSummary summary) {
+        String passed = summary.success() > 0
+                ? AnsiUtils.green("✔ " + summary.success() + " passed")
+                : AnsiUtils.dim("✔ 0 passed");
+        String warnings = summary.warnings() > 0
+                ? AnsiUtils.boldColor("⚠ " + summary.warnings() + (summary.warnings() == 1 ? " warning" : " warnings"), Ansi.Color.YELLOW)
+                : AnsiUtils.dim("⚠ 0 warnings");
+        String errors = summary.errors() > 0
+                ? AnsiUtils.boldRed("✖ " + summary.errors() + (summary.errors() == 1 ? " error" : " errors"))
+                : AnsiUtils.dim("✖ 0 errors");
+        String sep = AnsiUtils.dim("  ·  ");
+        return passed + sep + warnings + sep + errors;
     }
 
     private void printDistinctProblemsSummary(List<Problem> problems) {
@@ -352,14 +358,16 @@ public abstract class TestCaseExporter {
         boolean hasErrors = nonNullProblems.stream().anyMatch(Problem::isError);
         String problemUnit = nonNullProblems.size() == 1 ? "problem" : "problems";
         String problemCount = String.valueOf(nonNullProblems.size());
-        String countText = hasErrors ? AnsiUtils.boldRed(problemCount) : AnsiUtils.boldYellow(problemCount);
-        String label = AnsiUtils.blue("Distinct " + problemUnit + ": ");
+        String countText = hasErrors
+                ? AnsiUtils.boldRed(problemCount)
+                : AnsiUtils.boldColor(problemCount, Ansi.Color.YELLOW);
+        String label = "Distinct " + problemUnit + ": ";
         if (crashes > 0) {
             String crashUnit = crashes == 1 ? "server crash" : "server crashes";
-            logger.complete(label + countText + AnsiUtils.blue(" (")
-                    + AnsiUtils.boldRed(crashes + " " + crashUnit) + AnsiUtils.blue(")"));
+            logger.noFormat(label + countText + AnsiUtils.dim(" (")
+                    + AnsiUtils.boldRed(crashes + " " + crashUnit) + AnsiUtils.dim(")"));
         } else {
-            logger.complete(label + countText);
+            logger.noFormat(label + countText);
         }
     }
 
@@ -598,9 +606,10 @@ public abstract class TestCaseExporter {
             return;
         }
         emptyConsoleLine();
-        logger.info("Top 5 fuzzers with most errors:");
+        logger.noFormat(AnsiUtils.bold("Top 5 fuzzers with most errors"));
         for (Map.Entry<String, Long> fuzzer : topFuzzers) {
-            logger.noFormat(" ◼ {} - {} errors", fuzzer.getKey(), fuzzer.getValue());
+            logger.noFormat("  {} {}  {}", AnsiUtils.dim("·"), fuzzer.getKey(),
+                    AnsiUtils.dim(fuzzer.getValue() + (fuzzer.getValue() == 1 ? " error" : " errors")));
         }
     }
 

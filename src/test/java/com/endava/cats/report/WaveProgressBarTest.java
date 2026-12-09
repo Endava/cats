@@ -5,41 +5,29 @@ import io.quarkus.test.junit.QuarkusTest;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 
-import java.util.regex.Pattern;
-
 @QuarkusTest
 class WaveProgressBarTest {
-    private static final Pattern ANSI_ESCAPE = Pattern.compile("\u001B\\[[;\\d]*[A-Za-z]");
 
     @Test
-    void shouldAlwaysRenderEightFullHeightBrailleCellsAcrossLivePingPongCycle() {
+    void shouldAlwaysRenderEightHairlineCellsWithGlidingCrestAcrossPingPongCycle() {
         WaveProgressBar bar = new WaveProgressBar();
+
+        Assertions.assertThat(ConsoleUtils.stripAnsi(bar.renderLive())).isEqualTo("━━──────");
+        bar.advanceFrame();
+        Assertions.assertThat(ConsoleUtils.stripAnsi(bar.renderLive())).isEqualTo("─━━─────");
+        for (int i = 0; i < 5; i++) {
+            bar.advanceFrame();
+        }
+        Assertions.assertThat(ConsoleUtils.stripAnsi(bar.renderLive())).isEqualTo("──────━━");
+        bar.advanceFrame();
+        Assertions.assertThat(ConsoleUtils.stripAnsi(bar.renderLive())).isEqualTo("─────━━─");
 
         for (int i = 0; i < 20; i++) {
             String frame = bar.renderLive();
             Assertions.assertThat(ConsoleUtils.visibleLength(frame)).isEqualTo(8);
-            Assertions.assertThat(stripAnsi(frame)).isEqualTo("⣿".repeat(8));
+            Assertions.assertThat(frame).contains("\u001B[1;36m").contains("\u001B[2m");
             bar.advanceFrame();
         }
-    }
-
-    @Test
-    void shouldTintLiveWaveByOutcomeAndReturnToCyanWhenIdle() {
-        WaveProgressBar bar = new WaveProgressBar();
-        Assertions.assertThat(bar.renderLive()).contains("\u001B[1;36m").contains("\u001B[90m");
-
-        bar.recordOutcome(0, 0, 5);
-        Assertions.assertThat(bar.renderLive()).contains("\u001B[1;32m");
-
-        bar.recordOutcome(1, 0, 5);
-        Assertions.assertThat(bar.renderLive()).contains("\u001B[1;31m");
-
-        bar.advanceFrame();
-        Assertions.assertThat(bar.renderLive()).contains("\u001B[1;31m");
-
-        // Next idle frame with no new outcomes shifts cleanly to cyan
-        bar.advanceFrame();
-        Assertions.assertThat(bar.renderLive()).contains("\u001B[1;36m");
     }
 
     @Test
@@ -57,33 +45,30 @@ class WaveProgressBarTest {
     }
 
     @Test
-    void shouldRenderProportionalColorsOnFinalizedWaveAndDimGrayWhenZeroTests() {
+    void shouldRenderProportionalHeavyHairlineOnFinalizedWaveAndMutedLightHairlineWhenZeroTests() {
         WaveProgressBar bar = new WaveProgressBar();
 
         String empty = bar.renderFinalized(0, 0, 0);
-        Assertions.assertThat(stripAnsi(empty)).isEqualTo("⣿".repeat(8));
-        Assertions.assertThat(empty).contains("\u001B[90m");
+        Assertions.assertThat(ConsoleUtils.stripAnsi(empty)).isEqualTo("─".repeat(8));
+        Assertions.assertThat(empty).contains("\u001B[2m");
 
         String mixed = bar.renderFinalized(2, 1, 5);
         Assertions.assertThat(ConsoleUtils.visibleLength(mixed)).isEqualTo(8);
+        Assertions.assertThat(ConsoleUtils.stripAnsi(mixed)).isEqualTo("━".repeat(8));
         Assertions.assertThat(mixed)
                 .contains("\u001B[1;31m")
                 .contains("\u001B[1;33m")
-                .contains("\u001B[1;32m");
+                .contains("\u001B[32m");
     }
 
     @Test
-    void shouldResetWaveWhileKeepingSessionCountBaselines() {
+    void shouldResetWaveBackToOrigin() {
         WaveProgressBar bar = new WaveProgressBar();
-        bar.recordOutcome(2, 0, 5);
-        Assertions.assertThat(bar.renderLive()).contains("\u001B[1;31m");
+        bar.advanceFrame();
+        bar.advanceFrame();
+        Assertions.assertThat(ConsoleUtils.stripAnsi(bar.renderLive())).isEqualTo("──━━────");
 
         bar.resetWave();
-        bar.recordOutcome(2, 0, 8);
-        Assertions.assertThat(bar.renderLive()).contains("\u001B[1;32m").doesNotContain("\u001B[1;31m");
-    }
-
-    private static String stripAnsi(String text) {
-        return ANSI_ESCAPE.matcher(text).replaceAll("");
+        Assertions.assertThat(ConsoleUtils.stripAnsi(bar.renderLive())).isEqualTo("━━──────");
     }
 }

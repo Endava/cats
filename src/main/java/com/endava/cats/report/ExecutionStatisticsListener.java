@@ -7,6 +7,7 @@ import com.endava.cats.model.RunOutcome;
 import com.endava.cats.util.AnsiUtils;
 import jakarta.enterprise.context.ApplicationScoped;
 import lombok.Getter;
+import org.fusesource.jansi.Ansi;
 
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -430,9 +431,9 @@ public class ExecutionStatisticsListener {
      * @return formatted result summary string
      */
     public static String formatResultCounts(long errorCount, long warnCount, long successCount) {
-        String errorsString = AnsiUtils.boldRed("E " + errorCount);
-        String warnsString = AnsiUtils.boldYellow("W " + warnCount);
-        String successString = AnsiUtils.boldGreen("S " + successCount);
+        String errorsString = errorCount > 0 ? AnsiUtils.boldRed("E " + errorCount) : AnsiUtils.dim("E 0");
+        String warnsString = warnCount > 0 ? AnsiUtils.boldColor("W " + warnCount, Ansi.Color.YELLOW) : AnsiUtils.dim("W 0");
+        String successString = successCount > 0 ? AnsiUtils.green("S " + successCount) : AnsiUtils.dim("S 0");
         return "%s, %s, %s".formatted(errorsString, warnsString, successString);
     }
 
