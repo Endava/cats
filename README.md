@@ -16,10 +16,10 @@
 
 Full documentation: [https://endava.github.io/cats/](https://endava.github.io/cats/) | [Quick Start Guide](https://endava.github.io/cats/docs/intro)
 
-- **Contract-driven generation**: Builds payloads, headers, query parameters, and path variables directly from OpenAPI data types, formats, regex patterns, enums, and numeric/string bounds.
-- **Stateful execution order**: Runs producer `POST` endpoints before dependent operations, captures resource IDs and `ETag` baselines from `2XX` responses for reuse in subsequent requests, and defers `DELETE` calls until the end of the run.
-- **270+ fuzzers, linters, and mutators**: Covers boundary values, type coercion, malformed JSON, Unicode/control-character handling, injection probes, authentication bypass, IDOR, `PUT`/`PATCH` semantics, deleted-resource checks, and 44 random mutators for continuous fuzzing.
-- **Reproducible findings**: Clusters failures by root cause, masks credentials as `$$ENV_VAR` placeholders, exports standalone `curl` reproducers, and compares runs against baselines in CI.
+- **Contract-driven generation**: Builds payloads, headers, query parameters, and path variables directly from OpenAPI data types, formats, regex patterns, enums, and numeric/string bounds, with OpenAPI Overlay 1.0/1.1 (`--overlay`) and PR diff scoping (`--changedSince`).
+- **Stateful execution order**: Runs collection-GET preseeding and producer `POST` endpoints before dependent operations, captures resource IDs, `ETag` baselines, and volatile response fields from `2XX` responses, defers `DELETE` and session-disrupting operations, and optionally infers undocumented shadow paths (`--inferUndocumentedPaths`).
+- **280+ fuzzers, linters, and mutators**: Covers boundary values, type coercion, malformed JSON, Unicode/control-character handling, injection probes, authentication & path-normalization ACL bypass, multi-identity access-policy oracles, IDOR, `PUT`/`PATCH` semantics, deleted-resource checks, and 44 random mutators for continuous fuzzing.
+- **Reproducible findings**: Clusters failures by root cause, masks credentials as `$$ENV_VAR` placeholders, exports standalone `curl` reproducers and OpenAPI Overlay patches, and compares runs against baselines in CI (console, JSON, or GitHub-flavored Markdown).
 
 <div align="center">
   <img alt="CATS terminal run and triage demo" width="100%" src="images/cats_demo.gif"/>
@@ -67,6 +67,12 @@ cats -c openapi.yml -s http://localhost:8080 -b -k -H "Authorization=Bearer $$TO
 # Enforce a 60-second budget (continuing with random mutations if deterministic fuzzers finish early) and a CI gate
 cats -c openapi.yml -s http://localhost:8080 --stopAfterTimeInSec 60 --fillTimeBudget --qualityGate "errors<1"
 
+# Scope PR fuzzing to operations changed since main and fail on breaking contract changes
+cats -c openapi.yml -s http://localhost:8080 --changedSince git:main:openapi.yml --profile ci --failOnBreakingChanges
+
+# Apply OpenAPI Overlay 1.0/1.1 files on top of the contract
+cats -c openapi.yml --overlay domain.overlay.yml -s http://localhost:8080
+
 # Scaffold a unified cats.yml project config (auto-discovered by all commands) and starter functionalTests.yml
 cats init -c openapi.yml
 cats
@@ -74,9 +80,9 @@ cats
 # Lint the OpenAPI contract without calling a target server
 cats lint -c openapi.yml
 
-# Group report failures into root-cause problems or compare against a previous baseline
+# Group report failures into root-cause problems or compare against a previous baseline (console, JSON, or Markdown)
 cats triage -r cats-report
-cats compare --baseline baseline-report --target cats-report
+cats compare --baseline baseline-report --target cats-report --markdown
 
 # Replay a recorded test case, print its standalone curl command, or export to HAR 1.2
 cats replay Test12
@@ -93,10 +99,10 @@ cats -c openapi.yml -s http://localhost:8080 --reportFormat HTML_JS,JUNIT,SARIF,
 | :--- | :--- |
 | `cats -c <spec> -s <url>` | Run deterministic fuzzers against an OpenAPI contract |
 | `cats smoke` | Run a fast baseline reachability check across contract operations |
-| `cats analyze` | Inspect contract readiness, unresolved parameters, and runtime hints before fuzzing |
+| `cats analyze` | Inspect contract readiness, unresolved parameters, PR blast radius (`--changedSince`), and runtime hints before fuzzing |
 | `cats lint` | Lint an OpenAPI contract for structural, schema, and security-definition issues |
 | `cats triage` | Cluster report failures into root-cause problems, export `curl` reproducers, and generate OpenAPI Overlay 1.0.0 drift patches |
-| `cats compare` | Compare two reports (`NEW`, `FIXED`, `UNCHANGED`) and fail CI on regressions |
+| `cats compare` | Compare two reports (`NEW`, `FIXED`, `UNCHANGED`) in console, JSON, or `--markdown` and fail CI on regressions |
 | `cats replay` | Re-execute saved `Test*.json` cases (`--stateful` for fresh IDs), print `--curl`, or export `--exportHar` / `--exportFlow` |
 | `cats random` | Run continuous mutation-based fuzzing for a time budget or request count |
 | `cats run` | Execute declarative YAML functional tests and multi-step API flows |
@@ -165,12 +171,12 @@ You can also pass `--baseline <report>` directly during a fuzzing run. Exit code
 
 - **TLS and mTLS**: Server certificates and hostnames are verified by default. Pass `--insecure` for self-signed test environments, or `--sslKeystore`, `--sslKeystorePwd`, and `--sslKeyPwd` for mutual TLS.
 - **Secret masking and `.env` loading**: Authentication headers, sensitive query parameters, `$$ENV_VAR` reference data fields, and any names listed in `--mask` (headers, query parameters, and body fields), `--maskHeaders` (headers only), or `--maskFields` (body fields only) are masked in reports and `curl` commands using replayable `$$EnvironmentVariable` placeholders (and `[REDACTED]` in responses), accompanied by a secret-free `replay.env.example`. CATS loads `./.env` automatically when present (override with `--envFile <path>`, disable with `--noEnvFile`, or unmask automatic secrets with `--showSecrets`).
-- **Web Fuzzing Commons authentication**: Use `--wfcAuth` and `--wfcAuthName` to load WFC authentication definitions, with automatic fallback across entries when baseline requests return `401` or `403`.
-- **Response safety limits**: Calls exceeding `--callTimeout` (default `20` seconds) are cancelled, and response bodies exceeding `--maxResponseBytes` (default `10 MiB` decompressed) are truncated and flagged with a warning. Set either option to `0` to disable the limit.
+- **Web Fuzzing Commons authentication**: Use `--wfcAuth` with `--wfcAuthName` (single identity) or `--wfcAuthUsers <u1,u2|all>` (concurrent primary + secondary identities for access-policy oracles). Without either flag, CATS falls back across entries on `401`/`403` and runs multi-identity access-policy checks automatically.
+- **HTTP redirects & response safety limits**: HTTP redirects (`301`/`302`/`303`/`307`/`308`) are **not** followed by default; opt in to bounded same-origin redirect following with `--followRedirects` / `--maxRedirects <N>` (cross-origin redirects and `https -> http` downgrades are never followed, and redirect loops are flagged). Calls exceeding `--callTimeout` (default `20` seconds) are cancelled, and response bodies exceeding `--maxResponseBytes` (default `10 MiB` decompressed) are truncated and flagged with a warning. Set timeout or byte limits to `0` to disable them.
 - **Dry-run mode**: Pass `--dryRun` to parse contracts and compute test counts without contacting target servers or writing reports.
 - **CI, scripting & terminal contract**:
   - **Semantic exit codes**: `0` passed, `1` findings/regressions failed the quality gate (or invalid contract in `validate`), `2` CLI usage/input error, `3` runtime/I/O error (including an unreachable server in `cats smoke`), `130` cancelled.
-  - **Streams, `-j`/`--json` & `-q`/`--quiet`**: Progress, banners, and logs write to `stderr`; structured output (`-j`/`--json` on every command including root `cats`, `lint`, `run`, `random`, `smoke`, `triage`, `compare`, `analyze`, `validate`, `stats`, `list`, `info`, `init`, plus `generate` and `replay --curl`) writes to `stdout` so output can be piped directly to `jq`. Pass `-q`/`--quiet` to suppress human progress/summary output.
+  - **Streams, `-v`/`-q`/`-j`**: Compact wave progress, banners, and logs write to `stderr` (increase detail with repeatable `-v` for full config + per-path summary, `-vv` for per-test logs, `-vvv` for full debug trace; suppress with `-q`/`--quiet`). Structured output (`-j`/`--json` on every command including root `cats`, `lint`, `run`, `random`, `smoke`, `triage`, `compare`, `analyze`, `validate`, `stats`, `list`, `info`, `init`, plus `generate`, `compare --markdown`, and `replay --curl`) writes to `stdout` so output can be piped directly to `jq`.
   - **Color policy**: Automatically disables ANSI colors when stdout/stderr is non-TTY, `NO_COLOR` is set, or `TERM=dumb`; honors `FORCE_COLOR` and explicit `--color`/`--no-color` on every command.
 
 ## Bugs Found in Open-Source Projects
