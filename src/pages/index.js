@@ -373,14 +373,15 @@ function HomepageHero() {
       <div className="container">
         <div className={styles.heroInner}>
           <h1 className={styles.heroTitle}>
-            Catch API bugs, security flaws, and contract drift{' '}
-            <span className={styles.heroTitleAccent}>before release.</span>
+            Ship secure, contract-compliant APIs{' '}
+            <span className={styles.heroTitleAccent}>without writing boilerplate tests.</span>
           </h1>
 
           <p className={styles.heroSubtitle}>
-            CATS turns your OpenAPI 3.0 or 3.1 contract into automated boundary, security,
-            and stateful workflow tests with no test code to maintain. Built for engineers in
-            the terminal and ready for CI pipelines and AI coding agents.
+            CATS generates deterministic test cases, OWASP API security checks, and declarative
+            YAML workflows from your OpenAPI spec in a single native binary, with built-in
+            contract linting included. Designed for engineers in the terminal and ready for CI
+            pipelines and AI coding agents.
           </p>
 
           <div className={styles.actions}>
