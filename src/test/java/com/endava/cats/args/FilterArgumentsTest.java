@@ -95,7 +95,7 @@ class FilterArgumentsTest {
                         "JsonNestingDepthFuzzer", "NumericParserBoundaryFieldsFuzzer",
                         "RegexEngineAndPatternDifferentialFieldsFuzzer", "UnicodeNormalizationDifferentialFieldsFuzzer",
                         "ContentTypeParameterDifferentialHeadersFuzzer", "CombinatorialBoundaryAndHeaderHavocFuzzer",
-                        "HeadGetParityAndAuthBypassFuzzer", "PathNormalizationAclBypassFuzzer").hasSize(268);
+                        "HeadGetParityAndAuthBypassFuzzer", "PathNormalizationAclBypassFuzzer").hasSize(274);
     }
 
     @Test
@@ -177,7 +177,7 @@ class FilterArgumentsTest {
 
     @Test
     void shouldReturnAllRegisteredFuzzers() {
-        Assertions.assertThat(filterArguments.getAllRegisteredFuzzers()).hasSize(287);
+        Assertions.assertThat(filterArguments.getAllRegisteredFuzzers()).hasSize(293);
     }
 
     @Test
@@ -478,11 +478,11 @@ class FilterArgumentsTest {
 
     @Test
     void shouldCountTotalLinters() {
-        Assertions.assertThat(filterArguments.getTotalLinters()).isEqualTo(58);
+        Assertions.assertThat(filterArguments.getTotalLinters()).isEqualTo(64);
     }
 
     @ParameterizedTest
-    @CsvSource({"ALL,256", "FUZZERS,198", "LINTERS,58"})
+    @CsvSource({"ALL,262", "FUZZERS,198", "LINTERS,64"})
     void shouldCountBaseOnCountType(FilterArguments.TotalCountType countType, int expectedCount) {
         filterArguments.setTotalCountType(countType);
         Assertions.assertThat(filterArguments.getTotalFuzzersOrLinters()).isEqualTo(expectedCount);
