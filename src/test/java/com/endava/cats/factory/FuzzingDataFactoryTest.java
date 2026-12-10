@@ -2005,4 +2005,148 @@ class FuzzingDataFactoryTest {
         List<FuzzingData> xtrfData = fuzzingDataFactory.fromPathItem("/invoices", new PathItem().post(xtrfOp), openAPI);
         Assertions.assertThat(JsonUtils.parseAsJsonElement(xtrfData.getFirst().getPayload()).isJsonObject()).isTrue();
     }
+
+    @Test
+    void shouldResolveDiscriminatorSubtypeRequiredFieldsPerMediaTypeExample() {
+        Mockito.when(filesArguments.isNotUrlParam(Mockito.anyString())).thenReturn(true);
+        Mockito.when(processingArguments.isUseRequestBodyExamples()).thenReturn(true);
+        OpenAPI openAPI = new OpenAPI();
+
+        Schema<?> vehicleBase = new Schema<>().type("object")
+                .required(List.of("kind"))
+                .addProperty("kind", new Schema<>().type("string")._enum(List.of("CAR", "BIKE", "TRUCK")))
+                .discriminator(new io.swagger.v3.oas.models.media.Discriminator()
+                        .propertyName("kind")
+                        .mapping(Map.of(
+                                "CAR", "#/components/schemas/CarDetails",
+                                "BIKE", "#/components/schemas/BikeDetails",
+                                "TRUCK", "#/components/schemas/TruckDetails")));
+
+        Schema<?> engineSpec = new Schema<>().type("object")
+                .required(List.of("displacement"))
+                .addProperty("displacement", new Schema<>().type("integer"));
+        Schema<?> carDetails = new Schema<>().allOf(List.of(
+                new Schema<>().$ref("#/components/schemas/VehiclePayload"),
+                new Schema<>().type("object")
+                        .required(List.of("vin", "seats", "year"))
+                        .addProperty("vin", new Schema<>().type("string"))
+                        .addProperty("seats", new Schema<>().type("integer"))
+                        .addProperty("year", new Schema<>().type("integer"))
+                        .addProperty("engine", engineSpec)));
+
+        Schema<?> bikeDetails = new Schema<>().allOf(List.of(
+                new Schema<>().$ref("#/components/schemas/VehiclePayload"),
+                new Schema<>().type("object")
+                        .addProperty("frameMaterial", new Schema<>().type("string"))));
+
+        Schema<?> trailerSpec = new Schema<>().type("object")
+                .required(List.of("axles", "length"))
+                .addProperty("axles", new Schema<>().type("integer"))
+                .addProperty("length", new Schema<>().type("integer"));
+        Schema<?> truckDetails = new Schema<>().allOf(List.of(
+                new Schema<>().$ref("#/components/schemas/VehiclePayload"),
+                new Schema<>().type("object")
+                        .addProperty("fleetCode", new Schema<>().type("string"))
+                        .addProperty("trailer", trailerSpec)));
+
+        Schema<?> registrationReq = new Schema<>().type("object")
+                .required(List.of("vehicle"))
+                .addProperty("vehicle", new Schema<>().$ref("#/components/schemas/VehiclePayload"));
+
+        catsGlobalContext.getSchemaMap().put("VehiclePayload", vehicleBase);
+        catsGlobalContext.getSchemaMap().put("CarDetails", carDetails);
+        catsGlobalContext.getSchemaMap().put("BikeDetails", bikeDetails);
+        catsGlobalContext.getSchemaMap().put("TruckDetails", truckDetails);
+        catsGlobalContext.getSchemaMap().put("RegistrationReq", registrationReq);
+
+        MediaType mediaType = new MediaType()
+                .schema(new Schema<>().$ref("#/components/schemas/RegistrationReq"))
+                .examples(Map.of(
+                        "car", new Example().value(Map.of("vehicle", Map.of(
+                                "kind", "CAR", "vin", "1HGCM82633A004352", "seats", 5, "year", 2026,
+                                "engine", Map.of("displacement", 2000)))),
+                        "bike", new Example().value(Map.of("vehicle", Map.of(
+                                "kind", "BIKE", "frameMaterial", "carbon"))),
+                        "truck", new Example().value(Map.of("vehicle", Map.of(
+                                "kind", "TRUCK", "fleetCode", "FL-42")))));
+
+        Operation op = new Operation()
+                .requestBody(new RequestBody().required(true)
+                        .content(new Content().addMediaType("application/json", mediaType)))
+                .responses(new ApiResponses().addApiResponse("201", new ApiResponse()));
+
+        List<FuzzingData> results = fuzzingDataFactory.fromPathItem("/registrations", new PathItem().post(op), openAPI);
+        Assertions.assertThat(results).hasSize(3);
+
+        FuzzingData carData = results.stream().filter(d -> d.getPayload().contains("\"CAR\"")).findFirst().orElseThrow();
+        FuzzingData bikeData = results.stream().filter(d -> d.getPayload().contains("\"BIKE\"")).findFirst().orElseThrow();
+        FuzzingData truckData = results.stream().filter(d -> d.getPayload().contains("\"TRUCK\"")).findFirst().orElseThrow();
+
+        Assertions.assertThat(carData.getAllRequiredFields())
+                .containsExactlyInAnyOrder("vehicle", "vehicle#kind", "vehicle#vin", "vehicle#seats",
+                        "vehicle#year", "vehicle#engine#displacement");
+        Assertions.assertThat(bikeData.getAllRequiredFields())
+                .containsExactlyInAnyOrder("vehicle", "vehicle#kind");
+        Assertions.assertThat(truckData.getAllRequiredFields())
+                .containsExactlyInAnyOrder("vehicle", "vehicle#kind");
+    }
+
+    @Test
+    void shouldResolveOneOfAndTopLevelArrayMediaTypeExampleRequiredFields() {
+        Mockito.when(filesArguments.isNotUrlParam(Mockito.anyString())).thenReturn(true);
+        Mockito.when(processingArguments.isUseRequestBodyExamples()).thenReturn(true);
+        OpenAPI openAPI = new OpenAPI();
+
+        Schema<?> emailContact = new Schema<>().type("object")
+                .required(List.of("kind", "email"))
+                .addProperty("kind", new Schema<>().type("string")._enum(List.of("EMAIL")))
+                .addProperty("email", new Schema<>().type("string"));
+        Schema<?> smsContact = new Schema<>().type("object")
+                .required(List.of("kind", "phone"))
+                .addProperty("kind", new Schema<>().type("string")._enum(List.of("SMS")))
+                .addProperty("phone", new Schema<>().type("string"));
+        Schema<?> contactOneOf = new Schema<>().oneOf(List.of(
+                new Schema<>().$ref("#/components/schemas/EmailContact"),
+                new Schema<>().$ref("#/components/schemas/SmsContact")));
+        Schema<?> notificationReq = new Schema<>().type("object")
+                .required(List.of("contact"))
+                .addProperty("contact", new Schema<>().$ref("#/components/schemas/ContactOneOf"));
+
+        catsGlobalContext.getSchemaMap().put("EmailContact", emailContact);
+        catsGlobalContext.getSchemaMap().put("SmsContact", smsContact);
+        catsGlobalContext.getSchemaMap().put("ContactOneOf", contactOneOf);
+        catsGlobalContext.getSchemaMap().put("NotificationReq", notificationReq);
+
+        MediaType mediaType = new MediaType()
+                .schema(new Schema<>().$ref("#/components/schemas/NotificationReq"))
+                .examples(Map.of(
+                        "email", new Example().value(Map.of("contact", Map.of("kind", "EMAIL", "email", "a@b.com"))),
+                        "sms", new Example().value(Map.of("contact", Map.of("kind", "SMS", "phone", "+1234567890")))));
+        Operation op = new Operation()
+                .requestBody(new RequestBody().required(true)
+                        .content(new Content().addMediaType("application/json", mediaType)))
+                .responses(new ApiResponses().addApiResponse("200", new ApiResponse()));
+
+        List<FuzzingData> results = fuzzingDataFactory.fromPathItem("/notify", new PathItem().post(op), openAPI);
+        FuzzingData emailData = results.stream().filter(d -> d.getPayload().contains("\"EMAIL\"")).findFirst().orElseThrow();
+        FuzzingData smsData = results.stream().filter(d -> d.getPayload().contains("\"SMS\"")).findFirst().orElseThrow();
+
+        Assertions.assertThat(emailData.getAllRequiredFields())
+                .containsExactlyInAnyOrder("contact", "contact#kind", "contact#email");
+        Assertions.assertThat(smsData.getAllRequiredFields())
+                .containsExactlyInAnyOrder("contact", "contact#kind", "contact#phone");
+
+        MediaType batchMedia = new MediaType()
+                .schema(new Schema<>().type("array").items(new Schema<>().$ref("#/components/schemas/NotificationReq")))
+                .example(List.of(Map.of("contact", Map.of("kind", "EMAIL", "email", "a@b.com"))));
+        Operation batchOp = new Operation()
+                .requestBody(new RequestBody().required(true)
+                        .content(new Content().addMediaType("application/json", batchMedia)))
+                .responses(new ApiResponses().addApiResponse("200", new ApiResponse()));
+
+        List<FuzzingData> batchResults = fuzzingDataFactory.fromPathItem("/notify/batch", new PathItem().post(batchOp), openAPI);
+        Assertions.assertThat(batchResults).hasSize(1);
+        Assertions.assertThat(batchResults.getFirst().getAllRequiredFields())
+                .containsExactlyInAnyOrder("contact", "contact#kind", "contact#email");
+    }
 }

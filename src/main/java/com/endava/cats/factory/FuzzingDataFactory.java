@@ -1006,9 +1006,8 @@ public class FuzzingDataFactory {
         }
 
         if (mediaType != null && processingArguments.isUseRequestBodyExamples()) {
-            List<String> requiredFields = generator.getRequiredFields(reqSchemaName);
             List<GeneratedPayload> examples = prepareValidRequestBodyExamples(
-                    mediaType, reqSchemaName, requiredFields, generated.requestDataTypes());
+                    mediaType, reqSchemaName, generator, generated.requestDataTypes());
             if (!examples.isEmpty()) {
                 result = new ArrayList<>(examples);
             }
@@ -1018,15 +1017,15 @@ public class FuzzingDataFactory {
     }
 
     private List<GeneratedPayload> prepareValidRequestBodyExamples(MediaType mediaType, String reqSchemaName,
-                                                                   List<String> requiredFields,
+                                                                   OpenAPIModelGeneratorV2 generator,
                                                                    Map<String, Schema> requestDataTypes) {
         Schema<?> rootSchema = resolveRequestBodyRootSchema(mediaType.getSchema(), reqSchemaName);
         return extractExamples(mediaType).stream()
                 .map(example -> serializeAndCoerceRequestExample(example, rootSchema))
                 .filter(Objects::nonNull)
                 .map(json -> normalizeExampleDateFields(json, requestDataTypes))
-                .filter(json -> isCompatibleWithRootSchema(json, rootSchema, requiredFields))
-                .map(json -> new GeneratedPayload(json, requiredFields))
+                .map(json -> new GeneratedPayload(json, generator.getRequiredFields(reqSchemaName, json)))
+                .filter(candidate -> isCompatibleWithRootSchema(candidate.payload(), rootSchema, candidate.requiredFields(), requestDataTypes))
                 .toList();
     }
 
@@ -1105,7 +1104,8 @@ public class FuzzingDataFactory {
         return modified;
     }
 
-    private boolean isCompatibleWithRootSchema(String json, Schema<?> rootSchema, List<String> requiredFields) {
+    private boolean isCompatibleWithRootSchema(String json, Schema<?> rootSchema, List<String> requiredFields,
+                                               Map<String, Schema> requestDataTypes) {
         if (rootSchema == null || StringUtils.isBlank(json)) {
             return true;
         }
@@ -1137,24 +1137,25 @@ public class FuzzingDataFactory {
         if (obj.size() == 1 && obj.has("$ref")) {
             return false;
         }
-        return hasAllWritableTopLevelRequired(obj, rootSchema, requiredFields);
+        return hasAllWritableTopLevelRequired(obj, rootSchema, requiredFields, requestDataTypes);
     }
 
-    private boolean hasAllWritableTopLevelRequired(JsonObject obj, Schema<?> rootSchema, List<String> requiredFields) {
+    private boolean hasAllWritableTopLevelRequired(JsonObject obj, Schema<?> rootSchema, List<String> requiredFields,
+                                                   Map<String, Schema> requestDataTypes) {
         if (requiredFields == null) {
             return true;
         }
         return requiredFields.stream()
                 .filter(req -> req != null && !req.contains("#"))
-                .filter(req -> !isReadOnlyProperty(rootSchema, req))
+                .filter(req -> !isReadOnlyProperty(rootSchema, req, requestDataTypes))
                 .allMatch(obj::has);
     }
 
-    private boolean isReadOnlyProperty(Schema<?> rootSchema, String propertyName) {
-        if (rootSchema.getProperties() == null) {
-            return false;
+    private boolean isReadOnlyProperty(Schema<?> rootSchema, String propertyName, Map<String, Schema> requestDataTypes) {
+        Schema<?> prop = rootSchema.getProperties() != null ? rootSchema.getProperties().get(propertyName) : null;
+        if (prop == null && requestDataTypes != null) {
+            prop = requestDataTypes.get(propertyName);
         }
-        Schema<?> prop = rootSchema.getProperties().get(propertyName);
         if (prop == null) {
             return false;
         }

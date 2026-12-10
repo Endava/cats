@@ -614,8 +614,8 @@ public abstract class CatsModelUtils {
         if (original.getProperties() != null && copy.getProperties() != null) {
             original.getProperties().forEach((name, origProp) -> {
                 Object copyProp = copy.getProperties().get(name);
-                if (origProp instanceof Schema<?> origSchema && copyProp instanceof Schema<?> copySchema) {
-                    preserveDroppedExamplesAndDefaults(origSchema, copySchema, visited);
+                if (origProp != null && copyProp instanceof Schema<?> copySchema) {
+                    preserveDroppedExamplesAndDefaults(origProp, copySchema, visited);
                 }
             });
         }

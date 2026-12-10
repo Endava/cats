@@ -1299,6 +1299,68 @@ class OpenAPIModelGeneratorV2Test {
                 .getAsJsonObject().getAsJsonArray("details").get(0).isJsonObject()).isTrue();
     }
 
+    @Test
+    void shouldResolveRequiredFieldsForImplicitDiscriminatorAndRootDiscriminatorExamples() {
+        Schema<?> baseEvent = new Schema<>().type("object")
+                .required(List.of("eventType"))
+                .addProperty("eventType", new Schema<>().type("string"))
+                .discriminator(new io.swagger.v3.oas.models.media.Discriminator().propertyName("eventType"));
+        Schema<?> metricEvent = new Schema<>().allOf(List.of(
+                new Schema<>().$ref("#/components/schemas/BaseEvent"),
+                new Schema<>().type("object")
+                        .required(List.of("value", "unit"))
+                        .addProperty("value", new Schema<>().type("number"))
+                        .addProperty("unit", new Schema<>().type("string"))));
+        Schema<?> pingEvent = new Schema<>().allOf(List.of(
+                new Schema<>().$ref("#/components/schemas/BaseEvent"),
+                new Schema<>().type("object")
+                        .addProperty("seq", new Schema<>().type("integer"))));
+
+        globalContext.getSchemaMap().put("BaseEvent", baseEvent);
+        globalContext.getSchemaMap().put("MetricEvent", metricEvent);
+        globalContext.getSchemaMap().put("PingEvent", pingEvent);
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(true, true, true, true), 2, true, 2);
+
+        List<String> metricReq = generator.getRequiredFields("BaseEvent",
+                "{\"eventType\":\"MetricEvent\",\"value\":10,\"unit\":\"ms\"}");
+        List<String> pingReq = generator.getRequiredFields("BaseEvent",
+                "{\"eventType\":\"PingEvent\",\"seq\":1}");
+        List<String> unknownReq = generator.getRequiredFields("BaseEvent",
+                "{\"eventType\":\"UnknownEvent\"}");
+
+        Assertions.assertThat(metricReq).containsExactlyInAnyOrder("eventType", "value", "unit");
+        Assertions.assertThat(pingReq).containsExactlyInAnyOrder("eventType");
+        Assertions.assertThat(unknownReq).containsExactlyInAnyOrder("eventType");
+        Assertions.assertThat(globalContext.getSchemaMap()).doesNotContainKey("UnknownEvent");
+    }
+
+    @Test
+    void shouldResolveOneOfConstVariantAndFreeFormRequiredPropertiesForExample() {
+        Schema<?> bookVariant = new Schema<>().type("object")
+                .required(List.of("category", "isbn"))
+                .addProperty("category", new Schema<>().type("string")._const("BOOK"))
+                .addProperty("isbn", new Schema<>().type("string"));
+        Schema<?> movieVariant = new Schema<>().type("object")
+                .required(List.of("category", "runtime"))
+                .addProperty("category", new Schema<>().type("string")._const("MOVIE"))
+                .addProperty("runtime", new Schema<>().type("integer"));
+        Schema<?> catalogOneOf = new Schema<>().oneOf(List.of(bookVariant, movieVariant));
+        Schema<?> freeFormReq = new Schema<>().type("object").required(List.of("tenantId"));
+
+        globalContext.getSchemaMap().put("CatalogOneOf", catalogOneOf);
+        globalContext.getSchemaMap().put("FreeFormReq", freeFormReq);
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(true, true, true, true), 2, true, 2);
+
+        Assertions.assertThat(generator.getRequiredFields("CatalogOneOf", "{\"category\":\"MOVIE\",\"runtime\":120}"))
+                .containsExactlyInAnyOrder("category", "runtime");
+        Assertions.assertThat(generator.getRequiredFields("FreeFormReq", "{\"tenantId\":\"t1\"}"))
+                .containsExactly("tenantId");
+    }
+
     private OpenAPIModelGeneratorV2 generatorFor(String testResource) throws IOException {
         ParseOptions options = new ParseOptions();
         options.setResolve(true);

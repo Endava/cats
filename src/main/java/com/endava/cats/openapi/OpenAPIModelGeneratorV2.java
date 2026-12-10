@@ -12,6 +12,8 @@ import com.endava.cats.util.WordUtils;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import io.swagger.v3.oas.models.media.Discriminator;
 import io.swagger.v3.oas.models.media.Schema;
 import lombok.Getter;
@@ -522,11 +524,31 @@ public class OpenAPIModelGeneratorV2 {
      * @return required field paths, using {@code #} as the nesting separator
      */
     public List<String> getRequiredFields(String modelName) {
+        return getRequiredFields(modelName, null);
+    }
+
+    /**
+     * Returns required fields declared by a schema for a concrete example payload, resolving discriminator subtypes
+     * and {@code oneOf}/{@code anyOf} branches against the example JSON.
+     *
+     * @param modelName   the schema name
+     * @param exampleJson the serialized example payload, or {@code null} for schema-only collection
+     * @return required field paths, using {@code #} as the nesting separator
+     */
+    public List<String> getRequiredFields(String modelName, String exampleJson) {
         Schema<?> schema = globalContext.getSchemaFromReference(modelName);
         if (schema == null) {
             return List.of();
         }
-        return List.copyOf(collectRequiredFields(schema, "", Collections.newSetFromMap(new IdentityHashMap<>())));
+        JsonElement exampleNode = parseExampleJson(exampleJson);
+        return List.copyOf(collectRequiredFields(schema, exampleNode, "", Collections.newSetFromMap(new IdentityHashMap<>())));
+    }
+
+    private static JsonElement parseExampleJson(String exampleJson) {
+        if (StringUtils.isBlank(exampleJson) || !JsonUtils.isValidJson(exampleJson)) {
+            return null;
+        }
+        return JsonUtils.parseAsJsonElement(exampleJson);
     }
 
     private List<GeneratedExample> handleAnyOrOneOf(String name, Schema schema, List<GeneratedExample> parentPropertyExamples, List<GeneratedExample> examples) {
@@ -2460,42 +2482,258 @@ public class OpenAPIModelGeneratorV2 {
     }
 
     private Set<String> collectRequiredFields(Schema<?> schema, String parent, Set<Schema<?>> visited) {
-        if (schema == null) {
-            return new LinkedHashSet<>();
+        return collectRequiredFields(schema, null, parent, visited);
+    }
+
+    private Set<String> collectRequiredFields(Schema<?> schema, JsonElement exampleNode, String parent, Set<Schema<?>> visited) {
+        RequiredWalk walk = new RequiredWalk(visited, new LinkedHashSet<>());
+        collectRequiredFields(schema, exampleNode, parent, walk);
+        return walk.requiredFields();
+    }
+
+    private void collectRequiredFields(Schema<?> schema, JsonElement exampleNode, String parent, RequiredWalk walk) {
+        Schema<?> resolved = resolveSchemaRef(schema);
+        if (resolved == null) {
+            return;
         }
-        if (schema.get$ref() != null) {
-            schema = globalContext.getSchemaFromReference(schema.get$ref());
-            if (schema == null) {
-                return new LinkedHashSet<>();
-            }
+        if (exampleNode != null && exampleNode.isJsonArray() && !CatsModelUtils.isArraySchema(resolved)) {
+            collectRequiredFieldsForArrayElements(resolved, exampleNode, parent, walk);
+            return;
         }
-        if (!visited.add(schema)) {
-            return new LinkedHashSet<>();
+        if (!walk.visited().add(resolved)) {
+            return;
         }
 
-        Set<String> requiredFields = new LinkedHashSet<>();
+        try {
+            collectPropertyRequiredFields(resolved, exampleNode, parent, walk);
+            collectArrayItemsRequiredFields(resolved, exampleNode, parent, walk);
+            collectAllOfBranchRequiredFields(resolved, exampleNode, parent, walk);
+            collectPolymorphicRequiredFields(resolved, exampleNode, parent, walk);
+        } finally {
+            walk.visited().remove(resolved);
+        }
+    }
+
+    private Schema<?> resolveSchemaRef(Schema<?> schema) {
+        if (schema == null) {
+            return null;
+        }
+        return schema.get$ref() != null ? globalContext.getSchemaFromReference(schema.get$ref()) : schema;
+    }
+
+    private void collectPropertyRequiredFields(Schema<?> schema, JsonElement exampleNode, String parent, RequiredWalk walk) {
         Set<String> requiredProperties = new HashSet<>(Optional.ofNullable(schema.getRequired()).orElse(Collections.emptyList()));
         Map<String, Schema> properties = Optional.ofNullable(schema.getProperties()).orElse(Collections.emptyMap());
-        for (Map.Entry<String, Schema> property : properties.entrySet()) {
-            String propertyPath = appendRequiredProperty(parent, property.getKey());
-            if (requiredProperties.contains(property.getKey())) {
-                requiredFields.add(propertyPath);
-            }
-            requiredFields.addAll(collectRequiredFields(property.getValue(), propertyPath, visited));
-        }
+        JsonObject exampleObj = exampleNode != null && exampleNode.isJsonObject() ? exampleNode.getAsJsonObject() : null;
 
-        if (schema.getItems() != null) {
-            requiredFields.addAll(collectRequiredFields(schema.getItems(), parent, visited));
+        for (Map.Entry<String, Schema> property : properties.entrySet()) {
+            String propName = property.getKey();
+            String propertyPath = appendRequiredProperty(parent, propName);
+            boolean isRequired = requiredProperties.contains(propName);
+            if (isRequired) {
+                walk.requiredFields().add(propertyPath);
+            }
+            JsonElement childNode = exampleObj != null ? exampleObj.get(propName) : null;
+            boolean hasNonNullChild = childNode != null && !childNode.isJsonNull();
+            if (hasNonNullChild || exampleObj == null || isRequired) {
+                collectRequiredFields(property.getValue(), hasNonNullChild ? childNode : null, propertyPath, walk);
+            }
         }
-        if (schema.getAllOf() != null) {
-            requiredFields.addAll(collectAllOfRequiredFields(schema, parent));
+        requiredProperties.stream()
+                .filter(Predicate.not(properties::containsKey))
+                .map(req -> appendRequiredProperty(parent, req))
+                .forEach(walk.requiredFields()::add);
+    }
+
+    private void collectArrayItemsRequiredFields(Schema<?> schema, JsonElement exampleNode, String parent, RequiredWalk walk) {
+        if (schema.getItems() == null) {
+            return;
         }
-        for (Schema<?> composedSchema : CatsModelUtils.filterPolymorphicBaseSchemas(
-                CatsModelUtils.getInterfaces(schema), globalContext::getSchemaFromReference)) {
-            requiredFields.addAll(collectRequiredFields(composedSchema, parent, visited));
+        if (exampleNode != null && exampleNode.isJsonArray()) {
+            collectRequiredFieldsForArrayElements(schema.getItems(), exampleNode, parent, walk);
+        } else {
+            collectRequiredFields(schema.getItems(), null, parent, walk);
         }
-        visited.remove(schema);
-        return requiredFields;
+    }
+
+    private void collectRequiredFieldsForArrayElements(Schema<?> itemSchema, JsonElement arrayNode,
+                                                       String parent, RequiredWalk walk) {
+        if (arrayNode.getAsJsonArray().isEmpty()) {
+            collectRequiredFields(itemSchema, null, parent, walk);
+            return;
+        }
+        for (JsonElement element : arrayNode.getAsJsonArray()) {
+            collectRequiredFields(itemSchema, element, parent, walk);
+        }
+    }
+
+    private void collectAllOfBranchRequiredFields(Schema<?> schema, JsonElement exampleNode, String parent, RequiredWalk walk) {
+        if (schema.getAllOf() == null) {
+            return;
+        }
+        walk.requiredFields().addAll(collectAllOfRequiredFields(schema, parent));
+        for (Schema<?> subSchema : schema.getAllOf()) {
+            collectRequiredFields(subSchema, exampleNode, parent, walk);
+        }
+    }
+
+    private void collectPolymorphicRequiredFields(Schema<?> schema, JsonElement exampleNode, String parent, RequiredWalk walk) {
+        Optional<Schema<?>> discriminatorSubtype = resolveDiscriminatorSubtype(schema, exampleNode);
+        if (discriminatorSubtype.isPresent()) {
+            collectRequiredFields(discriminatorSubtype.get(), exampleNode, parent, walk);
+            return;
+        }
+        List<Schema<?>> candidates = CatsModelUtils.filterPolymorphicBaseSchemas(
+                        CatsModelUtils.getInterfaces(schema), globalContext::getSchemaFromReference)
+                .stream()
+                .<Schema<?>>map(s -> (Schema<?>) s)
+                .filter(Predicate.not(this::isNullSchema))
+                .toList();
+        if (candidates.isEmpty()) {
+            return;
+        }
+        List<Schema<?>> selected = exampleNode != null && exampleNode.isJsonObject()
+                ? selectMatchingVariants(candidates, exampleNode.getAsJsonObject(), CatsModelUtils.hasOneOf(schema))
+                : candidates;
+        for (Schema<?> composedSchema : selected) {
+            collectRequiredFields(composedSchema, exampleNode, parent, walk);
+        }
+    }
+
+    private Optional<Schema<?>> resolveDiscriminatorSubtype(Schema<?> schema, JsonElement exampleNode) {
+        if (schema.getDiscriminator() == null || exampleNode == null || !exampleNode.isJsonObject()) {
+            return Optional.empty();
+        }
+        String propertyName = schema.getDiscriminator().getPropertyName();
+        if (StringUtils.isBlank(propertyName)) {
+            return Optional.empty();
+        }
+        JsonElement discElement = exampleNode.getAsJsonObject().get(propertyName);
+        if (discElement == null || !discElement.isJsonPrimitive()) {
+            return Optional.empty();
+        }
+        String discValue = discElement.getAsString();
+        Schema<?> target = lookupMappedDiscriminatorSchema(schema.getDiscriminator().getMapping(), discValue)
+                .orElseGet(() -> lookupImplicitDiscriminatorSchema(schema, discValue));
+        return target != null && !target.equals(schema) ? Optional.of(target) : Optional.empty();
+    }
+
+    private Optional<Schema<?>> lookupMappedDiscriminatorSchema(Map<String, String> mapping, String discValue) {
+        if (CatsUtil.isEmpty(mapping)) {
+            return Optional.empty();
+        }
+        String mappedRef = mapping.get(discValue);
+        if (mappedRef == null) {
+            mappedRef = mapping.entrySet().stream()
+                    .filter(entry -> entry.getKey().equalsIgnoreCase(discValue))
+                    .map(Map.Entry::getValue)
+                    .findFirst()
+                    .orElse(null);
+        }
+        return Optional.ofNullable(mappedRef).map(globalContext::getSchemaFromReference);
+    }
+
+    private Schema<?> lookupImplicitDiscriminatorSchema(Schema<?> schema, String discValue) {
+        for (Schema<?> variant : CatsModelUtils.getInterfaces(schema)) {
+            if (variant.get$ref() != null && CatsModelUtils.getSimpleRef(variant.get$ref()).equalsIgnoreCase(discValue)) {
+                return globalContext.getSchemaFromReference(variant.get$ref());
+            }
+        }
+        return globalContext.getSchemaMap().containsKey(discValue)
+                ? globalContext.getSchemaFromReference(discValue)
+                : null;
+    }
+
+    private List<Schema<?>> selectMatchingVariants(List<Schema<?>> candidates, JsonObject exampleObj, boolean isOneOf) {
+        List<VariantMatch> compatible = candidates.stream()
+                .map(candidate -> scoreVariant(candidate, exampleObj))
+                .filter(VariantMatch::compatible)
+                .toList();
+        if (compatible.isEmpty()) {
+            return List.of();
+        }
+        if (isOneOf) {
+            return compatible.stream()
+                    .max(Comparator.comparingInt(VariantMatch::score))
+                    .map(match -> List.<Schema<?>>of(match.schema()))
+                    .orElse(List.of());
+        }
+        return compatible.stream().map(VariantMatch::schema).toList();
+    }
+
+    private VariantMatch scoreVariant(Schema<?> candidate, JsonObject exampleObj) {
+        Schema<?> resolved = resolveSchemaRef(candidate);
+        if (resolved == null) {
+            return new VariantMatch(candidate, false, 0);
+        }
+        Set<String> requiredNames = new LinkedHashSet<>();
+        Map<String, Schema<?>> properties = new LinkedHashMap<>();
+        collectDirectPropertiesAndRequired(resolved, requiredNames, properties, Collections.newSetFromMap(new IdentityHashMap<>()));
+
+        boolean allRequiredPresent = requiredNames.stream()
+                .filter(req -> !isReadOnlySchema(properties.get(req)))
+                .allMatch(exampleObj::has);
+        if (!allRequiredPresent || hasEnumOrConstConflict(properties, exampleObj)) {
+            return new VariantMatch(candidate, false, 0);
+        }
+        int overlap = (int) properties.keySet().stream().filter(exampleObj::has).count();
+        return new VariantMatch(candidate, true, overlap * 10 + requiredNames.size());
+    }
+
+    @SuppressWarnings("unchecked")
+    private void collectDirectPropertiesAndRequired(Schema<?> schema, Set<String> requiredNames,
+                                                    Map<String, Schema<?>> properties, Set<Schema<?>> visited) {
+        Schema<?> resolved = resolveSchemaRef(schema);
+        if (resolved == null || !visited.add(resolved)) {
+            return;
+        }
+        if (resolved.getRequired() != null) {
+            requiredNames.addAll(resolved.getRequired());
+        }
+        if (resolved.getProperties() != null) {
+            resolved.getProperties().forEach((k, v) -> properties.putIfAbsent(String.valueOf(k), (Schema<?>) v));
+        }
+        if (resolved.getAllOf() != null) {
+            resolved.getAllOf().forEach(sub -> collectDirectPropertiesAndRequired(sub, requiredNames, properties, visited));
+        }
+    }
+
+    private boolean hasEnumOrConstConflict(Map<String, Schema<?>> properties, JsonObject exampleObj) {
+        for (Map.Entry<String, Schema<?>> entry : properties.entrySet()) {
+            JsonElement val = exampleObj.get(entry.getKey());
+            if (val == null || !val.isJsonPrimitive()) {
+                continue;
+            }
+            Schema<?> prop = resolveSchemaRef(entry.getValue());
+            if (prop == null) {
+                continue;
+            }
+            if (prop.getConst() != null && !String.valueOf(prop.getConst()).equals(val.getAsString())) {
+                return true;
+            }
+            if (!CatsUtil.isEmpty(prop.getEnum())
+                    && prop.getEnum().stream().noneMatch(e -> e != null && String.valueOf(e).equals(val.getAsString()))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean isReadOnlySchema(Schema<?> schema) {
+        if (schema == null) {
+            return false;
+        }
+        if (Boolean.TRUE.equals(schema.getReadOnly())) {
+            return true;
+        }
+        Schema<?> resolved = resolveSchemaRef(schema);
+        return resolved != null && Boolean.TRUE.equals(resolved.getReadOnly());
+    }
+
+    private record RequiredWalk(Set<Schema<?>> visited, Set<String> requiredFields) {
+    }
+
+    private record VariantMatch(Schema<?> schema, boolean compatible, int score) {
     }
 
     private void recordRequestSchema(String propertyName, Schema<?> schema) {
