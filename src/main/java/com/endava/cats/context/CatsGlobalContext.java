@@ -4,6 +4,8 @@ import com.endava.cats.http.HttpMethod;
 import com.endava.cats.model.CatsConfiguration;
 import com.endava.cats.model.NoMediaType;
 import com.endava.cats.model.ProcessingError;
+import com.endava.cats.openapi.raw.RawOpenApiDocument;
+import com.endava.cats.openapi.raw.RawOpenApiLoader;
 import com.endava.cats.util.AnsiUtils;
 import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.CatsUtil;
@@ -30,6 +32,7 @@ import lombok.Setter;
 import org.apache.commons.lang3.StringUtils;
 import org.slf4j.MDC;
 
+import java.io.File;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
@@ -37,6 +40,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -66,6 +70,9 @@ public class CatsGlobalContext {
     private CatsConfiguration catsConfiguration;
     @Setter
     private OpenAPI openAPI;
+    private List<File> rawContractOverlays = List.of();
+    private RawOpenApiDocument cachedRawDocument;
+    private boolean rawDocumentLoaded;
 
 
     /**
@@ -109,6 +116,9 @@ public class CatsGlobalContext {
         this.recordedErrors.clear();
         this.errorLeaksKeywords.clear();
         this.refs.clear();
+        this.rawContractOverlays = List.of();
+        this.cachedRawDocument = null;
+        this.rawDocumentLoaded = false;
 
         Map<String, Schema> allSchemasFromOpenApi = OpenApiUtils.getSchemas(openAPI, contentType);
 
@@ -123,6 +133,26 @@ public class CatsGlobalContext {
         this.openAPI = openAPI;
         this.errorLeaksKeywords.addAll(errorLeaksKeywords.stream().map(String::toLowerCase).collect(Collectors.toSet()));
         this.refs.addAll(refs);
+    }
+
+    public void setRawContractOverlays(List<File> overlays) {
+        this.rawContractOverlays = overlays == null ? List.of() : List.copyOf(overlays);
+        this.cachedRawDocument = null;
+        this.rawDocumentLoaded = false;
+    }
+
+    public void setRawOpenApiDocument(RawOpenApiDocument document) {
+        this.cachedRawDocument = document;
+        this.rawDocumentLoaded = true;
+    }
+
+    public Optional<RawOpenApiDocument> getRawOpenApiDocument() {
+        if (!rawDocumentLoaded) {
+            String contract = catsConfiguration != null ? catsConfiguration.contract() : null;
+            cachedRawDocument = RawOpenApiLoader.load(contract, rawContractOverlays).orElse(null);
+            rawDocumentLoaded = true;
+        }
+        return Optional.ofNullable(cachedRawDocument);
     }
 
     /**

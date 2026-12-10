@@ -1,6 +1,8 @@
 package com.endava.cats.context;
 
 import com.endava.cats.model.CatsConfiguration;
+import com.endava.cats.openapi.raw.RawOpenApiDocument;
+import com.endava.cats.openapi.raw.RawOpenApiLoader;
 import io.quarkus.test.junit.QuarkusTest;
 import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.OpenAPI;
@@ -10,8 +12,13 @@ import io.swagger.v3.oas.models.parameters.Parameter;
 import io.swagger.v3.oas.models.responses.ApiResponse;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mockito;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -108,5 +115,29 @@ class CatsGlobalContextTest {
 
         openAPI.getComponents().responses(Map.of("ErrResp", new io.swagger.v3.oas.models.responses.ApiResponse().description("err")));
         Assertions.assertThat(context.getSchemaFromReference("#/components/responses/ErrResp")).isNull();
+    }
+
+    @Test
+    void shouldLazyLoadAndCacheRawOpenApiDocument(@TempDir Path tempDir) throws IOException {
+        Path spec = tempDir.resolve("spec.yaml");
+        Files.writeString(spec, "openapi: 3.0.1\npaths: {}\n", StandardCharsets.UTF_8);
+
+        CatsGlobalContext context = new CatsGlobalContext();
+        context.init(new OpenAPI(), List.of("application/json"), new Properties(),
+                new CatsConfiguration("1", spec.toString(), "http://localhost", List.of(), 1, 1, 0, 0), Set.of(), Set.of());
+
+        RawOpenApiDocument first = context.getRawOpenApiDocument().orElseThrow();
+        RawOpenApiDocument second = context.getRawOpenApiDocument().orElseThrow();
+
+        Assertions.assertThat(first).isSameAs(second);
+        Assertions.assertThat(first.isOpenApi30()).isTrue();
+
+        RawOpenApiDocument injected = RawOpenApiLoader.loadFromContent("openapi: 3.1.0\npaths: {}\n").orElseThrow();
+        context.setRawOpenApiDocument(injected);
+        Assertions.assertThat(context.getRawOpenApiDocument()).containsSame(injected);
+
+        context.init(new OpenAPI(), List.of("application/json"), new Properties(),
+                new CatsConfiguration("1", "https://example.com/api.yaml", "http://localhost", List.of(), 1, 1, 0, 0), Set.of(), Set.of());
+        Assertions.assertThat(context.getRawOpenApiDocument()).isEmpty();
     }
 }

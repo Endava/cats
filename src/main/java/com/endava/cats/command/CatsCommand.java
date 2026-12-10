@@ -616,6 +616,9 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
         }
         globalContext.init(openAPI, processingArguments.getContentType(), filesArguments.getFuzzConfigProperties(), catsConfiguration,
                 filesArguments.getErrorLeaksKeywordsList(), refs);
+        if (filterArguments.isLinting()) {
+            globalContext.setRawContractOverlays(apiArguments.getOverlays());
+        }
         List<String> activeIdentities = wfcAuthProvider != null && wfcAuthProvider.isEnabled()
                 ? wfcAuthProvider.getActiveIdentityNames() : List.of();
         executionEventPublisher.publish(new CatsExecutionEvent.ConfigurationLoaded(Instant.now(),
