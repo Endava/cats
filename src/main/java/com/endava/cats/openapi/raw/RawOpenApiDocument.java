@@ -95,6 +95,25 @@ public record RawOpenApiDocument(
         }
     }
 
+    public static boolean isInsideSampleValue(String pointer) {
+        if (pointer == null || pointer.isEmpty()) {
+            return false;
+        }
+        String[] segments = pointer.split("/", -1);
+        boolean inExamples = false;
+        for (int i = 1; i < segments.length; i++) {
+            if ("properties".equals(segments[i - 1])) {
+                continue;
+            }
+            String seg = segments[i];
+            if ("example".equals(seg) || "default".equals(seg) || (inExamples && "value".equals(seg))) {
+                return true;
+            }
+            inExamples |= "examples".equals(seg);
+        }
+        return false;
+    }
+
     public static JsonNode resolvePointer(JsonNode doc, String fragment) {
         if (doc == null) {
             return null;
@@ -155,9 +174,9 @@ public record RawOpenApiDocument(
 
     private Path resolveTargetPath(Path sourceFile, String filePart) {
         if (filePart.isEmpty()) {
-            return sourceFile != null ? sourceFile : rootPath;
+            return sourceFile != null && !IN_MEMORY_PATH.equals(sourceFile) ? sourceFile : rootPath;
         }
-        Path base = sourceFile != null && sourceFile.getParent() != null
+        Path base = sourceFile != null && !IN_MEMORY_PATH.equals(sourceFile) && sourceFile.getParent() != null
                 ? sourceFile.getParent()
                 : (rootPath != null ? rootPath.getParent() : null);
         if (base == null) {
