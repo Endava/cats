@@ -31,8 +31,7 @@ import java.util.Set;
 
 /**
  * Verifies that within each resource group, properties shared between write request schemas
- * (POST, PUT, PATCH) and read response schemas (GET) have consistent types and formats,
- * and that request-only schemas do not mark readOnly properties as required.
+ * (POST, PUT, PATCH) and read response schemas (GET) have consistent types and formats.
  */
 @Linter
 @Singleton
@@ -54,7 +53,7 @@ public class ResourceSchemaSymmetryLinter extends BaseLinter {
 
     @Override
     public void process(FuzzingData data) {
-        testCaseListener.addScenario(log, "Check that shared properties between write requests (POST/PUT/PATCH) and GET responses have matching types/formats and valid readOnly usage");
+        testCaseListener.addScenario(log, "Check that shared properties between write requests (POST/PUT/PATCH) and GET responses have matching types and formats");
         testCaseListener.addExpectedResult(log, "Shared resource properties must keep consistent types and formats across request and response schemas");
         super.addDefaultsForPathAgnosticFuzzers();
 
@@ -90,7 +89,7 @@ public class ResourceSchemaSymmetryLinter extends BaseLinter {
                 if (item == null) {
                     continue;
                 }
-                collectWriteProperties(path, item, openAPI, componentSchemas, writeProps, violations);
+                collectWriteProperties(item, openAPI, componentSchemas, writeProps);
                 collectReadProperties(item, analyzer.isItemPath(path), openAPI, componentSchemas, readProps);
             }
 
@@ -109,10 +108,9 @@ public class ResourceSchemaSymmetryLinter extends BaseLinter {
     }
 
     @SuppressWarnings("rawtypes")
-    private static void collectWriteProperties(String path, PathItem item, OpenAPI openAPI,
+    private static void collectWriteProperties(PathItem item, OpenAPI openAPI,
                                                Map<String, Schema> componentSchemas,
-                                               Map<String, PropertyTypeInfo> writeProps,
-                                               List<String> violations) {
+                                               Map<String, PropertyTypeInfo> writeProps) {
         List<Operation> writeOps = new ArrayList<>();
         if (item.getPost() != null) {
             writeOps.add(item.getPost());
@@ -127,37 +125,19 @@ public class ResourceSchemaSymmetryLinter extends BaseLinter {
         for (Operation op : writeOps) {
             RequestBody rb = OpenApiUtils.resolveRequestBody(op.getRequestBody(), openAPI);
             if (rb != null && rb.getContent() != null) {
-                collectRequestBodyProperties(path, rb, componentSchemas, writeProps, violations);
+                collectRequestBodyProperties(rb, componentSchemas, writeProps);
             }
         }
     }
 
     @SuppressWarnings("rawtypes")
-    private static void collectRequestBodyProperties(String path, RequestBody rb, Map<String, Schema> componentSchemas,
-                                                     Map<String, PropertyTypeInfo> writeProps, List<String> violations) {
+    private static void collectRequestBodyProperties(RequestBody rb, Map<String, Schema> componentSchemas,
+                                                     Map<String, PropertyTypeInfo> writeProps) {
         for (MediaType media : rb.getContent().values()) {
             Schema<?> raw = media == null ? null : media.getSchema();
             Schema<?> resolved = raw == null ? null : CatsModelUtils.resolveSchema(raw, componentSchemas);
             if (resolved != null) {
-                if (raw.get$ref() == null) {
-                    checkInlineRequiredReadOnly(path, resolved, violations);
-                }
                 extractProperties(resolved, componentSchemas, writeProps);
-            }
-        }
-    }
-
-    @SuppressWarnings("rawtypes")
-    private static void checkInlineRequiredReadOnly(String path, Schema<?> schema, List<String> violations) {
-        if (schema.getRequired() == null || schema.getProperties() == null) {
-            return;
-        }
-        Map<String, Schema> props = schema.getProperties();
-        for (String reqProp : schema.getRequired()) {
-            Schema<?> propSchema = props.get(reqProp);
-            if (propSchema != null && Boolean.TRUE.equals(propSchema.getReadOnly())) {
-                violations.add("Path '%s' inline request schema marks readOnly property '%s' as required"
-                        .formatted(path, reqProp));
             }
         }
     }

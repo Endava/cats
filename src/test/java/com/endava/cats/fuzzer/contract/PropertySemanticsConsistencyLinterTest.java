@@ -30,16 +30,31 @@ class PropertySemanticsConsistencyLinterTest {
     }
 
     @Test
-    void shouldReportInfoWhenTimestampsAndMonetaryFieldsUseConsistentSafeTypes() {
+    void shouldSkipWhenOpenApiIsNull() {
+        linter.fuzz(FuzzingData.builder().build());
+
+        Mockito.verify(testCaseListener).skipTest(Mockito.any(), Mockito.eq("OpenAPI specification not available"));
+    }
+
+    @Test
+    void shouldReportInfoWhenTimestampsDomainAndMonetaryFieldsAreConsistent() {
+        Schema<?> currencyRef = new Schema<>().type("string").format("currencyCode");
         Schema<?> invoice = new Schema<>().type("object").properties(Map.of(
                 "totalAmount", new Schema<>().type("integer").format("int64"),
-                "createdAt", new Schema<>().type("string").format("date-time")
+                "createdAt", new Schema<>().type("string").format("date-time"),
+                "currency", new Schema<>().$ref("#/components/schemas/CurrencyCode"),
+                "value", new Schema<>().type("string"),
+                "metadata", new Schema<>().type("object")
         ));
         Schema<?> receipt = new Schema<>().type("object").properties(Map.of(
-                "updatedAt", new Schema<>().type("string").format("date-time")
+                "updatedAt", new Schema<>().type("string").format("date-time"),
+                "currency", new Schema<>().$ref("#/components/schemas/CurrencyCode"),
+                "value", new Schema<>().type("integer"),
+                "metadata", new Schema<>().type("string")
         ));
 
         OpenAPI openAPI = new OpenAPI().components(new Components()
+                .addSchemas("CurrencyCode", currencyRef)
                 .addSchemas("Invoice", invoice)
                 .addSchemas("Receipt", receipt));
 
@@ -48,18 +63,22 @@ class PropertySemanticsConsistencyLinterTest {
 
         Mockito.verify(testCaseListener, Mockito.times(1)).reportResultInfo(
                 Mockito.any(), Mockito.eq(data),
-                Mockito.eq("All semantic properties (timestamps and monetary fields) use consistent, safe types")
+                Mockito.eq("All semantic properties (timestamps, domain fields, and monetary fields) use consistent, safe types")
         );
     }
 
     @Test
-    void shouldReportWarnWhenMonetaryFieldUsesFloatOrTimestampsDrift() {
+    void shouldReportWarnWhenMonetaryFieldUsesFloatOrTimestampsOrDomainPropertiesDrift() {
         Schema<?> invoice = new Schema<>().type("object").properties(Map.of(
                 "amount", new Schema<>().type("number").format("double"),
-                "createdAt", new Schema<>().type("string").format("date-time")
+                "createdAt", new Schema<>().type("string").format("date-time"),
+                "email", new Schema<>().type("string").format("email"),
+                "version", new Schema<>().type("integer")
         ));
         Schema<?> auditEntry = new Schema<>().type("object").properties(Map.of(
-                "createdAt", new Schema<>().type("integer").format("int64")
+                "createdAt", new Schema<>().type("integer").format("int64"),
+                "email", new Schema<>().type("string"),
+                "version", new Schema<>().type("string")
         ));
 
         OpenAPI openAPI = new OpenAPI().components(new Components()
@@ -74,7 +93,9 @@ class PropertySemanticsConsistencyLinterTest {
                 Mockito.eq(data),
                 Mockito.eq("Property semantics consistency issues detected"),
                 Mockito.argThat((String msg) -> msg.contains("Monetary property 'Invoice.amount' uses floating-point type 'number' (double)")
-                        && msg.contains("Audit timestamp properties use inconsistent types/formats across schemas"))
+                        && msg.contains("Audit timestamp properties use inconsistent types/formats across schemas")
+                        && msg.contains("Property 'email' uses inconsistent types/formats across schemas")
+                        && msg.contains("Property 'version' uses inconsistent types/formats across schemas"))
         );
     }
 
@@ -82,6 +103,6 @@ class PropertySemanticsConsistencyLinterTest {
     void shouldReturnDescriptionAndClassName() {
         Assertions.assertThat(linter).hasToString("PropertySemanticsConsistencyLinter");
         Assertions.assertThat(linter.description())
-                .isEqualTo("verifies that audit timestamp properties share a consistent type/format across schemas and flags floating-point monetary fields");
+                .isEqualTo("verifies that audit timestamp and shared domain properties share consistent types/formats across schemas and flags floating-point monetary fields");
     }
 }

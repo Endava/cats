@@ -98,13 +98,13 @@ class ResourceSchemaSymmetryLinterTest {
     }
 
     @Test
-    void shouldReportWarnWhenPropertyTypesDivergeOrInlineRequestRequiresReadOnly() {
+    void shouldReportWarnWhenPropertyTypesDiverge() {
         Schema<?> createOrder = new Schema<>().type("object")
                 .properties(Map.of(
-                        "id", new Schema<>().type("string").readOnly(true),
+                        "id", new Schema<>().type("string"),
                         "amount", new Schema<>().type("number")
                 ))
-                .required(List.of("id", "amount"));
+                .required(List.of("amount"));
         Schema<?> orderResponse = new Schema<>().type("object").properties(Map.of(
                 "id", new Schema<>().type("string"),
                 "amount", new Schema<>().type("string")
@@ -129,8 +129,7 @@ class ResourceSchemaSymmetryLinterTest {
                 Mockito.any(),
                 Mockito.eq(data),
                 Mockito.eq("Resource schema symmetry issues detected"),
-                Mockito.argThat((String msg) -> msg.contains("Path '/orders' inline request schema marks readOnly property 'id' as required")
-                        && msg.contains("Group [/orders] property 'amount' has mismatched type/format between write request (number) and GET response (string)"))
+                Mockito.argThat((String msg) -> msg.contains("Group [/orders] property 'amount' has mismatched type/format between write request (number) and GET response (string)"))
         );
     }
 
