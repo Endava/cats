@@ -18,6 +18,7 @@ class LeadingControlCharsInHeadersFuzzerTest {
     @Test
     void shouldNOtMatchResponseSchema() {
         Assertions.assertThat(leadingControlCharsInHeadersFuzzer.getFuzzerContext().isMatchResponseSchema()).isFalse();
+        Assertions.assertThat(leadingControlCharsInHeadersFuzzer.getFuzzerContext().isMatchResponseContentType()).isFalse();
     }
 
     @Test

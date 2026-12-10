@@ -38,6 +38,7 @@ public class TrailingControlCharsInHeadersFuzzer extends BaseHeadersFuzzer {
                 .typeOfDataSentToTheService("values suffixed with control chars")
                 .fuzzStrategy(getInvisibleChars().stream().map(value -> FuzzingStrategy.trail().withData(value)).toList())
                 .matchResponseSchema(false)
+                .matchResponseContentType(false)
                 .build();
     }
 

@@ -36,6 +36,7 @@ public class OnlyControlCharsInHeadersFuzzer extends BaseHeadersFuzzer {
                 .fuzzStrategy(UnicodeGenerator.getControlCharsHeaders()
                         .stream().map(value -> FuzzingStrategy.replace().withData(value)).toList())
                 .matchResponseSchema(false)
+                .matchResponseContentType(false)
                 .build();
     }
 }

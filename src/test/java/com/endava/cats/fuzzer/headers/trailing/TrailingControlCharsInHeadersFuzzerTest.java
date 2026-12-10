@@ -33,6 +33,7 @@ class TrailingControlCharsInHeadersFuzzerTest {
     @Test
     void shouldNotMatchResponseSchema() {
         Assertions.assertThat(trailingControlCharsInHeadersFuzzer.getFuzzerContext().isMatchResponseSchema()).isFalse();
+        Assertions.assertThat(trailingControlCharsInHeadersFuzzer.getFuzzerContext().isMatchResponseContentType()).isFalse();
     }
 
     @Test

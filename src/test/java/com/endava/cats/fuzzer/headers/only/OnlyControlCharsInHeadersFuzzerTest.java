@@ -29,6 +29,7 @@ class OnlyControlCharsInHeadersFuzzerTest {
     @Test
     void shouldNotMatchResponseSchema() {
         Assertions.assertThat(onlyControlCharsInHeadersFuzzer.getFuzzerContext().isMatchResponseSchema()).isFalse();
+        Assertions.assertThat(onlyControlCharsInHeadersFuzzer.getFuzzerContext().isMatchResponseContentType()).isFalse();
     }
 
     @Test
