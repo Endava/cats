@@ -172,6 +172,19 @@ class IdempotencyAndPatchSemanticsLinterTest {
         linter.fuzz(d4);
         Mockito.verify(testCaseListener).reportResultInfo(Mockito.any(), Mockito.eq(d4),
                 Mockito.eq("Operation satisfies idempotency and PATCH semantics"));
+
+        Schema<?> allOfAllReq = new Schema<>().allOf(List.of(
+                new Schema<>().type("object").required(List.of("status")).properties(Map.of("status", new Schema<>().type("string"))),
+                new Schema<>().type("object").required(List.of("reason")).properties(Map.of("reason", new Schema<>().type("string")))
+        ));
+        openAPI.getComponents().addSchemas("AllOfAllReq", allOfAllReq);
+        Operation allOfOp = patchOp("application/json", "#/components/schemas/AllOfAllReq");
+        FuzzingData d5 = FuzzingData.builder().path("/cases/{id}").method(HttpMethod.PATCH)
+                .pathItem(new PathItem().patch(allOfOp)).openApi(openAPI).build();
+        linter.fuzz(d5);
+        Mockito.verify(testCaseListener).reportResultWarn(Mockito.any(), Mockito.eq(d5),
+                Mockito.eq("Idempotency or PATCH semantic issues detected"),
+                Mockito.contains("marks all 2 properties as required"));
     }
 
     @Test

@@ -139,6 +139,9 @@ public class NamingConventionDriftPortfolioLinter extends BasePortfolioLinter {
         if (StringUtils.isBlank(value) || value.length() < 2) {
             return;
         }
+        if (!isDistinguishingIdentifier(value)) {
+            return;
+        }
         String style = detectStyle(value);
         if (style != null) {
             counts.merge(style, 1, Integer::sum);

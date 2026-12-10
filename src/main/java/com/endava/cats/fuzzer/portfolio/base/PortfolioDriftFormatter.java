@@ -20,7 +20,10 @@ public final class PortfolioDriftFormatter {
                 .sorted(Comparator.<Map.Entry<String, List<String>>>comparingInt(e -> e.getValue().size()).reversed()
                         .thenComparing(Map.Entry::getKey))
                 .toList();
-        int totalContracts = sorted.stream().mapToInt(e -> e.getValue().size()).sum();
+        int totalContracts = (int) sorted.stream()
+                .flatMap(e -> e.getValue().stream())
+                .distinct()
+                .count();
         Map.Entry<String, List<String>> top = sorted.getFirst();
         boolean tied = sorted.get(1).getValue().size() == top.getValue().size();
         if (tied) {

@@ -30,6 +30,12 @@ class PortfolioDriftFormatterTest {
         Assertions.assertThat(PortfolioDriftFormatter.formatDrift("Token", tie).orElseThrow())
                 .contains("split across 2 contracts")
                 .doesNotContain("majority");
+
+        Map<String, List<String>> overlapping = new LinkedHashMap<>();
+        overlapping.put("integer:int64", List.of("svc-1", "svc-2", "svc-3"));
+        overlapping.put("number", List.of("svc-2"));
+        Assertions.assertThat(PortfolioDriftFormatter.formatDrift("Amount", overlapping).orElseThrow())
+                .contains("majority [integer:int64] (3/3 contracts)");
     }
 
     @Test

@@ -137,9 +137,10 @@ public class RegexSemanticsAndPortabilityLinter extends BaseLinter {
     }
 
     private static void checkBlankStringAcceptance(String location, Schema<?> schema, Set<String> violations) {
+        String label = location.startsWith("Parameter ") ? location : "'" + location + "'";
         String pattern = schema.getPattern();
         if (StringUtils.isBlank(pattern)) {
-            violations.add("Required request string '%s' has no pattern rejecting whitespace-only values".formatted(location));
+            violations.add("Required request string %s has no pattern rejecting whitespace-only values".formatted(label));
             return;
         }
         Pattern compiled = compileOrNull(pattern);
@@ -152,7 +153,7 @@ public class RegexSemanticsAndPortabilityLinter extends BaseLinter {
         }
         String blankProbe = " ".repeat(probeLen);
         if (compiled.matcher(blankProbe).find()) {
-            violations.add("Required request string '%s' pattern '%s' still accepts whitespace-only values".formatted(location, pattern));
+            violations.add("Required request string %s pattern '%s' still accepts whitespace-only values".formatted(label, pattern));
         }
     }
 

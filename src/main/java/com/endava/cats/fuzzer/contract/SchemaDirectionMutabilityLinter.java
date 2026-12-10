@@ -11,6 +11,7 @@ import com.endava.cats.openapi.handler.api.SchemaLocation;
 import com.endava.cats.openapi.handler.api.SchemaWalker;
 import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.util.CatsModelUtils;
+import com.endava.cats.util.CatsUtil;
 import com.endava.cats.util.OpenApiUtils;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.media.Schema;
@@ -18,6 +19,8 @@ import jakarta.inject.Singleton;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -66,15 +69,47 @@ public class SchemaDirectionMutabilityLinter extends BaseLinter {
 
     @SuppressWarnings("rawtypes")
     private static void inspectSchema(SchemaLocation loc, Schema<?> schema, MutabilityState state) {
-        if (schema == null || schema.getProperties() == null) {
+        if (schema == null) {
             return;
         }
-        Set<String> required = schema.getRequired() != null ? Set.copyOf(schema.getRequired()) : Collections.emptySet();
-        SchemaDirectionContext ctx = new SchemaDirectionContext(
-                loc.fqn(), state.directions().isRequestOnly(schema), state.directions().isResponseOnly(schema), required);
-
-        for (Map.Entry<String, Schema> entry : schema.getProperties().entrySet()) {
+        boolean requestOnly = state.directions().isRequestOnly(schema);
+        boolean responseOnly = state.directions().isResponseOnly(schema);
+        Map<String, Schema> props = new LinkedHashMap<>();
+        Set<String> required = new LinkedHashSet<>();
+        if (schema.getProperties() != null) {
+            props.putAll(schema.getProperties());
+        }
+        if (CatsUtil.isNotEmpty(schema.getRequired())) {
+            required.addAll(schema.getRequired());
+        }
+        if ((requestOnly || responseOnly) && CatsUtil.isNotEmpty(schema.getAllOf())) {
+            collectAllOfPropsAndRequired(schema, state.componentSchemas(),
+                    Collections.newSetFromMap(new IdentityHashMap<>()), props, required);
+        }
+        if (props.isEmpty()) {
+            return;
+        }
+        SchemaDirectionContext ctx = new SchemaDirectionContext(loc.fqn(), requestOnly, responseOnly, required);
+        for (Map.Entry<String, Schema> entry : props.entrySet()) {
             inspectProperty(entry.getKey(), entry.getValue(), ctx, state);
+        }
+    }
+
+    @SuppressWarnings("rawtypes")
+    private static void collectAllOfPropsAndRequired(Schema<?> raw, Map<String, Schema> componentSchemas,
+                                                     Set<Schema<?>> visited, Map<String, Schema> props, Set<String> required) {
+        Schema<?> resolved = CatsModelUtils.resolveSchema(raw, componentSchemas);
+        if (resolved == null || !visited.add(resolved)) {
+            return;
+        }
+        if (resolved.getProperties() != null) {
+            resolved.getProperties().forEach(props::putIfAbsent);
+        }
+        if (CatsUtil.isNotEmpty(resolved.getRequired())) {
+            required.addAll(resolved.getRequired());
+        }
+        if (CatsUtil.isNotEmpty(resolved.getAllOf())) {
+            resolved.getAllOf().forEach(sub -> collectAllOfPropsAndRequired(sub, componentSchemas, visited, props, required));
         }
     }
 

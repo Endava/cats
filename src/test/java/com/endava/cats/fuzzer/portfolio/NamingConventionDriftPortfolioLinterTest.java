@@ -39,7 +39,8 @@ class NamingConventionDriftPortfolioLinterTest {
     void shouldReportInfoWhenNamingConventionsMatchAcrossContracts() {
         PortfolioContext ctx = new PortfolioContext(List.of(
                 contract("svc-a", "/payment-links", "page_size", "firstName", "ACTIVE_USER"),
-                contract("svc-b", "/merchant-orders", "sort_by", "lastName", "PENDING_REVIEW")), List.of());
+                contract("svc-b", "/merchant-orders", "sort_by", "lastName", "PENDING_REVIEW"),
+                contract("svc-c", "/orders", "limit", "status", "active")), List.of());
 
         linter.lint(ctx);
 

@@ -108,14 +108,23 @@ class SchemaDirectionMutabilityLinterTest {
                 .properties(Map.of("serverGeneratedId", new Schema<>().type("string").readOnly(true)));
         Operation putInline = new Operation().requestBody(new RequestBody().content(
                 new Content().addMediaType("application/json", new MediaType().schema(inlineReq))));
+        Schema<?> baseWithRo = new Schema<>().type("object")
+                .properties(Map.of("inheritedRo", new Schema<>().type("string").readOnly(true)));
+        Schema<?> allOfReq = new Schema<>().allOf(List.of(
+                new Schema<>().$ref("#/components/schemas/BaseWithRo"),
+                new Schema<>().required(List.of("inheritedRo"))));
+        Operation postAllOf = new Operation().requestBody(jsonBody("#/components/schemas/AllOfReq"));
 
         OpenAPI openAPI = new OpenAPI()
                 .components(new Components()
                         .addSchemas("BadReq", badReq)
-                        .addSchemas("BadResp", badResp))
+                        .addSchemas("BadResp", badResp)
+                        .addSchemas("BaseWithRo", baseWithRo)
+                        .addSchemas("AllOfReq", allOfReq))
                 .paths(new Paths()
                         .addPathItem("/keys", new PathItem().post(post))
-                        .addPathItem("/inline", new PathItem().put(putInline)));
+                        .addPathItem("/inline", new PathItem().put(putInline))
+                        .addPathItem("/composed", new PathItem().post(postAllOf)));
 
         FuzzingData data = FuzzingData.builder().openApi(openAPI).build();
         linter.fuzz(data);
@@ -127,7 +136,8 @@ class SchemaDirectionMutabilityLinterTest {
                 Mockito.argThat((String msg) -> msg.contains("Request-only schema 'BadReq' marks readOnly property 'id' as required")
                         && msg.contains("Schema 'BadReq' marks property 'impossible' as both readOnly and writeOnly")
                         && msg.contains("Response-only schema 'BadResp' marks writeOnly property 'privateKey' as required")
-                        && msg.contains("marks readOnly property 'serverGeneratedId' as required"))
+                        && msg.contains("marks readOnly property 'serverGeneratedId' as required")
+                        && msg.contains("Request-only schema 'AllOfReq' marks readOnly property 'inheritedRo' as required"))
         );
     }
 

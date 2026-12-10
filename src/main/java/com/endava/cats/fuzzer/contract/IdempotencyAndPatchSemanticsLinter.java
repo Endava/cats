@@ -23,6 +23,9 @@ import org.apache.commons.lang3.StringUtils;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -189,31 +192,67 @@ public class IdempotencyAndPatchSemanticsLinter extends BaseLinter {
         rb.getContent().forEach((mediaType, media) -> {
             Schema<?> resolved = media != null ? CatsModelUtils.resolveSchema(media.getSchema(), componentSchemas) : null;
             if (resolved != null) {
-                inspectPatchMedia(data.getPath(), mediaType, resolved, violations);
+                inspectPatchMedia(data.getPath(), mediaType, resolved, componentSchemas, violations);
             }
         });
     }
 
-    private static void inspectPatchMedia(String path, String contentType, Schema<?> resolved, List<String> violations) {
+    @SuppressWarnings("rawtypes")
+    private static void inspectPatchMedia(String path, String contentType, Schema<?> resolved,
+                                          Map<String, Schema> componentSchemas, List<String> violations) {
         if ("application/json-patch+json".equalsIgnoreCase(contentType)) {
             if (!CatsModelUtils.isArraySchema(resolved)) {
                 violations.add("PATCH %s uses 'application/json-patch+json' (RFC 6902) but its request schema is not an array".formatted(path));
             }
             return;
         }
-        if (resolved.getProperties() == null || resolved.getProperties().size() < 2) {
+        FlattenedObject flattened = flattenAllOfObject(resolved, componentSchemas);
+        if (flattened.properties().size() < 2) {
             return;
         }
-        Set<String> reqSet = CatsUtil.isEmpty(resolved.getRequired()) ? Set.of() : Set.copyOf(resolved.getRequired());
-        int totalProps = resolved.getProperties().size();
-        long requiredDefined = resolved.getProperties().keySet().stream().filter(reqSet::contains).count();
+        int totalProps = flattened.properties().size();
+        long requiredDefined = flattened.properties().keySet().stream().filter(flattened.required()::contains).count();
         if (requiredDefined == totalProps) {
             violations.add("PATCH %s request schema marks all %d properties as required; partial updates should keep fields optional or use PUT"
                     .formatted(path, totalProps));
-        } else if (requiredDefined == 0 && resolved.getMinProperties() == null) {
+        } else if (requiredDefined == 0 && !flattened.hasMinProperties()) {
             violations.add("PATCH %s request schema has all %d properties optional without minProperties: 1, allowing empty {} no-op payloads"
                     .formatted(path, totalProps));
         }
+    }
+
+    @SuppressWarnings("rawtypes")
+    private static FlattenedObject flattenAllOfObject(Schema<?> schema, Map<String, Schema> componentSchemas) {
+        Map<String, Schema> props = new LinkedHashMap<>();
+        Set<String> required = new LinkedHashSet<>();
+        boolean[] hasMinProps = new boolean[1];
+        collectAllOfObject(schema, componentSchemas, Collections.newSetFromMap(new IdentityHashMap<>()), props, required, hasMinProps);
+        return new FlattenedObject(props, required, hasMinProps[0]);
+    }
+
+    @SuppressWarnings("rawtypes")
+    private static void collectAllOfObject(Schema<?> raw, Map<String, Schema> componentSchemas, Set<Schema<?>> visited,
+                                           Map<String, Schema> props, Set<String> required, boolean[] hasMinProps) {
+        Schema<?> schema = CatsModelUtils.resolveSchema(raw, componentSchemas);
+        if (schema == null || !visited.add(schema)) {
+            return;
+        }
+        if (schema.getMinProperties() != null) {
+            hasMinProps[0] = true;
+        }
+        if (schema.getProperties() != null) {
+            schema.getProperties().forEach(props::putIfAbsent);
+        }
+        if (CatsUtil.isNotEmpty(schema.getRequired())) {
+            required.addAll(schema.getRequired());
+        }
+        if (CatsUtil.isNotEmpty(schema.getAllOf())) {
+            schema.getAllOf().forEach(sub -> collectAllOfObject(sub, componentSchemas, visited, props, required, hasMinProps));
+        }
+    }
+
+    @SuppressWarnings("rawtypes")
+    private record FlattenedObject(Map<String, Schema> properties, Set<String> required, boolean hasMinProperties) {
     }
 
     private static Set<String> resolveResponseCodes(FuzzingData data, Operation operation) {
