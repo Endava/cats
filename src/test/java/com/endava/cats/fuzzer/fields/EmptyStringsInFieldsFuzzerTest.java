@@ -158,10 +158,27 @@ class EmptyStringsInFieldsFuzzerTest {
                 Mockito.eq(ResponseCodeFamilyPredefined.FOURXX_TWOXX), Mockito.anyBoolean(), Mockito.anyBoolean());
     }
 
-    @Test
-    void shouldExpect4xxForOptionalBodyEnumFieldWithoutEmptyStringInEnum() {
-        StringSchema modeSchema = new StringSchema();
-        modeSchema.setEnum(List.of("SINGLE", "RECURRING"));
+    @ParameterizedTest
+    @CsvSource({
+            "false,false,true,0,FOURXX",
+            "false,false,false,0,FOURXX_TWOXX",
+            "false,true,true,0,FOURXX_TWOXX",
+            "false,true,false,0,FOURXX_TWOXX",
+            "true,true,true,0,FOURXX",
+            "true,true,false,0,FOURXX",
+            "false,true,true,1,FOURXX",
+            "false,true,false,1,FOURXX"
+    })
+    void shouldResolveExpectedResponseCodeForBodyEnumFields(
+            boolean required, boolean hasDefault, boolean strictTypes, int minLength, ResponseCodeFamilyPredefined expectedCode) {
+        Mockito.when(processingArguments.isStrictTypes()).thenReturn(strictTypes);
+        Schema<?> modeSchema = new Schema<>().type("string")._enum(List.of("STANDARD", "EXPRESS"));
+        if (hasDefault) {
+            modeSchema.setDefault("STANDARD");
+        }
+        if (minLength > 0) {
+            modeSchema.setMinLength(minLength);
+        }
         Mockito.when(filesArguments.getRefData("/orders")).thenReturn(Map.of());
         Mockito.when(filterArguments.getSkipFields()).thenReturn(List.of());
         Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(CatsResponse.builder().responseCode(422).body("{}").build());
@@ -170,25 +187,48 @@ class EmptyStringsInFieldsFuzzerTest {
                 .method(HttpMethod.POST)
                 .path("/orders")
                 .headers(Set.of())
-                .payload("{\"mode\":\"SINGLE\"}")
+                .payload("{\"mode\":\"STANDARD\"}")
                 .allFields(Set.of("mode"))
-                .allRequiredFields(List.of())
-                .reqSchema(new StringSchema())
+                .allRequiredFields(required ? List.of("mode") : List.of())
+                .reqSchema(new Schema<>().type("object"))
                 .requestPropertyTypes(Map.of("mode", modeSchema))
                 .requestContentTypes(List.of("application/json"))
                 .queryParams(Set.of())
-                .responseCodes(Set.of("200", "422"))
+                .responseCodes(Set.of("201", "422"))
                 .build();
 
         emptyStringsInFieldsFuzzer.fuzz(data);
 
         Mockito.verify(testCaseListener).reportResult(
                 Mockito.any(), Mockito.eq(data), Mockito.any(),
-                Mockito.eq(ResponseCodeFamilyPredefined.FOURXX), Mockito.anyBoolean(), Mockito.anyBoolean());
+                Mockito.eq(expectedCode), Mockito.anyBoolean(), Mockito.anyBoolean());
+        Assertions.assertThat(expectedCode.matchesAllowedResponseCodes("422")).isTrue();
+        Assertions.assertThat(expectedCode.matchesAllowedResponseCodes("500")).isFalse();
+    }
 
-        Mockito.reset(testCaseListener);
-        modeSchema.setDefault("SINGLE");
+    @Test
+    void shouldExpect2xxWhenOptionalBodyEnumExplicitlyAllowsEmptyString() {
+        Schema<?> modeSchema = new Schema<>().type("string")._enum(List.of("", "STANDARD", "EXPRESS"));
+        Mockito.when(filesArguments.getRefData("/orders")).thenReturn(Map.of());
+        Mockito.when(filterArguments.getSkipFields()).thenReturn(List.of());
+        Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(CatsResponse.builder().responseCode(201).body("{}").build());
+
+        FuzzingData data = FuzzingData.builder()
+                .method(HttpMethod.POST)
+                .path("/orders")
+                .headers(Set.of())
+                .payload("{\"mode\":\"STANDARD\"}")
+                .allFields(Set.of("mode"))
+                .allRequiredFields(List.of())
+                .reqSchema(new Schema<>().type("object"))
+                .requestPropertyTypes(Map.of("mode", modeSchema))
+                .requestContentTypes(List.of("application/json"))
+                .queryParams(Set.of())
+                .responseCodes(Set.of("201", "422"))
+                .build();
+
         emptyStringsInFieldsFuzzer.fuzz(data);
+
         Mockito.verify(testCaseListener).reportResult(
                 Mockito.any(), Mockito.eq(data), Mockito.any(),
                 Mockito.eq(ResponseCodeFamilyPredefined.TWOXX), Mockito.anyBoolean(), Mockito.anyBoolean());

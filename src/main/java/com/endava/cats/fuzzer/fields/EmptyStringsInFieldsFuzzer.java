@@ -81,8 +81,10 @@ public class EmptyStringsInFieldsFuzzer extends Expect4XXForRequiredBaseFieldsFu
             return ResponseCodeFamilyPredefined.FOURXX_TWOXX;
         }
         if (isNonEmptyEnumWithoutEmptyString(fieldSchema)) {
-            return fieldSchema.getDefault() != null && !fuzzingConstraints.hasMinLengthOrMandatoryFieldsFuzzed()
-                    ? ResponseCodeFamilyPredefined.TWOXX
+            boolean acceptsEmptyFallback = (fieldSchema.getDefault() != null || isLenientTypes())
+                    && !fuzzingConstraints.hasMinLengthOrMandatoryFieldsFuzzed();
+            return acceptsEmptyFallback
+                    ? ResponseCodeFamilyPredefined.FOURXX_TWOXX
                     : ResponseCodeFamilyPredefined.FOURXX;
         }
         return super.getExpectedResponseCodeBasedOnConstraints(data, fuzzedField, isFuzzedValueMatchingPattern, fuzzingConstraints);
