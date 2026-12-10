@@ -4,6 +4,7 @@ package com.endava.cats.fuzzer.fields.base;
 import com.endava.cats.args.FilesArguments;
 import com.endava.cats.fuzzer.api.Fuzzer;
 import com.endava.cats.http.ResponseCodeFamily;
+import com.endava.cats.http.ResponseCodeFamilyPredefined;
 import com.endava.cats.io.ServiceCaller;
 import com.endava.cats.io.ServiceData;
 import com.endava.cats.model.CatsResponse;
@@ -30,6 +31,8 @@ import java.util.regex.Pattern;
  * This class performs the actual fuzzing. It can be extended to provide expected result codes based on different fuzzing scenarios.
  */
 public abstract class BaseFieldsFuzzer implements Fuzzer {
+    private static final int HTTP_URL_PARAM_SAFE_LENGTH = 4096;
+
     /**
      * The logger used by all subclasses.
      */
@@ -131,7 +134,9 @@ public abstract class BaseFieldsFuzzer implements Fuzzer {
             serviceDataBuilder.responseValidationField(fuzzedField);
         }
         ServiceData serviceData = serviceDataBuilder.build();
-        ResponseCodeFamily expectedResponseCodeBasedOnConstraints = this.getExpectedResponseCodeBasedOnConstraints(data, fuzzedField, isFuzzedValueMatchingPattern, fuzzingConstraints);
+        ResponseCodeFamily expectedResponseCodeBasedOnConstraints = adjustForTransportConstraints(
+                this.getExpectedResponseCodeBasedOnConstraints(data, fuzzedField, isFuzzedValueMatchingPattern, fuzzingConstraints),
+                mutationTargets, fuzzingStrategy);
 
         testCaseListener.addExpectedResult(logger, "Should return [{}]", expectedResponseCodeBasedOnConstraints.asString());
         if (!testCaseListener.shouldContinueExecution(logger, expectedResponseCodeBasedOnConstraints)) {
@@ -139,7 +144,47 @@ public abstract class BaseFieldsFuzzer implements Fuzzer {
             return;
         }
         CatsResponse response = serviceCaller.call(serviceData);
-        testCaseListener.reportResult(logger, data, response, expectedResponseCodeBasedOnConstraints, this.shouldMatchResponseSchema(data), this.shouldMatchContentType(data));
+        boolean transportRejected = isTransportRejectedUrlRequest(response, mutationTargets, fuzzingStrategy, fuzzingResult.fuzzedValue());
+        testCaseListener.reportResult(logger, data, response, expectedResponseCodeBasedOnConstraints,
+                !transportRejected && this.shouldMatchResponseSchema(data),
+                !transportRejected && this.shouldMatchContentType(data));
+    }
+
+    private static ResponseCodeFamily adjustForTransportConstraints(ResponseCodeFamily expected,
+                                                                    List<RequestTarget> mutationTargets,
+                                                                    FuzzingStrategy fuzzingStrategy) {
+        if (expected == ResponseCodeFamilyPredefined.TWOXX && isNulByteInPathParameter(mutationTargets, fuzzingStrategy)) {
+            return ResponseCodeFamilyPredefined.FOURXX_TWOXX;
+        }
+        return expected;
+    }
+
+    private static boolean isTransportRejectedUrlRequest(CatsResponse response, List<RequestTarget> mutationTargets,
+                                                         FuzzingStrategy fuzzingStrategy, Object fuzzedValue) {
+        if (response == null) {
+            return false;
+        }
+        int code = response.getResponseCode();
+        if (code == 400 && isNulByteInPathParameter(mutationTargets, fuzzingStrategy)) {
+            return true;
+        }
+        return (code == 400 || code == 414 || code == 431) && isOversizedUrlParameter(mutationTargets, fuzzedValue);
+    }
+
+    private static boolean isNulByteInPathParameter(List<RequestTarget> mutationTargets, FuzzingStrategy fuzzingStrategy) {
+        return hasTargetLocation(mutationTargets, RequestTarget.Location.PATH)
+                && fuzzingStrategy.getData() != null
+                && String.valueOf(fuzzingStrategy.getData()).indexOf('\u0000') >= 0;
+    }
+
+    private static boolean isOversizedUrlParameter(List<RequestTarget> mutationTargets, Object fuzzedValue) {
+        boolean isUrlParam = hasTargetLocation(mutationTargets, RequestTarget.Location.PATH)
+                || hasTargetLocation(mutationTargets, RequestTarget.Location.QUERY);
+        return isUrlParam && fuzzedValue != null && String.valueOf(fuzzedValue).length() > HTTP_URL_PARAM_SAFE_LENGTH;
+    }
+
+    private static boolean hasTargetLocation(List<RequestTarget> mutationTargets, RequestTarget.Location location) {
+        return mutationTargets != null && mutationTargets.stream().anyMatch(target -> target.location() == location);
     }
 
     private FuzzingResult fuzzRootTextPayload(String payload, FuzzingStrategy fuzzingStrategy) {

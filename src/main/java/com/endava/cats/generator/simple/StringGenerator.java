@@ -17,6 +17,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -699,12 +700,36 @@ public class StringGenerator {
      * @return a string larger than Schema's maxLength
      */
     public static long getRightBoundaryLength(Schema<?> schema) {
-        long maxLength = schema.getMaxLength() != null ? schema.getMaxLength().longValue() + 10 : DEFAULT_MAX_LENGTH;
-
-        if (maxLength > Integer.MAX_VALUE) {
-            maxLength = Integer.MAX_VALUE / 100;
+        if (schema.getMaxLength() != null) {
+            long maxLength = schema.getMaxLength().longValue() + 10;
+            return maxLength > Integer.MAX_VALUE ? Integer.MAX_VALUE / 100 : maxLength;
         }
-        return maxLength;
+        if (!CatsUtil.isEmpty(schema.getEnum())) {
+            int maxEnumLength = schema.getEnum().stream()
+                    .filter(Objects::nonNull)
+                    .mapToInt(val -> String.valueOf(val).length())
+                    .max()
+                    .orElse(0);
+            return Math.max(maxEnumLength, 1) + 10L;
+        }
+        Long fixedFormatLength = getFixedFormatRightBoundaryLength(schema);
+        return fixedFormatLength != null ? fixedFormatLength : DEFAULT_MAX_LENGTH;
+    }
+
+    private static Long getFixedFormatRightBoundaryLength(Schema<?> schema) {
+        if (CatsModelUtils.isDateSchema(schema)) {
+            return 20L;
+        }
+        if (CatsModelUtils.isUUIDSchema(schema)) {
+            return 46L;
+        }
+        if (CatsModelUtils.isDateTimeSchema(schema)) {
+            return 45L;
+        }
+        if ("time".equalsIgnoreCase(schema.getFormat())) {
+            return 34L;
+        }
+        return null;
     }
 
     /**

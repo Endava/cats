@@ -93,6 +93,25 @@ class StringGeneratorTest {
     }
 
     @ParameterizedTest
+    @CsvSource({"date,20", "uuid,46", "date-time,45", "time,34"})
+    void shouldUseCompactRightBoundaryLengthForFixedLengthFormatsWithoutMaxLength(String format, long expectedLength) {
+        Schema<?> schema = new Schema<>().type("string").format(format);
+
+        Assertions.assertThat(StringGenerator.getRightBoundaryLength(schema)).isEqualTo(expectedLength);
+        Assertions.assertThat(StringGenerator.generateRightBoundString(schema)).hasSize((int) expectedLength);
+    }
+
+    @Test
+    void shouldUseEnumMaxLengthPlusTenForEnumWithoutMaxLength() {
+        Schema<?> enumSchema = new Schema<>().type("string")._enum(List.of("SMALL", "MEDIUM", "EXTRALARGE"));
+        Assertions.assertThat(StringGenerator.getRightBoundaryLength(enumSchema)).isEqualTo(20L);
+        Assertions.assertThat(StringGenerator.generateRightBoundString(enumSchema)).hasSize(20);
+
+        enumSchema.setMaxLength(50);
+        Assertions.assertThat(StringGenerator.getRightBoundaryLength(enumSchema)).isEqualTo(60L);
+    }
+
+    @ParameterizedTest
     @CsvSource({"0,0,10,30", "0,20,10,30"})
     void shouldGenerateValueWhenPatternAndNoMinMax(int min, int max, int left, int right) {
         String generated = StringGenerator.generate("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?Z$", min, max);
