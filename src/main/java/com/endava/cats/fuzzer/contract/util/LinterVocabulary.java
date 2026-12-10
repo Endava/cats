@@ -28,6 +28,20 @@ public abstract class LinterVocabulary {
             "equipment", "traffic", "software", "hardware", "advice"
     );
 
+    public static final Set<String> POLYMORPHIC_GENERIC_NAMES = Set.of(
+            "id", "value", "data", "result", "details", "metadata", "content", "payload",
+            "items", "type", "code", "status", "state", "error", "message", "name",
+            "description", "label", "key", "target", "source", "config", "options",
+            "parameters", "properties", "attributes", "context", "info", "summary",
+            "extra", "extensions", "body", "response", "request", "input", "output",
+            "field", "size", "total", "count", "page", "limit", "offset", "default", "example"
+    );
+
+    public static final Set<String> TRACING_HEADER_TOKENS = Set.of(
+            "traceid", "correlationid", "requestid", "sessionid",
+            "traceparent", "tracestate", "b3", "spanid", "amzntraceid", "cloudtracecontext"
+    );
+
     private LinterVocabulary() {
     }
 

@@ -1,0 +1,58 @@
+package com.endava.cats.fuzzer.portfolio.base;
+
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.stream.Collectors;
+
+public final class PortfolioDriftFormatter {
+    private static final int MAX_LISTED_CONTRACTS = 8;
+
+    private PortfolioDriftFormatter() {
+    }
+
+    public static Optional<String> formatDrift(String subject, Map<String, List<String>> variantToContracts) {
+        if (variantToContracts == null || variantToContracts.size() <= 1) {
+            return Optional.empty();
+        }
+        int totalContracts = variantToContracts.values().stream().mapToInt(List::size).sum();
+        Map.Entry<String, List<String>> majority = variantToContracts.entrySet().stream()
+                .max(Comparator.<Map.Entry<String, List<String>>>comparingInt(e -> e.getValue().size())
+                        .thenComparing(Map.Entry::getKey, Comparator.reverseOrder()))
+                .orElseThrow();
+
+        String outliers = variantToContracts.entrySet().stream()
+                .filter(entry -> !entry.getKey().equals(majority.getKey()))
+                .sorted(Comparator.<Map.Entry<String, List<String>>>comparingInt(e -> e.getValue().size()).reversed()
+                        .thenComparing(Map.Entry::getKey))
+                .map(entry -> "[%s] in %s".formatted(entry.getKey(), formatContractList(entry.getValue())))
+                .collect(Collectors.joining("; "));
+
+        return Optional.of("%s: majority [%s] (%d/%d contracts); outliers: %s"
+                .formatted(subject, majority.getKey(), majority.getValue().size(), totalContracts, outliers));
+    }
+
+    public static String dominantKey(Map<String, Integer> counts) {
+        if (counts == null || counts.isEmpty()) {
+            return null;
+        }
+        return counts.entrySet().stream()
+                .max(Comparator.<Map.Entry<String, Integer>>comparingInt(Map.Entry::getValue)
+                        .thenComparing(Map.Entry::getKey, Comparator.reverseOrder()))
+                .map(Map.Entry::getKey)
+                .orElse(null);
+    }
+
+    public static String formatContractList(List<String> contracts) {
+        if (contracts == null || contracts.isEmpty()) {
+            return "[]";
+        }
+        List<String> sorted = contracts.stream().distinct().sorted().toList();
+        if (sorted.size() <= MAX_LISTED_CONTRACTS) {
+            return sorted.toString();
+        }
+        List<String> head = sorted.subList(0, MAX_LISTED_CONTRACTS);
+        return "%s (+%d more)".formatted(head, sorted.size() - MAX_LISTED_CONTRACTS);
+    }
+}

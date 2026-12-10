@@ -2,6 +2,7 @@ package com.endava.cats.fuzzer.contract;
 
 import com.endava.cats.annotations.Linter;
 import com.endava.cats.fuzzer.contract.base.BaseLinter;
+import com.endava.cats.fuzzer.contract.util.LinterVocabulary;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
 import com.endava.cats.model.FuzzingData;
@@ -33,14 +34,6 @@ import java.util.Set;
 public class PropertySemanticsConsistencyLinter extends BaseLinter {
     private static final Set<String> MONETARY_FIELD_NAMES = Set.of(
             "amount", "price", "fee", "balance", "totalamount", "unitprice", "subtotal", "taxamount"
-    );
-    private static final Set<String> POLYMORPHIC_GENERIC_NAMES = Set.of(
-            "id", "value", "data", "result", "details", "metadata", "content", "payload",
-            "items", "type", "code", "status", "state", "error", "message", "name",
-            "description", "label", "key", "target", "source", "config", "options",
-            "parameters", "properties", "attributes", "context", "info", "summary",
-            "extra", "extensions", "body", "response", "request", "input", "output",
-            "field", "size", "total", "count", "page", "limit", "offset", "default", "example"
     );
 
     private final PrettyLogger log = PrettyLoggerFactory.getLogger(this.getClass());
@@ -119,7 +112,7 @@ public class PropertySemanticsConsistencyLinter extends BaseLinter {
 
     private static boolean isTrackableDomainProperty(String normalizedName, String primaryType) {
         return !normalizedName.isEmpty()
-                && !POLYMORPHIC_GENERIC_NAMES.contains(normalizedName)
+                && !LinterVocabulary.POLYMORPHIC_GENERIC_NAMES.contains(normalizedName)
                 && !"object".equalsIgnoreCase(primaryType)
                 && !"array".equalsIgnoreCase(primaryType);
     }

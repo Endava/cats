@@ -7,7 +7,10 @@ import com.endava.cats.args.ReportingArguments;
 import com.endava.cats.command.model.CommandContext;
 import com.endava.cats.command.model.ConfigOptions;
 import com.endava.cats.fuzzer.FuzzerTypes;
+import com.endava.cats.fuzzer.portfolio.PortfolioLintRunner;
 import com.endava.cats.http.HttpMethod;
+import com.endava.cats.logging.PrettyLogger;
+import com.endava.cats.logging.PrettyLoggerFactory;
 import com.endava.cats.util.VersionProvider;
 import io.quarkus.arc.Unremovable;
 import jakarta.inject.Inject;
@@ -36,7 +39,9 @@ import java.util.Optional;
         footer = {"  Lint an OpenAPI contract:",
                 "    cats lint -c openapi.yml",
                 "", "  Lint an OpenAPI contract and set expected naming convention for JSON objects to camelCase:",
-                "    cats lint -c openapi.yml --jsonObjectsNaming CAMEL"},
+                "    cats lint -c openapi.yml --jsonObjectsNaming CAMEL",
+                "", "  Run cross-contract portfolio consistency linters across folders or glob patterns:",
+                "    cats lint --portfolio \"./repos/*_contract\" --reportFormat HTML_JS,SARIF"},
         synopsisHeading = "%nUsage: ",
         versionProvider = VersionProvider.class)
 @Unremovable
@@ -57,9 +62,20 @@ public class LintCommand implements Runnable, CommandLine.IExitCodeGenerator {
     @CommandLine.ArgGroup(heading = "%n@|bold,underline Quality Gate Options:|@%n", exclusive = false)
     QualityGateArguments qualityGateArguments;
 
+    @Inject
+    PortfolioLintRunner portfolioLintRunner;
+
     @CommandLine.Option(names = {"-c", "--contract"},
             description = "The OpenAPI contract/spec")
     private String contract;
+
+    @CommandLine.Option(names = {"--portfolio"}, split = ",",
+            description = "One or more folders, files, or glob patterns (e.g. @|bold \"./repos/*_contract\"|@ or @|bold \"./services/**/openapi.yaml\"|@) to run cross-contract portfolio consistency linters across. Repeatable or comma-separated.")
+    private List<String> portfolio;
+
+    @CommandLine.Option(names = {"--exclude"}, split = ",",
+            description = "Glob pattern(s) to exclude when discovering contracts for @|bold --portfolio|@. Repeatable or comma-separated.")
+    private List<String> excludes;
 
     @CommandLine.Option(names = {"--overlay"}, split = ",",
             description = "OpenAPI Overlay 1.0/1.1 YAML/JSON file(s) applied to the contract in supplied order. Repeatable or comma-separated.")
@@ -120,9 +136,17 @@ public class LintCommand implements Runnable, CommandLine.IExitCodeGenerator {
     @CommandLine.ParentCommand
     private CatsCommand catsCommand;
 
+    private final PrettyLogger logger = PrettyLoggerFactory.getConsoleLogger();
+    private Integer portfolioExitCode;
+
 
     @Override
     public void run() {
+        portfolioExitCode = null;
+        if (portfolio != null && !portfolio.isEmpty()) {
+            runPortfolioLint();
+            return;
+        }
         CommandContext context = new CommandContext();
         context.setContract(contract);
         context.setOverlays(Optional.ofNullable(overlays).orElse(Collections.emptyList()));
@@ -152,8 +176,20 @@ public class LintCommand implements Runnable, CommandLine.IExitCodeGenerator {
         catsCommand.runWithContext(context);
     }
 
+    private void runPortfolioLint() {
+        if (contract != null && !contract.isBlank()) {
+            logger.fatal("--portfolio cannot be combined with -c/--contract");
+            portfolioExitCode = CatsExitCode.USAGE;
+            return;
+        }
+        PortfolioLintRunner.PortfolioRunRequest request = new PortfolioLintRunner.PortfolioRunRequest(
+                portfolio, Optional.ofNullable(excludes).orElse(Collections.emptyList()),
+                linters, skipLinters);
+        portfolioExitCode = portfolioLintRunner.run(request);
+    }
+
     @Override
     public int getExitCode() {
-        return catsCommand.getExitCode();
+        return portfolioExitCode != null ? portfolioExitCode : catsCommand.getExitCode();
     }
 }

@@ -1,0 +1,67 @@
+package com.endava.cats.openapi.portfolio;
+
+import io.quarkus.test.junit.QuarkusTest;
+import org.assertj.core.api.Assertions;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+
+@QuarkusTest
+class PortfolioContractDiscoveryTest {
+
+    @TempDir
+    Path tempDir;
+
+    @Test
+    void shouldDiscoverFromDirectoryGlobFileGlobAndExactPathsWhileSkippingFragmentsAndExcludes() throws IOException {
+        Path svcA = Files.createDirectories(tempDir.resolve("svc_a_contract"));
+        Path svcAComp = Files.createDirectories(svcA.resolve("components/schemas"));
+        Path svcB = Files.createDirectories(tempDir.resolve("svc_b_contract"));
+        Path svcC = Files.createDirectories(tempDir.resolve("other_service"));
+        Path ignoredGit = Files.createDirectories(svcA.resolve(".git"));
+
+        Path specA = svcA.resolve("svc_a.openapi.yaml");
+        Path fragmentA = svcAComp.resolve("common.yaml");
+        Path overlayA = svcA.resolve("fix.overlay.yaml");
+        Path gitFake = ignoredGit.resolve("fake.yaml");
+        Path specB = svcB.resolve("api.json");
+        Path specC = svcC.resolve("c.yaml");
+
+        Files.writeString(specA, "openapi: 3.0.3\ninfo:\n  title: A\npaths: {}\n", StandardCharsets.UTF_8);
+        Files.writeString(fragmentA, "Common:\n  type: object\n", StandardCharsets.UTF_8);
+        Files.writeString(overlayA, "overlay: 1.0.0\ninfo:\n  title: Ov\nactions: []\n", StandardCharsets.UTF_8);
+        Files.writeString(gitFake, "openapi: 3.0.0\npaths: {}\n", StandardCharsets.UTF_8);
+        Files.writeString(specB, "{\"openapi\": \"3.1.0\", \"paths\": {}}", StandardCharsets.UTF_8);
+        Files.writeString(specC, "swagger: '2.0'\npaths: {}\n", StandardCharsets.UTF_8);
+
+        List<Path> byDirGlob = PortfolioContractDiscovery.discover(
+                List.of(tempDir.resolve("*_contract").toString()), List.of());
+        Assertions.assertThat(byDirGlob).containsExactly(specA.toAbsolutePath().normalize(), specB.toAbsolutePath().normalize());
+
+        List<Path> byRecursiveGlobWithExclude = PortfolioContractDiscovery.discover(
+                List.of(tempDir.resolve("**/*.{yaml,json}").toString()),
+                List.of("**/svc_b_contract/**"));
+        Assertions.assertThat(byRecursiveGlobWithExclude).containsExactly(
+                specC.toAbsolutePath().normalize(), specA.toAbsolutePath().normalize());
+
+        List<Path> byExactFoldersAndFile = PortfolioContractDiscovery.discover(
+                List.of(svcA.toString(), specC.toString()), List.of());
+        Assertions.assertThat(byExactFoldersAndFile).containsExactly(
+                specC.toAbsolutePath().normalize(), specA.toAbsolutePath().normalize());
+    }
+
+    @Test
+    void shouldHandleEmptyOrMissingInputsAndFormatDisplayNames() {
+        Assertions.assertThat(PortfolioContractDiscovery.discover(List.of(), List.of())).isEmpty();
+        Assertions.assertThat(PortfolioContractDiscovery.discover(List.of("   ", tempDir.resolve("nope").toString()), List.of())).isEmpty();
+
+        Path sample = Path.of("/repos/payments_contract/payments.yaml");
+        Assertions.assertThat(PortfolioContractDiscovery.contractDisplayName(sample, false)).isEqualTo("payments_contract");
+        Assertions.assertThat(PortfolioContractDiscovery.contractDisplayName(sample, true)).isEqualTo("payments_contract/payments.yaml");
+    }
+}

@@ -4,6 +4,7 @@ import com.endava.cats.annotations.FieldFuzzer;
 import com.endava.cats.annotations.HeaderFuzzer;
 import com.endava.cats.annotations.HttpFuzzer;
 import com.endava.cats.annotations.Linter;
+import com.endava.cats.annotations.PortfolioLinter;
 import com.tngtech.archunit.base.DescribedPredicate;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaModifier;
@@ -78,6 +79,16 @@ class DependencyRulesTest {
                     .areAnnotatedWith(Linter.class)
                     .should()
                     .haveSimpleNameEndingWith("Linter");
+
+    @ArchTest
+    static ArchRule portfolioLintersShouldBeSuffixed =
+            classes()
+                    .that()
+                    .resideInAPackage("..portfolio..")
+                    .and()
+                    .areAnnotatedWith(PortfolioLinter.class)
+                    .should()
+                    .haveSimpleNameEndingWith("PortfolioLinter");
 
     @ArchTest
     static ArchRule dontRelyOnUpperPackages = NO_CLASSES_SHOULD_DEPEND_UPPER_PACKAGES;

@@ -93,6 +93,12 @@ cats list --linters -j
 cats explain --type LINTER <LinterName>
 ```
 
+Run cross-contract portfolio consistency linting across folders or glob patterns (supports all report formats: `HTML_JS`, `SARIF`, `JUNIT`, `-j`):
+```bash
+cats lint --portfolio "./repos/*_contract" --reportFormat HTML_JS,SARIF -j
+cats lint --portfolio "./svc-a-contract,./svc-b-contract" --exclude "**/fixtures/**"
+```
+
 ---
 
 ## Agent Remediation Loop for OpenAPI Specs

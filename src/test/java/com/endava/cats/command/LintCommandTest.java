@@ -102,4 +102,16 @@ class LintCommandTest {
             filterArguments.getSkipFuzzersForExtension().clear();
         }
     }
+
+    @Test
+    void shouldRejectCombiningPortfolioAndSingleContractOption() {
+        ReflectionTestUtils.setField(lintCommand, "contract", "src/test/resources/petstore-empty.yml");
+        ReflectionTestUtils.setField(lintCommand, "portfolio", List.of("src/test/resources"));
+        try {
+            lintCommand.run();
+            Assertions.assertThat(lintCommand.getExitCode()).isEqualTo(CatsExitCode.USAGE);
+        } finally {
+            ReflectionTestUtils.setField(lintCommand, "portfolio", null);
+        }
+    }
 }
