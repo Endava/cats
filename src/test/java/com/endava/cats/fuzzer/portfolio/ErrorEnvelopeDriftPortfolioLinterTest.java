@@ -61,9 +61,9 @@ class ErrorEnvelopeDriftPortfolioLinterTest {
     @Test
     void shouldReportWarnWhenErrorEnvelopeDriftsAcrossPortfolio() {
         PortfolioContext ctx = new PortfolioContext(List.of(
-                contract("svc-a", Map.of("errorCode", "string", "httpCode", "integer", "message", "string")),
-                contract("svc-b", Map.of("errorCode", "string", "httpCode", "integer", "message", "string")),
-                contract("svc-c", Map.of("code", "string", "message", "string"))), List.of());
+                contract("svc-a", "400", Map.of("errorCode", "string", "httpCode", "integer", "message", "string")),
+                contract("svc-b", "400", Map.of("errorCode", "string", "httpCode", "integer", "message", "string")),
+                contract("svc-c", "default", Map.of("code", "string", "message", "string"))), List.of());
 
         linter.lint(ctx);
 
@@ -75,9 +75,13 @@ class ErrorEnvelopeDriftPortfolioLinterTest {
     }
 
     private static LoadedContract contract(String name, Map<String, String> errorProps) {
+        return contract(name, "400", errorProps);
+    }
+
+    private static LoadedContract contract(String name, String statusCode, Map<String, String> errorProps) {
         Schema<?> errSchema = new Schema<>().type("object");
         errorProps.forEach((k, t) -> errSchema.addProperty(k, new Schema<>().type(t)));
-        Operation get = new Operation().responses(new ApiResponses().addApiResponse("400",
+        Operation get = new Operation().responses(new ApiResponses().addApiResponse(statusCode,
                 new ApiResponse().content(new Content().addMediaType("application/json",
                         new MediaType().schema(new Schema<>().$ref("#/components/schemas/Error"))))));
         OpenAPI api = new OpenAPI()

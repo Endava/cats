@@ -29,6 +29,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.UUID;
 
 @Linter
@@ -179,7 +180,7 @@ public class SchemaTypeAndFormatHygieneLinter extends BaseLinter {
         }
         String normalized = WordUtils.normalizeAlphaNumeric(format);
         if (!normalized.isEmpty()) {
-            state.formatSpellings().computeIfAbsent(normalized, _ -> new LinkedHashSet<>()).add(format);
+            state.formatSpellings().computeIfAbsent(normalized, _ -> new TreeSet<>()).add(format);
         }
     }
 

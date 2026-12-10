@@ -158,18 +158,22 @@ public record RawOpenApiDocument(
         }
     }
 
+    public static String decodeUriPart(String raw) {
+        if (raw == null || raw.indexOf('%') < 0) {
+            return raw;
+        }
+        try {
+            return URLDecoder.decode(raw, StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException _) {
+            return raw;
+        }
+    }
+
     private static String decodePointerToken(String rawToken) {
         String unescaped = rawToken.indexOf('~') >= 0
                 ? rawToken.replace("~1", "/").replace("~0", "~")
                 : rawToken;
-        if (unescaped.indexOf('%') < 0) {
-            return unescaped;
-        }
-        try {
-            return URLDecoder.decode(unescaped, StandardCharsets.UTF_8);
-        } catch (IllegalArgumentException _) {
-            return unescaped;
-        }
+        return decodeUriPart(unescaped);
     }
 
     private Path resolveTargetPath(Path sourceFile, String filePart) {
@@ -183,7 +187,7 @@ public record RawOpenApiDocument(
             return null;
         }
         try {
-            return base.resolve(filePart).toAbsolutePath().normalize();
+            return base.resolve(decodeUriPart(filePart)).toAbsolutePath().normalize();
         } catch (InvalidPathException _) {
             return null;
         }

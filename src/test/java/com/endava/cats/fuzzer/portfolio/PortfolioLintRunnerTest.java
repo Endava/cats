@@ -77,6 +77,17 @@ class PortfolioLintRunnerTest {
     }
 
     @Test
+    void shouldReturnRuntimeErrorWhenAllDiscoveredContractsFailToParse() throws IOException {
+        Path broken = tempDir.resolve("broken.yaml");
+        Files.writeString(broken, "openapi: 3.0.1\npaths: [invalid:::\n", StandardCharsets.UTF_8);
+
+        int exit = portfolioLintRunner.run(new PortfolioRunRequest(
+                List.of(broken.toString()), List.of(), List.of(), List.of()));
+
+        Assertions.assertThat(exit).isEqualTo(CatsExitCode.RUNTIME_ERROR);
+    }
+
+    @Test
     void shouldRunEndToEndAcrossGlobbedFoldersAndGenerateSarifAndHtmlReports() throws IOException {
         Path svcA = Files.createDirectories(tempDir.resolve("svc_a_contract"));
         Path svcB = Files.createDirectories(tempDir.resolve("svc_b_contract"));

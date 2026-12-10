@@ -110,9 +110,19 @@ public final class PortfolioContractDiscovery {
 
         String relGlob = lastSlashBeforeMeta >= 0 ? normalized.substring(lastSlashBeforeMeta + 1) : normalized;
         int maxDepth = relGlob.contains("**") ? Integer.MAX_VALUE : countPathSegments(relGlob);
-        PathMatcher matcher = FileSystems.getDefault().getPathMatcher("glob:" + relGlob);
+        PathMatcher matcher = compileGlobMatcher(relGlob);
 
         walkGlobMatches(baseDir, matcher, maxDepth, excludes, discovered);
+    }
+
+    private static PathMatcher compileGlobMatcher(String relGlob) {
+        FileSystem fs = FileSystems.getDefault();
+        PathMatcher primary = fs.getPathMatcher("glob:" + relGlob);
+        if (!relGlob.startsWith("**/") || relGlob.length() <= 3) {
+            return primary;
+        }
+        PathMatcher zeroDepth = fs.getPathMatcher("glob:" + relGlob.substring(3));
+        return path -> primary.matches(path) || zeroDepth.matches(path);
     }
 
     private static void walkGlobMatches(Path baseDir, PathMatcher matcher, int maxDepth,

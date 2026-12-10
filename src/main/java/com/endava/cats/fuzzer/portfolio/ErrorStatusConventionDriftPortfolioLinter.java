@@ -88,7 +88,7 @@ public class ErrorStatusConventionDriftPortfolioLinter extends BasePortfolioLint
             } else if ("422".equals(code)) {
                 flags[1] = true;
             }
-            if (code.startsWith("4") || code.startsWith("5")) {
+            if (code.startsWith("4") || code.startsWith("5") || "default".equalsIgnoreCase(code)) {
                 ApiResponse resp = OpenApiUtils.resolveApiResponse(rawResp, openAPI);
                 if (resp != null && resp.getContent() != null) {
                     resp.getContent().keySet().forEach(ct -> mediaCounts.merge(ct.toLowerCase(Locale.ROOT), 1, Integer::sum));

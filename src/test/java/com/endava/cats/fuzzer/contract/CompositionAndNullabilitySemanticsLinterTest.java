@@ -113,13 +113,18 @@ class CompositionAndNullabilitySemanticsLinterTest {
         Schema<?> nodeB = new Schema<>().type("object")
                 .required(List.of("a"))
                 .properties(Map.of("a", new Schema<>().$ref("#/components/schemas/NodeA")));
+        Schema<?> inlineCycle = new Schema<>().allOf(List.of(
+                new Schema<>().type("object")
+                        .required(List.of("self"))
+                        .properties(Map.of("self", new Schema<>().$ref("#/components/schemas/InlineCycle")))));
 
         OpenAPI openAPI = new OpenAPI().specVersion(SpecVersion.V30).components(new Components()
                 .addSchemas("BrokenAllOf", brokenAllOf)
                 .addSchemas("NullableNoType", nullableNoType)
                 .addSchemas("NullableEnum", nullableEnumMissingNull)
                 .addSchemas("NodeA", nodeA)
-                .addSchemas("NodeB", nodeB));
+                .addSchemas("NodeB", nodeB)
+                .addSchemas("InlineCycle", inlineCycle));
 
         FuzzingData data = FuzzingData.builder().openApi(openAPI).build();
         linter.fuzz(data);
@@ -134,7 +139,8 @@ class CompositionAndNullabilitySemanticsLinterTest {
                         && msg.contains("unsatisfiable numeric bounds")
                         && msg.contains("sets nullable: true without declaring a type")
                         && msg.contains("enum that does not include null")
-                        && msg.contains("Required-only circular $ref cycle detected"))
+                        && msg.contains("Required-only circular $ref cycle detected")
+                        && msg.contains("InlineCycle -> InlineCycle"))
         );
     }
 

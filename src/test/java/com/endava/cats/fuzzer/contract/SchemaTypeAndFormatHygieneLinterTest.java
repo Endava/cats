@@ -129,7 +129,7 @@ class SchemaTypeAndFormatHygieneLinterTest {
                 Mockito.any(), Mockito.eq(data),
                 Mockito.eq("Schema format or structure hygiene issues found"),
                 Mockito.argThat((String msg) -> msg.contains("non-standard format 'base64'; prefer 'byte'")
-                        && msg.contains("Inconsistent format spelling variants used across contract: [countryCode, country-code]")
+                        && msg.contains("Inconsistent format spelling variants used across contract: [country-code, countryCode]")
                         && msg.contains("Numeric count/pagination property 'FormatHolder.pageSize' allows negative values")
                         && msg.contains("Component schema 'Address' declares property 'address' with the same name")
                         && msg.contains("Duplicate identical component schemas detected: [RuleCreate, RuleUpdate]")));

@@ -80,7 +80,7 @@ public class ErrorEnvelopeDriftPortfolioLinter extends BasePortfolioLinter {
             return;
         }
         op.getResponses().forEach((status, rawResp) -> {
-            if (status == null || (!status.startsWith("4") && !status.startsWith("5"))) {
+            if (status == null || (!status.startsWith("4") && !status.startsWith("5") && !"default".equalsIgnoreCase(status))) {
                 return;
             }
             ApiResponse resp = OpenApiUtils.resolveApiResponse(rawResp, openAPI);

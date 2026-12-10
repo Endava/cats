@@ -233,8 +233,13 @@ public class CompositionAndNullabilitySemanticsLinter extends BaseLinter {
         }
         if (CatsUtil.isNotEmpty(schema.getAllOf())) {
             for (Schema<?> sub : schema.getAllOf()) {
-                if (sub != null && sub.get$ref() != null) {
+                if (sub == null) {
+                    continue;
+                }
+                if (sub.get$ref() != null) {
                     detectRequiredCycle(CatsModelUtils.getSimpleRef(sub.get$ref()), sub, state, cycle);
+                } else {
+                    followRequiredEdges(sub, state, cycle);
                 }
             }
         }

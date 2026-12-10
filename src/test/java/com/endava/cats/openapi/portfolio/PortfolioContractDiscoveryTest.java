@@ -54,6 +54,16 @@ class PortfolioContractDiscoveryTest {
                 List.of("svc_b_contract/**"));
         Assertions.assertThat(byRelativeExclude).containsExactly(specA.toAbsolutePath().normalize());
 
+        Path rootSpec = tempDir.resolve("root.yaml");
+        Files.writeString(rootSpec, "openapi: 3.0.0\npaths: {}\n", StandardCharsets.UTF_8);
+
+        List<Path> byZeroDepthGlobstar = PortfolioContractDiscovery.discover(
+                List.of(tempDir.resolve("**/*.yaml").toString()),
+                List.of("**/other_service/**"));
+        Assertions.assertThat(byZeroDepthGlobstar).contains(
+                rootSpec.toAbsolutePath().normalize(),
+                specA.toAbsolutePath().normalize());
+
         List<Path> byExactFoldersAndFile = PortfolioContractDiscovery.discover(
                 List.of(svcA.toString(), specC.toString()), List.of());
         Assertions.assertThat(byExactFoldersAndFile).containsExactly(

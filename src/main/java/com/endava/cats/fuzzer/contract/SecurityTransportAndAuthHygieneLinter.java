@@ -244,6 +244,9 @@ public class SecurityTransportAndAuthHygieneLinter extends BaseLinter {
         if (close <= 1 || !url.startsWith("://", close + 1)) {
             return false;
         }
+        if (LOCAL_HTTP_HOST.matcher("http://" + url.substring(close + 4)).find()) {
+            return false;
+        }
         ServerVariable var = server.getVariables().get(url.substring(1, close));
         if (var == null) {
             return false;

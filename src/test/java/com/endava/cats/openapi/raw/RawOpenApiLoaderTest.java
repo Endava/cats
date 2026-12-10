@@ -204,6 +204,27 @@ class RawOpenApiLoaderTest {
     }
 
     @Test
+    void shouldResolveUrlEncodedExternalRefFilePaths() throws IOException {
+        Path spacedDir = Files.createDirectories(tempDir.resolve("my schemas"));
+        Path root = tempDir.resolve("api.yaml");
+        Path target = spacedDir.resolve("common types.yaml");
+        Files.writeString(target, "\"My Type\":\n  type: string\n", StandardCharsets.UTF_8);
+        Files.writeString(root, """
+                openapi: 3.0.1
+                components:
+                  schemas:
+                    Ref:
+                      $ref: './my%20schemas/common%20types.yaml#/My%20Type'
+                """, StandardCharsets.UTF_8);
+
+        RawOpenApiDocument doc = RawOpenApiLoader.load(root.toString()).orElseThrow();
+        RefResolution res = doc.resolveRef(root, "./my%20schemas/common%20types.yaml#/My%20Type");
+
+        assertThat(res.status()).isEqualTo(RefResolution.Status.RESOLVED);
+        assertThat(res.targetNode().path("type").asText()).isEqualTo("string");
+    }
+
+    @Test
     void shouldReturnEmptyForRemoteOrMissingContract() {
         assertThat(RawOpenApiLoader.load("https://example.com/openapi.yaml")).isEqualTo(Optional.empty());
         assertThat(RawOpenApiLoader.load(tempDir.resolve("nope.yaml").toString())).isEqualTo(Optional.empty());

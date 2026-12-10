@@ -68,9 +68,7 @@ public class PortfolioLintRunner {
 
     public int run(PortfolioRunRequest request) {
         boolean suppressed = reportingArguments.isQuiet() || reportingArguments.isJsonOutput();
-        if (suppressed) {
-            reportingArguments.processLogData();
-        }
+        reportingArguments.processLogData();
         try {
             List<Path> specPaths = PortfolioContractDiscovery.discover(request.inputs(), request.excludes());
             if (specPaths.isEmpty()) {
@@ -108,9 +106,16 @@ public class PortfolioLintRunner {
         int exitCode = CatsExitCode.OK;
         ExecutionSummary summary = null;
         try {
-            reportingArguments.processLogData();
             testCaseListener.startSession();
             PortfolioContext portfolio = loadPortfolio(specPaths);
+            if (portfolio.contractCount() == 0 && !portfolio.parseFailures().isEmpty()) {
+                String msg = "All %d discovered contracts failed to parse: %s".formatted(
+                        portfolio.parseFailures().size(), portfolio.parseFailures());
+                executionStatisticsListener.markFailed(msg);
+                logger.fatal("{}", msg);
+                exitCode = CatsExitCode.RUNTIME_ERROR;
+                return exitCode;
+            }
             printStartupBanner(portfolio, selected.size(), inputs);
             testCaseListener.initReportingPath();
             initPortfolioContext(portfolio, selected.size(), inputs);
@@ -132,9 +137,6 @@ public class PortfolioLintRunner {
             summary = testCaseListener.endSession();
             exitCode = computeExitCode(exitCode);
             emitJsonIfRequested(exitCode, summary);
-            if (reportingArguments.isQuiet() || reportingArguments.isJsonOutput()) {
-                reportingArguments.restoreLogDataAfterSuppression();
-            }
         }
         return exitCode;
     }

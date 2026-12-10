@@ -75,6 +75,8 @@ class SecurityTransportAndAuthHygieneLinterTest {
                 .servers(List.of(
                         new Server().url("https://api.example.com"),
                         new Server().url("http://localhost:8080"),
+                        new Server().url("{scheme}://localhost:8080").variables(new ServerVariables()
+                                .addServerVariable("scheme", new ServerVariable()._default("http"))),
                         new Server().url("/v1")))
                 .tags(List.of(new Tag().name("orders").description("Order endpoints")))
                 .components(new Components()

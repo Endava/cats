@@ -145,7 +145,7 @@ public final class RawOpenApiLoader {
             return;
         }
         try {
-            Path resolved = currentFile.getParent().resolve(filePart).toAbsolutePath().normalize();
+            Path resolved = currentFile.getParent().resolve(RawOpenApiDocument.decodeUriPart(filePart)).toAbsolutePath().normalize();
             if (!documents.containsKey(resolved) && !missingFiles.contains(resolved)) {
                 queue.add(resolved);
             }
