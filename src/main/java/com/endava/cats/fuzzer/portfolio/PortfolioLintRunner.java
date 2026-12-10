@@ -67,18 +67,35 @@ public class PortfolioLintRunner {
     }
 
     public int run(PortfolioRunRequest request) {
-        List<Path> specPaths = PortfolioContractDiscovery.discover(request.inputs(), request.excludes());
-        if (specPaths.isEmpty()) {
-            logger.fatal("No OpenAPI contracts matched --portfolio {}", request.inputs());
-            return CatsExitCode.USAGE;
+        boolean suppressed = reportingArguments.isQuiet() || reportingArguments.isJsonOutput();
+        if (suppressed) {
+            reportingArguments.processLogData();
         }
-        List<PortfolioLinter> selected = selectLinters(request.includeLinters(), request.skipLinters());
-        if (selected.isEmpty()) {
-            logger.fatal("No portfolio linters selected after applying --linters/--skipLinters filters");
-            return CatsExitCode.USAGE;
+        try {
+            List<Path> specPaths = PortfolioContractDiscovery.discover(request.inputs(), request.excludes());
+            if (specPaths.isEmpty()) {
+                return handleUsageError("No OpenAPI contracts matched --portfolio %s".formatted(request.inputs()));
+            }
+            List<PortfolioLinter> selected = selectLinters(request.includeLinters(), request.skipLinters());
+            if (selected.isEmpty()) {
+                return handleUsageError("No portfolio linters selected after applying --linters/--skipLinters filters");
+            }
+            return executePortfolioSession(specPaths, selected, request.inputs());
+        } finally {
+            if (suppressed) {
+                reportingArguments.restoreLogDataAfterSuppression();
+            }
         }
+    }
 
-        return executePortfolioSession(specPaths, selected, request.inputs());
+    private int handleUsageError(String message) {
+        if (reportingArguments.isJsonOutput()) {
+            CatsRunJsonOutput jsonOutput = CatsRunJsonOutput.from(CatsExitCode.USAGE, null, null, List.of(), null);
+            PrettyLoggerFactory.getConsoleLogger().noFormat(jsonOutput.toJson());
+        } else {
+            logger.fatal("{}", message);
+        }
+        return CatsExitCode.USAGE;
     }
 
     public List<PortfolioLinter> getAllRegisteredPortfolioLinters() {

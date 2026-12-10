@@ -63,7 +63,7 @@ class SharedComponentSchemaDriftPortfolioLinterTest {
                 Mockito.argThat((String msg) -> msg.contains("OpenAPI specification version: majority [3.0] (2/3 contracts)")
                         && msg.contains("[3.1] in [svc-c]")
                         && msg.contains("Shared component schema 'Amount'")
-                        && msg.contains("[svc-c]")));
+                        && msg.contains("changed [value (number:double* vs integer:int64*)]")));
         Assertions.assertThat(linter.description()).contains("OpenAPI version").contains("component schemas");
     }
 

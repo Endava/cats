@@ -85,7 +85,7 @@ public final class PortfolioContractDiscovery {
             return;
         }
         if (Files.isRegularFile(path)) {
-            if (!isExcluded(path, excludes)) {
+            if (!isExcluded(path.getParent(), path, excludes)) {
                 discovered.add(path);
             }
         } else if (Files.isDirectory(path)) {
@@ -125,7 +125,7 @@ public final class PortfolioContractDiscovery {
                     if (dir.equals(baseDir)) {
                         return FileVisitResult.CONTINUE;
                     }
-                    if (isIgnoredDir(dir) || isExcluded(dir, excludes)) {
+                    if (isIgnoredDir(dir) || isExcluded(baseDir, dir, excludes)) {
                         return FileVisitResult.SKIP_SUBTREE;
                     }
                     Path rel = baseDir.relativize(dir);
@@ -140,12 +140,12 @@ public final class PortfolioContractDiscovery {
                 public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
                     Path rel = baseDir.relativize(file);
                     if (attrs.isDirectory()) {
-                        if (!isIgnoredDir(file) && !isExcluded(file, excludes) && matcher.matches(rel)) {
+                        if (!isIgnoredDir(file) && !isExcluded(baseDir, file, excludes) && matcher.matches(rel)) {
                             matchedDirs.add(file.toAbsolutePath().normalize());
                         }
                         return FileVisitResult.CONTINUE;
                     }
-                    if (matcher.matches(rel) && !isExcluded(file, excludes) && isRootOpenApiFile(file)) {
+                    if (matcher.matches(rel) && !isExcluded(baseDir, file, excludes) && isRootOpenApiFile(file)) {
                         discovered.add(file.toAbsolutePath().normalize());
                     }
                     return FileVisitResult.CONTINUE;
@@ -154,15 +154,19 @@ public final class PortfolioContractDiscovery {
         } catch (IOException e) {
             LOGGER.debug("Error traversing glob base '{}': {}", baseDir, e.getMessage());
         }
-        matchedDirs.forEach(dir -> scanDirectory(dir, excludes, discovered));
+        matchedDirs.forEach(dir -> scanDirectory(baseDir, dir, excludes, discovered));
     }
 
     private static void scanDirectory(Path directory, List<PathMatcher> excludes, Set<Path> discovered) {
+        scanDirectory(directory, directory, excludes, discovered);
+    }
+
+    private static void scanDirectory(Path rootBase, Path directory, List<PathMatcher> excludes, Set<Path> discovered) {
         try {
             Files.walkFileTree(directory, new SimpleFileVisitor<>() {
                 @Override
                 public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
-                    if (!dir.equals(directory) && (isIgnoredDir(dir) || isExcluded(dir, excludes))) {
+                    if (!dir.equals(directory) && (isIgnoredDir(dir) || isExcluded(rootBase, dir, excludes))) {
                         return FileVisitResult.SKIP_SUBTREE;
                     }
                     return FileVisitResult.CONTINUE;
@@ -170,7 +174,7 @@ public final class PortfolioContractDiscovery {
 
                 @Override
                 public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
-                    if (!isExcluded(file, excludes) && isRootOpenApiFile(file)) {
+                    if (!isExcluded(rootBase, file, excludes) && isRootOpenApiFile(file)) {
                         discovered.add(file.toAbsolutePath().normalize());
                     }
                     return FileVisitResult.CONTINUE;
@@ -225,13 +229,16 @@ public final class PortfolioContractDiscovery {
                 .toList();
     }
 
-    private static boolean isExcluded(Path path, List<PathMatcher> excludes) {
+    private static boolean isExcluded(Path baseDir, Path path, List<PathMatcher> excludes) {
         if (excludes.isEmpty()) {
             return false;
         }
         Path abs = path.toAbsolutePath().normalize();
         Path fileName = abs.getFileName();
-        return excludes.stream().anyMatch(m -> m.matches(abs) || (fileName != null && m.matches(fileName)));
+        Path rel = baseDir != null && abs.startsWith(baseDir) ? baseDir.relativize(abs) : null;
+        return excludes.stream().anyMatch(m -> m.matches(abs)
+                || (rel != null && m.matches(rel))
+                || (fileName != null && m.matches(fileName)));
     }
 
     private static boolean isIgnoredDir(Path dir) {

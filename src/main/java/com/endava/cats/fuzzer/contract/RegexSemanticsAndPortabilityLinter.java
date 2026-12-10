@@ -147,6 +147,9 @@ public class RegexSemanticsAndPortabilityLinter extends BaseLinter {
             return;
         }
         int probeLen = schema.getMinLength() != null ? Math.min(Math.max(schema.getMinLength(), 1), MAX_BLANK_PROBE_LEN) : 3;
+        if (schema.getMaxLength() != null && schema.getMaxLength() >= 1) {
+            probeLen = Math.min(probeLen, schema.getMaxLength());
+        }
         String blankProbe = " ".repeat(probeLen);
         if (compiled.matcher(blankProbe).find()) {
             violations.add("Required request string '%s' pattern '%s' still accepts whitespace-only values".formatted(location, pattern));

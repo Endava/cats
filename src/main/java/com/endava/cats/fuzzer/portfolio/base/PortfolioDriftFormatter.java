@@ -16,21 +16,27 @@ public final class PortfolioDriftFormatter {
         if (variantToContracts == null || variantToContracts.size() <= 1) {
             return Optional.empty();
         }
-        int totalContracts = variantToContracts.values().stream().mapToInt(List::size).sum();
-        Map.Entry<String, List<String>> majority = variantToContracts.entrySet().stream()
-                .max(Comparator.<Map.Entry<String, List<String>>>comparingInt(e -> e.getValue().size())
-                        .thenComparing(Map.Entry::getKey, Comparator.reverseOrder()))
-                .orElseThrow();
-
-        String outliers = variantToContracts.entrySet().stream()
-                .filter(entry -> !entry.getKey().equals(majority.getKey()))
+        List<Map.Entry<String, List<String>>> sorted = variantToContracts.entrySet().stream()
                 .sorted(Comparator.<Map.Entry<String, List<String>>>comparingInt(e -> e.getValue().size()).reversed()
                         .thenComparing(Map.Entry::getKey))
+                .toList();
+        int totalContracts = sorted.stream().mapToInt(e -> e.getValue().size()).sum();
+        Map.Entry<String, List<String>> top = sorted.getFirst();
+        boolean tied = sorted.get(1).getValue().size() == top.getValue().size();
+        if (tied) {
+            String allVariants = sorted.stream()
+                    .map(entry -> "[%s] in %s".formatted(entry.getKey(), formatContractList(entry.getValue())))
+                    .collect(Collectors.joining("; "));
+            return Optional.of("%s: split across %d contracts: %s".formatted(subject, totalContracts, allVariants));
+        }
+
+        String outliers = sorted.stream()
+                .skip(1)
                 .map(entry -> "[%s] in %s".formatted(entry.getKey(), formatContractList(entry.getValue())))
                 .collect(Collectors.joining("; "));
 
         return Optional.of("%s: majority [%s] (%d/%d contracts); outliers: %s"
-                .formatted(subject, majority.getKey(), majority.getValue().size(), totalContracts, outliers));
+                .formatted(subject, top.getKey(), top.getValue().size(), totalContracts, outliers));
     }
 
     public static String dominantKey(Map<String, Integer> counts) {

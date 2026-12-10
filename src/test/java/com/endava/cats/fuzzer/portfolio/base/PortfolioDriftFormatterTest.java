@@ -23,6 +23,13 @@ class PortfolioDriftFormatterTest {
         Assertions.assertThat(formatted)
                 .contains("majority [errorCode,httpCode,message] (3/4 contracts)")
                 .contains("outliers: [code,message] in [svc-4]");
+
+        Map<String, List<String>> tie = new LinkedHashMap<>();
+        tie.put("string", List.of("svc-1"));
+        tie.put("string:uuid", List.of("svc-2"));
+        Assertions.assertThat(PortfolioDriftFormatter.formatDrift("Token", tie).orElseThrow())
+                .contains("split across 2 contracts")
+                .doesNotContain("majority");
     }
 
     @Test

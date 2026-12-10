@@ -49,6 +49,11 @@ class PortfolioContractDiscoveryTest {
         Assertions.assertThat(byRecursiveGlobWithExclude).containsExactly(
                 specC.toAbsolutePath().normalize(), specA.toAbsolutePath().normalize());
 
+        List<Path> byRelativeExclude = PortfolioContractDiscovery.discover(
+                List.of(tempDir.resolve("*_contract").toString()),
+                List.of("svc_b_contract/**"));
+        Assertions.assertThat(byRelativeExclude).containsExactly(specA.toAbsolutePath().normalize());
+
         List<Path> byExactFoldersAndFile = PortfolioContractDiscovery.discover(
                 List.of(svcA.toString(), specC.toString()), List.of());
         Assertions.assertThat(byExactFoldersAndFile).containsExactly(

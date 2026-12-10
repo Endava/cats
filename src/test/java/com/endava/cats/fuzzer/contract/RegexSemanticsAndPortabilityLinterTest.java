@@ -94,7 +94,7 @@ class RegexSemanticsAndPortabilityLinterTest {
                         "redosField", new Schema<>().type("string").pattern("^([a-z]+)+$"),
                         "unanchored", new Schema<>().type("string").pattern("[A-Z]+"),
                         "noPattern", new Schema<>().type("string").minLength(1),
-                        "blankAccepting", new Schema<>().type("string").pattern("^[A-Za-z ]+$"),
+                        "blankAccepting", new Schema<>().type("string").pattern("^[A-Za-z ]{1,2}$").maxLength(2),
                         "invalidSyntax", new Schema<>().type("string").pattern("[unclosed")
                 ));
 

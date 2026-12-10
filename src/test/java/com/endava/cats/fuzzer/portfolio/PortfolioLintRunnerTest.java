@@ -64,6 +64,16 @@ class PortfolioLintRunnerTest {
         int noContracts = portfolioLintRunner.run(new PortfolioRunRequest(
                 List.of(tempDir.resolve("non-existent/*").toString()), List.of(), List.of(), List.of()));
         Assertions.assertThat(noContracts).isEqualTo(CatsExitCode.USAGE);
+
+        boolean prevJson = reportingArguments.isJsonOutput();
+        try {
+            ReflectionTestUtils.setField(reportingArguments, "jsonOutput", true);
+            int jsonUsage = portfolioLintRunner.run(new PortfolioRunRequest(
+                    List.of(tempDir.resolve("non-existent/*").toString()), List.of(), List.of(), List.of()));
+            Assertions.assertThat(jsonUsage).isEqualTo(CatsExitCode.USAGE);
+        } finally {
+            ReflectionTestUtils.setField(reportingArguments, "jsonOutput", prevJson);
+        }
     }
 
     @Test
