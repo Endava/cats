@@ -60,6 +60,10 @@ public class NamingArguments {
             description = "Path to the file containing operationId prefix mappings.")
     private File operationPrefixMapFile;
 
+    @CommandLine.Option(names = {"--idempotencyHeader"},
+            description = "Expected HTTP header name for idempotent POST operations (e.g. Idempotency-Key). When omitted, any header name containing 'idempotency' is accepted.")
+    private String idempotencyHeader;
+
     @CommandLine.Option(names = {"--strict"},
             description = "Use strict checks. When using strict checks all warnings will be reported as errors. Default: @|bold,underline ${DEFAULT-VALUE}|@")
     private boolean strict;

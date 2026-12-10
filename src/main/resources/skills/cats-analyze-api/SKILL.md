@@ -66,14 +66,14 @@ Reports total paths, operations, schemas, headers, parameters, response codes, c
 
 ---
 
-## 4. Audit Best Practices with 58 Contract Linters (`cats lint`)
+## 4. Audit Best Practices with 64 Contract Linters (`cats lint`)
 
 Run all contract linters (no network calls made):
 ```bash
 cats lint -c <spec> -j -o cats-lint-report
 ```
 
-Enforce explicit naming conventions when requested:
+Enforce explicit naming conventions and idempotency header when requested:
 ```bash
 cats lint -c <spec> \
   --pathNaming KEBAB \
@@ -82,7 +82,8 @@ cats lint -c <spec> \
   --jsonPropertiesNaming CAMEL \
   --jsonObjectsNaming PASCAL \
   --headersNaming HTTP_HEADER \
-  --enumsNaming UPPER_UNDERSCORE
+  --enumsNaming UPPER_UNDERSCORE \
+  --idempotencyHeader Idempotency-Key
 ```
 *(Supported naming styles: `CAMEL`, `PASCAL`, `SNAKE`, `KEBAB`, `HTTP_HEADER`, `UPPER_UNDERSCORE`, `LOWER_UNDERSCORE`.)*
 

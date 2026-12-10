@@ -1,0 +1,189 @@
+package com.endava.cats.fuzzer.contract;
+
+import com.endava.cats.args.NamingArguments;
+import com.endava.cats.http.HttpMethod;
+import com.endava.cats.model.FuzzingData;
+import com.endava.cats.report.TestCaseListener;
+import io.quarkus.test.junit.QuarkusTest;
+import io.swagger.v3.oas.models.Components;
+import io.swagger.v3.oas.models.OpenAPI;
+import io.swagger.v3.oas.models.Operation;
+import io.swagger.v3.oas.models.PathItem;
+import io.swagger.v3.oas.models.media.Content;
+import io.swagger.v3.oas.models.media.MediaType;
+import io.swagger.v3.oas.models.media.Schema;
+import io.swagger.v3.oas.models.parameters.Parameter;
+import io.swagger.v3.oas.models.parameters.RequestBody;
+import io.swagger.v3.oas.models.responses.ApiResponse;
+import io.swagger.v3.oas.models.responses.ApiResponses;
+import org.assertj.core.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.util.List;
+import java.util.Map;
+
+@QuarkusTest
+class IdempotencyAndPatchSemanticsLinterTest {
+    private TestCaseListener testCaseListener;
+    private NamingArguments namingArguments;
+    private IdempotencyAndPatchSemanticsLinter linter;
+
+    @BeforeEach
+    void setup() {
+        testCaseListener = Mockito.mock(TestCaseListener.class);
+        Mockito.doAnswer(invocation -> {
+            Runnable testLogic = invocation.getArgument(2);
+            testLogic.run();
+            return null;
+        }).when(testCaseListener).createAndExecuteTest(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
+        namingArguments = new NamingArguments();
+        linter = new IdempotencyAndPatchSemanticsLinter(testCaseListener, namingArguments);
+    }
+
+    @Test
+    void shouldSkipWhenOperationNotPresent() {
+        FuzzingData data = FuzzingData.builder().path("/orders").method(HttpMethod.POST).build();
+        linter.fuzz(data);
+
+        Mockito.verify(testCaseListener).skipTest(Mockito.any(), Mockito.eq("Operation not present"));
+    }
+
+    @Test
+    void shouldReportInfoForIdempotentPostWithConflictAndNonCreatingPost() {
+        Operation createOp = new Operation()
+                .operationId("createOrder")
+                .addParametersItem(new Parameter().name("Idempotency-Key").in("header").schema(new Schema<>().type("string").format("uuid")))
+                .responses(new ApiResponses()
+                        .addApiResponse("201", new ApiResponse().description("Created"))
+                        .addApiResponse("409", new ApiResponse().description("Conflict")));
+        FuzzingData createData = FuzzingData.builder()
+                .path("/orders").method(HttpMethod.POST)
+                .pathItem(new PathItem().post(createOp))
+                .openApi(new OpenAPI())
+                .build();
+
+        Operation searchOp = new Operation()
+                .operationId("searchOrders")
+                .responses(new ApiResponses().addApiResponse("200", new ApiResponse().description("OK")));
+        FuzzingData searchData = FuzzingData.builder()
+                .path("/orders/search").method(HttpMethod.POST)
+                .pathItem(new PathItem().post(searchOp))
+                .openApi(new OpenAPI())
+                .build();
+
+        linter.fuzz(createData);
+        linter.fuzz(searchData);
+
+        Mockito.verify(testCaseListener).reportResultInfo(Mockito.any(), Mockito.eq(createData),
+                Mockito.eq("Operation satisfies idempotency and PATCH semantics"));
+        Mockito.verify(testCaseListener).reportResultInfo(Mockito.any(), Mockito.eq(searchData),
+                Mockito.eq("Operation satisfies idempotency and PATCH semantics"));
+    }
+
+    @Test
+    void shouldWarnOnCreatingPostMissingIdempotencyAndOnCustomConfiguredHeader() {
+        Operation createOp = new Operation()
+                .operationId("createUser")
+                .responses(new ApiResponses().addApiResponse("201", new ApiResponse().description("Created")));
+        FuzzingData data = FuzzingData.builder()
+                .path("/users").method(HttpMethod.POST)
+                .pathItem(new PathItem().post(createOp))
+                .openApi(new OpenAPI())
+                .build();
+
+        ReflectionTestUtils.setField(namingArguments, "idempotencyHeader", "X-XE-IdempotencyKey");
+        linter.fuzz(data);
+
+        Mockito.verify(testCaseListener).reportResultWarn(
+                Mockito.any(), Mockito.eq(data),
+                Mockito.eq("Idempotency or PATCH semantic issues detected"),
+                Mockito.contains("X-XE-IdempotencyKey"));
+    }
+
+    @Test
+    void shouldWarnWhenIdempotentPostMissingConflictCodeOrUsesNonStringSchema() {
+        Operation op = new Operation()
+                .operationId("createPayment")
+                .addParametersItem(new Parameter().name("X-XE-IdempotencyKey").in("header").schema(new Schema<>().type("integer")))
+                .responses(new ApiResponses().addApiResponse("201", new ApiResponse().description("Created")));
+        FuzzingData data = FuzzingData.builder()
+                .path("/payments").method(HttpMethod.POST)
+                .pathItem(new PathItem().post(op))
+                .openApi(new OpenAPI())
+                .build();
+
+        linter.fuzz(data);
+
+        Mockito.verify(testCaseListener).reportResultWarn(
+                Mockito.any(), Mockito.eq(data),
+                Mockito.eq("Idempotency or PATCH semantic issues detected"),
+                Mockito.argThat((String msg) -> msg.contains("409/422 conflict response")
+                        && msg.contains("should use type 'string' rather than 'integer'")));
+    }
+
+    @Test
+    void shouldValidatePatchSchemasForAllRequiredEmptyNoOpAndJsonPatch() {
+        Schema<?> allReq = new Schema<>().type("object")
+                .required(List.of("name", "email"))
+                .properties(Map.of("name", new Schema<>().type("string"), "email", new Schema<>().type("string")));
+        Schema<?> allOptNoMin = new Schema<>().type("object")
+                .properties(Map.of("name", new Schema<>().type("string"), "email", new Schema<>().type("string")));
+        Schema<?> goodPatch = new Schema<>().type("object")
+                .minProperties(1)
+                .properties(Map.of("name", new Schema<>().type("string"), "email", new Schema<>().type("string")));
+        Schema<?> nonArrayJsonPatch = new Schema<>().type("object");
+
+        OpenAPI openAPI = new OpenAPI().components(new Components()
+                .addSchemas("AllReq", allReq)
+                .addSchemas("AllOptNoMin", allOptNoMin)
+                .addSchemas("GoodPatch", goodPatch)
+                .addSchemas("NonArrayPatch", nonArrayJsonPatch));
+
+        Operation allReqOp = patchOp("application/json", "#/components/schemas/AllReq");
+        FuzzingData d1 = FuzzingData.builder().path("/users/{id}").method(HttpMethod.PATCH)
+                .pathItem(new PathItem().patch(allReqOp)).openApi(openAPI).build();
+        linter.fuzz(d1);
+        Mockito.verify(testCaseListener).reportResultWarn(Mockito.any(), Mockito.eq(d1),
+                Mockito.eq("Idempotency or PATCH semantic issues detected"),
+                Mockito.contains("marks all 2 properties as required"));
+
+        Operation optOp = patchOp("application/merge-patch+json", "#/components/schemas/AllOptNoMin");
+        FuzzingData d2 = FuzzingData.builder().path("/orders/{id}").method(HttpMethod.PATCH)
+                .pathItem(new PathItem().patch(optOp)).openApi(openAPI).build();
+        linter.fuzz(d2);
+        Mockito.verify(testCaseListener).reportResultWarn(Mockito.any(), Mockito.eq(d2),
+                Mockito.eq("Idempotency or PATCH semantic issues detected"),
+                Mockito.contains("without minProperties: 1"));
+
+        Operation jsonPatchOp = patchOp("application/json-patch+json", "#/components/schemas/NonArrayPatch");
+        FuzzingData d3 = FuzzingData.builder().path("/accounts/{id}").method(HttpMethod.PATCH)
+                .pathItem(new PathItem().patch(jsonPatchOp)).openApi(openAPI).build();
+        linter.fuzz(d3);
+        Mockito.verify(testCaseListener).reportResultWarn(Mockito.any(), Mockito.eq(d3),
+                Mockito.eq("Idempotency or PATCH semantic issues detected"),
+                Mockito.contains("RFC 6902"));
+
+        Operation goodOp = patchOp("application/json", "#/components/schemas/GoodPatch");
+        FuzzingData d4 = FuzzingData.builder().path("/profiles/{id}").method(HttpMethod.PATCH)
+                .pathItem(new PathItem().patch(goodOp)).openApi(openAPI).build();
+        linter.fuzz(d4);
+        Mockito.verify(testCaseListener).reportResultInfo(Mockito.any(), Mockito.eq(d4),
+                Mockito.eq("Operation satisfies idempotency and PATCH semantics"));
+    }
+
+    @Test
+    void shouldSkipNonPostPatchMethodsAndExposeMetadata() {
+        Assertions.assertThat(linter.skipForHttpMethods()).containsExactlyInAnyOrder(
+                HttpMethod.GET, HttpMethod.PUT, HttpMethod.DELETE, HttpMethod.HEAD, HttpMethod.TRACE);
+        Assertions.assertThat(linter).hasToString("IdempotencyAndPatchSemanticsLinter");
+        Assertions.assertThat(linter.description()).contains("idempotency").contains("PATCH");
+    }
+
+    private static Operation patchOp(String mediaType, String ref) {
+        return new Operation().requestBody(new RequestBody().content(
+                new Content().addMediaType(mediaType, new MediaType().schema(new Schema<>().$ref(ref)))));
+    }
+}

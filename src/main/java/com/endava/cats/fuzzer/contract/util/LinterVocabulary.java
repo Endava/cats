@@ -36,7 +36,11 @@ public abstract class LinterVocabulary {
     }
 
     public static boolean hasLocationHeader(Collection<String> headerNames) {
-        return headerNames != null && headerNames.stream().anyMatch("Location"::equalsIgnoreCase);
+        return hasHeader(headerNames, "Location");
+    }
+
+    public static boolean hasHeader(Collection<String> headerNames, String targetHeader) {
+        return headerNames != null && targetHeader != null && headerNames.stream().anyMatch(targetHeader::equalsIgnoreCase);
     }
 
     public static boolean isBinaryOrStreamContentType(String contentType) {
