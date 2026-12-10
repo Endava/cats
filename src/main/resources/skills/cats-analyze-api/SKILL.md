@@ -66,7 +66,7 @@ Reports total paths, operations, schemas, headers, parameters, response codes, c
 
 ---
 
-## 4. Audit Best Practices with 64 Contract Linters (`cats lint`)
+## 4. Audit Best Practices with 68 Contract Linters (`cats lint`)
 
 Run all contract linters (no network calls made):
 ```bash
