@@ -291,7 +291,7 @@ public class ListCommand implements Runnable, CommandLine.IExitCodeGenerator {
             List<PathListEntry.PathDetails> items = preserveExecutionOrder
                     ? pathListEntry.getPathDetailsList()
                     : pathListEntry.getPathDetailsList().stream().sorted().toList();
-            int pathWidth = Math.min(Math.max(items.stream().mapToInt(i -> i.getPath().length()).max().orElse(0), 12), 56);
+            int pathWidth = Math.clamp(items.stream().mapToInt(i -> i.getPath().length()).max().orElse(0), 12, 56);
             items.forEach(item -> logger.noFormat("  {} {}  {}",
                     AnsiUtils.dim("·"),
                     ("%-" + pathWidth + "s").formatted(item.getPath()),

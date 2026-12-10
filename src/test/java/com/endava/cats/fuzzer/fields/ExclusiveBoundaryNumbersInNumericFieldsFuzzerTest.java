@@ -15,6 +15,7 @@ import io.quarkus.test.junit.mockito.InjectSpy;
 import io.swagger.v3.oas.models.media.IntegerSchema;
 import io.swagger.v3.oas.models.media.NumberSchema;
 import io.swagger.v3.oas.models.media.Schema;
+import io.swagger.v3.oas.models.media.StringSchema;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -96,5 +97,14 @@ class ExclusiveBoundaryNumbersInNumericFieldsFuzzerTest {
 
         Assertions.assertThat(ExclusiveBoundaryNumbersInNumericFieldsFuzzer.extractExcludedBoundaries(hugeInt))
                 .containsExactly(new java.math.BigInteger(minVal), new java.math.BigInteger(maxVal));
+    }
+
+    @Test
+    void shouldIgnoreInclusiveBoundsAndNonNumericSchemas() {
+        var inclusive = new NumberSchema().minimum(BigDecimal.ZERO).maximum(BigDecimal.TEN);
+        Assertions.assertThat(ExclusiveBoundaryNumbersInNumericFieldsFuzzer.extractExcludedBoundaries(inclusive)).isEmpty();
+        Assertions.assertThat(ExclusiveBoundaryNumbersInNumericFieldsFuzzer.extractExcludedBoundaries(new StringSchema()))
+                .isEmpty();
+        Assertions.assertThat(ExclusiveBoundaryNumbersInNumericFieldsFuzzer.extractExcludedBoundaries(null)).isEmpty();
     }
 }

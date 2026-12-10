@@ -291,7 +291,7 @@ public class ReportingArguments {
             }
             String[] log = logLine.strip().trim().split(":", -1);
             String pkg = log.length == 1 ? "com.endava.cats" : log[0];
-            String level = log.length == 1 ? log[0] : log[1];
+            String level = log[log.length == 1 ? 0 : 1];
             CatsUtil.setLogLevel(pkg, level);
         }
     }

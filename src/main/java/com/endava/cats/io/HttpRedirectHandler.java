@@ -162,9 +162,8 @@ public final class HttpRedirectHandler {
     private static TargetDecision resolveAllowedTarget(HttpUrl currentUrl, String rawLocation) {
         HttpUrl resolved = currentUrl.resolve(rawLocation);
         if (resolved == null) {
-            return hasNonHttpScheme(rawLocation)
-                    ? new TargetDecision(null, RedirectStopReason.CROSS_ORIGIN_BLOCKED)
-                    : new TargetDecision(null, RedirectStopReason.NONE);
+            return new TargetDecision(null, hasNonHttpScheme(rawLocation)
+                    ? RedirectStopReason.CROSS_ORIGIN_BLOCKED : RedirectStopReason.NONE);
         }
         RedirectStopReason policyResult = evaluateOriginPolicy(currentUrl, resolved);
         return policyResult == RedirectStopReason.NONE

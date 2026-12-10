@@ -4,7 +4,19 @@ import com.endava.cats.openapi.diff.SpecDiffModels.ChangeType;
 import com.endava.cats.openapi.diff.SpecDiffModels.SpecDiffResult;
 import com.endava.cats.util.OpenApiUtils;
 import io.quarkus.test.junit.QuarkusTest;
+import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.OpenAPI;
+import io.swagger.v3.oas.models.Operation;
+import io.swagger.v3.oas.models.PathItem;
+import io.swagger.v3.oas.models.examples.Example;
+import io.swagger.v3.oas.models.headers.Header;
+import io.swagger.v3.oas.models.media.Content;
+import io.swagger.v3.oas.models.media.MediaType;
+import io.swagger.v3.oas.models.media.StringSchema;
+import io.swagger.v3.oas.models.parameters.Parameter;
+import io.swagger.v3.oas.models.parameters.RequestBody;
+import io.swagger.v3.oas.models.responses.ApiResponse;
+import io.swagger.v3.oas.models.responses.ApiResponses;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 
@@ -45,6 +57,24 @@ class OpenApiSpecDiffTest {
         Assertions.assertThat(diff.hasChanges()).isFalse();
         Assertions.assertThat(diff.hasBreakingChanges()).isFalse();
         Assertions.assertThat(diff.toSummary(java.util.List.of()).changedOperations()).isZero();
+    }
+
+    @Test
+    void shouldDistinguishAbsentResponsesFromAnExplicitlyEmptyResponseMap() {
+        OpenAPI base = new OpenAPI().path("/health", new PathItem().get(new Operation().responses(
+                new ApiResponses().addApiResponse("200", new ApiResponse().description("OK")))));
+        Operation targetOperation = new Operation();
+        OpenAPI target = new OpenAPI().path("/health", new PathItem().get(targetOperation));
+
+        SpecDiffResult absent = OpenApiSpecDiff.diff("base.yml", base, target);
+        Assertions.assertThat(absent.modified()).singleElement()
+                .satisfies(change -> Assertions.assertThat(change.changedFacets()).containsExactly("response:200"));
+        Assertions.assertThat(absent.breakingChanges()).isEmpty();
+
+        targetOperation.setResponses(new ApiResponses());
+        SpecDiffResult explicitlyEmpty = OpenApiSpecDiff.diff("base.yml", base, target);
+        Assertions.assertThat(explicitlyEmpty.breakingChanges()).singleElement()
+                .satisfies(change -> Assertions.assertThat(change.category()).isEqualTo("REMOVED_RESPONSE_STATUS"));
     }
 
     @Test
@@ -378,5 +408,67 @@ class OpenApiSpecDiffTest {
                 OpenApiUtils.readOpenApiFromContents(reordered31));
         Assertions.assertThat(diff.modified()).extracting(SpecDiffModels.OperationChange::displayName)
                 .containsExactly("POST /tags");
+    }
+
+    @Test
+    void shouldResolveReferencedResponseHeadersAndExamplesAndRequestBodies() {
+        OpenAPI before = specWithReusableComponents(false, "sample", false);
+        OpenAPI after = specWithReusableComponents(true, "revised", true);
+
+        SpecDiffResult diff = OpenApiSpecDiff.diff("base", before, after);
+
+        Assertions.assertThat(diff.modified()).singleElement().satisfies(change ->
+                Assertions.assertThat(change.changedFacets()).containsExactly("requestBody", "response:200"));
+        Assertions.assertThat(diff.breakingChanges()).extracting(SpecDiffModels.BreakingChange::category)
+                .containsExactly("NEW_REQUIRED_REQUEST_BODY");
+    }
+
+    @Test
+    void shouldClassifyAContractWithNoPathsAsAddingAllOperationsFromTheTarget() {
+        var target = new OpenAPI().path("/health", new PathItem().get(new Operation()));
+
+        SpecDiffResult diff = OpenApiSpecDiff.diff("empty", new OpenAPI(), target);
+
+        Assertions.assertThat(diff.added()).singleElement()
+                .satisfies(change -> Assertions.assertThat(change.displayName()).isEqualTo("GET /health"));
+        Assertions.assertThat(diff.breakingChanges()).isEmpty();
+    }
+
+    @Test
+    void shouldDetectChangesToAPathLevelReferencedParameter() {
+        OpenAPI before = specWithReusableParameter(false);
+        OpenAPI after = specWithReusableParameter(true);
+
+        SpecDiffResult diff = OpenApiSpecDiff.diff("base", before, after);
+
+        Assertions.assertThat(diff.modified()).singleElement().satisfies(change ->
+                Assertions.assertThat(change.changedFacets()).containsExactly("queryParam:locale"));
+        Assertions.assertThat(diff.breakingChanges()).extracting(SpecDiffModels.BreakingChange::category)
+                .containsExactly("NEW_REQUIRED_PARAMETER");
+    }
+
+    private static OpenAPI specWithReusableParameter(boolean required) {
+        var parameter = new Parameter().name("locale").in("query").required(required).schema(new StringSchema());
+        return new OpenAPI().components(new Components().addParameters("Locale", parameter))
+                .path("/example", new PathItem().get(new Operation())
+                        .addParametersItem(new Parameter().$ref("#/components/parameters/Locale")));
+    }
+
+    private static OpenAPI specWithReusableComponents(boolean requiredHeader, String exampleValue, boolean requiredBody) {
+        var media = new MediaType().schema(new StringSchema())
+                .addExamples("example", new Example().$ref("#/components/examples/Sample"))
+                .addExamples("inline", new Example().value("unchanged"));
+        var components = new Components()
+                .addRequestBodies("Input", new RequestBody().required(requiredBody)
+                        .content(new Content().addMediaType("text/plain", new MediaType().schema(new StringSchema()))))
+                .addResponses("Output", new ApiResponse()
+                        .addHeaderObject("X-Example", new Header().$ref("#/components/headers/ExampleHeader"))
+                        .addHeaderObject("X-Inline", new Header().schema(new StringSchema()))
+                        .content(new Content().addMediaType("text/plain", media)))
+                .addHeaders("ExampleHeader", new Header().required(requiredHeader).schema(new StringSchema()))
+                .addExamples("Sample", new Example().value(exampleValue));
+        var operation = new Operation().requestBody(new RequestBody().$ref("#/components/requestBodies/Input"))
+                .responses(new ApiResponses().addApiResponse("200", new ApiResponse().$ref("#/components/responses/Output")));
+        return new OpenAPI().components(components).path("/example", new PathItem().post(operation));
     }
 }

@@ -85,5 +85,10 @@ class NullElementsInArrayFieldsFuzzerTest {
         nullElementsInArrayFieldsFuzzer.fuzz(data);
         Mockito.verify(testCaseListener, Mockito.times(2))
                 .reportResult(Mockito.any(), Mockito.eq(data), Mockito.any(), Mockito.eq(ResponseCodeFamilyPredefined.FOURXX));
+
+        Mockito.when(data.getRequestPropertyTypes()).thenReturn(Map.of("arrayField", new ArraySchema()));
+        nullElementsInArrayFieldsFuzzer.fuzz(data);
+        Mockito.verify(testCaseListener, Mockito.times(3))
+                .reportResult(Mockito.any(), Mockito.eq(data), Mockito.any(), Mockito.eq(ResponseCodeFamilyPredefined.FOURXX));
     }
 }

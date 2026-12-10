@@ -451,4 +451,12 @@ class StringGeneratorTest {
 
         Assertions.assertThat(generated).matches(azurePasswordRegex);
     }
+
+    @Test
+    void shouldRemoveOnlyActualLookaroundAssertionsWhenPreparingFallbackRegex() {
+        Assertions.assertThat(StringGenerator.stripLookaroundAssertions("(?i)[a-z]{3}")).isEqualTo("(?i)[a-z]{3}");
+        Assertions.assertThat(StringGenerator.stripLookaroundAssertions("a(?=b)(?<!c)b(?!d)"))
+                .isEqualTo("ab");
+        Assertions.assertThat(StringGenerator.stripLookaroundAssertions(null)).isNull();
+    }
 }

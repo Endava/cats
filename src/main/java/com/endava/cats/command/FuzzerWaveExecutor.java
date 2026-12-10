@@ -122,7 +122,7 @@ final class FuzzerWaveExecutor {
             this.filteredFuzzingData = fuzzingDataList.stream()
                     .filter(fuzzingData -> command.filterArguments.isHttpMethodSupplied(fuzzingData.getMethod()))
                     .filter(fuzzingData -> command.processingArguments.matchesXxxSelection(fuzzingData.getPayload()))
-                    .filter(fuzzingData -> isOperationInSpecDiffScope(fuzzingData, pathKey))
+                    .filter(this::isOperationInSpecDiffScope)
                     .toList();
             this.deferredDisruptiveData = deferDisruptiveOperations
                     ? filteredFuzzingData.stream().filter(DisruptiveOperationClassifier::isDisruptive).toList()
@@ -133,7 +133,24 @@ final class FuzzerWaveExecutor {
             Set<HttpMethod> allHttpMethodsFromFuzzingData = filteredFuzzingData.stream()
                     .map(FuzzingData::getMethod)
                     .collect(Collectors.toSet());
-            this.fuzzersToRun = resolveFuzzersForPreparedPath(allHttpMethodsFromFuzzingData, pathKey);
+            this.fuzzersToRun = resolveFuzzers(allHttpMethodsFromFuzzingData);
+        }
+
+        private boolean isOperationInSpecDiffScope(FuzzingData data) {
+            return specDiffScope == null || specDiffScope.shouldIncludeOperation(data.getMethod(), pathKey);
+        }
+
+        private List<Fuzzer> resolveFuzzers(Set<HttpMethod> methods) {
+            List<Fuzzer> configured = command.filterArguments.filterOutFuzzersNotMatchingHttpMethodsAndPath(methods, pathKey);
+            if (specDiffScope == null || !specDiffScope.isSeedOnlyProducerPath(pathKey)) {
+                return configured;
+            }
+            List<Fuzzer> existingSeeds = seedFuzzers(configured);
+            if (!existingSeeds.isEmpty()) {
+                return configured;
+            }
+            List<Fuzzer> fallbackSeeds = seedFuzzers(command.filterArguments.getAllRegisteredFuzzers());
+            return fallbackSeeds.isEmpty() ? configured : fallbackSeeds;
         }
 
         List<FuzzingData> filteredFuzzingData() {
@@ -229,22 +246,7 @@ final class FuzzerWaveExecutor {
         }
 
         if (!reuseResources || command.filterArguments.isDryRun() || isSinglePassMode()) {
-            try {
-                for (PreparedPath path : preparedPaths) {
-                    CatsExecutionCancelledException.check();
-                    fuzzPreparedPath(path);
-                }
-                runRunCompletedSecondPhaseFuzzers(preparedPaths, false);
-                if (!command.filterArguments.isLinting() && specDiffScope == null) {
-                    inferredPathWaveExecutor.runWave(openAPI, suppliedPaths, totalPhasedWaves());
-                }
-                runDeferredHappyPathDeletes();
-                runContinuousRandomUntilTimeLimit(preparedPaths);
-            } finally {
-                if (command.randomFuzzer != null) {
-                    command.randomFuzzer.setMultipleOperationsInScope(false);
-                }
-            }
+            runSinglePass(preparedPaths, openAPI, suppliedPaths);
             return;
         }
 
@@ -268,6 +270,25 @@ final class FuzzerWaveExecutor {
             boolean disruptiveAlreadyRan = deferredDisruptiveRan;
             runWithinCleanupGrace(() -> runLimitReachedCleanup(preparedPaths, binaryAlreadyRan, disruptiveAlreadyRan));
             throw e;
+        } finally {
+            if (command.randomFuzzer != null) {
+                command.randomFuzzer.setMultipleOperationsInScope(false);
+            }
+        }
+    }
+
+    private void runSinglePass(List<PreparedPath> preparedPaths, OpenAPI openAPI, List<String> suppliedPaths) {
+        try {
+            for (PreparedPath path : preparedPaths) {
+                CatsExecutionCancelledException.check();
+                fuzzPreparedPath(path);
+            }
+            runRunCompletedSecondPhaseFuzzers(preparedPaths, false);
+            if (!command.filterArguments.isLinting() && specDiffScope == null) {
+                inferredPathWaveExecutor.runWave(openAPI, suppliedPaths, totalPhasedWaves());
+            }
+            runDeferredHappyPathDeletes();
+            runContinuousRandomUntilTimeLimit(preparedPaths);
         } finally {
             if (command.randomFuzzer != null) {
                 command.randomFuzzer.setMultipleOperationsInScope(false);
@@ -317,16 +338,14 @@ final class FuzzerWaveExecutor {
             CatsExecutionCancelledException.check();
             if (!suppliedPaths.contains(entry.getKey())) {
                 logger.skip("Skipping path {}", entry.getKey());
-                continue;
-            }
-            if (specDiffScope != null && !specDiffScope.isPathInScope(entry.getKey())) {
+            } else if (specDiffScope != null && !specDiffScope.isPathInScope(entry.getKey())) {
                 logger.skip("Skipping unchanged path {} (--changedSince)", entry.getKey());
-                continue;
+            } else {
+                boolean binaryStreamOnly = entry.getValue().getGet() != null &&
+                        entry.getValue().readOperationsMap().size() == 1 &&
+                        isBinaryStreamOnlyResponse(entry.getValue().getGet());
+                preparedPaths.add(new PreparedPath(entry.getKey(), entry.getValue(), openAPI, binaryStreamOnly, deferDisruptive));
             }
-            boolean binaryStreamOnly = entry.getValue().getGet() != null &&
-                    entry.getValue().readOperationsMap().size() == 1 &&
-                    isBinaryStreamOnlyResponse(entry.getValue().getGet());
-            preparedPaths.add(new PreparedPath(entry.getKey(), entry.getValue(), openAPI, binaryStreamOnly, deferDisruptive));
         }
         return preparedPaths;
     }
@@ -1005,10 +1024,6 @@ final class FuzzerWaveExecutor {
                 data -> data.getPayloadFormat().name(), fuzzer.toString());
     }
 
-    private boolean isOperationInSpecDiffScope(FuzzingData data, String pathKey) {
-        return specDiffScope == null || specDiffScope.shouldIncludeOperation(data.getMethod(), pathKey);
-    }
-
     private boolean isSeedOnlyOperation(FuzzingData data) {
         return specDiffScope != null && data != null
                 && specDiffScope.isSeedOnlyOperation(data.getMethod(), data.getContractPath() != null ? data.getContractPath() : data.getPath());
@@ -1019,18 +1034,5 @@ final class FuzzerWaveExecutor {
             return fuzzingData;
         }
         return fuzzingData.stream().filter(data -> !isSeedOnlyOperation(data)).toList();
-    }
-
-    private List<Fuzzer> resolveFuzzersForPreparedPath(Set<HttpMethod> methods, String pathKey) {
-        List<Fuzzer> configured = command.filterArguments.filterOutFuzzersNotMatchingHttpMethodsAndPath(methods, pathKey);
-        if (specDiffScope == null || !specDiffScope.isSeedOnlyProducerPath(pathKey)) {
-            return configured;
-        }
-        List<Fuzzer> existingSeeds = seedFuzzers(configured);
-        if (!existingSeeds.isEmpty()) {
-            return configured;
-        }
-        List<Fuzzer> fallbackSeeds = seedFuzzers(command.filterArguments.getAllRegisteredFuzzers());
-        return fallbackSeeds.isEmpty() ? configured : fallbackSeeds;
     }
 }

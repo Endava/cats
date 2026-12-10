@@ -116,4 +116,17 @@ class SensitiveDataPolicyTest {
                 .doesNotContain("relSecret")
                 .contains("/oauth/cb#", "state=keep");
     }
+
+    @Test
+    void shouldRegisterReplayPlaceholdersForFragmentSecretsWithoutMaskingOrdinaryAnchors() {
+        ReportingArguments options = new ReportingArguments();
+        String masked = SensitiveDataPolicy.maskUrl(
+                "https://example.test/oauth#broken&access_token=secret-fragment&tab=summary", options);
+
+        assertThat(masked).contains("#broken", "access_token=$$ACCESS_TOKEN", "tab=summary")
+                .doesNotContain("secret-fragment");
+        assertThat(options.getReplayEnvironmentVariables()).containsExactly("ACCESS_TOKEN");
+        assertThat(SensitiveDataPolicy.maskUrlForDisplay("https://example.test/page#overview", options))
+                .endsWith("#overview");
+    }
 }

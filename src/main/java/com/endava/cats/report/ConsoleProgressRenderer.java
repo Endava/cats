@@ -487,7 +487,7 @@ final class ConsoleProgressRenderer {
             ConsoleUtils.emptyLine();
         }
         int maxPathWidth = observedPathIndices.keySet().stream().mapToInt(String::length).max().orElse(0);
-        int columnWidth = Math.min(Math.max(maxPathWidth, 12), Math.max(ConsoleUtils.getTerminalWidth() - 28, 12));
+        int columnWidth = Math.clamp(maxPathWidth, 12, Math.max(ConsoleUtils.getTerminalWidth() - 28, 12));
         observedPathIndices.keySet().forEach(path -> ConsoleUtils.renderLine(
                 "  %s  %s %s".formatted(
                         padRight(truncatePath(path, columnWidth), columnWidth),

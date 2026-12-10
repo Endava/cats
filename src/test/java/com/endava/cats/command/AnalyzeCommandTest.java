@@ -95,4 +95,16 @@ class AnalyzeCommandTest {
         Assertions.assertThat(sparseReport.orphanPathParameters()).isNotEmpty();
         Assertions.assertThat(sparseReport.recommendations()).hasSizeGreaterThanOrEqualTo(3);
     }
+
+    @Test
+    void shouldReturnUsageWhenChangedSinceBaseIsMissing() {
+        AnalyzeCommand command = new AnalyzeCommand();
+        command.contract = "src/test/resources/openapi.yml";
+        command.changedSince = "src/test/resources/nonexistent-base.yml";
+
+        command.run();
+
+        Assertions.assertThat(command.getExitCode()).isEqualTo(CatsExitCode.USAGE);
+        Assertions.assertThat(command.getLastReport()).isNull();
+    }
 }

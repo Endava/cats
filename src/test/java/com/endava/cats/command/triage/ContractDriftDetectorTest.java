@@ -266,6 +266,49 @@ class ContractDriftDetectorTest {
         Assertions.assertThat(YAML_MAPPER.readTree(recheck.renderPatch()).get("actions")).isEmpty();
     }
 
+    @Test
+    void shouldMergeCompatibleObservationsAcrossWildcardResponsesAndLeaveMixedFieldsUntyped() throws Exception {
+        OpenAPI spec = OpenApiUtils.readOpenApiFromContents("""
+                openapi: 3.0.3
+                info: { title: Items, version: "1.0" }
+                paths:
+                  /items:
+                    get:
+                      responses:
+                        '2XX':
+                          description: OK
+                          content:
+                            application/json:
+                              schema:
+                                type: object
+                                properties:
+                                  id: { type: integer }
+                        default: { description: Error }
+                """);
+        ContractDriftDetector detector = new ContractDriftDetector(spec, true);
+        detector.observe(testCaseWithResponse("/items", "GET", 201, null,
+                """
+                {"id":1,"total":3,"mixed":5,"maybe":null,"object":{},"list":[],"stable":false}
+                """));
+        detector.observe(testCaseWithResponse("/items", "GET", 202, null,
+                """
+                {"id":2,"total":3.5,"mixed":"unknown","maybe":"later","stable":true}
+                """));
+
+        JsonNode actions = YAML_MAPPER.readTree(detector.renderPatch()).get("actions");
+
+        Assertions.assertThat(actions).hasSize(1);
+        JsonNode action = actions.get(0);
+        Assertions.assertThat(action.get("target").asText()).contains("responses['2XX']");
+        JsonNode update = action.get("update");
+        Assertions.assertThat(update.at("/total/type").asText()).isEqualTo("number");
+        Assertions.assertThat(update.at("/object/type").asText()).isEqualTo("object");
+        Assertions.assertThat(update.at("/list/type").asText()).isEqualTo("array");
+        Assertions.assertThat(update.at("/stable/type").asText()).isEqualTo("boolean");
+        Assertions.assertThat(update.get("mixed").isEmpty()).isTrue();
+        Assertions.assertThat(update.get("maybe").isEmpty()).isTrue();
+    }
+
     private static TriageTestCase testCaseWithResponse(String path, String method, int status, String contentType, String body) {
         CatsTestCase tc = new CatsTestCase();
         tc.setTestId("Test 1");

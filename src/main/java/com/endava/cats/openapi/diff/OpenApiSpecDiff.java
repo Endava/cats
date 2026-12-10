@@ -124,9 +124,11 @@ public final class OpenApiSpecDiff {
             changedFacets.add("requestBody");
         }
 
-        ApiResponses baseResponses = resolveResponses(baseApi, baseOp.operation().getResponses());
-        ApiResponses targetResponses = resolveResponses(targetApi, targetOp.operation().getResponses());
-        diffResponses(baseApi, targetApi, baseResponses, targetResponses, referencedSchemas, changedFacets);
+        ApiResponses baseResponses = baseOp.operation().getResponses();
+        ApiResponses targetResponses = targetOp.operation().getResponses();
+        ApiResponses resolvedBaseResponses = resolveResponses(baseApi, baseResponses);
+        ApiResponses resolvedTargetResponses = resolveResponses(targetApi, targetResponses);
+        diffResponses(baseApi, targetApi, resolvedBaseResponses, resolvedTargetResponses, referencedSchemas, changedFacets);
 
         if (!fingerprintSecurity(baseApi, baseOp.operation()).equals(fingerprintSecurity(targetApi, targetOp.operation()))) {
             changedFacets.add("security");
@@ -136,7 +138,10 @@ public final class OpenApiSpecDiff {
         var pair = new BreakingChangeDetector.OperationPair(baseApi, targetApi, targetOp.method(), targetOp.rawPath());
         BreakingChangeDetector.detectParameterBreaks(pair, baseParams, targetParams, breakingChanges);
         BreakingChangeDetector.detectRequestBodyBreaks(pair, baseBody, targetBody, breakingChanges);
-        BreakingChangeDetector.detectResponseBreaks(pair, baseResponses, targetResponses, breakingChanges);
+        // An absent responses section describes no response contract to compare.
+        if (baseResponses != null && targetResponses != null) {
+            BreakingChangeDetector.detectResponseBreaks(pair, resolvedBaseResponses, resolvedTargetResponses, breakingChanges);
+        }
 
         ChangeType type = changedFacets.isEmpty() ? ChangeType.UNCHANGED : ChangeType.MODIFIED;
         changes.add(new OperationChange(targetOp.method(), targetOp.rawPath(), type, List.copyOf(changedFacets)));
@@ -243,11 +248,10 @@ public final class OpenApiSpecDiff {
     }
 
     private static ApiResponses resolveResponses(OpenAPI api, ApiResponses responses) {
-        if (responses == null) {
-            return null;
-        }
         ApiResponses resolved = new ApiResponses();
-        responses.forEach((code, resp) -> resolved.addApiResponse(code, resolveApiResponse(api, resp)));
+        if (responses != null) {
+            responses.forEach((code, resp) -> resolved.addApiResponse(code, resolveApiResponse(api, resp)));
+        }
         return resolved;
     }
 
@@ -263,16 +267,11 @@ public final class OpenApiSpecDiff {
     private static void diffResponses(OpenAPI baseApi, OpenAPI targetApi,
                                       ApiResponses baseResponses, ApiResponses targetResponses,
                                       Set<String> referencedSchemas, Set<String> changedFacets) {
-        Set<String> allCodes = new TreeSet<>();
-        if (baseResponses != null) {
-            allCodes.addAll(baseResponses.keySet());
-        }
-        if (targetResponses != null) {
-            allCodes.addAll(targetResponses.keySet());
-        }
+        Set<String> allCodes = new TreeSet<>(baseResponses.keySet());
+        allCodes.addAll(targetResponses.keySet());
         for (String code : allCodes) {
-            ApiResponse baseResp = baseResponses != null ? baseResponses.get(code) : null;
-            ApiResponse targetResp = targetResponses != null ? targetResponses.get(code) : null;
+            ApiResponse baseResp = baseResponses.get(code);
+            ApiResponse targetResp = targetResponses.get(code);
             if (!fingerprintResponse(baseApi, baseResp, referencedSchemas)
                     .equals(fingerprintResponse(targetApi, targetResp, referencedSchemas))) {
                 changedFacets.add("response:" + code);

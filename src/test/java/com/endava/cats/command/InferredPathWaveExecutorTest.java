@@ -133,6 +133,16 @@ class InferredPathWaveExecutorTest {
     }
 
     @Test
+    void shouldAvoidSendingRequestsForInferredPathsInDryRun() {
+        Mockito.when(filterArguments.isDryRun()).thenReturn(true);
+
+        executor.runWave(parse(ROUTES_SPEC), List.of("/routes/{routeOwner}/rules/{ruleId}"), 5);
+
+        Mockito.verifyNoInteractions(serviceCaller);
+        Assertions.assertThat(capturedEvents).anyMatch(CatsExecutionEvent.WaveStarted.class::isInstance);
+    }
+
+    @Test
     void shouldDetectConfirmedUndocumented2xxPathRunFollowUpsAndExportWfc310() {
         OpenAPI openAPI = parse(ROUTES_SPEC);
         BypassAuthenticationFuzzer bypassAuth = Mockito.mock(BypassAuthenticationFuzzer.class);

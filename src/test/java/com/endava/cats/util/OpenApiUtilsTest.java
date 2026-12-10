@@ -463,4 +463,32 @@ class OpenApiUtilsTest {
                 .isEqualTo("integer");
     }
 
+    @Test
+    void shouldExtractOnlyLocalResponseComponentReferencesAndDeclaredSchemaNames(@TempDir Path tempDir)
+            throws Exception {
+        Path spec = Files.writeString(tempDir.resolve("helpers.json"), """
+                {
+                  "paths": {
+                    "/ignored": null,
+                    "/items": {"GET": {"responses": {
+                      "200": {"$ref":"#/components/responses/Items"},
+                      "201": {"$ref":"shared.json#/components/responses/Items"},
+                      "204": {"description":"No Content"}
+                    }}}
+                  },
+                  "components": {"schemas": {"Item":{"type":"object"},"Name":{"type":"string"}}}
+                }
+                """);
+
+        Assertions.assertThat(OpenApiUtils.readComponentResponseRefs(spec.toString()))
+                .containsOnlyKeys(String.join("\0", "/items", "get", "200")).containsValue("Items");
+        Assertions.assertThat(OpenApiUtils.readDeclaredComponentSchemas(spec.toString()))
+                .containsExactlyInAnyOrder("Item", "Name");
+
+        String missing = tempDir.resolve("missing.yml").toString();
+        Assertions.assertThat(OpenApiUtils.readComponentResponseRefs(missing)).isEmpty();
+        Assertions.assertThat(OpenApiUtils.readDeclaredComponentSchemas(missing)).isEmpty();
+        Assertions.assertThat(OpenApiUtils.readComponentResponseRefs(null)).isEmpty();
+        Assertions.assertThat(OpenApiUtils.readDeclaredComponentSchemas("https://example.test/api.yml")).isEmpty();
+    }
 }

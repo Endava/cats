@@ -233,9 +233,10 @@ final class JsonVolatilityDiff {
 
     private static String unescapeBracketKey(String escaped) {
         StringBuilder out = new StringBuilder(escaped.length());
-        for (int i = 0; i < escaped.length(); i++) {
-            char ch = escaped.charAt(i);
-            out.append(ch == '\\' && i + 1 < escaped.length() ? escaped.charAt(++i) : ch);
+        int i = 0;
+        while (i < escaped.length()) {
+            char ch = escaped.charAt(i++);
+            out.append(ch == '\\' && i < escaped.length() ? escaped.charAt(i++) : ch);
         }
         return out.toString();
     }
@@ -263,12 +264,12 @@ final class JsonVolatilityDiff {
             collectLeafPaths(path, first, ctx.equal());
             return;
         }
-        if (first instanceof JsonSnapshot.Obj firstObj && second instanceof JsonSnapshot.Obj secondObj) {
-            diffObjects(path, firstObj, secondObj, ctx);
-        } else if (first instanceof JsonSnapshot.Arr firstArr && second instanceof JsonSnapshot.Arr secondArr) {
-            diffArrays(path, firstArr, secondArr, ctx);
-        } else {
-            diffMismatchedNodes(path, first, second, ctx);
+        switch (first) {
+            case JsonSnapshot.Obj firstObj when second instanceof JsonSnapshot.Obj secondObj ->
+                    diffObjects(path, firstObj, secondObj, ctx);
+            case JsonSnapshot.Arr firstArr when second instanceof JsonSnapshot.Arr secondArr ->
+                    diffArrays(path, firstArr, secondArr, ctx);
+            default -> diffMismatchedNodes(path, first, second, ctx);
         }
     }
 

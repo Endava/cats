@@ -51,30 +51,7 @@ final class CatsTuiDetailFormatter {
         lines.add("Payload:");
         appendMultiline(lines, test.request().payload(), terminalColumns);
         lines.add("");
-        lines.add("RESPONSE");
-        lines.add("HTTP Response Code: %d    Response Time: %dms".formatted(
-                test.response().responseCode(), test.response().responseTimeInMs()));
-        lines.add("Content Type: %s    Content Length: %d bytes".formatted(
-                safe(test.response().contentType()), test.response().contentLengthInBytes()));
-        if (test.response().bodyTruncated()) {
-            String declaredLength = test.response().declaredContentLength() < 0
-                    ? "unknown" : test.response().declaredContentLength() + " bytes";
-            lines.add("Response body truncated    Declared Content Length: " + declaredLength);
-        }
-        if (test.response().redirectStopReason() != null && !test.response().redirectStopReason().isBlank()) {
-            add(lines, "Redirect Status", test.response().redirectStopReason(), terminalColumns);
-        }
-        if (test.response().redirectChain() != null && !test.response().redirectChain().isEmpty()) {
-            lines.add("Redirects Followed:");
-            test.response().redirectChain().forEach(hop -> appendWrappedLine(lines, "  " + safe(hop), terminalColumns));
-        }
-        lines.add("Number of Words: %d    Number of Lines: %d".formatted(
-                test.response().numberOfWords(), test.response().numberOfLines()));
-        lines.add("Headers:");
-        test.response().headers().forEach(header -> appendWrappedLine(lines,
-                "  " + safe(header.name()) + ": " + safe(header.value()), terminalColumns));
-        lines.add("Body:");
-        appendMultiline(lines, test.response().body(), terminalColumns);
+        appendResponse(lines, test.response(), terminalColumns);
         lines.add("");
         add(lines, "CATS Replay", test.replayCommand(), terminalColumns);
         if (test.curlCommand() != null && !test.curlCommand().isBlank()) {
@@ -82,6 +59,34 @@ final class CatsTuiDetailFormatter {
             appendMultiline(lines, test.curlCommand(), terminalColumns);
         }
         return List.copyOf(lines);
+    }
+
+    private static void appendResponse(List<String> lines, TestResultSnapshot.ResponseSnapshot response,
+                                       int terminalColumns) {
+        lines.add("RESPONSE");
+        lines.add("HTTP Response Code: %d    Response Time: %dms".formatted(
+                response.responseCode(), response.responseTimeInMs()));
+        lines.add("Content Type: %s    Content Length: %d bytes".formatted(
+                safe(response.contentType()), response.contentLengthInBytes()));
+        if (response.bodyTruncated()) {
+            String declaredLength = response.declaredContentLength() < 0
+                    ? "unknown" : response.declaredContentLength() + " bytes";
+            lines.add("Response body truncated    Declared Content Length: " + declaredLength);
+        }
+        if (response.redirectStopReason() != null && !response.redirectStopReason().isBlank()) {
+            add(lines, "Redirect Status", response.redirectStopReason(), terminalColumns);
+        }
+        if (response.redirectChain() != null && !response.redirectChain().isEmpty()) {
+            lines.add("Redirects Followed:");
+            response.redirectChain().forEach(hop -> appendWrappedLine(lines, "  " + safe(hop), terminalColumns));
+        }
+        lines.add("Number of Words: %d    Number of Lines: %d".formatted(
+                response.numberOfWords(), response.numberOfLines()));
+        lines.add("Headers:");
+        response.headers().forEach(header -> appendWrappedLine(lines,
+                "  " + safe(header.name()) + ": " + safe(header.value()), terminalColumns));
+        lines.add("Body:");
+        appendMultiline(lines, response.body(), terminalColumns);
     }
 
     private static void add(List<String> lines, String label, String value, int terminalColumns) {

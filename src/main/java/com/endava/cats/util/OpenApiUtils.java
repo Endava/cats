@@ -220,12 +220,9 @@ public abstract class OpenApiUtils {
             if (ref != null && ref.isTextual() && !ref.asText().startsWith("#")) {
                 return true;
             }
-            for (var entry : node.properties()) {
-                if (hasExternalRef(entry.getValue())) {
-                    return true;
-                }
-            }
-        } else if (node.isArray()) {
+            return node.properties().stream().anyMatch(entry -> hasExternalRef(entry.getValue()));
+        }
+        if (node.isArray()) {
             for (JsonNode item : node) {
                 if (hasExternalRef(item)) {
                     return true;

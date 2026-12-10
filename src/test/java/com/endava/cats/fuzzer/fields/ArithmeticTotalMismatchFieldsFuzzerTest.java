@@ -33,6 +33,15 @@ class ArithmeticTotalMismatchFieldsFuzzerTest {
     }
 
     @Test
+    void shouldSkipWhenThereIsNoPayloadToCompare() {
+        var data = FuzzingData.builder().path("/orders").method(HttpMethod.POST).payload("{}").build();
+
+        fuzzer.fuzz(data);
+
+        Mockito.verifyNoInteractions(simpleExecutor, testCaseListener);
+    }
+
+    @Test
     void shouldReportErrorWhen2xxResponseReflectsTamperedTotal() {
         FuzzingData data = FuzzingData.builder()
                 .path("/orders")

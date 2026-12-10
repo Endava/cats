@@ -4,6 +4,7 @@ import com.endava.cats.exception.CatsUsageException;
 import com.endava.cats.util.OpenApiUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import io.quarkus.test.junit.QuarkusTest;
 import io.swagger.v3.oas.models.OpenAPI;
@@ -11,6 +12,7 @@ import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.file.Files;
@@ -132,7 +134,8 @@ class OpenApiOverlayApplierTest {
         Assertions.assertThat(lenient.zeroMatchWarnings()).hasSize(1);
         Assertions.assertThat(lenient.zeroMatchWarnings().getFirst()).contains("action[0]", "/does-not-exist");
 
-        Assertions.assertThatThrownBy(() -> OpenApiOverlayApplier.apply(base, List.of(overlay.toFile()), true))
+        var overlays = List.of(overlay.toFile());
+        Assertions.assertThatThrownBy(() -> OpenApiOverlayApplier.apply(base, overlays, true))
                 .isInstanceOf(CatsUsageException.class)
                 .hasMessageContaining("action[0]")
                 .hasMessageContaining("/does-not-exist");
@@ -247,7 +250,8 @@ class OpenApiOverlayApplierTest {
                   - target: "$.paths['/target'].get.responses"
                     copy: "$.paths['/source'].get.responses"
                 """);
-        Assertions.assertThatThrownBy(() -> OpenApiOverlayApplier.apply(base, List.of(copyIn10.toFile()), true))
+        var overlays = List.of(copyIn10.toFile());
+        Assertions.assertThatThrownBy(() -> OpenApiOverlayApplier.apply(base, overlays, true))
                 .isInstanceOf(CatsUsageException.class)
                 .hasMessageContaining("1.1.x");
 
@@ -258,7 +262,8 @@ class OpenApiOverlayApplierTest {
                 actions:
                   - target: "$.info"
                 """);
-        Assertions.assertThatThrownBy(() -> OpenApiOverlayApplier.apply(base, List.of(emptyAction.toFile()), true))
+        var emptyOverlays = List.of(emptyAction.toFile());
+        Assertions.assertThatThrownBy(() -> OpenApiOverlayApplier.apply(base, emptyOverlays, true))
                 .isInstanceOf(CatsUsageException.class);
     }
 
@@ -305,7 +310,8 @@ class OpenApiOverlayApplierTest {
         Path bad = tempDir.resolve("bad.overlay.yml");
         Files.writeString(bad, overlayYaml);
 
-        Assertions.assertThatThrownBy(() -> OpenApiOverlayApplier.apply(base, List.of(bad.toFile()), false))
+        var overlays = List.of(bad.toFile());
+        Assertions.assertThatThrownBy(() -> OpenApiOverlayApplier.apply(base, overlays, false))
                 .isInstanceOf(CatsUsageException.class);
     }
 
@@ -369,5 +375,104 @@ class OpenApiOverlayApplierTest {
         OpenAPI upgraded = OpenApiUtils.readOpenApi(swagger20.toString(), List.of(overlay.toFile()), true);
         Assertions.assertThat(upgraded).isNotNull();
         Assertions.assertThat(upgraded.getPaths().get("/pets").getPost().getResponses()).containsKeys("201", "422");
+    }
+
+    @Test
+    void shouldApplyRootUpdatesAndReplaceIndividualArrayEntries() throws Exception {
+        JsonNode base = YAML_MAPPER.readTree("{info: {title: Before}, values: [old], keep: true}");
+        Path overlay = tempDir.resolve("root-and-array.yml");
+        Files.writeString(overlay, """
+                overlay: "1.1.0"
+                actions:
+                  - target: "$"
+                    update: {info: {title: After}}
+                  - target: "$.values[0]"
+                    update: replacement
+                  - target: "$.values"
+                    update: added
+                  - target: "$"
+                    remove: true
+                """);
+
+        OverlayApplyResult result = OpenApiOverlayApplier.apply(base, List.of(overlay.toFile()), true);
+
+        Assertions.assertThat(result.document()).isEqualTo(
+                YAML_MAPPER.readTree("{info: {title: After}, values: [replacement, added], keep: true}"));
+        Assertions.assertThat(result.targetsMatched()).isEqualTo(3);
+        Assertions.assertThat(base.at("/values/0").asText()).isEqualTo("old");
+    }
+
+    @Test
+    void shouldRequireExactlyOneCopySourceAndWarnWhenMissingInLenientMode() throws Exception {
+        JsonNode base = YAML_MAPPER.readTree("{source: [first, second], target: current}");
+        Path overlay = tempDir.resolve("copy-source.yml");
+        String action = """
+                overlay: "1.1.0"
+                actions:
+                  - target: "$.target"
+                    copy: "%s"
+                """;
+        Files.writeString(overlay, action.formatted("$.missing"));
+        var overlays = List.of(overlay.toFile());
+
+        OverlayApplyResult lenient = OpenApiOverlayApplier.apply(base, overlays, false);
+        Assertions.assertThat(lenient.document()).isEqualTo(base);
+        Assertions.assertThat(lenient.zeroMatchWarnings()).singleElement().asString().contains("source matched 0 nodes");
+        Assertions.assertThatThrownBy(() -> OpenApiOverlayApplier.apply(base, overlays, true))
+                .isInstanceOf(CatsUsageException.class).hasMessageContaining("source matched 0 nodes");
+
+        Files.writeString(overlay, action.formatted("$.source[*]"));
+        Assertions.assertThatThrownBy(() -> OpenApiOverlayApplier.apply(base, overlays, false))
+                .isInstanceOf(CatsUsageException.class).hasMessageContaining("expected a single node");
+    }
+
+    @Test
+    void shouldRequireObjectBaseAndResolveAnEmptyOverlayListWithoutCopyingIt() {
+        JsonNode base = JsonNodeFactory.instance.objectNode();
+        var nonObject = JsonNodeFactory.instance.arrayNode();
+        Assertions.assertThat(OpenApiOverlayApplier.apply(base, null, true).document()).isSameAs(base);
+        Assertions.assertThat(OpenApiOverlayApplier.apply(base, List.of(), true).actionsProcessed()).isZero();
+        Assertions.assertThatThrownBy(() -> OpenApiOverlayApplier.apply(null, null, true))
+                .isInstanceOf(CatsUsageException.class).hasMessageContaining("non-object OpenAPI document");
+        Assertions.assertThatThrownBy(() -> OpenApiOverlayApplier.apply(nonObject, null, true))
+                .isInstanceOf(CatsUsageException.class).hasMessageContaining("non-object OpenAPI document");
+        Assertions.assertThat(new OverlayApplyResult(base, 0, 0, 0, null).zeroMatchWarnings()).isEmpty();
+    }
+
+    @Test
+    void shouldReplaceRootWithScalarAndAppendAnArrayThroughALaterRootAction() throws Exception {
+        JsonNode base = YAML_MAPPER.readTree("{title: before}");
+        Path scalar = tempDir.resolve("scalar.json");
+        Files.writeString(scalar, """
+                {"overlay":"1.1.0","actions":[{"target":"$","update":"done"}]}
+                """);
+        Path array = tempDir.resolve("array.json");
+        Files.writeString(array, """
+                {"overlay":"1.1.0","actions":[{"target":"$","update":["first"]},{"target":"$","update":["second"]}]}
+                """);
+
+        Assertions.assertThat(OpenApiOverlayApplier.apply(base, List.of(scalar.toFile()), true).document().asText())
+                .isEqualTo("done");
+        Assertions.assertThat(OpenApiOverlayApplier.apply(base, List.of(array.toFile()), true).document())
+                .isEqualTo(YAML_MAPPER.readTree("[first, second]"));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            [] | root must be a YAML/JSON object
+            overlay: [ | Failed to parse OpenAPI overlay
+            {overlay: 1.1, actions: []} | unsupported or missing
+            {overlay: '1.1.0', actions: [false]} | must be an object
+            {overlay: '1.1.0', actions: [{target: '', update: 1}]} | requires a non-empty string
+            {overlay: '1.1.0', actions: [{target: '$', copy: ''}]} | must be a non-empty JSONPath
+            {overlay: '1.1.0', actions: [{target: '$', copy: '$.info', update: {}}]} | cannot specify both
+            """)
+    void shouldExplainInvalidOverlayDocuments(String contents, String message) throws Exception {
+        JsonNode base = JsonNodeFactory.instance.objectNode();
+        Path overlay = Files.writeString(tempDir.resolve("invalid.yml"), "---\n" + contents);
+        var files = List.of(overlay.toFile());
+
+        Assertions.assertThatThrownBy(() -> OpenApiOverlayApplier.apply(base, files, true))
+                .isInstanceOf(CatsUsageException.class).hasMessageContaining(message);
     }
 }

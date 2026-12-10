@@ -14,9 +14,14 @@ import com.endava.cats.fuzzer.api.Fuzzer;
 import com.endava.cats.fuzzer.fields.OnlyRequiredFieldsFuzzer;
 import com.endava.cats.fuzzer.http.HappyPathFuzzer;
 import com.endava.cats.http.HttpMethod;
+import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.FuzzingData;
+import com.endava.cats.openapi.diff.SpecDiffModels.BreakingChange;
+import com.endava.cats.openapi.diff.SpecDiffModels.ChangeType;
+import com.endava.cats.openapi.diff.SpecDiffModels.OperationChange;
+import com.endava.cats.openapi.diff.SpecDiffModels.SpecDiffResult;
 import com.endava.cats.report.ExecutionStatisticsListener;
 import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.tui.event.CatsExecutionEventPublisher;
@@ -34,6 +39,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 @QuarkusTest
 class SpecDiffScopeTest {
@@ -455,5 +461,75 @@ class SpecDiffScopeTest {
         Assertions.assertThat(report.totalOperations()).isEqualTo(1);
         Assertions.assertThat(report.server5xx()).isZero();
         Assertions.assertThat(report.verdict()).isEqualTo("READY");
+    }
+
+    @Test
+    void shouldLogAddedModifiedRemovedAndSeedOnlyOperations() {
+        var added = new OperationChange("GET", "/new", ChangeType.ADDED, List.of());
+        var modified = new OperationChange("PUT", "/orders/{id}", ChangeType.MODIFIED, List.of("requestBody"));
+        var removed = new OperationChange("GET", "/old", ChangeType.REMOVED, List.of());
+        var breaking = new BreakingChange("GET", "/old", "REMOVED_OPERATION", "Operation removed");
+        var diff = new SpecDiffResult("base.yml", List.of(added, modified, removed), List.of(breaking));
+        var seeds = List.of("/orders");
+        var scope = new SpecDiffScope(diff, diff.changedOperationKeys(), diff.changedPaths(), Set.copyOf(seeds),
+                diff.toSummary(seeds));
+        PrettyLogger logger = Mockito.mock(PrettyLogger.class);
+
+        scope.logSummary(logger);
+
+        Mockito.verify(logger).info(Mockito.eq("  {}  {}"), Mockito.contains("Added"), Mockito.eq("GET /new"));
+        Mockito.verify(logger).info(Mockito.eq("  {}  {}"), Mockito.contains("Modified"), Mockito.eq("PUT /orders/{id}"));
+        Mockito.verify(logger).warning(Mockito.eq("  {}  {}"), Mockito.contains("Removed"), Mockito.eq("GET /old"));
+        Mockito.verify(logger).info(Mockito.eq("  {}  {}"), Mockito.contains("Seed-only"), Mockito.eq("/orders"));
+        Mockito.verify(logger).warning("Detected {} potential breaking contract {}:", 1, "change");
+        Mockito.verify(logger).warning(Mockito.eq("  {} {} {}  {}"), Mockito.contains("REMOVED_OPERATION"),
+                Mockito.eq("GET"), Mockito.eq("/old"), Mockito.eq("Operation removed"));
+        Assertions.assertThat(scope.isPathInScope("/orders")).isTrue();
+        Assertions.assertThat(scope.isPathInScope("/old")).isFalse();
+        Assertions.assertThat(scope.shouldIncludeOperation(HttpMethod.PUT, "/orders/{id}")).isTrue();
+        Assertions.assertThat(scope.shouldIncludeOperation(HttpMethod.GET, "/orders")).isTrue();
+        Assertions.assertThat(scope.shouldIncludeOperation(HttpMethod.PATCH, "/orders")).isFalse();
+        Assertions.assertThat(scope.shouldIncludeOperation(null, "/orders")).isFalse();
+        Assertions.assertThat(scope.isSeedOnlyOperation(HttpMethod.PUT, "/orders/{id}")).isFalse();
+    }
+
+    @Test
+    void shouldOmitEmptyChangeGroupsAndUsePluralForMultipleBreakingChanges() {
+        var breaks = List.of(new BreakingChange("GET", "/a", "REMOVED_OPERATION", "First"),
+                new BreakingChange("GET", "/b", "REMOVED_OPERATION", "Second"));
+        var diff = new SpecDiffResult("base.yml", List.of(), breaks);
+        var scope = new SpecDiffScope(diff, Set.of(), Set.of(), Set.of(), diff.toSummary(List.of()));
+        PrettyLogger logger = Mockito.mock(PrettyLogger.class);
+
+        scope.logSummary(logger);
+
+        Mockito.verify(logger, Mockito.never()).info(Mockito.anyString(), Mockito.any(), Mockito.any());
+        Mockito.verify(logger, Mockito.never()).warning(Mockito.eq("  {}  {}"), Mockito.any(), Mockito.any());
+        Mockito.verify(logger).warning("Detected {} potential breaking contract {}:", 2, "changes");
+    }
+
+    @Test
+    void shouldSeedAnUnchangedGetCollectionForAChangedChildOperation() {
+        String base = """
+                openapi: 3.0.3
+                info: { title: Inventory, version: "1.0" }
+                paths:
+                  /items:
+                    get:
+                      responses: { '200': { description: OK } }
+                  /items/{itemId}:
+                    put:
+                      parameters:
+                        - { in: path, name: itemId, required: true, schema: { type: string } }
+                      responses: { '200': { description: Updated } }
+                """;
+        String target = base.replace("'200': { description: Updated }", "'202': { description: Queued }");
+
+        var scope = SpecDiffScope.fromApis("base", OpenApiUtils.readOpenApiFromContents(base),
+                OpenApiUtils.readOpenApiFromContents(target));
+
+        Assertions.assertThat(scope.changedPaths()).containsExactly("/items/{itemId}");
+        Assertions.assertThat(scope.seedOnlyProducerPaths()).containsExactly("/items");
+        Assertions.assertThat(scope.isSeedOnlyOperation(HttpMethod.GET, "/items")).isTrue();
     }
 }

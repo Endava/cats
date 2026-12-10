@@ -148,8 +148,8 @@ final class JsonPersistentDiff {
     private static Map<String, Integer> primitiveMultiset(List<JsonSnapshot.SnapshotNode> elements) {
         Map<String, Integer> counts = new LinkedHashMap<>();
         for (JsonSnapshot.SnapshotNode node : elements) {
-            if (node instanceof JsonSnapshot.Primitive prim) {
-                counts.merge(prim.token(), 1, Integer::sum);
+            if (node instanceof JsonSnapshot.Primitive(String token)) {
+                counts.merge(token, 1, Integer::sum);
             }
         }
         return counts;
@@ -209,10 +209,9 @@ final class JsonPersistentDiff {
             }
         } else if (after instanceof JsonSnapshot.Obj aObj && probe instanceof JsonSnapshot.Obj pObj) {
             collectPersistedObjValues(path, aObj, pObj, ctx);
-        } else if (after instanceof JsonSnapshot.Arr aArr && probe instanceof JsonSnapshot.Arr pArr) {
-            if (aArr.elements().size() == pArr.elements().size() && !aArr.elements().isEmpty()) {
-                ctx.add(path + "#length");
-            }
+        } else if (after instanceof JsonSnapshot.Arr aArr && probe instanceof JsonSnapshot.Arr pArr
+                && aArr.elements().size() == pArr.elements().size() && !aArr.elements().isEmpty()) {
+            ctx.add(path + "#length");
         }
     }
 
@@ -284,10 +283,9 @@ final class JsonPersistentDiff {
 
     private static void collectNonIgnoredLeaves(String path, JsonSnapshot.SnapshotNode node, PersistentContext ctx) {
         switch (node) {
+            case JsonSnapshot.Primitive _ when !ctx.isIgnored(path) -> ctx.add(path);
             case JsonSnapshot.Primitive _ -> {
-                if (!ctx.isIgnored(path)) {
-                    ctx.add(path);
-                }
+                // Ignored leaf.
             }
             case JsonSnapshot.Obj obj -> obj.fields().forEach((key, value) ->
                     collectNonIgnoredLeaves(JsonVolatilityDiff.appendObjectKey(path, key), value, ctx));

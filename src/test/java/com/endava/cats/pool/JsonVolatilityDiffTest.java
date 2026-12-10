@@ -173,7 +173,7 @@ class JsonVolatilityDiffTest {
                 _ -> false).orElseThrow()).isEmpty();
 
         var scalarAddDiff = JsonVolatilityDiff.diffBodies("{\"states\":[\"approved\"]}", "{\"states\":[\"approved\",\"queued\"]}").orElseThrow();
-        assertThat(scalarAddDiff.volatileCandidatePaths()).doesNotContain("$.states[]");
+        assertThat(scalarAddDiff.volatileCandidatePaths()).containsExactly("$.states#length");
     }
 
     @Test
@@ -277,5 +277,73 @@ class JsonVolatilityDiffTest {
 
         var dupDiff = JsonVolatilityDiff.diffBodies(dupFirst.toString(), dupReversed.toString()).orElseThrow();
         assertThat(dupDiff.differingPaths()).containsExactly("$.items[].timestamp");
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1, 2})
+    void shouldRequireAllThreeSnapshotsToBeValidContainers(int invalidIndex) {
+        String[] bodies = {"{}", "{}", "{}"};
+        bodies[invalidIndex] = "null";
+
+        assertThat(JsonVolatilityDiff.persistentDiffs(bodies[0], bodies[1], bodies[2], null)).isEmpty();
+    }
+
+    @Test
+    void shouldRecordNestedArrayChangesAlongsideReorderedUnchangedArrays() {
+        var changed = JsonVolatilityDiff.persistentDiffs(
+                "{\"groups\":[[\"keep\"],[1]]}",
+                "{\"groups\":[[2,3],[\"keep\"]]}",
+                "{\"groups\":[[\"keep\"],[2,3]]}", null);
+
+        assertThat(changed.orElseThrow()).containsExactlyInAnyOrder("$.groups[]#length", "$.groups[][]");
+    }
+
+    @Test
+    void shouldTrackAddedObjectShapeAndIgnoreTransientValues() {
+        String before = "{\"items\":[]}";
+        String after = """
+                {"items":[{"id":"a","info":{},"tags":["original"],"nonce":1,"temporary":true}]}
+                """;
+        String confirmation = """
+                {"items":[{"id":"a","info":{},"tags":["updated"],"nonce":2}]}
+                """;
+
+        assertThat(JsonVolatilityDiff.persistentDiffs(before, after, confirmation, "$.items[].nonce"::equals)
+                .orElseThrow()).containsExactlyInAnyOrder("$.items#length", "$.items[].id",
+                "$.items[].info", "$.items[].tags#length");
+    }
+
+    @Test
+    void shouldTrackRemovedObjectLeavesIncludingNestedArraysAndExcludeIgnoredLeaves() {
+        String before = """
+                {"items":[{"id":"a","tags":["red","blue"],"nonce":1}],"metadata":{"status":"old"},"transient":1}
+                """;
+        String after = "{\"items\":[]}";
+        Set<String> ignored = Set.of("$.items[].nonce", "$.transient");
+
+        assertThat(JsonVolatilityDiff.persistentDiffs(before, after, after, ignored::contains).orElseThrow())
+                .containsExactlyInAnyOrder("$.items#length", "$.items[].id", "$.items[].tags[]", "$.metadata");
+    }
+
+    @Test
+    void shouldConfirmAnObjectReplacementButIgnoreVolatileScalarArrayItems() {
+        String before = "{\"detail\":1,\"values\":[1]}";
+        String after = "{\"detail\":{},\"values\":[2]}";
+
+        assertThat(JsonVolatilityDiff.persistentDiffs(before, after, after, "$.values[]"::equals).orElseThrow())
+                .containsExactly("$.detail");
+    }
+
+    @Test
+    void shouldRetainDistinctPayloadDifferencesWhenLargeCollectionHasNoPairingKey() {
+        String before = java.util.stream.IntStream.range(0, 101)
+                .mapToObj(index -> "{\"value\":\"before-" + index + "\"}")
+                .collect(java.util.stream.Collectors.joining(",", "[", "]"));
+        String after = java.util.stream.IntStream.range(0, 101)
+                .mapToObj(index -> "{\"value\":\"after-" + index + "\"}")
+                .collect(java.util.stream.Collectors.joining(",", "[", "]"));
+
+        assertThat(JsonVolatilityDiff.diffBodies(before, after).orElseThrow().volatileCandidatePaths())
+                .containsExactly("$[].value");
     }
 }

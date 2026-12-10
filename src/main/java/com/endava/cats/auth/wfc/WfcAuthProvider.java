@@ -770,7 +770,7 @@ public class WfcAuthProvider {
     private static Response executeLoginHop(OkHttpClient client, Request hopRequest,
                                             long remainingTimeoutMillis) throws IOException {
         Call call = client.newCall(hopRequest);
-        if (remainingTimeoutMillis > 0L && call.timeout() != null) {
+        if (remainingTimeoutMillis > 0L) {
             call.timeout().timeout(remainingTimeoutMillis, TimeUnit.MILLISECONDS);
         }
         return call.execute();

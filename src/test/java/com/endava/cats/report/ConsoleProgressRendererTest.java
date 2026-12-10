@@ -14,6 +14,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 @QuarkusTest
 class ConsoleProgressRendererTest {
@@ -44,9 +46,10 @@ class ConsoleProgressRendererTest {
         });
 
         String plain = ConsoleUtils.stripAnsi(output);
-        Assertions.assertThat(output).doesNotContain("\033[1A").doesNotContain("\033[2A");
         // Zero-count dimming: W 0 uses SGR faint (\033[2m), not bold yellow
-        Assertions.assertThat(output).contains("\u001B[2mW 0    \u001B[m");
+        Assertions.assertThat(output)
+                .doesNotContain("\033[1A", "\033[2A")
+                .contains("\u001B[2mW 0    \u001B[m");
         Assertions.assertThat(plain)
                 .contains("━━──────")
                 .contains("━━━━━━━━")
@@ -204,16 +207,24 @@ class ConsoleProgressRendererTest {
     void shouldAnimateIndependentlyViaBackgroundTickerDuringSlowOperationsAndStopCleanly() {
         ReportingArguments args = parseArgs();
         ExecutionStatisticsListener stats = new ExecutionStatisticsListener();
-        ConsoleProgressRenderer renderer = new ConsoleProgressRenderer(args, stats, System::nanoTime, true);
+        Thread testThread = Thread.currentThread();
+        CountDownLatch backgroundTick = new CountDownLatch(1);
+        ConsoleProgressRenderer renderer = new ConsoleProgressRenderer(args, stats, () -> {
+            if (Thread.currentThread() != testThread) {
+                backgroundTick.countDown();
+            }
+            return System.nanoTime();
+        }, true);
 
         String output = captureStderr(() -> {
             try {
                 renderer.onWaveStarted(1, 2, "Seed");
                 stats.increaseErrors("/slow");
                 renderer.onProgress("/slow", AnsiUtils.boldColor("HP", Ansi.Color.MAGENTA), 1);
-                Thread.sleep(260);
-            } catch (InterruptedException _) {
+                Assertions.assertThat(backgroundTick.await(5, TimeUnit.SECONDS)).isTrue();
+            } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
+                throw new AssertionError("Interrupted while waiting for the progress ticker", e);
             } finally {
                 renderer.finishSession();
             }

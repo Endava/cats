@@ -6,6 +6,9 @@ import com.endava.cats.args.FilterArguments;
 import com.endava.cats.args.ReportingArguments;
 import com.endava.cats.exception.CatsException;
 import picocli.CommandLine;
+import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.client.WireMock;
+import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 import com.sun.net.httpserver.HttpServer;
 import okhttp3.Call;
 import okhttp3.OkHttpClient;
@@ -327,24 +330,14 @@ class WfcAuthProviderTest {
 
     @Test
     void shouldEnforceTotalCallTimeoutAcrossTokenLoginRedirectHops() throws IOException {
-        HttpServer server = HttpServer.create(new InetSocketAddress(0), 0);
-        server.createContext("/slow-login", exchange -> {
-            sleepQuietly(650);
-            exchange.getResponseHeaders().add("Location", "/slow-login-2");
-            exchange.sendResponseHeaders(307, -1);
-            exchange.close();
-        });
-        server.createContext("/slow-login-2", exchange -> {
-            sleepQuietly(650);
-            byte[] body = "{\"access_token\":\"too-late\"}".getBytes(StandardCharsets.UTF_8);
-            exchange.getResponseHeaders().add("Content-Type", "application/json");
-            exchange.sendResponseHeaders(200, body.length);
-            exchange.getResponseBody().write(body);
-            exchange.close();
-        });
+        WireMockServer server = new WireMockServer(WireMockConfiguration.options().dynamicPort());
         server.start();
         try {
-            int port = server.getAddress().getPort();
+            server.stubFor(WireMock.post(WireMock.urlEqualTo("/slow-login"))
+                    .willReturn(WireMock.aResponse().withFixedDelay(650).withStatus(307)
+                            .withHeader("Location", "/slow-login-2")));
+            server.stubFor(WireMock.post(WireMock.urlEqualTo("/slow-login-2"))
+                    .willReturn(WireMock.okJson("{\"access_token\":\"too-late\"}").withFixedDelay(650)));
             OkHttpClient nonRedirectingClient = new OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).build();
             File slowConfig = config("""
                     auth:
@@ -362,7 +355,7 @@ class WfcAuthProviderTest {
                             sendTemplate: "Bearer {token}"
                     """);
             enable(slowConfig, "slow-token");
-            Mockito.when(apiArguments.getServer()).thenReturn("http://localhost:" + port);
+            Mockito.when(apiArguments.getServer()).thenReturn(server.baseUrl());
             Mockito.when(apiArguments.getMaxResponseBytes()).thenReturn(10240L);
             Mockito.when(apiArguments.getCallTimeout()).thenReturn(1);
             Mockito.when(apiArguments.getFollowRedirects()).thenReturn(null);
@@ -371,16 +364,9 @@ class WfcAuthProviderTest {
             Assertions.assertThatThrownBy(() -> provider.getHeaders(nonRedirectingClient))
                     .isInstanceOf(CatsException.class)
                     .hasMessageContaining("slow-token");
+            server.verify(1, WireMock.postRequestedFor(WireMock.urlEqualTo("/slow-login-2")));
         } finally {
-            server.stop(0);
-        }
-    }
-
-    private static void sleepQuietly(long millis) {
-        try {
-            Thread.sleep(millis);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
+            server.stop();
         }
     }
 

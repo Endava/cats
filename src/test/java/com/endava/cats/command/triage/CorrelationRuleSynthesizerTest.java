@@ -136,6 +136,22 @@ class CorrelationRuleSynthesizerTest {
 
     @ParameterizedTest
     @CsvSource(delimiter = '|', quoteCharacter = '`', value = {
+            "The supplied value 'AA' was rejected|true",
+            "The supplied value \"AA\" was rejected|true",
+            "The supplied value AA was rejected|false"
+    })
+    void shouldProtectAMutatedFieldMentionedOnlyByItsQuotedValue(String message, boolean protectedValue) {
+        TriageTestCase testCase = TriageFixtures.withMutationTargets(TriageFixtures.rejected("HappyPath",
+                EXPECT_2XX, "/plans", "{\"country\":\"AA\"}", 400, message), "country");
+
+        var analysis = new FailureAnalyzer(RequestSchemaLookup.none()).analyze(testCase).orElseThrow();
+
+        Assertions.assertThat(analysis.protectedField())
+                .isEqualTo(protectedValue ? Optional.of("country") : Optional.empty());
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', quoteCharacter = '`', value = {
             "'seats' is required|seats|INTEGER",
             "'tier' is required|tier|GOLD",
             "'tags' is required|tags|LIST",

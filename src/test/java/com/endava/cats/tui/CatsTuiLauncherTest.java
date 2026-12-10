@@ -252,6 +252,26 @@ class CatsTuiLauncherTest {
     }
 
     @Test
+    void shouldSurfaceTerminalInitializationFailureBeforeStartingExecution() throws Exception {
+        var launcher = new CatsTuiLauncher(new CatsExecutionEventPublisher());
+        Runnable execution = Mockito.mock(Runnable.class);
+        try (MockedStatic<CatsTuiLauncher> launcherMethods = Mockito.mockStatic(
+                CatsTuiLauncher.class, Mockito.CALLS_REAL_METHODS);
+             MockedConstruction<JLineBackend> backends = Mockito.mockConstruction(JLineBackend.class,
+                     (backend, _) -> Mockito.when(backend.size()).thenReturn(new Size(79, 24)))) {
+            launcherMethods.when(CatsTuiLauncher::requireInteractiveTerminal).thenAnswer(_ -> null);
+
+            Assertions.assertThatThrownBy(() -> launcher.run(execution, 10))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("terminal initialization or rendering failed")
+                    .hasCauseInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("79x24");
+            Mockito.verify(backends.constructed().getFirst()).close();
+        }
+        Mockito.verifyNoInteractions(execution);
+    }
+
+    @Test
     void shouldPropagateWorkerFailure() {
         IllegalStateException failure = new IllegalStateException("broken report");
 

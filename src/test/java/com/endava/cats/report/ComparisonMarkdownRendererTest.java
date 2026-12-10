@@ -46,8 +46,8 @@ class ComparisonMarkdownRendererTest {
                 .contains("Showing top 10 of 12 new problem occurrences")
                 .contains("Reason \\| line");
         Assertions.assertThat(md.indexOf("`p1`")).isLessThan(md.indexOf("`p11`"));
-        Assertions.assertThat(md.getBytes(StandardCharsets.UTF_8).length)
-                .isLessThanOrEqualTo(ComparisonMarkdownRenderer.MAX_BYTES);
+        Assertions.assertThat(md.getBytes(StandardCharsets.UTF_8))
+                .hasSizeLessThanOrEqualTo(ComparisonMarkdownRenderer.MAX_BYTES);
     }
 
     @Test
@@ -55,8 +55,8 @@ class ComparisonMarkdownRendererTest {
         String huge = "é".repeat(45_000);
         String capped = ComparisonMarkdownRenderer.enforceByteCap(huge);
 
-        Assertions.assertThat(capped.getBytes(StandardCharsets.UTF_8).length)
-                .isLessThanOrEqualTo(ComparisonMarkdownRenderer.MAX_BYTES);
+        Assertions.assertThat(capped.getBytes(StandardCharsets.UTF_8))
+                .hasSizeLessThanOrEqualTo(ComparisonMarkdownRenderer.MAX_BYTES);
         Assertions.assertThat(capped).contains("Output truncated to fit the 60 KB PR comment limit.");
     }
 }

@@ -1,5 +1,6 @@
 package com.endava.cats.io;
 
+import com.endava.cats.model.RedirectHop;
 import com.endava.cats.model.RedirectStopReason;
 import io.quarkus.test.junit.QuarkusTest;
 import okhttp3.HttpUrl;
@@ -11,6 +12,7 @@ import okhttp3.Response;
 import okhttp3.ResponseBody;
 import okio.Buffer;
 import okio.BufferedSource;
+import org.apache.commons.lang3.SerializationUtils;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -175,16 +177,19 @@ class HttpRedirectHandlerTest {
     @Test
     void shouldTimeoutBeforeContactingNextHopWithoutRecordingUncontactedDestination() {
         Request initial = new Request.Builder().url("http://api.example.com/slow").get().build();
+        AtomicLong elapsedMillis = new AtomicLong();
+        List<String> contactedPaths = new ArrayList<>();
+        HttpRedirectHandler.HopExecutor executeHop = (request, _) -> {
+            contactedPaths.add(request.url().encodedPath());
+            elapsedMillis.set(1_100L);
+            return redirectResponse(request, 302, "/next");
+        };
 
-        Assertions.assertThatThrownBy(() -> HttpRedirectHandler.execute(initial, 5, 1, (req, _) -> {
-            try {
-                Thread.sleep(1_100);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-            return redirectResponse(req, 302, "/next");
-        })).isInstanceOf(InterruptedIOException.class)
+        Assertions.assertThatThrownBy(() ->
+                        HttpRedirectHandler.execute(initial, 5, 1, elapsedMillis::get, _ -> {}, executeHop))
+                .isExactlyInstanceOf(InterruptedIOException.class)
                 .hasMessage("timeout");
+        Assertions.assertThat(contactedPaths).containsExactly("/slow");
     }
 
     @Test
@@ -204,6 +209,17 @@ class HttpRedirectHandlerTest {
                             Assertions.assertThat(hop.statusCode()).isEqualTo(302);
                             Assertions.assertThat(hop.location()).isEqualTo("/dest");
                         }));
+    }
+
+    @Test
+    void shouldSerializeCompletedRedirectHopsWithTheException() {
+        var hop = new RedirectHop(302, "GET", "http://api.example.com/start", "/dest");
+        var failure = new HttpRedirectHandler.RedirectHopException(new InterruptedIOException("timeout"), List.of(hop));
+
+        var restored = SerializationUtils.clone(failure);
+
+        Assertions.assertThat(restored).hasMessage("timeout").hasCauseInstanceOf(InterruptedIOException.class);
+        Assertions.assertThat(restored.getRedirectChain()).containsExactly(hop);
     }
 
     @Test
@@ -240,7 +256,7 @@ class HttpRedirectHandlerTest {
                             public void close() {
                                 try {
                                     Thread.sleep(1_100);
-                                } catch (InterruptedException e) {
+                                } catch (InterruptedException _) {
                                     Thread.currentThread().interrupt();
                                 }
                             }

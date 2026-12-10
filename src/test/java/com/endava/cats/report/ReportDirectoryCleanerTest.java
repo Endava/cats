@@ -20,6 +20,8 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -57,7 +59,7 @@ class ReportDirectoryCleanerTest {
         Path timestampedDir = Files.createDirectory(reportDir.resolve("1700000000000"));
         Files.writeString(timestampedDir.resolve("summary.json"), "{}");
 
-        ReportDirectoryCleaner cleaner = new ReportDirectoryCleaner(20, 4, (src, dst) -> Files.move(src, dst));
+        ReportDirectoryCleaner cleaner = new ReportDirectoryCleaner(20, 4, Files::move);
 
         cleaner.clean(reportDir, ReportCleanupProgressObserver.NOOP);
 
@@ -158,12 +160,140 @@ class ReportDirectoryCleanerTest {
         Path recentStaging = Files.createDirectory(tempDir.resolve(ReportDirectoryCleaner.STAGING_PREFIX + "cats-report-fresh"));
         Files.writeString(recentStaging.resolve("Test2.json"), "{}");
 
-        ReportDirectoryCleaner cleaner = new ReportDirectoryCleaner(10, 2, (src, dst) -> Files.move(src, dst));
+        Path matchingFile = Files.writeString(
+                tempDir.resolve(ReportDirectoryCleaner.STAGING_PREFIX + "cats-report-unrelated"), "keep");
+        Files.setLastModifiedTime(matchingFile, FileTime.from(Instant.now().minus(30, ChronoUnit.MINUTES)));
+
+        ReportDirectoryCleaner cleaner = new ReportDirectoryCleaner(10, 2, Files::move);
         cleaner.clean(reportDir, ReportCleanupProgressObserver.NOOP);
         cleaner.awaitPendingCleanup(ReportCleanupProgressObserver.NOOP);
 
         Assertions.assertThat(staleStaging).doesNotExist();
         Assertions.assertThat(recentStaging).exists();
+        Assertions.assertThat(matchingFile).hasContent("keep");
+    }
+
+    @Test
+    void shouldIgnoreAnAbsentReportDirectoryAndPreserveARegularFile(@TempDir Path tempDir) throws IOException {
+        ReportDirectoryCleaner cleaner = new ReportDirectoryCleaner();
+        Path regularFile = Files.writeString(tempDir.resolve("reserved"), "preserve");
+        Path missing = tempDir.resolve("missing");
+
+        cleaner.clean(missing, null);
+        cleaner.clean(regularFile, null);
+        cleaner.awaitPendingCleanup(null);
+
+        Assertions.assertThat(missing).doesNotExist();
+        Assertions.assertThat(regularFile).hasContent("preserve");
+        Assertions.assertThat(cleaner.hasPendingCleanup()).isFalse();
+    }
+
+    @Test
+    void shouldRestoreTheReportDirectoryIfRecreationAfterRenameFails(@TempDir Path tempDir) throws IOException {
+        Path report = Files.createDirectory(tempDir.resolve("report"));
+        Path history = Files.createDirectory(report.resolve("history"));
+        Files.writeString(history.resolve("saved.json"), "{}");
+        populateFiles(report, 65);
+
+        ReportDirectoryCleaner cleaner = new ReportDirectoryCleaner(1, 1, (from, to) -> {
+            if (from.equals(report)) {
+                Files.move(from, to);
+                Files.writeString(from, "temporarily prevents the directory from being recreated");
+            } else {
+                Files.delete(to);
+                Files.move(from, to);
+            }
+        });
+
+        cleaner.clean(report, null);
+
+        Assertions.assertThat(listTopLevelNames(report)).containsExactly("history");
+        Assertions.assertThat(history.resolve("saved.json")).hasContent("{}");
+        Assertions.assertThat(cleaner.hasPendingCleanup()).isFalse();
+        Assertions.assertThat(listStagingDirs(tempDir)).isEmpty();
+    }
+
+    @Test
+    void shouldCleanNestedAssetsAndPreserveHistoryAfterStaging(@TempDir Path tempDir)
+            throws IOException {
+        Path report = Files.createDirectory(tempDir.resolve("report"));
+        Path asset = Files.createDirectories(report.resolve("assets/icons"));
+        Files.writeString(asset.resolve("icon.svg"), "<svg/>");
+        Path history = Files.createDirectory(report.resolve("history"));
+        Files.writeString(history.resolve("saved.json"), "{}");
+        populateFiles(report, ReportDirectoryCleaner.DEFAULT_SMALL_DIRECTORY_THRESHOLD + 1);
+        ReportDirectoryCleaner cleaner = new ReportDirectoryCleaner();
+
+        cleaner.clean(report, ReportCleanupProgressObserver.NOOP);
+        cleaner.awaitPendingCleanup(ReportCleanupProgressObserver.NOOP);
+
+        Assertions.assertThat(history.resolve("saved.json")).hasContent("{}");
+        Assertions.assertThat(asset).doesNotExist();
+        Assertions.assertThat(listStagingDirs(tempDir)).isEmpty();
+    }
+
+    @Test
+    void shouldPreserveNewHistoryAndLeaveStagedHistoryIfRestorationWouldOverwriteIt(@TempDir Path tempDir)
+            throws IOException {
+        Path report = Files.createDirectory(tempDir.resolve("report"));
+        Path history = Files.createDirectory(report.resolve("history"));
+        Files.writeString(history.resolve("saved.json"), "old");
+        populateFiles(report, 2);
+        ReportDirectoryCleaner cleaner = new ReportDirectoryCleaner(1, 1, (from, to) -> {
+            Files.move(from, to);
+            Files.createDirectories(history);
+            Files.writeString(history.resolve("saved.json"), "new");
+        });
+
+        cleaner.clean(report, ReportCleanupProgressObserver.NOOP);
+        cleaner.awaitPendingCleanup(ReportCleanupProgressObserver.NOOP);
+
+        Assertions.assertThat(history.resolve("saved.json")).hasContent("new");
+        Assertions.assertThat(listStagingDirs(tempDir)).singleElement().satisfies(staging -> {
+            Assertions.assertThat(staging.resolve("history/saved.json")).hasContent("old");
+            Assertions.assertThat(staging.resolve("Test1.json")).doesNotExist();
+        });
+    }
+
+    @Test
+    void shouldLeaveFilesInPlaceWhenTheCallerIsAlreadyInterrupted(@TempDir Path tempDir) throws Exception {
+        Path report = Files.createDirectory(tempDir.resolve("report"));
+        populateFiles(report, 3);
+        ReportDirectoryCleaner cleaner = new ReportDirectoryCleaner(1, 1, (from, to) -> {
+            throw new AtomicMoveNotSupportedException(from.toString(), to.toString(), "mount");
+        });
+        FutureTask<Boolean> cleanup = new FutureTask<>(() -> {
+            Thread.currentThread().interrupt();
+            cleaner.clean(report, ReportCleanupProgressObserver.NOOP);
+            return Thread.currentThread().isInterrupted();
+        });
+
+        Thread.ofVirtual().start(cleanup);
+
+        Assertions.assertThat(cleanup.get(5, TimeUnit.SECONDS)).isTrue();
+        Assertions.assertThat(listTopLevelNames(report)).containsExactlyInAnyOrder("Test0.json", "Test1.json", "Test2.json");
+    }
+
+    @Test
+    void shouldKeepArchivedReportsRecoverableWhenRollbackCannotRestoreTheOriginalPath(@TempDir Path tempDir)
+            throws IOException {
+        Path report = Files.createDirectory(tempDir.resolve("report"));
+        populateFiles(report, 2);
+        ReportDirectoryCleaner cleaner = new ReportDirectoryCleaner(1, 1, (from, to) -> {
+            if (from.equals(report)) {
+                Files.move(from, to);
+                Files.writeString(from, "blocking file");
+            } else {
+                throw new AccessDeniedException(to.toString());
+            }
+        });
+
+        Assertions.assertThatIOException().isThrownBy(() -> cleaner.clean(report, null));
+
+        Assertions.assertThat(report).hasContent("blocking file");
+        List<Path> staging = listStagingDirs(tempDir);
+        Assertions.assertThat(staging).hasSize(1);
+        Assertions.assertThat(listTopLevelNames(staging.getFirst())).containsExactlyInAnyOrder("Test0.json", "Test1.json");
     }
 
     private static void populateFiles(Path directory, int count) throws IOException {

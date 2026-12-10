@@ -92,6 +92,19 @@ class LeadingZerosInNumericFieldsFuzzerTest {
     }
 
     @Test
+    void shouldNotSendRequestsWhenTheOnlyNumericFieldIsABlockingQueryParameter() {
+        final String field = "sleepDuration";
+        var data = FuzzingData.builder().path("/items").method(HttpMethod.GET)
+                .payload("{\"sleepDuration\":1}").queryParams(Set.of(field))
+                .requestPropertyTypes(Map.of(field, new IntegerSchema()))
+                .allFieldsByHttpMethod(Set.of(field)).build();
+
+        leadingZerosInNumericFieldsFuzzer.fuzz(data);
+
+        Mockito.verifyNoInteractions(serviceCaller);
+    }
+
+    @Test
     void shouldRunWhenIntegerFieldPresent() {
         Map<String, Schema> reqTypes = new HashMap<>();
         reqTypes.put("age", new IntegerSchema());

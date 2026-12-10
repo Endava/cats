@@ -31,7 +31,7 @@ import java.util.regex.Pattern;
  */
 public final class OpenApiOverlayApplier {
     private static final PrettyLogger LOGGER = PrettyLoggerFactory.getLogger(OpenApiOverlayApplier.class);
-    private static final Pattern SUPPORTED_OVERLAY_VERSION = Pattern.compile("^1\\.(0|1)(\\.\\d+)?$");
+    private static final Pattern SUPPORTED_OVERLAY_VERSION = Pattern.compile("^1\\.[01](\\.\\d+)?$");
     private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
     private static final ObjectMapper YAML_MAPPER = new ObjectMapper(new YAMLFactory());
     private static final Configuration PATH_LIST_CONFIG = Configuration.builder()
@@ -341,12 +341,12 @@ public final class OpenApiOverlayApplier {
             String key = entry.getKey();
             JsonNode updateValue = entry.getValue();
             JsonNode existingValue = target.get(key);
-            if (existingValue instanceof ObjectNode existingObj && updateValue instanceof ObjectNode updateObj) {
-                deepMergeObjects(existingObj, updateObj);
-            } else if (existingValue instanceof ArrayNode existingArr && updateValue instanceof ArrayNode updateArr) {
-                appendToArray(existingArr, updateArr);
-            } else {
-                target.set(key, updateValue.deepCopy());
+            switch (existingValue) {
+                case ObjectNode existingObj when updateValue instanceof ObjectNode updateObj ->
+                        deepMergeObjects(existingObj, updateObj);
+                case ArrayNode existingArr when updateValue instanceof ArrayNode updateArr ->
+                        appendToArray(existingArr, updateArr);
+                case null, default -> target.set(key, updateValue.deepCopy());
             }
         });
     }

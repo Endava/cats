@@ -327,18 +327,7 @@ public class ServiceCaller {
 
             startTime = System.currentTimeMillis();
             CatsResponse response = this.callService(catsRequest, data.getResponseValidationFields());
-            if (!data.hasDeclaredMutation() && !isExplicitSecondaryIdentity(data)) {
-                wfcAuthProvider.recordOutcome(
-                        data.getRelativePath(), data.getHttpMethod() == null ? "" : data.getHttpMethod().name(),
-                        response.getResponseCode());
-            }
-            if (StringUtils.isNotBlank(data.getIdentity())) {
-                sessionHealthMonitor.recordOutcome(data.getRelativePath(), data.getHttpMethod(), response.getResponseCode(),
-                        hasIntactCredentials(data), data.getIdentity());
-            } else {
-                sessionHealthMonitor.recordOutcome(data.getRelativePath(), data.getHttpMethod(), response.getResponseCode(),
-                        hasIntactCredentials(data));
-            }
+            recordAuthenticationOutcome(data, response);
             this.recordAccessOutcome(data, catsRequest, response, requestIdentity, resolvedRequest.pathParamsPayload());
             CatsRequest effectiveRequest = catsRequest;
             if (shouldRetryWithoutAuthentication(data, catsRequest, response)) {
@@ -384,6 +373,21 @@ public class ServiceCaller {
 
 
             return catsResponse;
+        }
+    }
+
+    private void recordAuthenticationOutcome(ServiceData data, CatsResponse response) {
+        if (!data.hasDeclaredMutation() && !isExplicitSecondaryIdentity(data)) {
+            wfcAuthProvider.recordOutcome(
+                    data.getRelativePath(), data.getHttpMethod() == null ? "" : data.getHttpMethod().name(),
+                    response.getResponseCode());
+        }
+        if (StringUtils.isNotBlank(data.getIdentity())) {
+            sessionHealthMonitor.recordOutcome(data.getRelativePath(), data.getHttpMethod(), response.getResponseCode(),
+                    hasIntactCredentials(data), data.getIdentity());
+        } else {
+            sessionHealthMonitor.recordOutcome(data.getRelativePath(), data.getHttpMethod(), response.getResponseCode(),
+                    hasIntactCredentials(data));
         }
     }
 

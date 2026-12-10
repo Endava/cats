@@ -935,18 +935,23 @@ public final class SensitiveDataPolicy {
                     ? shouldMaskQueryParam(key, mutatedQueryParams, reportingArguments)
                     : isSensitiveQueryParam(key, Set.of(), false);
             if (maskParam) {
-                String placeholder = registerReplayVars && reportingArguments != null
-                        ? placeholder(queryEnvironmentVariable(key)) : REDACTED;
-                if (registerReplayVars && reportingArguments != null) {
-                    reportingArguments.registerReplayEnvironmentVariable(queryEnvironmentVariable(key));
-                    reportingArguments.registerSensitiveValue(val);
-                }
-                masked.add(key + "=" + placeholder);
+                masked.add(key + "=" + maskFragmentValue(key, val, reportingArguments, registerReplayVars));
             } else {
                 masked.add(pair);
             }
         }
         return String.join("&", masked);
+    }
+
+    private static String maskFragmentValue(String key, String value, ReportingArguments reportingArguments,
+                                            boolean registerReplayVars) {
+        if (!registerReplayVars || reportingArguments == null) {
+            return REDACTED;
+        }
+        String variable = queryEnvironmentVariable(key);
+        reportingArguments.registerReplayEnvironmentVariable(variable);
+        reportingArguments.registerSensitiveValue(value);
+        return placeholder(variable);
     }
 
     private static boolean shouldMaskQueryParam(String queryName, Set<String> mutatedQueryParams,

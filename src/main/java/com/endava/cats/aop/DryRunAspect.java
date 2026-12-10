@@ -112,7 +112,7 @@ public class DryRunAspect {
 
     private void renderHumanDryRunSummary() {
         long total = paths.values().stream().mapToLong(Integer::longValue).sum();
-        int pathWidth = Math.min(Math.max(paths.keySet().stream().mapToInt(DryRunAspect::pathPartLength).max().orElse(0), 12), 52);
+        int pathWidth = Math.clamp(paths.keySet().stream().mapToInt(DryRunAspect::pathPartLength).max().orElse(0), 12, 52);
         int countWidth = paths.values().stream().mapToInt(v -> ConsoleUtils.formatNumber(v).length()).max().orElse(1);
         logger.noFormat("");
         logger.noFormat("{}{}{}", AnsiUtils.bold("Dry run"), ConsoleUtils.dotSeparator(),

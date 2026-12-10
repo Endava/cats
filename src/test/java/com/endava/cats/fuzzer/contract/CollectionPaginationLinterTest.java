@@ -190,4 +190,33 @@ class CollectionPaginationLinterTest {
         Mockito.verify(testCaseListener, Mockito.times(1))
                 .skipTest(Mockito.any(), Mockito.eq("Skipping pagination check for non-GET operations"));
     }
+
+    @Test
+    void shouldTreatAResponseWithoutASchemaAsPotentiallyPaginated() {
+        var responses = new ApiResponses().addApiResponse("200", new ApiResponse()
+                .content(new Content().addMediaType("application/json", new MediaType())));
+        var data = FuzzingData.builder().openApi(new OpenAPI()).path("/items")
+                .pathItem(new PathItem().get(new Operation().responses(responses))).method(HttpMethod.GET).build();
+
+        collectionPaginationLinterFuzzer.process(data);
+
+        Mockito.verify(testCaseListener).reportResultWarn(Mockito.any(), Mockito.eq(data),
+                Mockito.eq("Missing pagination support on GET collection endpoints"), Mockito.anyString());
+    }
+
+    @Test
+    void shouldFindAnArrayInAComposedResponseEnvelope() {
+        var page = new Schema<>().oneOf(List.of(new Schema<>().type("object"),
+                new Schema<>().type("object").properties(Map.of("results", new ArraySchema()))));
+        var responses = new ApiResponses().addApiResponse("200",
+                new ApiResponse().content(new Content().addMediaType("application/json", new MediaType().schema(page))));
+        var data = FuzzingData.builder().openApi(new OpenAPI()).path("/items").method(HttpMethod.GET)
+                .pathItem(new PathItem().get(new Operation().responses(responses)))
+                .queryParams(Set.of("page")).build();
+
+        collectionPaginationLinterFuzzer.process(data);
+
+        Mockito.verify(testCaseListener).reportResultInfo(Mockito.any(), Mockito.eq(data),
+                Mockito.eq("All collection GET endpoints declare pagination support"));
+    }
 }

@@ -7,6 +7,7 @@ import io.quarkus.test.junit.QuarkusTest;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -119,5 +120,37 @@ class CatsRequestTest {
                 .isEqualTo("http://localhost:8080/v1/cats-pub/../admin/users?role=admin&api_key=$$API_KEY");
         Assertions.assertThat(request.toCurlCommand())
                 .isEqualTo("curl -i --path-as-is -X GET 'http://localhost:8080/v1/cats-pub/../admin/users?role=admin&api_key='\"${API_KEY}\"''");
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {"   ", "/api", "missing-scheme"})
+    void shouldReturnNoBasePathForAnAbsentOrRelativeServer(String server) {
+        Assertions.assertThat(CatsRequest.extractBasePath(server)).isEmpty();
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "https://example.test, ''",
+            "https://example.test/api/?page=1#item, /api",
+            "https://example.test/api#item, /api",
+            "https://example.test?request=/api, ''"
+    })
+    void shouldIgnoreQueriesAndFragmentsWhileExtractingTheBasePath(String server, String expected) {
+        Assertions.assertThat(CatsRequest.extractBasePath(server)).isEqualTo(expected);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "/api, /api, true",
+            "/apiv2, /api, false",
+            "/api;mode=1, /api, true",
+            "/api?item=1, /api, true",
+            "/api#item, /api, true",
+            "https://example.test;mode=1, https://example.test, false",
+            "https://example.test/path;mode=1, https://example.test/path, true"
+    })
+    void shouldRequireAPathBoundaryWhenMatchingServerPrefixes(String target, String prefix, boolean expected) {
+        Assertions.assertThat(CatsRequest.matchesServerPrefix(target, prefix)).isEqualTo(expected);
     }
 }

@@ -100,9 +100,9 @@ final class BreakingChangeDetector {
             ApiResponse targetResp = targetResponses.get(code);
             if (targetResp == null) {
                 pair.addBreaking(out, "REMOVED_RESPONSE_STATUS", "Removed documented %s response".formatted(code));
-                continue;
+            } else {
+                detectResponseContentBreaks(pair, code, entry.getValue(), targetResp, out);
             }
-            detectResponseContentBreaks(pair, code, entry.getValue(), targetResp, out);
         }
     }
 

@@ -1,6 +1,7 @@
 package com.endava.cats.command;
 
 import com.endava.cats.args.AuthArguments;
+import com.endava.cats.args.FilesArguments;
 import com.endava.cats.args.IgnoreArguments;
 import com.endava.cats.args.MatchArguments;
 import com.endava.cats.args.ReportingArguments;
@@ -13,6 +14,7 @@ import com.endava.cats.fuzzer.special.TemplateFuzzer;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.model.CatsHeader;
 import com.endava.cats.model.ExecutionSummary;
+import com.endava.cats.model.FuzzingData;
 import com.endava.cats.model.RunOutcome;
 import com.endava.cats.report.ExecutionStatisticsListener;
 import com.endava.cats.report.TestCaseListener;
@@ -21,12 +23,16 @@ import jakarta.inject.Inject;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.springframework.test.util.ReflectionTestUtils;
 import picocli.CommandLine;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Map;
 import java.util.Set;
 
@@ -134,6 +140,25 @@ class TemplateFuzzCommandTest {
     }
 
     @Test
+    void shouldKeepExplicitTargetFieldsInsteadOfSelectingEveryFieldInTheTemplate() {
+        Set<String> previousTargets = templateFuzzCommand.targetFields;
+        try {
+            templateFuzzCommand.targetFields = Set.of("selected");
+            templateFuzzCommand.url = "https://example.test/items";
+            templateFuzzCommand.httpMethod = HttpMethod.POST;
+            templateFuzzCommand.data = "{\"selected\":1,\"other\":2}";
+
+            templateFuzzCommand.run();
+
+            ArgumentCaptor<FuzzingData> data = ArgumentCaptor.forClass(FuzzingData.class);
+            Mockito.verify(templateFuzzer).fuzz(data.capture());
+            Assertions.assertThat(data.getValue().getTargetFields()).containsExactly("selected");
+        } finally {
+            templateFuzzCommand.targetFields = previousTargets;
+        }
+    }
+
+    @Test
     void shouldResolveEmbeddedVariablesInTemplateHeaders() {
         AuthArguments authArguments = Mockito.mock(AuthArguments.class);
         Mockito.when(authArguments.getDynamicVariablesContext()).thenReturn(Map.of("token", "token-123"));
@@ -146,6 +171,30 @@ class TemplateFuzzCommandTest {
                 .singleElement()
                 .extracting(CatsHeader::getValue)
                 .isEqualTo("Bearer token-123");
+    }
+
+    @Test
+    void shouldMergeHeadersFromTemplateOptionsAndTheHeaderFile(@TempDir Path tempDir) throws Exception {
+        Path headerFile = Files.writeString(tempDir.resolve("headers.yml"), """
+                all:
+                  X-Source: from-file
+                  X-Override: from-file
+                """);
+        TemplateFuzzCommand command = new TemplateFuzzCommand();
+        ReflectionTestUtils.setField(command, "filesArguments", new FilesArguments());
+        ReflectionTestUtils.setField(command, "headersFile", headerFile.toFile());
+        AuthArguments authArguments = Mockito.mock(AuthArguments.class);
+        Mockito.when(authArguments.getDynamicVariablesContext()).thenReturn(Map.of());
+        ReflectionTestUtils.setField(command, "authArguments", authArguments);
+        command.headers = Map.of("X-Override", "from-option", "X-Keep", "from-option");
+        command.url = "https://example.test/items";
+        command.httpMethod = HttpMethod.GET;
+
+        Set<CatsHeader> headers = ReflectionTestUtils.invokeMethod(command, "getHeaders");
+
+        Assertions.assertThat(headers).extracting(CatsHeader::getName, CatsHeader::getValue)
+                .containsExactlyInAnyOrder(Assertions.tuple("X-Source", "from-file"),
+                        Assertions.tuple("X-Override", "from-file"), Assertions.tuple("X-Keep", "from-option"));
     }
 
     @Test

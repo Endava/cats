@@ -61,6 +61,8 @@ import jakarta.inject.Inject;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.MockedStatic;
@@ -158,6 +160,26 @@ class CatsCommandTest {
         Mockito.verify(launcher).run(Mockito.any(Runnable.class), cancellationAction.capture(), Mockito.eq(10_000));
         cancellationAction.getValue().run();
         Mockito.verify(serviceCaller).cancelActiveCalls();
+        Mockito.verify(tuiArguments).restoreLogDataAfterTui();
+    }
+
+    @Test
+    void shouldReportATerminalLaunchFailureAndRestoreConsoleLogging() {
+        CatsCommand command = new CatsCommand();
+        ReportingArguments tuiArguments = Mockito.mock(ReportingArguments.class);
+        CatsTuiLauncher launcher = Mockito.mock(CatsTuiLauncher.class);
+        Mockito.when(tuiArguments.isTui()).thenReturn(true);
+        Mockito.when(tuiArguments.getTuiMaxResults()).thenReturn(10);
+        Mockito.when(launcher.run(Mockito.any(Runnable.class), Mockito.any(Runnable.class), Mockito.eq(10)))
+                .thenThrow(new IllegalStateException("terminal could not be opened"));
+        ReflectionTestUtils.setField(command, "reportingArguments", tuiArguments);
+        ReflectionTestUtils.setField(command, "tuiLauncher", launcher);
+        ReflectionTestUtils.setField(command, "serviceCaller", Mockito.mock(ServiceCaller.class));
+        ReflectionTestUtils.setField(command, "filterArguments", Mockito.mock(FilterArguments.class));
+
+        command.run();
+
+        Assertions.assertThat(command.getExitCode()).isEqualTo(CatsExitCode.RUNTIME_ERROR);
         Mockito.verify(tuiArguments).restoreLogDataAfterTui();
     }
 
@@ -1624,15 +1646,7 @@ class CatsCommandTest {
             ReflectionTestUtils.setField(catsMain, "logger", output);
             ReflectionTestUtils.setField(catsMain.reportingArguments, "verbose", new boolean[0]);
             ReflectionTestUtils.setField(catsMain.stopArguments, "stopAfterTimeInSec", 10L);
-            PrintStream originalErr = System.err;
-            ByteArrayOutputStream bannerOut = new ByteArrayOutputStream();
-            System.setErr(new PrintStream(bannerOut, true, StandardCharsets.UTF_8));
-            try {
-                catsMain.printStartupSummary(docApi);
-            } finally {
-                System.setErr(originalErr);
-            }
-            String bannerText = bannerOut.toString(StandardCharsets.UTF_8);
+            String bannerText = captureStartupSummary(docApi);
             Assertions.assertThat(bannerText)
                     .contains("CATS")
                     .contains("paths")
@@ -1641,15 +1655,12 @@ class CatsCommandTest {
             Mockito.verify(output, Mockito.never()).config(Mockito.anyString(), Mockito.any());
 
             Mockito.when(filterArguments.isLinting()).thenReturn(true);
-            ByteArrayOutputStream lintBannerOut = new ByteArrayOutputStream();
-            System.setErr(new PrintStream(lintBannerOut, true, StandardCharsets.UTF_8));
+            String lintBannerText;
             try {
-                catsMain.printStartupSummary(docApi);
+                lintBannerText = captureStartupSummary(docApi);
             } finally {
-                System.setErr(originalErr);
                 Mockito.when(filterArguments.isLinting()).thenReturn(false);
             }
-            String lintBannerText = lintBannerOut.toString(StandardCharsets.UTF_8);
             Assertions.assertThat(lintBannerText)
                     .contains("linters")
                     .doesNotContain("http://empty")
@@ -1669,6 +1680,41 @@ class CatsCommandTest {
             ReflectionTestUtils.setField(catsMain.stopArguments, "stopAfterTimeInSec", 0L);
             ReflectionTestUtils.setField(catsMain.ignoreArguments, "ignoreResponseCodes", List.of());
         }
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "FunctionalFlowFuzzer, functional flow",
+            "SecurityFuzzer, security flow",
+            "RandomFuzzer, random"
+    })
+    void shouldRenderTheSelectedRunModeInTheCompactBanner(String fuzzer, String mode) {
+        OpenAPI spec = new OpenAPI().path("/items", new PathItem().get(new Operation()));
+        Mockito.when(filterArguments.getSuppliedFuzzers()).thenReturn(List.of(fuzzer));
+        Mockito.when(filterArguments.getPathsToRun(spec)).thenReturn(List.of("/items"));
+        Object previousVerbosity = ReflectionTestUtils.getField(reportingArguments, "verbose");
+        Object previousFlow = ReflectionTestUtils.getField(catsMain.filesArguments, "functionalFlowFile");
+        try {
+            ReflectionTestUtils.setField(reportingArguments, "verbose", new boolean[0]);
+            ReflectionTestUtils.setField(catsMain.filesArguments, "functionalFlowFile", null);
+
+            Assertions.assertThat(captureStartupSummary(spec)).contains(mode, "seed ");
+        } finally {
+            ReflectionTestUtils.setField(catsMain.filesArguments, "functionalFlowFile", previousFlow);
+            ReflectionTestUtils.setField(reportingArguments, "verbose", previousVerbosity);
+        }
+    }
+
+    private String captureStartupSummary(OpenAPI api) {
+        PrintStream originalErr = System.err;
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        try (PrintStream capturedErr = new PrintStream(output, true, StandardCharsets.UTF_8)) {
+            System.setErr(capturedErr);
+            catsMain.printStartupSummary(api);
+        } finally {
+            System.setErr(originalErr);
+        }
+        return output.toString(StandardCharsets.UTF_8);
     }
 
     @Test

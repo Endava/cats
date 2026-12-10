@@ -85,6 +85,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Collectors;
 
@@ -2949,6 +2951,7 @@ class ServiceCallerTest {
         int originalReadTimeout = apiArguments.getReadTimeout();
         int originalCallTimeout = apiArguments.getCallTimeout();
         String originalServer = apiArguments.getServer();
+        CountDownLatch callFinished = new CountDownLatch(1);
         try (ServerSocket server = new ServerSocket(0)) {
             Thread serverThread = new Thread(() -> {
                 for (int i = 0; i < 2; i++) {
@@ -2969,7 +2972,7 @@ class ServiceCallerTest {
                             out.write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{\"partial\":"
                                     .getBytes(StandardCharsets.UTF_8));
                             out.flush();
-                            Thread.sleep(1_600);
+                            callFinished.await(5, TimeUnit.SECONDS);
                         }
                     } catch (IOException | InterruptedException _) {
                         Thread.currentThread().interrupt();
@@ -3001,6 +3004,7 @@ class ServiceCallerTest {
                 Assertions.assertThat(hop.location()).isEqualTo("/body-stall");
             });
         } finally {
+            callFinished.countDown();
             apiArguments.setServer(originalServer);
             apiArguments.setFollowRedirects(null);
             apiArguments.setMaxRedirects(null);
