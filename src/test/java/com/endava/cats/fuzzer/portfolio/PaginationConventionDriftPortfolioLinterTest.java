@@ -1,0 +1,81 @@
+package com.endava.cats.fuzzer.portfolio;
+
+import com.endava.cats.fuzzer.portfolio.api.LoadedContract;
+import com.endava.cats.fuzzer.portfolio.api.PortfolioContext;
+import com.endava.cats.report.TestCaseListener;
+import io.quarkus.test.junit.QuarkusTest;
+import io.swagger.v3.oas.models.OpenAPI;
+import io.swagger.v3.oas.models.Operation;
+import io.swagger.v3.oas.models.PathItem;
+import io.swagger.v3.oas.models.Paths;
+import io.swagger.v3.oas.models.media.Content;
+import io.swagger.v3.oas.models.media.MediaType;
+import io.swagger.v3.oas.models.media.Schema;
+import io.swagger.v3.oas.models.parameters.Parameter;
+import io.swagger.v3.oas.models.responses.ApiResponse;
+import io.swagger.v3.oas.models.responses.ApiResponses;
+import org.assertj.core.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
+
+import java.nio.file.Path;
+import java.util.List;
+
+@QuarkusTest
+class PaginationConventionDriftPortfolioLinterTest {
+    private TestCaseListener testCaseListener;
+    private PaginationConventionDriftPortfolioLinter linter;
+
+    @BeforeEach
+    void setup() {
+        testCaseListener = Mockito.mock(TestCaseListener.class);
+        Mockito.doAnswer(invocation -> {
+            Runnable runnable = invocation.getArgument(2);
+            runnable.run();
+            return null;
+        }).when(testCaseListener).createAndExecuteTest(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
+        linter = new PaginationConventionDriftPortfolioLinter(testCaseListener);
+    }
+
+    @Test
+    void shouldReportInfoWhenPaginationMatchesAcrossContracts() {
+        PortfolioContext ctx = new PortfolioContext(List.of(
+                paginatedContract("svc-a", List.of("page_number", "page_size"), false),
+                paginatedContract("svc-b", List.of("page_number", "page_size"), false)), List.of());
+
+        linter.lint(ctx);
+
+        Mockito.verify(testCaseListener).reportResultInfo(Mockito.any(), Mockito.any(),
+                Mockito.eq("All paginated contracts follow consistent pagination conventions"));
+    }
+
+    @Test
+    void shouldReportWarnWhenPaginationParamsAndResponseStyleDrift() {
+        PortfolioContext ctx = new PortfolioContext(List.of(
+                paginatedContract("svc-a", List.of("page_number", "page_size"), false),
+                paginatedContract("svc-b", List.of("page_number", "page_size"), false),
+                paginatedContract("svc-c", List.of("cursor", "limit"), true)), List.of());
+
+        linter.lint(ctx);
+
+        Mockito.verify(testCaseListener).reportResultWarn(Mockito.any(), Mockito.any(),
+                Mockito.eq("Pagination convention drift detected across portfolio"),
+                Mockito.argThat((String msg) -> msg.contains("majority [page_number,page_size]")
+                        && msg.contains("[cursor,limit] in [svc-c]")
+                        && msg.contains("[bare-array] in [svc-c]")));
+        Assertions.assertThat(linter.description()).contains("pagination");
+    }
+
+    private static LoadedContract paginatedContract(String name, List<String> params, boolean bareArray) {
+        Operation get = new Operation();
+        params.forEach(p -> get.addParametersItem(new Parameter().name(p).in("query")));
+        Schema<?> respSchema = bareArray
+                ? new Schema<>().type("array").items(new Schema<>().type("string"))
+                : new Schema<>().type("object");
+        get.responses(new ApiResponses().addApiResponse("200", new ApiResponse().content(
+                new Content().addMediaType("application/json", new MediaType().schema(respSchema)))));
+        OpenAPI api = new OpenAPI().paths(new Paths().addPathItem("/items", new PathItem().get(get)));
+        return new LoadedContract(name, Path.of(name + ".yaml"), api, "3.0.3");
+    }
+}
