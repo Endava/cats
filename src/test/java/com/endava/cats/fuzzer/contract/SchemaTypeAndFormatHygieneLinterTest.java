@@ -1,7 +1,10 @@
 package com.endava.cats.fuzzer.contract;
 
+import com.endava.cats.context.CatsGlobalContext;
 import com.endava.cats.model.FuzzingData;
+import com.endava.cats.openapi.raw.RawOpenApiLoader;
 import com.endava.cats.report.TestCaseListener;
+import com.endava.cats.util.OpenApiUtils;
 import io.quarkus.test.junit.QuarkusTest;
 import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.OpenAPI;
@@ -18,6 +21,7 @@ import java.util.Map;
 @QuarkusTest
 class SchemaTypeAndFormatHygieneLinterTest {
     private TestCaseListener testCaseListener;
+    private CatsGlobalContext globalContext;
     private SchemaTypeAndFormatHygieneLinter linter;
 
     @BeforeEach
@@ -28,7 +32,8 @@ class SchemaTypeAndFormatHygieneLinterTest {
             testLogic.run();
             return null;
         }).when(testCaseListener).createAndExecuteTest(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
-        linter = new SchemaTypeAndFormatHygieneLinter(testCaseListener);
+        globalContext = new CatsGlobalContext();
+        linter = new SchemaTypeAndFormatHygieneLinter(testCaseListener, globalContext);
     }
 
     @Test
@@ -133,6 +138,42 @@ class SchemaTypeAndFormatHygieneLinterTest {
                         && msg.contains("Numeric count/pagination property 'FormatHolder.pageSize' allows negative values")
                         && msg.contains("Component schema 'Address' declares property 'address' with the same name")
                         && msg.contains("Duplicate identical component schemas detected: [RuleCreate, RuleUpdate]")));
+    }
+
+    @Test
+    void shouldCatchWrongTypedEnumAndObjectItemsOnRealParsedYamlSpecViaRawAst() {
+        String yaml = """
+                openapi: 3.0.1
+                info:
+                  title: Test
+                  version: "1.0"
+                paths: {}
+                components:
+                  schemas:
+                    Hostile:
+                      type: object
+                      items:
+                        type: string
+                      properties:
+                        wrongIntEnum:
+                          type: integer
+                          enum: [1, "abc", 2]
+                        dupEnum:
+                          type: string
+                          enum: [X, X]
+                """;
+        OpenAPI parsed = OpenApiUtils.readOpenApiFromContents(yaml);
+        globalContext.setRawOpenApiDocument(RawOpenApiLoader.loadFromContent(yaml).orElseThrow());
+        FuzzingData data = FuzzingData.builder().openApi(parsed).build();
+
+        linter.fuzz(data);
+
+        Mockito.verify(testCaseListener).reportResultError(
+                Mockito.any(), Mockito.eq(data),
+                Mockito.eq("Schema type or enum integrity errors found"),
+                Mockito.argThat((String msg) -> msg.contains("declares type 'object' together with 'items'")
+                        && msg.contains("enum value 'abc' does not match declared type 'integer'")
+                        && msg.contains("duplicate enum value 'X'")));
     }
 
     @Test

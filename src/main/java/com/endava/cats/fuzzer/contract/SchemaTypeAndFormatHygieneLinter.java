@@ -1,17 +1,21 @@
 package com.endava.cats.fuzzer.contract;
 
 import com.endava.cats.annotations.Linter;
+import com.endava.cats.context.CatsGlobalContext;
 import com.endava.cats.fuzzer.contract.base.BaseLinter;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.openapi.handler.api.SchemaLocation;
 import com.endava.cats.openapi.handler.api.SchemaWalker;
+import com.endava.cats.openapi.raw.RawNodeLocation;
+import com.endava.cats.openapi.raw.RawOpenApiDocument;
 import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.CatsUtil;
 import com.endava.cats.util.OpenApiUtils;
 import com.endava.cats.util.WordUtils;
+import com.fasterxml.jackson.databind.JsonNode;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.media.Schema;
 import jakarta.inject.Singleton;
@@ -27,6 +31,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -53,9 +58,11 @@ public class SchemaTypeAndFormatHygieneLinter extends BaseLinter {
     );
 
     private final PrettyLogger log = PrettyLoggerFactory.getLogger(this.getClass());
+    private final CatsGlobalContext globalContext;
 
-    public SchemaTypeAndFormatHygieneLinter(TestCaseListener tcl) {
+    public SchemaTypeAndFormatHygieneLinter(TestCaseListener tcl, CatsGlobalContext globalContext) {
         super(tcl);
+        this.globalContext = globalContext;
     }
 
     @Override
@@ -70,7 +77,9 @@ public class SchemaTypeAndFormatHygieneLinter extends BaseLinter {
             return;
         }
 
-        HygieneState state = new HygieneState(OpenApiUtils.getComponentSchemas(openAPI));
+        Optional<RawOpenApiDocument> rawDoc = globalContext != null ? globalContext.getRawOpenApiDocument() : Optional.empty();
+        HygieneState state = new HygieneState(OpenApiUtils.getComponentSchemas(openAPI), rawDoc.isPresent());
+        rawDoc.ifPresent(doc -> doc.walkObjects((loc, node) -> inspectRawSchemaNode(loc, node, state.errors())));
         SchemaWalker.walk(openAPI, (loc, schema) -> inspectSchema(loc, schema, state));
         inspectComponentSchemas(state);
         reportFormatSpellingDrift(state);
@@ -90,13 +99,87 @@ public class SchemaTypeAndFormatHygieneLinter extends BaseLinter {
         }
     }
 
+    private static void inspectRawSchemaNode(RawNodeLocation loc, JsonNode node, Set<String> errors) {
+        if (RawOpenApiDocument.isInsideSampleValue(loc.pointer())) {
+            return;
+        }
+        String rawType = extractRawPrimaryType(node);
+        if ("object".equalsIgnoreCase(rawType) && node.has("items")) {
+            errors.add("Schema '%s' declares type 'object' together with 'items' (valid only on arrays)".formatted(loc.formatted()));
+        }
+        if ("array".equalsIgnoreCase(rawType) && node.has("properties") && node.get("properties").isObject() && !node.get("properties").isEmpty()) {
+            errors.add("Schema '%s' declares type 'array' together with 'properties' (valid only on objects)".formatted(loc.formatted()));
+        }
+        JsonNode enumNode = node.get("enum");
+        if (enumNode != null && enumNode.isArray()) {
+            checkRawEnumIntegrity(loc.formatted(), rawType, enumNode, errors);
+        }
+    }
+
+    private static String extractRawPrimaryType(JsonNode node) {
+        JsonNode typeNode = node.get("type");
+        if (typeNode == null) {
+            return null;
+        }
+        if (typeNode.isTextual()) {
+            return typeNode.asText();
+        }
+        if (typeNode.isArray()) {
+            for (JsonNode item : typeNode) {
+                if (item.isTextual() && !"null".equalsIgnoreCase(item.asText())) {
+                    return item.asText();
+                }
+            }
+        }
+        return null;
+    }
+
+    private static void checkRawEnumIntegrity(String location, String rawType, JsonNode enumNode, Set<String> errors) {
+        Set<String> seen = new HashSet<>();
+        for (JsonNode val : enumNode) {
+            String key = canonicalJsonEnumKey(val);
+            if (!seen.add(key)) {
+                errors.add("Schema '%s' contains duplicate enum value '%s'".formatted(location, val.isTextual() ? val.asText() : val.toString()));
+            }
+            if (!val.isNull() && rawType != null && !matchesJsonEnumType(val, rawType)) {
+                errors.add("Schema '%s' enum value '%s' does not match declared type '%s'"
+                        .formatted(location, val.isTextual() ? val.asText() : val.toString(), rawType));
+            }
+        }
+    }
+
+    private static String canonicalJsonEnumKey(JsonNode val) {
+        if (val == null || val.isNull()) {
+            return "<null>";
+        }
+        if (val.isNumber()) {
+            return "N:" + val.decimalValue().stripTrailingZeros().toPlainString();
+        }
+        if (val.isTextual()) {
+            return "S:" + val.asText();
+        }
+        return val.getNodeType().name() + ":" + val;
+    }
+
+    private static boolean matchesJsonEnumType(JsonNode val, String primaryType) {
+        return switch (primaryType.toLowerCase(Locale.ROOT)) {
+            case "string" -> val.isTextual();
+            case "boolean" -> val.isBoolean();
+            case "number" -> val.isNumber();
+            case "integer" -> val.isNumber() && (val.isIntegralNumber() || val.decimalValue().stripTrailingZeros().scale() <= 0);
+            default -> true;
+        };
+    }
+
     private static void inspectSchema(SchemaLocation loc, Schema<?> schema, HygieneState state) {
         if (schema == null) {
             return;
         }
         String location = loc.fqn();
-        checkTypeKeywordMismatch(location, schema, state.errors());
-        checkEnumIntegrity(location, schema, state.errors());
+        if (!state.checkedViaRawAst()) {
+            checkTypeKeywordMismatch(location, schema, state.errors());
+            checkEnumIntegrity(location, schema, state.errors());
+        }
         checkFormatHygiene(location, schema, state);
         checkNonNegativeCountProperties(location, schema, state);
     }
@@ -274,11 +357,12 @@ public class SchemaTypeAndFormatHygieneLinter extends BaseLinter {
 
     @SuppressWarnings("rawtypes")
     private record HygieneState(Map<String, Schema> componentSchemas,
+                                boolean checkedViaRawAst,
                                 Map<String, Set<String>> formatSpellings,
                                 Set<String> errors,
                                 Set<String> warnings) {
-        HygieneState(Map<String, Schema> componentSchemas) {
-            this(componentSchemas, new LinkedHashMap<>(), new LinkedHashSet<>(), new LinkedHashSet<>());
+        HygieneState(Map<String, Schema> componentSchemas, boolean checkedViaRawAst) {
+            this(componentSchemas, checkedViaRawAst, new LinkedHashMap<>(), new LinkedHashSet<>(), new LinkedHashSet<>());
         }
     }
 

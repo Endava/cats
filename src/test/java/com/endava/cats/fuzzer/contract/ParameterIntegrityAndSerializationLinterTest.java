@@ -1,8 +1,11 @@
 package com.endava.cats.fuzzer.contract;
 
+import com.endava.cats.context.CatsGlobalContext;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.model.FuzzingData;
+import com.endava.cats.openapi.raw.RawOpenApiLoader;
 import com.endava.cats.report.TestCaseListener;
+import com.endava.cats.util.OpenApiUtils;
 import io.quarkus.test.junit.QuarkusTest;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.Operation;
@@ -21,6 +24,7 @@ import java.util.List;
 @QuarkusTest
 class ParameterIntegrityAndSerializationLinterTest {
     private TestCaseListener testCaseListener;
+    private CatsGlobalContext globalContext;
     private ParameterIntegrityAndSerializationLinter linter;
 
     @BeforeEach
@@ -31,7 +35,8 @@ class ParameterIntegrityAndSerializationLinterTest {
             testLogic.run();
             return null;
         }).when(testCaseListener).createAndExecuteTest(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
-        linter = new ParameterIntegrityAndSerializationLinter(testCaseListener);
+        globalContext = new CatsGlobalContext();
+        linter = new ParameterIntegrityAndSerializationLinter(testCaseListener, globalContext);
     }
 
     @Test
@@ -125,6 +130,43 @@ class ParameterIntegrityAndSerializationLinterTest {
                 Mockito.argThat((String msg) -> msg.contains("Array query parameter 'statuses' omits explicit 'style' and/or 'explode'")
                         && msg.contains("Object query parameter 'filter' should declare style: deepObject")
                         && msg.contains("Query parameter 'tags' describes comma-separated values as a string")));
+    }
+
+    @Test
+    void shouldDetectOmittedStyleExplodeOnRealParsedYamlSpecDespiteSwaggerParserDefaults() {
+        String yaml = """
+                openapi: 3.0.1
+                info:
+                  title: Test
+                  version: "1.0"
+                paths:
+                  /events:
+                    get:
+                      parameters:
+                        - name: statuses
+                          in: query
+                          schema:
+                            type: array
+                            items:
+                              type: string
+                      responses:
+                        '200':
+                          description: ok
+                """;
+        OpenAPI parsed = OpenApiUtils.readOpenApiFromContents(yaml);
+        globalContext.setRawOpenApiDocument(RawOpenApiLoader.loadFromContent(yaml).orElseThrow());
+        FuzzingData data = FuzzingData.builder()
+                .path("/events").method(HttpMethod.GET)
+                .pathItem(parsed.getPaths().get("/events"))
+                .openApi(parsed)
+                .build();
+
+        linter.fuzz(data);
+
+        Mockito.verify(testCaseListener).reportResultWarn(
+                Mockito.any(), Mockito.eq(data),
+                Mockito.eq("Parameter serialization issues found"),
+                Mockito.contains("Array query parameter 'statuses' omits explicit 'style' and/or 'explode'"));
     }
 
     @Test

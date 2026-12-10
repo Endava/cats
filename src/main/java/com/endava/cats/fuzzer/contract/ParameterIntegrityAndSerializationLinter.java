@@ -1,15 +1,19 @@
 package com.endava.cats.fuzzer.contract;
 
 import com.endava.cats.annotations.Linter;
+import com.endava.cats.context.CatsGlobalContext;
 import com.endava.cats.fuzzer.contract.base.BaseLinter;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
 import com.endava.cats.model.FuzzingData;
+import com.endava.cats.openapi.raw.RawOpenApiDocument;
+import com.endava.cats.openapi.raw.RefResolution;
 import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.CatsUtil;
 import com.endava.cats.util.OpenApiUtils;
+import com.fasterxml.jackson.databind.JsonNode;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.Operation;
 import io.swagger.v3.oas.models.PathItem;
@@ -18,11 +22,13 @@ import io.swagger.v3.oas.models.parameters.Parameter;
 import jakarta.inject.Singleton;
 import org.apache.commons.lang3.StringUtils;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -42,9 +48,11 @@ public class ParameterIntegrityAndSerializationLinter extends BaseLinter {
     );
 
     private final PrettyLogger log = PrettyLoggerFactory.getLogger(this.getClass());
+    private final CatsGlobalContext globalContext;
 
-    public ParameterIntegrityAndSerializationLinter(TestCaseListener tcl) {
+    public ParameterIntegrityAndSerializationLinter(TestCaseListener tcl, CatsGlobalContext globalContext) {
         super(tcl);
+        this.globalContext = globalContext;
     }
 
     @Override
@@ -65,7 +73,7 @@ public class ParameterIntegrityAndSerializationLinter extends BaseLinter {
         Findings findings = new Findings();
         checkDuplicatesInScope("path", pathItem.getParameters(), openAPI, findings);
         checkDuplicatesInScope("operation", operation.getParameters(), openAPI, findings);
-        inspectEffectiveParameters(pathItem, operation, openAPI, findings);
+        inspectEffectiveParameters(data, pathItem, operation, findings);
 
         reportFindings(data, findings);
     }
@@ -101,8 +109,10 @@ public class ParameterIntegrityAndSerializationLinter extends BaseLinter {
     }
 
     @SuppressWarnings("rawtypes")
-    private static void inspectEffectiveParameters(PathItem pathItem, Operation operation, OpenAPI openAPI, Findings findings) {
+    private void inspectEffectiveParameters(FuzzingData data, PathItem pathItem, Operation operation, Findings findings) {
+        OpenAPI openAPI = data.getOpenApi();
         Map<String, Schema> componentSchemas = OpenApiUtils.getComponentSchemas(openAPI);
+        Optional<RawOpenApiDocument> rawDoc = globalContext != null ? globalContext.getRawOpenApiDocument() : Optional.empty();
         for (Parameter param : OpenApiUtils.collectPathAndOperationParameters(pathItem, operation, openAPI)) {
             if (StringUtils.isAnyBlank(param.getName(), param.getIn())) {
                 continue;
@@ -112,7 +122,8 @@ public class ParameterIntegrityAndSerializationLinter extends BaseLinter {
             checkStyleAllowed(param, inLower, findings);
             if ("query".equals(inLower) && (param.getContent() == null || param.getContent().isEmpty())) {
                 Schema<?> resolved = CatsModelUtils.resolveSchema(param.getSchema(), componentSchemas);
-                checkQuerySerialization(param, resolved, findings);
+                JsonNode rawParam = rawDoc.map(doc -> findRawQueryParameter(doc, data, param.getName())).orElse(null);
+                checkQuerySerialization(param, resolved, rawParam, findings);
             }
         }
     }
@@ -137,12 +148,15 @@ public class ParameterIntegrityAndSerializationLinter extends BaseLinter {
         }
     }
 
-    private static void checkQuerySerialization(Parameter param, Schema<?> schema, Findings findings) {
+    private static void checkQuerySerialization(Parameter param, Schema<?> schema, JsonNode rawParam, Findings findings) {
         if (schema == null) {
             return;
         }
         if (CatsModelUtils.isArraySchema(schema)) {
-            if (param.getStyle() == null || param.getExplode() == null) {
+            boolean missingExplicit = rawParam != null
+                    ? (!rawParam.has("style") || !rawParam.has("explode"))
+                    : (param.getStyle() == null || param.getExplode() == null);
+            if (missingExplicit) {
                 findings.warnings().add("Array query parameter '%s' omits explicit 'style' and/or 'explode' (e.g. style: form, explode: true)".formatted(param.getName()));
             }
             return;
@@ -156,6 +170,47 @@ public class ParameterIntegrityAndSerializationLinter extends BaseLinter {
                 && CSV_DESCRIPTION_PATTERN.matcher(param.getDescription()).find()) {
             findings.warnings().add("Query parameter '%s' describes comma-separated values as a string; model multi-value query parameters as type: array with explicit style/explode".formatted(param.getName()));
         }
+    }
+
+    private static JsonNode findRawQueryParameter(RawOpenApiDocument rawDoc, FuzzingData data, String paramName) {
+        if (rawDoc.root() == null || data.getPath() == null || data.getMethod() == null) {
+            return null;
+        }
+        JsonNode rawPathItem = rawDoc.root().path("paths").get(data.getPath());
+        Path currentFile = rawDoc.rootPath();
+        if (rawPathItem != null && rawPathItem.has("$ref")) {
+            RefResolution resolved = rawDoc.resolveRef(currentFile, rawPathItem.path("$ref").asText());
+            if (resolved.status() != RefResolution.Status.RESOLVED) {
+                return null;
+            }
+            rawPathItem = resolved.targetNode();
+            currentFile = resolved.targetFile();
+        }
+        if (rawPathItem == null || !rawPathItem.isObject()) {
+            return null;
+        }
+        JsonNode rawOp = rawPathItem.get(data.getMethod().name().toLowerCase(Locale.ROOT));
+        JsonNode opMatch = matchRawQueryParam(rawDoc, currentFile, rawOp != null ? rawOp.get("parameters") : null, paramName);
+        return opMatch != null ? opMatch : matchRawQueryParam(rawDoc, currentFile, rawPathItem.get("parameters"), paramName);
+    }
+
+    private static JsonNode matchRawQueryParam(RawOpenApiDocument rawDoc, Path sourceFile, JsonNode paramsArray, String paramName) {
+        if (paramsArray == null || !paramsArray.isArray()) {
+            return null;
+        }
+        for (JsonNode item : paramsArray) {
+            JsonNode resolved = item;
+            if (item != null && item.has("$ref")) {
+                RefResolution res = rawDoc.resolveRef(sourceFile, item.path("$ref").asText());
+                resolved = res.status() == RefResolution.Status.RESOLVED ? res.targetNode() : null;
+            }
+            if (resolved != null && resolved.isObject()
+                    && "query".equalsIgnoreCase(resolved.path("in").asText())
+                    && paramName.equals(resolved.path("name").asText())) {
+                return resolved;
+            }
+        }
+        return null;
     }
 
     private record Findings(List<String> errors, List<String> warnings) {
