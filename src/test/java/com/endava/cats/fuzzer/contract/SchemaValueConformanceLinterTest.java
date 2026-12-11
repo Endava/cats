@@ -161,6 +161,126 @@ class SchemaValueConformanceLinterTest {
                         && !msg.contains("is not one of")));
     }
 
+    @Test
+    void shouldValidateMediaTypeParameterAndHeaderExamplesIncludingRefExamplesAndComposedSchemas() {
+        String openApiYaml = """
+                openapi: 3.1.0
+                info:
+                  title: Parcel Dispatch API
+                  version: "1.0.0"
+                paths:
+                  /parcels:
+                    post:
+                      parameters:
+                        - name: priority
+                          in: query
+                          schema:
+                            type: string
+                            enum: [LOW, HIGH]
+                          examples:
+                            good:
+                              value: HIGH
+                            bad:
+                              value: URGENT
+                            externalOnly:
+                              externalValue: https://example.invalid/priority.json
+                        - name: filter
+                          in: query
+                          content:
+                            application/json:
+                              schema:
+                                type: object
+                                required: [region]
+                                properties:
+                                  region:
+                                    type: string
+                              example: {}
+                      requestBody:
+                        required: true
+                        content:
+                          application/json:
+                            schema:
+                              $ref: '#/components/schemas/CreateParcel'
+                            examples:
+                              validRequest:
+                                value:
+                                  weightGrams: 500
+                                  secretCode: "xyz"
+                              missingRequired:
+                                $ref: '#/components/examples/MissingWeightExample'
+                          application/xml:
+                            schema:
+                              $ref: '#/components/schemas/CreateParcel'
+                            example: "<parcel><weightGrams>500</weightGrams></parcel>"
+                      responses:
+                        '201':
+                          description: Created
+                          headers:
+                            X-Rate-Remaining:
+                              schema:
+                                type: integer
+                                minimum: 0
+                              example: -5
+                          content:
+                            application/vnd.parcel+json:
+                              schema:
+                                $ref: '#/components/schemas/CreateParcel'
+                              example:
+                                id: "prc_1"
+                                weightGrams: -10
+                        '200':
+                          description: Plain text
+                          content:
+                            text/plain:
+                              schema:
+                                type: string
+                                minLength: 5
+                              example: "ok"
+                components:
+                  examples:
+                    MissingWeightExample:
+                      value:
+                        secretCode: "xyz"
+                  schemas:
+                    CreateParcel:
+                      type: object
+                      required: [id, weightGrams, secretCode]
+                      properties:
+                        id:
+                          type: string
+                          readOnly: true
+                        weightGrams:
+                          type: integer
+                          minimum: 1
+                        secretCode:
+                          type: string
+                          writeOnly: true
+                """;
+        OpenAPI openAPI = new OpenAPIParser().readContents(openApiYaml, null, null).getOpenAPI();
+        FuzzingData data = FuzzingData.builder().openApi(openAPI).build();
+
+        linter.fuzz(data);
+
+        Mockito.verify(testCaseListener, Mockito.times(1)).reportResultWarn(
+                Mockito.any(),
+                Mockito.eq(data),
+                Mockito.eq("Example values not conforming to their schema found"),
+                Mockito.argThat((String msg) -> msg.contains("Parameter 'priority' (in: query) of POST /parcels example 'bad'")
+                        && msg.contains("is not one of [LOW, HIGH]")
+                        && msg.contains("Parameter 'filter' (in: query) of POST /parcels (application/json) example {}: value missing required property 'region'")
+                        && msg.contains("Request body of POST /parcels (application/json) example 'missingRequired'")
+                        && msg.contains("missing required property 'weightGrams'")
+                        && msg.contains("Header 'X-Rate-Remaining' of Response '201' of POST /parcels example -5: value -5 is less than minimum 0")
+                        && msg.contains("Response '201' of POST /parcels (application/vnd.parcel+json)")
+                        && msg.contains("'weightGrams' -10 is less than minimum 1")
+                        && msg.contains("Response '200' of POST /parcels (text/plain) example \"ok\": value length 2 is less than minLength 5")
+                        && !msg.contains("validRequest")
+                        && !msg.contains("externalOnly")
+                        && !msg.contains("application/xml")
+                        && !msg.contains("missing required property 'id'")
+                        && !msg.contains("missing required property 'secretCode'")));
+    }
+
     private static OpenAPI parse(String contract) throws Exception {
         return new OpenAPIParser().readContents(Files.readString(Path.of(contract)), null, null).getOpenAPI();
     }
