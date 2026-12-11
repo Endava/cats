@@ -13,6 +13,10 @@ import java.util.Optional;
  * Shared utility methods for matching, comparing, and negotiating HTTP {@code Content-Type} and {@code Accept} media types.
  */
 public abstract class ContentTypeUtils {
+    /**
+     * Wildcard media type accepting any representation.
+     */
+    public static final String WILDCARD_MEDIA_TYPE = "*/*";
     private static final String UNKNOWN_MEDIA_TYPE = "unknown/unknown";
 
     private ContentTypeUtils() {
@@ -75,6 +79,16 @@ public abstract class ContentTypeUtils {
     }
 
     /**
+     * Checks whether the given media type or {@code Accept} header value includes the wildcard <code>*&#47;*</code>.
+     *
+     * @param mediaType the media type or {@code Accept} header value to inspect
+     * @return {@code true} if it contains <code>*&#47;*</code>
+     */
+    public static boolean containsWildcardMediaType(String mediaType) {
+        return mediaType != null && mediaType.contains(WILDCARD_MEDIA_TYPE);
+    }
+
+    /**
      * Checks whether the given media type is plain {@code application/json} (with optional parameters) or a wildcard <code>*&#47;*</code>.
      *
      * @param mediaType the media type to inspect
@@ -85,7 +99,7 @@ public abstract class ContentTypeUtils {
             return false;
         }
         String normalized = mediaType.trim().toLowerCase(Locale.ROOT);
-        return normalized.startsWith("application/json") || normalized.contains("*/*");
+        return normalized.startsWith("application/json") || containsWildcardMediaType(normalized);
     }
 
     /**

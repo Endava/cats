@@ -32,6 +32,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -45,6 +46,8 @@ public class RuntimeResourcePool {
     private static final int MAX_RESOURCES = 500;
     private static final int MAX_RESOURCES_PER_PATH = 50;
     private static final int MAX_CORRELATION_FEEDBACK = 5_000;
+    private static final int MAX_WILDCARD_ACCEPT_OPERATIONS = 500;
+    private static final String URL_PATH_SEPARATOR = "/";
     private static final int MAX_FEEDBACK_REWARD = 500;
     private static final Pattern RESPONSE_ROOT_PREFIX = Pattern.compile("^\\$(?:\\[\\d*])?\\.");
     private static final Pattern ARRAY_INDEX_SEGMENT = Pattern.compile("\\[\\d*]");
@@ -62,6 +65,7 @@ public class RuntimeResourcePool {
     private final Map<CorrelationFeedbackKey, Integer> correlationFeedback = new LinkedHashMap<>();
     private final Map<PairFeedbackKey, Integer> pairFeedback = new LinkedHashMap<>();
     private final Set<String> observedProducers = new LinkedHashSet<>();
+    private final Set<WildcardAcceptKey> wildcardAcceptOperations = ConcurrentHashMap.newKeySet();
     private final IdentityHashMap<ResolvedRequest, Map<ResourceCorrelation, Long>> pendingCorrelationSources = new IdentityHashMap<>();
     private final AtomicLong sequence = new AtomicLong();
 
@@ -889,7 +893,47 @@ public class RuntimeResourcePool {
         pendingCorrelationSources.clear();
         exchangeRecorder.clear();
         volatileFieldRegistry.clear();
+        wildcardAcceptOperations.clear();
         sequence.set(0);
+    }
+
+    /**
+     * Records that the operation for the given server recovered from HTTP {@code 406} using {@code Accept: *}&#47;{@code *}.
+     *
+     * @param server target server base URL
+     * @param data   service call metadata
+     */
+    public void recordWildcardAcceptFallback(String server, ServiceData data) {
+        wildcardAcceptKey(server, data)
+                .filter(_ -> wildcardAcceptOperations.size() < MAX_WILDCARD_ACCEPT_OPERATIONS)
+                .ifPresent(wildcardAcceptOperations::add);
+    }
+
+    /**
+     * Checks whether the operation for the given server previously recovered from HTTP {@code 406} via {@code Accept: *}&#47;{@code *}.
+     *
+     * @param server target server base URL
+     * @param data   service call metadata
+     * @return {@code true} if wildcard {@code Accept} fallback was learned for this operation
+     */
+    public boolean usesWildcardAcceptFallback(String server, ServiceData data) {
+        return !wildcardAcceptOperations.isEmpty()
+                && wildcardAcceptKey(server, data).map(wildcardAcceptOperations::contains).orElse(false);
+    }
+
+    private static Optional<WildcardAcceptKey> wildcardAcceptKey(String server, ServiceData data) {
+        if (data == null || data.getHttpMethod() == null) {
+            return Optional.empty();
+        }
+        String path = StringUtils.isNotBlank(data.getContractPath()) ? data.getContractPath() : data.getRelativePath();
+        if (StringUtils.isBlank(path)) {
+            return Optional.empty();
+        }
+        String normalizedServer = StringUtils.stripEnd(Objects.requireNonNullElse(server, "").trim(), URL_PATH_SEPARATOR);
+        return Optional.of(new WildcardAcceptKey(normalizedServer, data.getHttpMethod(), path));
+    }
+
+    private record WildcardAcceptKey(String server, HttpMethod method, String path) {
     }
 
     /**

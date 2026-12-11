@@ -61,4 +61,18 @@ class ContentTypeUtilsTest {
         Assertions.assertThat(ContentTypeUtils.resolveAcceptHeader(Map.of("200", List.of("application/xml"))))
                 .isEqualTo("application/xml");
     }
+
+    @ParameterizedTest
+    @CsvSource(value = {
+            "'*/*', true",
+            "' */* ', true",
+            "'application/json, */*;q=0.8', true",
+            "'application/json', false",
+            "'text/plain', false",
+            "'', false",
+            "null, false"
+    }, nullValues = "null")
+    void shouldDetectWildcardMediaType(String mediaType, boolean expected) {
+        Assertions.assertThat(ContentTypeUtils.containsWildcardMediaType(mediaType)).isEqualTo(expected);
+    }
 }

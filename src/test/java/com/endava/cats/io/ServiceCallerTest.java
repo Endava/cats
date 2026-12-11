@@ -29,6 +29,8 @@ import com.endava.cats.model.RedirectStopReason;
 import com.endava.cats.model.RequestTarget;
 import com.endava.cats.pool.RuntimeResourcePool;
 import com.endava.cats.report.TestCaseListener;
+import com.endava.cats.util.ContentTypeUtils;
+import com.endava.cats.util.HttpHeaders;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.KeyValuePair;
 import com.endava.cats.util.OpenApiUtils;
@@ -3075,6 +3077,319 @@ class ServiceCallerTest {
                 });
         serviceCaller.setRateLimitRetryPolicy(limiter, retryPolicy);
         return waitedMillis;
+    }
+
+    @Test
+    void shouldRetryWithWildcardAcceptOn406RememberOperationAndKeepExplicitAcceptMutationsUntouched() {
+        serviceCaller.initHttpClient();
+        serviceCaller.initRateLimiter();
+        wireMockServer.stubFor(WireMock.get(WireMock.urlEqualTo("/accept-fallback"))
+                .withHeader(HttpHeaders.ACCEPT, WireMock.equalTo("text/plain"))
+                .willReturn(WireMock.aResponse().withStatus(406)));
+        wireMockServer.stubFor(WireMock.get(WireMock.urlEqualTo("/accept-fallback"))
+                .withHeader(HttpHeaders.ACCEPT, WireMock.equalTo(ContentTypeUtils.WILDCARD_MEDIA_TYPE))
+                .willReturn(WireMock.okJson("{\"id\":\"report-77\"}")));
+        wireMockServer.stubFor(WireMock.get(WireMock.urlEqualTo("/accept-fallback"))
+                .withHeader(HttpHeaders.ACCEPT, WireMock.equalTo("application/cats"))
+                .willReturn(WireMock.aResponse().withStatus(406)));
+
+        CatsResponse first = serviceCaller.call(ServiceData.builder()
+                .relativePath("/accept-fallback")
+                .contractPath("/accept-fallback")
+                .httpMethod(HttpMethod.GET)
+                .headers(Set.of())
+                .contentType("application/json")
+                .acceptHeader("text/plain")
+                .build());
+
+        Assertions.assertThat(first.getResponseCode()).isEqualTo(200);
+        ArgumentCaptor<CatsRequest> requestCaptor = ArgumentCaptor.forClass(CatsRequest.class);
+        Mockito.verify(testCaseListener, Mockito.times(2)).addRequest(requestCaptor.capture());
+        Assertions.assertThat(requestCaptor.getAllValues().getLast().getHeaders())
+                .filteredOn(header -> HttpHeaders.ACCEPT.equalsIgnoreCase(header.getKey()))
+                .extracting(KeyValuePair::getValue)
+                .containsExactly(ContentTypeUtils.WILDCARD_MEDIA_TYPE);
+
+        CatsResponse second = serviceCaller.call(ServiceData.builder()
+                .relativePath("/accept-fallback")
+                .contractPath("/accept-fallback")
+                .httpMethod(HttpMethod.GET)
+                .headers(Set.of())
+                .contentType("application/json")
+                .acceptHeader("text/plain")
+                .mutationTarget(RequestTarget.query("filter"))
+                .build());
+
+        Assertions.assertThat(second.getResponseCode()).isEqualTo(200);
+        wireMockServer.verify(1, WireMock.getRequestedFor(WireMock.urlEqualTo("/accept-fallback"))
+                .withHeader(HttpHeaders.ACCEPT, WireMock.equalTo("text/plain")));
+        wireMockServer.verify(2, WireMock.getRequestedFor(WireMock.urlEqualTo("/accept-fallback"))
+                .withHeader(HttpHeaders.ACCEPT, WireMock.equalTo(ContentTypeUtils.WILDCARD_MEDIA_TYPE)));
+
+        CatsResponse acceptFuzz = serviceCaller.call(ServiceData.builder()
+                .relativePath("/accept-fallback")
+                .contractPath("/accept-fallback")
+                .httpMethod(HttpMethod.GET)
+                .headers(Set.of(CatsHeader.from(HttpHeaders.ACCEPT, "application/cats", false, null)))
+                .contentType("application/json")
+                .acceptHeader("text/plain")
+                .mutationTarget(RequestTarget.header(HttpHeaders.ACCEPT))
+                .build());
+
+        Assertions.assertThat(acceptFuzz.getResponseCode()).isEqualTo(406);
+        wireMockServer.verify(1, WireMock.getRequestedFor(WireMock.urlEqualTo("/accept-fallback"))
+                .withHeader(HttpHeaders.ACCEPT, WireMock.equalTo("application/cats")));
+        wireMockServer.verify(2, WireMock.getRequestedFor(WireMock.urlEqualTo("/accept-fallback"))
+                .withHeader(HttpHeaders.ACCEPT, WireMock.equalTo(ContentTypeUtils.WILDCARD_MEDIA_TYPE)));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"406", "400", "500"})
+    void shouldPreserveOriginal406WhenWildcardAcceptRetryDoesNotRecoverTo2xx(int retryStatus) {
+        serviceCaller.initHttpClient();
+        serviceCaller.initRateLimiter();
+        String path = "/accept-no-recover-" + retryStatus;
+        wireMockServer.stubFor(WireMock.get(WireMock.urlEqualTo(path))
+                .withHeader(HttpHeaders.ACCEPT, WireMock.equalTo("application/json"))
+                .willReturn(WireMock.aResponse().withStatus(406).withBody("not acceptable")));
+        wireMockServer.stubFor(WireMock.get(WireMock.urlEqualTo(path))
+                .withHeader(HttpHeaders.ACCEPT, WireMock.equalTo(ContentTypeUtils.WILDCARD_MEDIA_TYPE))
+                .willReturn(WireMock.aResponse().withStatus(retryStatus).withBody("still failing")));
+
+        ServiceData request = ServiceData.builder()
+                .relativePath(path)
+                .contractPath(path)
+                .httpMethod(HttpMethod.GET)
+                .headers(Set.of())
+                .contentType("application/json")
+                .build();
+
+        CatsResponse first = serviceCaller.call(request);
+        Assertions.assertThat(first.getResponseCode()).isEqualTo(406);
+        Assertions.assertThat(first.getBody()).isEqualTo("not acceptable");
+        Mockito.verify(testCaseListener, Mockito.times(1)).addRequest(Mockito.any());
+
+        CatsResponse second = serviceCaller.call(request);
+        Assertions.assertThat(second.getResponseCode()).isEqualTo(406);
+        wireMockServer.verify(2, WireMock.getRequestedFor(WireMock.urlEqualTo(path))
+                .withHeader(HttpHeaders.ACCEPT, WireMock.equalTo("application/json")));
+    }
+
+    @Test
+    void shouldPreserveOriginal406WhenWildcardAcceptRetryEncountersIoFailure() {
+        serviceCaller.initHttpClient();
+        serviceCaller.initRateLimiter();
+        wireMockServer.stubFor(WireMock.get(WireMock.urlEqualTo("/accept-io-fault"))
+                .withHeader(HttpHeaders.ACCEPT, WireMock.equalTo("application/json"))
+                .willReturn(WireMock.aResponse().withStatus(406).withBody("initial-406")));
+        wireMockServer.stubFor(WireMock.get(WireMock.urlEqualTo("/accept-io-fault"))
+                .withHeader(HttpHeaders.ACCEPT, WireMock.equalTo(ContentTypeUtils.WILDCARD_MEDIA_TYPE))
+                .willReturn(WireMock.aResponse().withFault(Fault.CONNECTION_RESET_BY_PEER)));
+
+        CatsResponse response = serviceCaller.call(ServiceData.builder()
+                .relativePath("/accept-io-fault")
+                .contractPath("/accept-io-fault")
+                .httpMethod(HttpMethod.GET)
+                .headers(Set.of())
+                .contentType("application/json")
+                .build());
+
+        Assertions.assertThat(response.getResponseCode()).isEqualTo(406);
+        Assertions.assertThat(response.getBody()).isEqualTo("initial-406");
+        Mockito.verify(testCaseListener, Mockito.times(1)).addRequest(Mockito.any());
+    }
+
+    @Test
+    void shouldNotRetryWithWildcardAcceptWhenMutatedControlledOrAlreadyWildcard() throws Exception {
+        serviceCaller.initHttpClient();
+        serviceCaller.initRateLimiter();
+
+        String[][] paths = {
+                {"/no-retry-accept-mut"}, {"/no-retry-ct-mut"}, {"/no-retry-body-mut"},
+                {"/no-retry-skipped"}, {"/no-retry-protected"}, {"/no-retry-explicit"},
+                {"/no-retry-wildcard"}, {"/no-retry-raw"}, {"/no-retry-user-header"}
+        };
+        for (String[] entry : paths) {
+            wireMockServer.stubFor(WireMock.post(WireMock.urlEqualTo(entry[0]))
+                    .willReturn(WireMock.aResponse().withStatus(406)));
+            wireMockServer.stubFor(WireMock.get(WireMock.urlEqualTo(entry[0]))
+                    .willReturn(WireMock.aResponse().withStatus(406)));
+        }
+
+        Assertions.assertThat(serviceCaller.call(ServiceData.builder()
+                .relativePath("/no-retry-accept-mut").contractPath("/no-retry-accept-mut")
+                .httpMethod(HttpMethod.GET).headers(Set.of()).contentType("application/json")
+                .mutationTarget(RequestTarget.header(HttpHeaders.ACCEPT)).build()).getResponseCode()).isEqualTo(406);
+        wireMockServer.verify(1, WireMock.getRequestedFor(WireMock.urlEqualTo("/no-retry-accept-mut")));
+
+        Assertions.assertThat(serviceCaller.call(ServiceData.builder()
+                .relativePath("/no-retry-ct-mut").contractPath("/no-retry-ct-mut")
+                .httpMethod(HttpMethod.POST).payload("{}")
+                .headers(Set.of(CatsHeader.from(HttpHeaders.CONTENT_TYPE, "application/cats", false, null)))
+                .contentType("application/json")
+                .mutationTarget(RequestTarget.header(HttpHeaders.CONTENT_TYPE)).build()).getResponseCode()).isEqualTo(406);
+        wireMockServer.verify(1, WireMock.postRequestedFor(WireMock.urlEqualTo("/no-retry-ct-mut")));
+
+        Assertions.assertThat(serviceCaller.call(ServiceData.builder()
+                .relativePath("/no-retry-body-mut").contractPath("/no-retry-body-mut")
+                .httpMethod(HttpMethod.POST).payload("{\"a\":\"x\"}").headers(Set.of()).contentType("application/json")
+                .mutationTarget(RequestTarget.body("a")).build()).getResponseCode()).isEqualTo(406);
+        wireMockServer.verify(1, WireMock.postRequestedFor(WireMock.urlEqualTo("/no-retry-body-mut")));
+
+        Assertions.assertThat(serviceCaller.call(ServiceData.builder()
+                .relativePath("/no-retry-skipped").contractPath("/no-retry-skipped")
+                .httpMethod(HttpMethod.GET).headers(Set.of()).contentType("application/json")
+                .skippedHeaders(Set.of("accept")).build()).getResponseCode()).isEqualTo(406);
+        wireMockServer.verify(1, WireMock.getRequestedFor(WireMock.urlEqualTo("/no-retry-skipped")));
+
+        Assertions.assertThat(serviceCaller.call(ServiceData.builder()
+                .relativePath("/no-retry-protected").contractPath("/no-retry-protected")
+                .httpMethod(HttpMethod.GET).headers(Set.of()).contentType("application/json")
+                .protectedHeaders(Set.of("Accept")).build()).getResponseCode()).isEqualTo(406);
+        wireMockServer.verify(1, WireMock.getRequestedFor(WireMock.urlEqualTo("/no-retry-protected")));
+
+        Assertions.assertThat(serviceCaller.call(ServiceData.builder()
+                .relativePath("/no-retry-explicit").contractPath("/no-retry-explicit")
+                .httpMethod(HttpMethod.GET)
+                .headers(Set.of(CatsHeader.from("accept", "application/xml", false, null)))
+                .contentType("application/json").build()).getResponseCode()).isEqualTo(406);
+        wireMockServer.verify(1, WireMock.getRequestedFor(WireMock.urlEqualTo("/no-retry-explicit")));
+
+        Assertions.assertThat(serviceCaller.call(ServiceData.builder()
+                .relativePath("/no-retry-wildcard").contractPath("/no-retry-wildcard")
+                .httpMethod(HttpMethod.GET).headers(Set.of()).contentType("application/json")
+                .acceptHeader(ContentTypeUtils.WILDCARD_MEDIA_TYPE).build()).getResponseCode()).isEqualTo(406);
+        wireMockServer.verify(1, WireMock.getRequestedFor(WireMock.urlEqualTo("/no-retry-wildcard")));
+
+        Assertions.assertThat(serviceCaller.call(ServiceData.builder()
+                .relativePath("/no-retry-raw").contractPath("/no-retry-raw")
+                .rawRequestTarget("/no-retry-raw")
+                .httpMethod(HttpMethod.GET).headers(Set.of()).contentType("application/json").build()).getResponseCode()).isEqualTo(406);
+        wireMockServer.verify(1, WireMock.getRequestedFor(WireMock.urlEqualTo("/no-retry-raw")));
+
+        ReflectionTestUtils.setField(filesArguments, "headers", Map.of("/no-retry-user-header", Map.of("Accept", "application/xml")));
+        Assertions.assertThat(serviceCaller.call(ServiceData.builder()
+                .relativePath("/no-retry-user-header").contractPath("/no-retry-user-header")
+                .httpMethod(HttpMethod.GET).headers(Set.of()).contentType("application/json").build()).getResponseCode()).isEqualTo(406);
+        wireMockServer.verify(1, WireMock.getRequestedFor(WireMock.urlEqualTo("/no-retry-user-header")));
+    }
+
+    @Test
+    void shouldResetWildcardAcceptCacheOnPoolClearAndObserveRecoveredResources() {
+        serviceCaller.initHttpClient();
+        serviceCaller.initRateLimiter();
+        wireMockServer.stubFor(WireMock.post(WireMock.urlEqualTo("/accept-tokens"))
+                .withHeader(HttpHeaders.ACCEPT, WireMock.equalTo("text/plain"))
+                .willReturn(WireMock.aResponse().withStatus(406)));
+        wireMockServer.stubFor(WireMock.post(WireMock.urlEqualTo("/accept-tokens"))
+                .withHeader(HttpHeaders.ACCEPT, WireMock.equalTo(ContentTypeUtils.WILDCARD_MEDIA_TYPE))
+                .willReturn(WireMock.created().withBody("{\"id\":\"tok-99\"}")));
+
+        ServiceData request = ServiceData.builder()
+                .relativePath("/accept-tokens")
+                .contractPath("/accept-tokens")
+                .httpMethod(HttpMethod.POST)
+                .payload("{\"name\":\"demo\"}")
+                .headers(Set.of())
+                .contentType("application/json")
+                .acceptHeader("text/plain")
+                .build();
+
+        CatsResponse first = serviceCaller.call(request);
+        Assertions.assertThat(first.getResponseCode()).isEqualTo(201);
+        Assertions.assertThat(serviceCaller.buildHeaders(request))
+                .filteredOn(header -> HttpHeaders.ACCEPT.equalsIgnoreCase(header.getKey()))
+                .extracting(KeyValuePair::getValue)
+                .containsExactly(ContentTypeUtils.WILDCARD_MEDIA_TYPE);
+
+        runtimeResourcePool.clear();
+        Assertions.assertThat(serviceCaller.buildHeaders(request))
+                .filteredOn(header -> HttpHeaders.ACCEPT.equalsIgnoreCase(header.getKey()))
+                .extracting(KeyValuePair::getValue)
+                .containsExactly("text/plain");
+    }
+
+    @Test
+    void shouldScopeWildcardAcceptCachePerServerClearViaPoolAndNotPolluteAccessLedger() {
+        ReflectionTestUtils.setField(authArguments, "basicAuth", null);
+        AccessOutcomeLedger ledger = new AccessOutcomeLedger();
+        ServiceCaller callerWithLedger = new ServiceCaller(testCaseListener, filesArguments, authArguments, apiArguments,
+                processingArguments, reportingArguments, wfcAuthProvider, runtimeResourcePool, filterArguments,
+                new SessionHealthMonitor(wfcAuthProvider), ledger);
+        callerWithLedger.initHttpClient();
+        callerWithLedger.initRateLimiter();
+
+        wireMockServer.stubFor(WireMock.get(WireMock.urlEqualTo("/accept-scoped"))
+                .withHeader(HttpHeaders.ACCEPT, WireMock.equalTo("text/plain"))
+                .willReturn(WireMock.aResponse().withStatus(406)));
+        wireMockServer.stubFor(WireMock.get(WireMock.urlEqualTo("/accept-scoped"))
+                .withHeader(HttpHeaders.ACCEPT, WireMock.equalTo(ContentTypeUtils.WILDCARD_MEDIA_TYPE))
+                .willReturn(WireMock.okJson("{\"ok\":true}")));
+
+        ServiceData request = ServiceData.builder()
+                .relativePath("/accept-scoped")
+                .contractPath("/accept-scoped")
+                .httpMethod(HttpMethod.GET)
+                .headers(Set.of())
+                .contentType("application/json")
+                .acceptHeader("text/plain")
+                .build();
+
+        CatsResponse response = callerWithLedger.call(request);
+        Assertions.assertThat(response.getResponseCode()).isEqualTo(200);
+        AccessOutcomeLedger.Operation op = new AccessOutcomeLedger.Operation("/accept-scoped", HttpMethod.GET);
+        Assertions.assertThat(ledger.count(op, AccessOutcomeLedger.Identity.anonymous(), AccessOutcomeLedger.StatusClass.TWO_XX))
+                .isEqualTo(1);
+        Assertions.assertThat(ledger.count(op, AccessOutcomeLedger.Identity.anonymous(), AccessOutcomeLedger.StatusClass.OTHER))
+                .isZero();
+
+        String originalServer = apiArguments.getServer();
+        try {
+            apiArguments.setServer("http://other-server.local:9999");
+            Assertions.assertThat(callerWithLedger.buildHeaders(request))
+                    .filteredOn(header -> HttpHeaders.ACCEPT.equalsIgnoreCase(header.getKey()))
+                    .extracting(KeyValuePair::getValue)
+                    .containsExactly("text/plain");
+        } finally {
+            apiArguments.setServer(originalServer);
+        }
+
+        runtimeResourcePool.clear();
+        Assertions.assertThat(callerWithLedger.buildHeaders(request))
+                .filteredOn(header -> HttpHeaders.ACCEPT.equalsIgnoreCase(header.getKey()))
+                .extracting(KeyValuePair::getValue)
+                .containsExactly("text/plain");
+    }
+
+    @Test
+    void shouldNotOverrideWfcAuthFixedAcceptHeaderOn406(@TempDir Path tempDir) throws Exception {
+        Path wfcAuthFile = tempDir.resolve("wfc-accept-fixed.yml");
+        Files.writeString(wfcAuthFile, """
+                auth:
+                  - name: userAccept
+                    fixedHeaders:
+                      - name: Accept
+                        value: application/vnd.custom+json
+                """);
+        ReflectionTestUtils.setField(authArguments, "wfcAuthFile", wfcAuthFile.toFile());
+        ReflectionTestUtils.setField(authArguments, "wfcAuthName", "userAccept");
+        serviceCaller.initHttpClient();
+        serviceCaller.initRateLimiter();
+
+        wireMockServer.stubFor(WireMock.get(WireMock.urlEqualTo("/wfc-fixed-accept"))
+                .willReturn(WireMock.aResponse().withStatus(406)));
+
+        CatsResponse response = serviceCaller.call(ServiceData.builder()
+                .relativePath("/wfc-fixed-accept")
+                .contractPath("/wfc-fixed-accept")
+                .httpMethod(HttpMethod.GET)
+                .headers(Set.of())
+                .contentType("application/json")
+                .build());
+
+        Assertions.assertThat(response.getResponseCode()).isEqualTo(406);
+        wireMockServer.verify(1, WireMock.getRequestedFor(WireMock.urlEqualTo("/wfc-fixed-accept"))
+                .withHeader(HttpHeaders.ACCEPT, WireMock.equalTo("application/vnd.custom+json")));
     }
 
 }
