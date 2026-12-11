@@ -554,4 +554,97 @@ class ResponseSchemaValidatorTest {
 
         Assertions.assertThat(validator.validate(missingRequiredField, data).isValid()).isFalse();
     }
+
+    @Test
+    void shouldValidateUppercaseAndContractInferredDiscriminatorValuesInOpenApi31Responses() {
+        String openApiJson = """
+                {
+                  "openapi": "3.1.0",
+                  "info": { "title": "Parcel Dispatch API", "version": "1.0.0" },
+                  "paths": {
+                    "/shipments/{id}": {
+                      "get": {
+                        "responses": {
+                          "200": {
+                            "description": "OK",
+                            "content": {
+                              "application/json": {
+                                "schema": { "$ref": "#/components/schemas/ShipmentResponse" }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "components": {
+                    "schemas": {
+                      "ShipmentResponse": {
+                        "type": "object",
+                        "required": ["delivery"],
+                        "properties": {
+                          "delivery": {
+                            "oneOf": [
+                              { "$ref": "#/components/schemas/DeliveryMethod" },
+                              { "$ref": "#/components/schemas/FedEx" },
+                              { "$ref": "#/components/schemas/AirMailDeliveryMethod" }
+                            ]
+                          }
+                        }
+                      },
+                      "DeliveryMethod": {
+                        "discriminator": { "propertyName": "mode" },
+                        "properties": { "mode": { "type": "string" } },
+                        "required": ["mode"]
+                      },
+                      "FedEx": {
+                        "allOf": [
+                          { "$ref": "#/components/schemas/DeliveryMethod" },
+                          { "type": "object", "required": ["trackingCode"], "properties": { "trackingCode": { "type": "string" } } }
+                        ]
+                      },
+                      "AirMailDeliveryMethod": {
+                        "allOf": [
+                          { "$ref": "#/components/schemas/DeliveryMethod" },
+                          { "type": "object", "required": ["airportCode"], "properties": { "airportCode": { "type": "string" } } }
+                        ]
+                      },
+                      "ShipmentSummary": {
+                        "type": "object",
+                        "properties": {
+                          "deliveryMethodMode": {
+                            "type": "string",
+                            "enum": ["FEDEX", "AIR_MAIL"]
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+                """;
+        OpenAPI openAPI = new OpenAPIV3Parser().readContents(openApiJson, null, null).getOpenAPI();
+        Map<String, Schema> schemas = OpenApiUtils.getSchemas(openAPI, List.of("application/json"));
+        Schema<?> responseSchema = openAPI.getPaths().get("/shipments/{id}").getGet()
+                .getResponses().get("200").getContent().get("application/json").getSchema();
+        FuzzingData data = FuzzingData.builder()
+                .openApi(openAPI)
+                .schemaMap(schemas)
+                .responseSchemaDefinitions(Map.of("200", Map.of("application/json", responseSchema)))
+                .build();
+
+        ResponseSchemaValidator validator = new ResponseSchemaValidator();
+        CatsResponse validFedEx = CatsResponse.builder()
+                .responseCode(200).responseContentType("application/json")
+                .body("{\"delivery\":{\"mode\":\"FEDEX\",\"trackingCode\":\"FX-99\"}}").build();
+        CatsResponse validAirMail = CatsResponse.builder()
+                .responseCode(200).responseContentType("application/json")
+                .body("{\"delivery\":{\"mode\":\"AIR_MAIL\",\"airportCode\":\"OTP\"}}").build();
+        CatsResponse invalidMode = CatsResponse.builder()
+                .responseCode(200).responseContentType("application/json")
+                .body("{\"delivery\":{\"mode\":\"UNKNOWN_MODE\",\"trackingCode\":\"FX-99\"}}").build();
+
+        Assertions.assertThat(validator.validate(validFedEx, data).isValid()).isTrue();
+        Assertions.assertThat(validator.validate(validAirMail, data).isValid()).isTrue();
+        Assertions.assertThat(validator.validate(invalidMode, data).isValid()).isFalse();
+    }
 }

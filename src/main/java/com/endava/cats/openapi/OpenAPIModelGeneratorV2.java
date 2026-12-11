@@ -89,7 +89,12 @@ public class OpenAPIModelGeneratorV2 {
     private final int maxArraySize;
     private final Map<String, List<GeneratedExample>> examplesCache = new HashMap<>();
     private final Deque<Discriminator> activeDiscriminators = new ArrayDeque<>();
+    private final Deque<ActiveUnionContext> activeUnionContexts = new ArrayDeque<>();
     private final Set<Schema<?>> activeComposedSchemas = Collections.newSetFromMap(new IdentityHashMap<>());
+    private DiscriminatorValueInference discriminatorValueInference;
+
+    private record ActiveUnionContext(Schema<?> ownerSchema, List<String> siblingNames) {
+    }
 
     @Getter
     private final Map<String, Schema> requestDataTypes = new HashMap<>();
@@ -419,8 +424,8 @@ public class OpenAPIModelGeneratorV2 {
             return List.of();
         }
         Discriminator activeDiscriminator = activeDiscriminators.peek();
-        String discriminatorCacheKey = activeDiscriminator == null ? ""
-                : "_" + activeDiscriminator.getPropertyName() + "_" + activeDiscriminator.getMapping();
+        ActiveUnionContext activeUnion = activeUnionContexts.peek();
+        String discriminatorCacheKey = buildDiscriminatorCacheKey(activeDiscriminator, activeUnion);
         String cacheKey = currentRequiredProperty + "_" + name + "_" + schema.hashCode() + discriminatorCacheKey;
 
         List<GeneratedExample> fromCacheOrExample = getFromCacheOrExample(cacheKey, schema);
@@ -616,7 +621,7 @@ public class OpenAPIModelGeneratorV2 {
 
             List<GeneratedExample> propertyExamples;
             if (schema.getDiscriminator() != null && schema.getDiscriminator().getPropertyName().equalsIgnoreCase(propertyName)) {
-                Object discriminatorExample = matchToEnumOrEmpty(currentSchemaName, property, propertyName);
+                Object discriminatorExample = matchToEnumOrEmpty(currentSchemaName, property, propertyName, schema);
                 propertyExamples = List.of(GeneratedExample.of(discriminatorExample));
                 globalContext.recordDiscriminator(currentProperty, schema.getDiscriminator(), List.of(discriminatorExample));
                 recordRequestSchema(currentProperty + "#" + propertyName, property);
@@ -804,10 +809,12 @@ public class OpenAPIModelGeneratorV2 {
 
     private void applyDiscriminatorValue(String propertyName, Schema parentWithDiscriminator,
                                           String discriminatorPropertyName, List<GeneratedExample> examples) {
+        Schema<?> propertySchema = resolveDiscriminatorPropertySchema(parentWithDiscriminator, discriminatorPropertyName);
         String discriminatorValue = matchToEnumOrEmpty(
                 propertyName,
-                Optional.ofNullable(parentWithDiscriminator).orElseGet(Schema::new),
-                discriminatorPropertyName).toString();
+                propertySchema,
+                discriminatorPropertyName,
+                parentWithDiscriminator).toString();
 
         for (GeneratedExample generatedExample : examples) {
             Map<String, Object> example = asMap(generatedExample);
@@ -817,6 +824,20 @@ public class OpenAPIModelGeneratorV2 {
                 example.put(discriminatorPropertyName, discriminatorValue);
             }
         }
+    }
+
+    private static Schema<?> resolveDiscriminatorPropertySchema(Schema<?> parentWithDiscriminator,
+                                                                String discriminatorPropertyName) {
+        if (parentWithDiscriminator == null) {
+            return new Schema<>();
+        }
+        if (parentWithDiscriminator.getProperties() != null) {
+            Schema<?> prop = parentWithDiscriminator.getProperties().get(discriminatorPropertyName);
+            if (prop != null) {
+                return prop;
+            }
+        }
+        return parentWithDiscriminator;
     }
 
 
@@ -857,10 +878,16 @@ public class OpenAPIModelGeneratorV2 {
             activeDiscriminators.push(schema.getDiscriminator());
         }
         List<GeneratedExample> examples = new ArrayList<>();
+        boolean pushedUnionContext = false;
         try {
             List<Schema> schemas = CatsModelUtils.filterPolymorphicBaseSchemas(
                     CatsModelUtils.getInterfaces(schema).stream().filter(iteratingSchema -> !isNullSchema(iteratingSchema)).toList(),
                     globalContext::getSchemaFromReference);
+            List<String> siblingNames = extractRefSimpleNames(schemas);
+            if (!siblingNames.isEmpty()) {
+                activeUnionContexts.push(new ActiveUnionContext(schema, siblingNames));
+                pushedUnionContext = true;
+            }
 
             for (Schema subSchema : schemas) {
                 if (examples.size() >= maxExamples) {
@@ -869,6 +896,9 @@ public class OpenAPIModelGeneratorV2 {
                 appendVariantExamples(propertyName, subSchema, examples);
             }
         } finally {
+            if (pushedUnionContext) {
+                activeUnionContexts.pop();
+            }
             if (pushedDiscriminator) {
                 activeDiscriminators.pop();
             }
@@ -1266,7 +1296,35 @@ public class OpenAPIModelGeneratorV2 {
                 .toList();
     }
 
-    private Object matchToEnumOrEmpty(String name, Schema innerSchema, String propertyName) {
+    private static String buildDiscriminatorCacheKey(Discriminator activeDiscriminator, ActiveUnionContext activeUnion) {
+        StringBuilder key = new StringBuilder();
+        if (activeDiscriminator != null) {
+            key.append("_").append(activeDiscriminator.getPropertyName()).append("_").append(activeDiscriminator.getMapping());
+        }
+        if (activeUnion != null && !activeUnion.siblingNames().isEmpty()) {
+            key.append("_u_").append(activeUnion.siblingNames());
+        }
+        return key.toString();
+    }
+
+    @SuppressWarnings("rawtypes")
+    private static List<String> extractRefSimpleNames(List<Schema> schemas) {
+        return schemas.stream()
+                .map(Schema::get$ref)
+                .filter(StringUtils::isNotBlank)
+                .map(CatsModelUtils::getSimpleRefUsingOAT)
+                .distinct()
+                .toList();
+    }
+
+    private DiscriminatorValueInference discriminatorValueInference() {
+        if (discriminatorValueInference == null) {
+            discriminatorValueInference = new DiscriminatorValueInference(globalContext.getSchemaMap());
+        }
+        return discriminatorValueInference;
+    }
+
+    private Object matchToEnumOrEmpty(String name, Schema innerSchema, String propertyName, Schema<?> ownerSchema) {
         Schema resolveInnerSchema = Optional.ofNullable(globalContext.getSchemaFromReference(innerSchema.get$ref())).orElse(innerSchema);
         List<Discriminator> candidateDiscriminators = candidateDiscriminatorsFor(propertyName);
 
@@ -1284,14 +1342,7 @@ public class OpenAPIModelGeneratorV2 {
             return resultFromMapping;
         }
 
-        String result = Optional.ofNullable(resolveInnerSchema.getEnum())
-                .orElse(List.of(""))
-                .stream()
-                .map(Object::toString)
-                .filter(value -> name.toLowerCase(Locale.ROOT).contains(value.toString().toLowerCase(Locale.ROOT)))
-                .findFirst()
-                .orElse("")
-                .toString();
+        String result = matchDirectEnum(name, resolveInnerSchema);
         if (result.isEmpty()) {
             result = candidateDiscriminators.stream()
                     .flatMap(discriminator -> discriminator.getMapping().keySet().stream())
@@ -1308,6 +1359,10 @@ public class OpenAPIModelGeneratorV2 {
                     .orElse("");
         }
 
+        if (result.isEmpty() && name != null && !hasOwningExplicitMapping(ownerSchema, resolveInnerSchema)) {
+            result = inferDiscriminatorFromContract(name, propertyName, ownerSchema).orElse("");
+        }
+
         // If still empty, try to infer from schema name (for allOf pattern without explicit mapping)
         // Detect casing convention from enum values or existing discriminator mappings
         if (result.isEmpty() && name != null) {
@@ -1317,6 +1372,54 @@ public class OpenAPIModelGeneratorV2 {
 
 
         return result;
+    }
+
+    private static String matchDirectEnum(String name, Schema<?> resolvedSchema) {
+        if (name == null || CatsUtil.isEmpty(resolvedSchema.getEnum())) {
+            return "";
+        }
+        List<String> enumStrings = resolvedSchema.getEnum().stream()
+                .filter(Objects::nonNull)
+                .map(Object::toString)
+                .toList();
+        String normalizedName = DiscriminatorValueInference.normalizeIdentifier(name);
+        Optional<String> exact = enumStrings.stream()
+                .filter(value -> normalizedName.equals(DiscriminatorValueInference.normalizeIdentifier(value)))
+                .findFirst();
+        if (exact.isPresent()) {
+            return exact.get();
+        }
+        String lowerName = name.toLowerCase(Locale.ROOT);
+        return enumStrings.stream()
+                .filter(value -> lowerName.contains(value.toLowerCase(Locale.ROOT)))
+                .max(Comparator.comparingInt(String::length))
+                .orElse("");
+    }
+
+    private boolean hasOwningExplicitMapping(Schema<?> ownerSchema, Schema<?> resolveInnerSchema) {
+        return hasNonEmptyMapping(ownerSchema != null ? ownerSchema.getDiscriminator() : null)
+                || hasNonEmptyMapping(resolveInnerSchema.getDiscriminator())
+                || hasNonEmptyMapping(activeDiscriminators.peek());
+    }
+
+    private static boolean hasNonEmptyMapping(Discriminator discriminator) {
+        return discriminator != null && !CatsUtil.isEmpty(discriminator.getMapping());
+    }
+
+    private Optional<String> inferDiscriminatorFromContract(String name, String propertyName, Schema<?> ownerSchema) {
+        ActiveUnionContext activeUnion = activeUnionContexts.peek();
+        List<String> siblingNames = activeUnion != null ? activeUnion.siblingNames() : List.of();
+        Schema<?> contextSchema = ownerSchema != null ? ownerSchema
+                : (activeUnion != null ? activeUnion.ownerSchema() : null);
+        DiscriminatorValueInference.DiscriminatorContext context = new DiscriminatorValueInference.DiscriminatorContext(
+                contextSchema, null, propertyName, siblingNames);
+        Optional<String> inferred = discriminatorValueInference().inferValue(name, context);
+        if (inferred.isPresent() || activeUnion == null || Objects.equals(activeUnion.ownerSchema(), contextSchema)) {
+            return inferred;
+        }
+        DiscriminatorValueInference.DiscriminatorContext unionContext = new DiscriminatorValueInference.DiscriminatorContext(
+                activeUnion.ownerSchema(), null, propertyName, siblingNames);
+        return discriminatorValueInference().inferValue(name, unionContext);
     }
 
     private String detectCasingConvention(Schema schema) {

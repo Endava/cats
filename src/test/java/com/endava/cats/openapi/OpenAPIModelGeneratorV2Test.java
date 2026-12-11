@@ -59,6 +59,7 @@ class OpenAPIModelGeneratorV2Test {
         CatsRandom.initRandom(0);
         globalContext.getSchemaMap().clear();
         globalContext.getDiscriminators().clear();
+        globalContext.setOpenAPI(new OpenAPI());
     }
 
     @Test
@@ -663,6 +664,7 @@ class OpenAPIModelGeneratorV2Test {
             "camelCase, decimalValue",
             "lower_snake_case, decimal_value",
             "kebab-case, decimal-value",
+            "UPPERCASE, DECIMALVALUE",
             "lowercase, decimalvalue"
     })
     void shouldGenerateAllOfWithDiscriminatorParentUsingConfiguredCasing(String discriminatorCasing, String expectedKind) throws Exception {
@@ -1359,6 +1361,293 @@ class OpenAPIModelGeneratorV2Test {
                 .containsExactlyInAnyOrder("category", "runtime");
         Assertions.assertThat(generator.getRequiredFields("FreeFormReq", "{\"tenantId\":\"t1\"}"))
                 .containsExactly("tenantId");
+    }
+
+    @Test
+    void shouldInferMixedDiscriminatorValuesFromContractEnumWhenMappingIsMissing() {
+        String openApiJson = """
+                {
+                  "openapi": "3.1.0",
+                  "info": { "title": "Parcel Dispatch API", "version": "1.0.0" },
+                  "paths": {},
+                  "components": {
+                    "schemas": {
+                      "DispatchRequest": {
+                        "type": "object",
+                        "properties": {
+                          "delivery": {
+                            "oneOf": [
+                              { "$ref": "#/components/schemas/DeliveryOption" },
+                              { "$ref": "#/components/schemas/Bike" },
+                              { "$ref": "#/components/schemas/AirMail" },
+                              { "$ref": "#/components/schemas/FedEx" },
+                              { "$ref": "#/components/schemas/SeaFreight" }
+                            ]
+                          }
+                        }
+                      },
+                      "DeliveryOption": {
+                        "discriminator": { "propertyName": "mode" },
+                        "properties": { "mode": { "type": "string" } },
+                        "required": ["mode"]
+                      },
+                      "Bike": {
+                        "allOf": [
+                          { "$ref": "#/components/schemas/DeliveryOption" },
+                          { "type": "object", "properties": { "riderZone": { "type": "string" } } }
+                        ]
+                      },
+                      "AirMail": {
+                        "allOf": [
+                          { "$ref": "#/components/schemas/DeliveryOption" },
+                          { "type": "object", "properties": { "airportCode": { "type": "string" } } }
+                        ]
+                      },
+                      "FedEx": {
+                        "allOf": [
+                          { "$ref": "#/components/schemas/DeliveryOption" },
+                          { "type": "object", "properties": { "serviceTier": { "type": "string" } } }
+                        ]
+                      },
+                      "SeaFreight": {
+                        "allOf": [
+                          { "$ref": "#/components/schemas/DeliveryOption" },
+                          { "type": "object", "properties": { "vesselId": { "type": "string" } } }
+                        ]
+                      },
+                      "ParcelSummary": {
+                        "type": "object",
+                        "properties": {
+                          "deliveryMode": {
+                            "type": "string",
+                            "enum": ["BIKE", "AIR_MAIL", "FEDEX", "SEA_FREIGHT"]
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+                """;
+        OpenAPI openAPI = new OpenAPIParser().readContents(openApiJson, null, null).getOpenAPI();
+        globalContext.getSchemaMap().putAll(OpenApiUtils.getSchemas(openAPI, List.of("application/json")));
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+
+        List<String> modes = generator.generate("DispatchRequest").stream()
+                .map(example -> JsonUtils.getVariableFromJson(example, "$.delivery.mode").toString())
+                .toList();
+
+        Assertions.assertThat(modes).containsExactlyInAnyOrder("BIKE", "AIR_MAIL", "FEDEX", "SEA_FREIGHT");
+    }
+
+    @Test
+    void shouldInferMixedDiscriminatorValuesFromParentDescriptionWhenNoEnumExists() {
+        String openApiJson = """
+                {
+                  "openapi": "3.1.0",
+                  "info": { "title": "Parcel Dispatch API", "version": "1.0.0" },
+                  "paths": {},
+                  "components": {
+                    "schemas": {
+                      "DispatchRequest": {
+                        "type": "object",
+                        "properties": {
+                          "delivery": {
+                            "oneOf": [
+                              { "$ref": "#/components/schemas/DeliveryOption" },
+                              { "$ref": "#/components/schemas/Bike" },
+                              { "$ref": "#/components/schemas/AirMail" },
+                              { "$ref": "#/components/schemas/FedEx" }
+                            ]
+                          }
+                        }
+                      },
+                      "DeliveryOption": {
+                        "description": "Delivery option discriminated by `mode`: - **BIKE**: courier - **AIR_MAIL**: air freight - **FEDEX**: FedEx overnight",
+                        "discriminator": { "propertyName": "mode" },
+                        "properties": { "mode": { "type": "string" } },
+                        "required": ["mode"]
+                      },
+                      "Bike": {
+                        "allOf": [
+                          { "$ref": "#/components/schemas/DeliveryOption" },
+                          { "type": "object", "properties": { "riderZone": { "type": "string" } } }
+                        ]
+                      },
+                      "AirMail": {
+                        "allOf": [
+                          { "$ref": "#/components/schemas/DeliveryOption" },
+                          { "type": "object", "properties": { "airportCode": { "type": "string" } } }
+                        ]
+                      },
+                      "FedEx": {
+                        "allOf": [
+                          { "$ref": "#/components/schemas/DeliveryOption" },
+                          { "type": "object", "properties": { "serviceTier": { "type": "string" } } }
+                        ]
+                      }
+                    }
+                  }
+                }
+                """;
+        OpenAPI openAPI = new OpenAPIParser().readContents(openApiJson, null, null).getOpenAPI();
+        globalContext.getSchemaMap().putAll(OpenApiUtils.getSchemas(openAPI, List.of("application/json")));
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+
+        List<String> modes = generator.generate("DispatchRequest").stream()
+                .map(example -> JsonUtils.getVariableFromJson(example, "$.delivery.mode").toString())
+                .toList();
+
+        Assertions.assertThat(modes).containsExactlyInAnyOrder("BIKE", "AIR_MAIL", "FEDEX");
+    }
+
+    @Test
+    void shouldMatchDirectDiscriminatorEnumUsingNormalizedEqualityBeforeSubstring() {
+        String openApiJson = """
+                {
+                  "openapi": "3.1.0",
+                  "info": { "title": "Mail API", "version": "1.0.0" },
+                  "paths": {},
+                  "components": {
+                    "schemas": {
+                      "Envelope": {
+                        "type": "object",
+                        "properties": {
+                          "carrier": {
+                            "oneOf": [
+                              { "$ref": "#/components/schemas/Mail" },
+                              { "$ref": "#/components/schemas/AirMail" }
+                            ]
+                          }
+                        }
+                      },
+                      "CarrierBase": {
+                        "discriminator": { "propertyName": "kind" },
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": ["MAIL", "AIR_MAIL"]
+                          }
+                        },
+                        "required": ["kind"]
+                      },
+                      "Mail": {
+                        "allOf": [
+                          { "$ref": "#/components/schemas/CarrierBase" },
+                          { "type": "object", "properties": { "stamp": { "type": "string" } } }
+                        ]
+                      },
+                      "AirMail": {
+                        "allOf": [
+                          { "$ref": "#/components/schemas/CarrierBase" },
+                          { "type": "object", "properties": { "flightNo": { "type": "string" } } }
+                        ]
+                      }
+                    }
+                  }
+                }
+                """;
+        OpenAPI openAPI = new OpenAPIParser().readContents(openApiJson, null, null).getOpenAPI();
+        globalContext.getSchemaMap().putAll(OpenApiUtils.getSchemas(openAPI, List.of("application/json")));
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+
+        List<String> kinds = generator.generate("Envelope").stream()
+                .map(example -> JsonUtils.getVariableFromJson(example, "$.carrier.kind").toString())
+                .toList();
+
+        Assertions.assertThat(kinds).containsExactlyInAnyOrder("MAIL", "AIR_MAIL");
+    }
+
+    @Test
+    void shouldInferDiscriminatorValueWhenGeneratingStandaloneAllOfChildAndRespectExplicitMappingPrecedence() {
+        String openApiJson = """
+                {
+                  "openapi": "3.1.0",
+                  "info": { "title": "Parcel Dispatch API", "version": "1.0.0" },
+                  "paths": {},
+                  "components": {
+                    "schemas": {
+                      "DeliveryOption": {
+                        "discriminator": { "propertyName": "mode" },
+                        "properties": { "mode": { "type": "string" } },
+                        "required": ["mode"]
+                      },
+                      "FedEx": {
+                        "allOf": [
+                          { "$ref": "#/components/schemas/DeliveryOption" },
+                          { "type": "object", "properties": { "tier": { "type": "string" } } }
+                        ]
+                      },
+                      "AirMail": {
+                        "allOf": [
+                          { "$ref": "#/components/schemas/DeliveryOption" },
+                          { "type": "object", "properties": { "airport": { "type": "string" } } }
+                        ]
+                      },
+                      "ParcelSummary": {
+                        "type": "object",
+                        "properties": {
+                          "deliveryOptionMode": {
+                            "type": "string",
+                            "enum": ["FEDEX", "AIR_MAIL"]
+                          }
+                        }
+                      },
+                      "MappedUnion": {
+                        "oneOf": [
+                          { "$ref": "#/components/schemas/AlphaBox" },
+                          { "$ref": "#/components/schemas/BetaBox" }
+                        ],
+                        "discriminator": {
+                          "propertyName": "boxType",
+                          "mapping": {
+                            "alpha-custom": "#/components/schemas/AlphaBox"
+                          }
+                        }
+                      },
+                      "AlphaBox": {
+                        "type": "object",
+                        "properties": { "boxType": { "type": "string" } },
+                        "required": ["boxType"]
+                      },
+                      "BetaBox": {
+                        "type": "object",
+                        "properties": { "boxType": { "type": "string" } },
+                        "required": ["boxType"]
+                      },
+                      "BoxSummary": {
+                        "type": "object",
+                        "properties": {
+                          "boxType": {
+                            "type": "string",
+                            "enum": ["ALPHA_BOX", "BETA_BOX"]
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+                """;
+        OpenAPI openAPI = new OpenAPIParser().readContents(openApiJson, null, null).getOpenAPI();
+        globalContext.getSchemaMap().putAll(OpenApiUtils.getSchemas(openAPI, List.of("application/json")));
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+
+        String fedExMode = JsonUtils.getVariableFromJson(generator.generate("FedEx").getFirst(), "$.mode").toString();
+        String airMailMode = JsonUtils.getVariableFromJson(generator.generate("AirMail").getFirst(), "$.mode").toString();
+        List<String> mappedBoxTypes = generator.generate("MappedUnion").stream()
+                .map(example -> JsonUtils.getVariableFromJson(example, "$.boxType").toString())
+                .toList();
+
+        Assertions.assertThat(fedExMode).isEqualTo("FEDEX");
+        Assertions.assertThat(airMailMode).isEqualTo("AIR_MAIL");
+        Assertions.assertThat(mappedBoxTypes).containsExactlyInAnyOrder("alpha-custom", "beta-box");
     }
 
     private OpenAPIModelGeneratorV2 generatorFor(String testResource) throws IOException {

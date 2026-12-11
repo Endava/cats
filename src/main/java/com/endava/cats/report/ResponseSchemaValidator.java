@@ -2,6 +2,7 @@ package com.endava.cats.report;
 
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.FuzzingData;
+import com.endava.cats.openapi.DiscriminatorValueInference;
 import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.WordUtils;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -40,8 +41,12 @@ final class ResponseSchemaValidator {
     private record DocumentSchemas(ObjectMapper mapper, SchemaRegistry registry,
                                    IdentityHashMap<Schema<?>, com.networknt.schema.Schema> compiledByIdentity,
                                    Map<String, com.networknt.schema.Schema> compiledByKey,
-                                   Map<String, Set<String>> directChildrenByParent,
-                                   Map<String, Set<String>> allChildrenByParent) {
+                                   DiscriminatorValidationContext discriminatorContext) {
+    }
+
+    private record DiscriminatorValidationContext(Map<String, Set<String>> directChildrenByParent,
+                                                  Map<String, Set<String>> allChildrenByParent,
+                                                  DiscriminatorValueInference inference) {
     }
 
     ValidationResult validate(CatsResponse response, FuzzingData data) {
@@ -90,12 +95,13 @@ final class ResponseSchemaValidator {
             ObjectMapper mapper = openApi31 ? Json31.mapper() : Json.mapper();
             Map<String, Set<String>> childrenByParent = CatsModelUtils.findAllOfChildrenByParent(data.getSchemaMap());
             Map<String, Set<String>> directChildrenByParent = CatsModelUtils.findDirectAllOfChildrenByParent(data.getSchemaMap());
+            DiscriminatorValidationContext discCtx = new DiscriminatorValidationContext(
+                    directChildrenByParent, childrenByParent, new DiscriminatorValueInference(data.getSchemaMap()));
             SchemaRegistry registry = SchemaRegistry.withDialect(openApi31
                             ? Dialects.getOpenApi31() : Dialects.getOpenApi30(),
-                    builder -> builder.schemas(schemaDocuments(mapper, data.getSchemaMap(), SCHEMAS_URI, childrenByParent, directChildrenByParent))
+                    builder -> builder.schemas(schemaDocuments(mapper, data.getSchemaMap(), SCHEMAS_URI, discCtx))
                             .schemaLoader(loader -> loader.fetchRemoteResources(false)));
-            return new DocumentSchemas(mapper, registry, new IdentityHashMap<>(), new LinkedHashMap<>(),
-                    directChildrenByParent, childrenByParent);
+            return new DocumentSchemas(mapper, registry, new IdentityHashMap<>(), new LinkedHashMap<>(), discCtx);
         });
         com.networknt.schema.Schema byIdentity = docSchemas.compiledByIdentity().get(schema);
         if (byIdentity != null) {
@@ -116,8 +122,7 @@ final class ResponseSchemaValidator {
             throw new IllegalArgumentException("OpenAPI response schema is not an object");
         }
         ObjectNode root = schemaDocument.deepCopy();
-        rewriteSchemaReferences(root, COMPONENTS_REF_PREFIX, SCHEMAS_URI,
-                docSchemas.directChildrenByParent(), docSchemas.allChildrenByParent(), docSchemas.mapper());
+        rewriteSchemaReferences(root, COMPONENTS_REF_PREFIX, SCHEMAS_URI, docSchemas.discriminatorContext(), docSchemas.mapper());
         try {
             String serializedRoot = docSchemas.mapper().writeValueAsString(root);
             String cacheKey = refKey != null ? refKey : serializedRoot;
@@ -135,8 +140,7 @@ final class ResponseSchemaValidator {
 
     @SuppressWarnings("rawtypes")
     private Map<String, String> schemaDocuments(ObjectMapper mapper, Map<String, Schema> schemaMap,
-                                                String schemasUri, Map<String, Set<String>> childrenByParent,
-                                                Map<String, Set<String>> directChildrenByParent) {
+                                                String schemasUri, DiscriminatorValidationContext discCtx) {
         if (schemaMap == null || schemaMap.isEmpty()) {
             return Map.of();
         }
@@ -148,10 +152,9 @@ final class ResponseSchemaValidator {
             String simpleName = CatsModelUtils.getSimpleRef(name);
             JsonNode schemaNode = mapper.valueToTree(schema);
             if (schemaNode instanceof ObjectNode objectNode) {
-                enrichPolymorphicSchemaNode(objectNode, simpleName, schema, schemaMap, childrenByParent, mapper);
+                enrichPolymorphicSchemaNode(objectNode, simpleName, schema, schemaMap, discCtx, mapper);
             }
-            rewriteSchemaReferences(schemaNode, "#/components/schemas/", schemasUri,
-                    directChildrenByParent, childrenByParent, mapper);
+            rewriteSchemaReferences(schemaNode, "#/components/schemas/", schemasUri, discCtx, mapper);
             try {
                 result.putIfAbsent(schemasUri + simpleName, mapper.writeValueAsString(schemaNode));
             } catch (IOException e) {
@@ -164,9 +167,9 @@ final class ResponseSchemaValidator {
     @SuppressWarnings("rawtypes")
     private static void enrichPolymorphicSchemaNode(ObjectNode objectNode, String simpleName, Schema<?> schema,
                                                     Map<String, Schema> schemaMap,
-                                                    Map<String, Set<String>> childrenByParent, ObjectMapper mapper) {
-        removeUnmappedDiscriminator(objectNode, simpleName, schema, childrenByParent);
-        constrainChildDiscriminatorValues(objectNode, simpleName, schema, schemaMap, childrenByParent, mapper);
+                                                    DiscriminatorValidationContext discCtx, ObjectMapper mapper) {
+        removeUnmappedDiscriminator(objectNode, simpleName, schema, discCtx.allChildrenByParent());
+        constrainChildDiscriminatorValues(objectNode, simpleName, schema, schemaMap, discCtx, mapper);
     }
 
     private static void removeUnmappedDiscriminator(ObjectNode objectNode, String simpleName, Schema<?> schema,
@@ -185,7 +188,7 @@ final class ResponseSchemaValidator {
     @SuppressWarnings("rawtypes")
     private static void constrainChildDiscriminatorValues(ObjectNode objectNode, String simpleName, Schema<?> schema,
                                                           Map<String, Schema> schemaMap,
-                                                          Map<String, Set<String>> childrenByParent,
+                                                          DiscriminatorValidationContext discCtx,
                                                           ObjectMapper mapper) {
         if (!(objectNode.get("allOf") instanceof ArrayNode allOfArray)) {
             return;
@@ -198,9 +201,12 @@ final class ResponseSchemaValidator {
                 ArrayNode enumNode = constraint.putObject("properties")
                         .putObject(parentDisc.getPropertyName())
                         .putArray("enum");
-                Set<String> allowedValues = new LinkedHashSet<>(discriminatorValuesForChild(simpleName, parentDisc));
-                for (String descendant : childrenByParent.getOrDefault(simpleName, Set.of())) {
-                    allowedValues.addAll(discriminatorValuesForChild(descendant, parentDisc));
+                DiscriminatorValueInference.DiscriminatorContext inferCtx = new DiscriminatorValueInference.DiscriminatorContext(
+                        parentSchema, parentSimple, parentDisc.getPropertyName(), List.of());
+                Set<String> allowedValues = new LinkedHashSet<>(
+                        discriminatorValuesForChild(simpleName, parentDisc, inferCtx, discCtx.inference()));
+                for (String descendant : discCtx.allChildrenByParent().getOrDefault(simpleName, Set.of())) {
+                    allowedValues.addAll(discriminatorValuesForChild(descendant, parentDisc, inferCtx, discCtx.inference()));
                 }
                 allowedValues.forEach(enumNode::add);
                 allOfArray.add(constraint);
@@ -224,7 +230,9 @@ final class ResponseSchemaValidator {
         }
     }
 
-    private static Set<String> discriminatorValuesForChild(String childSimpleName, Discriminator discriminator) {
+    private static Set<String> discriminatorValuesForChild(String childSimpleName, Discriminator discriminator,
+                                                           DiscriminatorValueInference.DiscriminatorContext inferCtx,
+                                                           DiscriminatorValueInference inference) {
         Set<String> values = new LinkedHashSet<>();
         if (discriminator.getMapping() != null) {
             discriminator.getMapping().forEach((key, target) -> {
@@ -234,34 +242,33 @@ final class ResponseSchemaValidator {
             });
         }
         if (values.isEmpty()) {
+            inference.inferValue(childSimpleName, inferCtx).ifPresent(values::add);
             values.addAll(defaultDiscriminatorValues(childSimpleName));
         }
         return values;
     }
 
     private void rewriteSchemaReferences(JsonNode node, String sourcePrefix, String targetPrefix,
-                                         Map<String, Set<String>> directChildrenByParent,
-                                         Map<String, Set<String>> allChildrenByParent,
-                                         ObjectMapper mapper) {
+                                         DiscriminatorValidationContext discCtx, ObjectMapper mapper) {
         if (node instanceof ObjectNode objectNode) {
-            prunePolymorphicBaseRefs(objectNode.get("oneOf"), directChildrenByParent);
-            prunePolymorphicBaseRefs(objectNode.get("anyOf"), directChildrenByParent);
-            constrainCompositionDiscriminatorBranches(objectNode, allChildrenByParent, mapper);
+            prunePolymorphicBaseRefs(objectNode.get("oneOf"), discCtx.directChildrenByParent());
+            prunePolymorphicBaseRefs(objectNode.get("anyOf"), discCtx.directChildrenByParent());
+            constrainCompositionDiscriminatorBranches(objectNode, discCtx, mapper);
             JsonNode reference = objectNode.get("$ref");
             if (reference != null && reference.isTextual() && reference.textValue().startsWith(sourcePrefix)) {
                 objectNode.put("$ref", targetPrefix + reference.textValue().substring(sourcePrefix.length()));
             }
             rewriteDiscriminatorMapping(objectNode, sourcePrefix, targetPrefix);
             objectNode.elements().forEachRemaining(child ->
-                    rewriteSchemaReferences(child, sourcePrefix, targetPrefix, directChildrenByParent, allChildrenByParent, mapper));
+                    rewriteSchemaReferences(child, sourcePrefix, targetPrefix, discCtx, mapper));
         } else if (node instanceof ArrayNode arrayNode) {
             arrayNode.elements().forEachRemaining(child ->
-                    rewriteSchemaReferences(child, sourcePrefix, targetPrefix, directChildrenByParent, allChildrenByParent, mapper));
+                    rewriteSchemaReferences(child, sourcePrefix, targetPrefix, discCtx, mapper));
         }
     }
 
     private static void constrainCompositionDiscriminatorBranches(ObjectNode objectNode,
-                                                                  Map<String, Set<String>> allChildrenByParent,
+                                                                  DiscriminatorValidationContext discCtx,
                                                                   ObjectMapper mapper) {
         if (!(objectNode.get("discriminator") instanceof ObjectNode discriminatorNode)) {
             return;
@@ -272,15 +279,24 @@ final class ResponseSchemaValidator {
         }
         String propertyName = propertyNameNode.textValue();
         Map<String, Set<String>> mappedKeysByTarget = extractDiscriminatorMappingByTarget(discriminatorNode);
+        Schema<?> descriptionHolder = extractDescriptionSchema(objectNode);
         boolean constrained = false;
         for (String keyword : List.of("oneOf", "anyOf")) {
             if (objectNode.get(keyword) instanceof ArrayNode branches && branches.size() > 1) {
-                constrained |= constrainDiscriminatorArray(branches, propertyName, mappedKeysByTarget, allChildrenByParent, mapper);
+                constrained |= constrainDiscriminatorArray(branches, propertyName, mappedKeysByTarget, descriptionHolder, discCtx, mapper);
             }
         }
         if (constrained) {
             objectNode.remove("discriminator");
         }
+    }
+
+    private static Schema<?> extractDescriptionSchema(ObjectNode objectNode) {
+        JsonNode descriptionNode = objectNode.get("description");
+        if (descriptionNode != null && descriptionNode.isTextual() && StringUtils.isNotBlank(descriptionNode.textValue())) {
+            return new Schema<>().description(descriptionNode.textValue());
+        }
+        return null;
     }
 
     private static Map<String, Set<String>> extractDiscriminatorMappingByTarget(ObjectNode discriminatorNode) {
@@ -300,15 +316,20 @@ final class ResponseSchemaValidator {
 
     private static boolean constrainDiscriminatorArray(ArrayNode branches, String propertyName,
                                                        Map<String, Set<String>> mappedKeysByTarget,
-                                                       Map<String, Set<String>> allChildrenByParent,
+                                                       Schema<?> descriptionHolder,
+                                                       DiscriminatorValidationContext discCtx,
                                                        ObjectMapper mapper) {
+        List<String> branchNames = List.copyOf(collectCompositionRefNames(branches));
+        DiscriminatorValueInference.DiscriminatorContext inferCtx = new DiscriminatorValueInference.DiscriminatorContext(
+                descriptionHolder, null, propertyName, branchNames);
         boolean constrained = false;
         for (int i = 0; i < branches.size(); i++) {
             if (branches.get(i) instanceof ObjectNode branch) {
                 JsonNode refNode = branch.get("$ref");
                 if (refNode != null && refNode.isTextual()) {
                     String branchSimpleName = CatsModelUtils.getSimpleRef(refNode.textValue());
-                    Set<String> allowedValues = discriminatorValuesForBranch(branchSimpleName, mappedKeysByTarget, allChildrenByParent);
+                    Set<String> allowedValues = discriminatorValuesForBranch(
+                            branchSimpleName, mappedKeysByTarget, discCtx, inferCtx);
                     branches.set(i, wrapWithDiscriminatorConstraint(branch, propertyName, allowedValues, mapper));
                     constrained = true;
                 }
@@ -319,20 +340,28 @@ final class ResponseSchemaValidator {
 
     private static Set<String> discriminatorValuesForBranch(String branchSimpleName,
                                                             Map<String, Set<String>> mappedKeysByTarget,
-                                                            Map<String, Set<String>> allChildrenByParent) {
-        Set<String> values = new LinkedHashSet<>(mappedOrDefaultDiscriminatorValues(branchSimpleName, mappedKeysByTarget));
-        for (String descendant : allChildrenByParent.getOrDefault(branchSimpleName, Set.of())) {
-            values.addAll(mappedOrDefaultDiscriminatorValues(descendant, mappedKeysByTarget));
+                                                            DiscriminatorValidationContext discCtx,
+                                                            DiscriminatorValueInference.DiscriminatorContext inferCtx) {
+        Set<String> values = new LinkedHashSet<>(
+                mappedOrDefaultDiscriminatorValues(branchSimpleName, mappedKeysByTarget, discCtx.inference(), inferCtx));
+        for (String descendant : discCtx.allChildrenByParent().getOrDefault(branchSimpleName, Set.of())) {
+            values.addAll(mappedOrDefaultDiscriminatorValues(descendant, mappedKeysByTarget, discCtx.inference(), inferCtx));
         }
         return values;
     }
 
-    private static Set<String> mappedOrDefaultDiscriminatorValues(String schemaName, Map<String, Set<String>> mappedKeysByTarget) {
+    private static Set<String> mappedOrDefaultDiscriminatorValues(String schemaName,
+                                                                  Map<String, Set<String>> mappedKeysByTarget,
+                                                                  DiscriminatorValueInference inference,
+                                                                  DiscriminatorValueInference.DiscriminatorContext inferCtx) {
         Set<String> mapped = mappedKeysByTarget.get(schemaName.toLowerCase(Locale.ROOT));
         if (mapped != null && !mapped.isEmpty()) {
             return mapped;
         }
-        return defaultDiscriminatorValues(schemaName);
+        Set<String> values = new LinkedHashSet<>();
+        inference.inferValue(schemaName, inferCtx).ifPresent(values::add);
+        values.addAll(defaultDiscriminatorValues(schemaName));
+        return values;
     }
 
     private static Set<String> defaultDiscriminatorValues(String schemaName) {
@@ -342,6 +371,7 @@ final class ResponseSchemaValidator {
         values.add(WordUtils.convertToDetectedCasing(schemaName, "lower_snake_case"));
         values.add(WordUtils.convertToDetectedCasing(schemaName, "camelCase"));
         values.add(WordUtils.convertToDetectedCasing(schemaName, "kebab-case"));
+        values.add(WordUtils.convertToDetectedCasing(schemaName, "UPPERCASE"));
         values.add(WordUtils.convertToDetectedCasing(schemaName, "lowercase"));
         return values;
     }

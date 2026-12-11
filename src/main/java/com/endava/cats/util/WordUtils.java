@@ -245,6 +245,7 @@ public abstract class WordUtils {
                     .toLowerCase(Locale.ROOT);
             case "camelCase" -> Character.toLowerCase(name.charAt(0)) + name.substring(1);
             case "PascalCase" -> name;
+            case "UPPERCASE", "uppercase" -> name.toUpperCase(Locale.ROOT);
             case "lowercase" -> name.toLowerCase(Locale.ROOT);
             default -> name.replaceAll("([a-z])([A-Z])", "$1_$2")
                     .replaceAll("([A-Z])([A-Z][a-z])", "$1_$2")
