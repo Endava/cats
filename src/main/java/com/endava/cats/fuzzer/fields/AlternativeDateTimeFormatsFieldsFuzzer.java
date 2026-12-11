@@ -56,7 +56,7 @@ public class AlternativeDateTimeFormatsFieldsFuzzer implements Fuzzer {
             logger.skip("No date-time fields found in the request");
             return;
         }
-        String baseDate = LocalDate.now(ZoneOffset.UTC).toString();
+        String baseDate = LocalDate.now(ZoneOffset.UTC).plusDays(2).toString();
         List<String> formats = List.of(baseDate, baseDate + "T10:15:30", baseDate + " 10:15:30");
         for (String formattedValue : formats) {
             String fuzzedPayload = data.getPayload();
