@@ -15,6 +15,8 @@ import lombok.Getter;
 import lombok.Singular;
 import org.apache.commons.lang3.StringUtils;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.net.URI;
 import java.util.Base64;
 import java.util.Collection;
@@ -253,6 +255,9 @@ public class ServiceData {
         if (!allowed.isEmpty() && !allowed.contains(candidateStr)) {
             return false;
         }
+        if (!matchesSchemaPrimitiveType(leaf, candidateValue, candidateStr)) {
+            return false;
+        }
         if (leaf.getMinLength() != null && candidateStr.length() < leaf.getMinLength()) {
             return false;
         }
@@ -270,6 +275,73 @@ public class ServiceData {
         }
         return CatsModelUtils.isValueMatchingFormat(leaf, candidateStr)
                 && matchesExtendedRuntimeFormat(leaf.getFormat(), candidateStr);
+    }
+
+    private static boolean matchesSchemaPrimitiveType(Schema<?> leaf, Object candidateValue, String candidateStr) {
+        boolean isString = CatsModelUtils.isStringSchema(leaf);
+        boolean isInteger = CatsModelUtils.isIntegerSchema(leaf);
+        boolean isNumber = CatsModelUtils.isNumberSchema(leaf);
+        boolean isBoolean = CatsModelUtils.isBooleanSchema(leaf);
+        if (!isString && !isInteger && !isNumber && !isBoolean) {
+            return true;
+        }
+        return isString
+                || (isInteger && isIntegerValue(candidateValue, candidateStr))
+                || (isNumber && isNumericValue(candidateValue, candidateStr))
+                || (isBoolean && isBooleanValue(candidateValue, candidateStr));
+    }
+
+    private static boolean isIntegerValue(Object candidateValue, String candidateStr) {
+        if (candidateValue instanceof Byte || candidateValue instanceof Short
+                || candidateValue instanceof Integer || candidateValue instanceof Long
+                || candidateValue instanceof BigInteger) {
+            return true;
+        }
+        if (candidateValue instanceof Boolean) {
+            return false;
+        }
+        String trimmed = candidateStr.trim();
+        if (trimmed.isEmpty() || trimmed.length() > 64) {
+            return false;
+        }
+        try {
+            return new BigDecimal(trimmed).stripTrailingZeros().scale() <= 0;
+        } catch (NumberFormatException _) {
+            return false;
+        }
+    }
+
+    private static boolean isNumericValue(Object candidateValue, String candidateStr) {
+        if (candidateValue instanceof Double d) {
+            return Double.isFinite(d);
+        }
+        if (candidateValue instanceof Float f) {
+            return Float.isFinite(f);
+        }
+        if (candidateValue instanceof Number) {
+            return true;
+        }
+        if (candidateValue instanceof Boolean) {
+            return false;
+        }
+        String trimmed = candidateStr.trim();
+        if (trimmed.isEmpty() || trimmed.length() > 64) {
+            return false;
+        }
+        try {
+            new BigDecimal(trimmed);
+            return true;
+        } catch (NumberFormatException _) {
+            return false;
+        }
+    }
+
+    private static boolean isBooleanValue(Object candidateValue, String candidateStr) {
+        if (candidateValue instanceof Boolean) {
+            return true;
+        }
+        String trimmed = candidateStr.trim();
+        return "true".equalsIgnoreCase(trimmed) || "false".equalsIgnoreCase(trimmed);
     }
 
     public static boolean isValidRuntimeFormat(String format, String value) {

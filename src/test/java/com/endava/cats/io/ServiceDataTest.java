@@ -169,4 +169,55 @@ class ServiceDataTest {
         Assertions.assertThat(data.isFuzzedHeader("x-api-key")).isTrue();
         Assertions.assertThat(data.isFuzzedHeader("Authorization")).isFalse();
     }
+
+    @Test
+    void shouldEnforcePrimitiveSchemaTypesInIsAllowedFieldValue() {
+        Schema<Object> intSchema = new Schema<>().type("integer").format("int64");
+        Schema<Object> numSchema = new Schema<>().type("number");
+        Schema<Object> boolSchema = new Schema<>().type("boolean");
+        Schema<Object> strSchema = new Schema<>().type("string");
+        Schema<Object> unionIntBool = new Schema<>();
+        unionIntBool.setTypes(Set.of("integer", "boolean"));
+
+        ServiceData data = ServiceData.builder()
+                .relativePath("/permissions/{id}")
+                .contractPath("/permissions/{id}")
+                .httpMethod(HttpMethod.DELETE)
+                .requestPropertyTypes(Map.of(
+                        "notificationId", intSchema,
+                        "rate", numSchema,
+                        "active", boolSchema,
+                        "label", strSchema,
+                        "flagOrCode", unionIntBool))
+                .parameterPropertyTypes(Map.of("id", intSchema))
+                .build();
+
+        Assertions.assertThat(data.isAllowedFieldValue("notificationId", RequestTarget.Location.BODY, 42L)).isTrue();
+        Assertions.assertThat(data.isAllowedFieldValue("notificationId", RequestTarget.Location.BODY, "42")).isTrue();
+        Assertions.assertThat(data.isAllowedFieldValue("notificationId", RequestTarget.Location.BODY, "media")).isFalse();
+        Assertions.assertThat(data.isAllowedFieldValue("notificationId", RequestTarget.Location.BODY, 12.5)).isFalse();
+        Assertions.assertThat(data.isAllowedFieldValue("notificationId", RequestTarget.Location.BODY, "12.5")).isFalse();
+        Assertions.assertThat(data.isAllowedFieldValue("notificationId", RequestTarget.Location.BODY, true)).isFalse();
+
+        Assertions.assertThat(data.isAllowedFieldValue("rate", RequestTarget.Location.BODY, 12.5)).isTrue();
+        Assertions.assertThat(data.isAllowedFieldValue("rate", RequestTarget.Location.BODY, "12.5")).isTrue();
+        Assertions.assertThat(data.isAllowedFieldValue("rate", RequestTarget.Location.BODY, "media")).isFalse();
+        Assertions.assertThat(data.isAllowedFieldValue("rate", RequestTarget.Location.BODY, Double.NaN)).isFalse();
+        Assertions.assertThat(data.isAllowedFieldValue("rate", RequestTarget.Location.BODY, Double.POSITIVE_INFINITY)).isFalse();
+
+        Assertions.assertThat(data.isAllowedFieldValue("active", RequestTarget.Location.BODY, true)).isTrue();
+        Assertions.assertThat(data.isAllowedFieldValue("active", RequestTarget.Location.BODY, "false")).isTrue();
+        Assertions.assertThat(data.isAllowedFieldValue("active", RequestTarget.Location.BODY, "media")).isFalse();
+        Assertions.assertThat(data.isAllowedFieldValue("active", RequestTarget.Location.BODY, 1)).isFalse();
+
+        Assertions.assertThat(data.isAllowedFieldValue("label", RequestTarget.Location.BODY, "media")).isTrue();
+        Assertions.assertThat(data.isAllowedFieldValue("label", RequestTarget.Location.BODY, 42)).isTrue();
+
+        Assertions.assertThat(data.isAllowedFieldValue("flagOrCode", RequestTarget.Location.BODY, true)).isTrue();
+        Assertions.assertThat(data.isAllowedFieldValue("flagOrCode", RequestTarget.Location.BODY, 7)).isTrue();
+        Assertions.assertThat(data.isAllowedFieldValue("flagOrCode", RequestTarget.Location.BODY, "media")).isFalse();
+
+        Assertions.assertThat(data.isAllowedFieldValue("id", RequestTarget.Location.PATH, "media")).isFalse();
+        Assertions.assertThat(data.isAllowedFieldValue("id", RequestTarget.Location.PATH, "99")).isTrue();
+    }
 }

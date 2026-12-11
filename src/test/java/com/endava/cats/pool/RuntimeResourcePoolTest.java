@@ -3369,6 +3369,84 @@ class RuntimeResourcePoolTest {
                 .doesNotContain("FLOW_CHILD_ID_123");
     }
 
+    @Test
+    void shouldTrackWildcardAcceptFallbackPerServerNormalizeTrailingSlashAndResetOnClear() {
+        ReflectionTestUtils.setField(processingArguments, "reuseSuccessfulResources", false);
+        ServiceData getReport = getData("/reports/{type}", "{}");
+        ServiceData postReport = postData("/reports/{type}", "{}");
+
+        Assertions.assertThat(resourcePool.usesWildcardAcceptFallback("http://localhost:8080", getReport)).isFalse();
+
+        resourcePool.recordWildcardAcceptFallback("http://localhost:8080/", getReport);
+
+        Assertions.assertThat(resourcePool.usesWildcardAcceptFallback("http://localhost:8080", getReport)).isTrue();
+        Assertions.assertThat(resourcePool.usesWildcardAcceptFallback("http://localhost:8080/", getReport)).isTrue();
+        Assertions.assertThat(resourcePool.usesWildcardAcceptFallback("http://other:8080", getReport)).isFalse();
+        Assertions.assertThat(resourcePool.usesWildcardAcceptFallback("http://localhost:8080", postReport)).isFalse();
+
+        resourcePool.recordWildcardAcceptFallback("http://localhost:8080", null);
+        Assertions.assertThat(resourcePool.usesWildcardAcceptFallback("http://localhost:8080", null)).isFalse();
+        ServiceData blankPath = ServiceData.builder().relativePath(" ").contractPath("").httpMethod(HttpMethod.GET).build();
+        resourcePool.recordWildcardAcceptFallback("http://localhost:8080", blankPath);
+        Assertions.assertThat(resourcePool.usesWildcardAcceptFallback("http://localhost:8080", blankPath)).isFalse();
+
+        resourcePool.clear();
+        Assertions.assertThat(resourcePool.usesWildcardAcceptFallback("http://localhost:8080", getReport)).isFalse();
+    }
+
+    @Test
+    void shouldNotInjectNonNumericResponseStringIntoNumericBodyFieldOrTypedPathParam() {
+        enableResourceReuse();
+        ServiceData getNotificationTypes = getData("/notifications/types", "{}");
+        resourcePool.observe(getNotificationTypes, request("GET", "/notifications/types", ""),
+                response(200, "[{\"type\":\"media\"}]"));
+
+        Schema<?> int64Schema = new Schema<>().type("integer").format("int64");
+        ServiceData deletePermission = ServiceData.builder()
+                .relativePath("/permissions")
+                .contractPath("/permissions")
+                .httpMethod(HttpMethod.DELETE)
+                .sendsRequestBody(true)
+                .contentType("application/json")
+                .payload("{\"notificationId\":5,\"userId\":1}")
+                .requestPropertyTypes(Map.of("notificationId", int64Schema, "userId", int64Schema))
+                .build();
+        Assertions.assertThat(resourcePool.enrich(deletePermission, deletePermission.getPayload()).payload())
+                .contains("\"notificationId\":5")
+                .doesNotContain("media");
+
+        ServiceData deleteBulkUntyped = ServiceData.builder()
+                .relativePath("/permissions/bulk")
+                .contractPath("/permissions/bulk")
+                .httpMethod(HttpMethod.DELETE)
+                .sendsRequestBody(true)
+                .contentType("application/json")
+                .payload("[{\"notificationId\":5,\"userId\":1}]")
+                .build();
+        Assertions.assertThat(resourcePool.enrich(deleteBulkUntyped, deleteBulkUntyped.getPayload()).payload())
+                .contains("\"notificationId\":5")
+                .doesNotContain("media");
+
+        ServiceData postWidget = postData("/widgets", "{\"name\":\"w\"}");
+        resourcePool.observe(postWidget, request("POST", "/widgets", postWidget.getPayload()),
+                response(201, "{\"id\":\"507f1f77bcf86cd799439011\"}"));
+        ServiceData getUntypedWidget = getData("/widgets/{id}", "{\"id\":1}");
+        Assertions.assertThat(resourcePool.enrich(getUntypedWidget, getUntypedWidget.getPayload()).payload())
+                .contains("507f1f77bcf86cd799439011");
+
+        ServiceData getTypedWidget = ServiceData.builder()
+                .relativePath("/widgets/{id}")
+                .contractPath("/widgets/{id}")
+                .httpMethod(HttpMethod.GET)
+                .contentType("application/json")
+                .payload("{\"id\":1}")
+                .parameterPropertyTypes(Map.of("id", int64Schema))
+                .build();
+        Assertions.assertThat(resourcePool.enrich(getTypedWidget, getTypedWidget.getPayload()).payload())
+                .contains("\"id\":1")
+                .doesNotContain("507f1f77bcf86cd799439011");
+    }
+
     private void enableResourceReuse() {
         ReflectionTestUtils.setField(processingArguments, "reuseSuccessfulResources", true);
     }

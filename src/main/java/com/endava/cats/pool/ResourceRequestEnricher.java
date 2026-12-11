@@ -524,16 +524,17 @@ final class ResourceRequestEnricher {
         if ((target.shape() == ValueShape.BOOLEAN) != (value.shape() == ValueShape.BOOLEAN)) {
             return true;
         }
-        boolean fromRequest = value.sourceLocation() != null && value.sourceLocation().startsWith("request.");
+        boolean strictNumericTarget = target.location() == RequestTarget.Location.BODY
+                || (value.sourceLocation() != null && value.sourceLocation().startsWith("request."));
         if (target.shape() == ValueShape.INTEGER_NUMBER) {
             if (value.shape() == ValueShape.DECIMAL_NUMBER || value.shape() == ValueShape.DECIMAL_STRING) {
                 return true;
             }
-            if (!value.shape().isNumeric() && fromRequest) {
+            if (!value.shape().isNumeric() && strictNumericTarget) {
                 return true;
             }
         }
-        return target.shape() == ValueShape.DECIMAL_NUMBER && !value.shape().isNumeric() && fromRequest;
+        return target.shape() == ValueShape.DECIMAL_NUMBER && !value.shape().isNumeric() && strictNumericTarget;
     }
 
     private RankedCandidate evaluateChildPathFallbacks(ResolutionQuery query, RankedCandidate currentBest) {
