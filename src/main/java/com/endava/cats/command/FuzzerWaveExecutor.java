@@ -76,6 +76,9 @@ final class FuzzerWaveExecutor {
                                            List<Fuzzer> deleteFuzzers) {
     }
 
+    private record DeferredSeedRequiredCheck(List<FuzzingData> data, Fuzzer onlyRequiredFuzzer) {
+    }
+
     private final class PreparedPath {
         private final String pathKey;
         private final PathItem pathItem;
@@ -372,16 +375,28 @@ final class FuzzerWaveExecutor {
 
     private void runSeedWave(List<PreparedPath> preparedPaths) {
         publishWaveStarted(1, "Seed");
+        List<DeferredSeedRequiredCheck> deferredRequiredChecks = new ArrayList<>();
         for (PreparedPath path : preparedPaths) {
             if (path.isRunnable()) {
                 CatsExecutionCancelledException.check();
                 logger.start(AnsiUtils.bold("Start fuzzing path {}"), path.pathKey());
                 command.executionEventPublisher.publish(new CatsExecutionEvent.PathStarted(Instant.now(), path.pathKey()));
-                runSeedFuzzersForPath(path.primaryFuzzingData(), path.fuzzersToRun());
+                runSeedFuzzersForPath(path.primaryFuzzingData(), path.fuzzersToRun(), deferredRequiredChecks);
             }
         }
+        runDeferredRequiredSeedChecks(deferredRequiredChecks);
         if (command.wfcAuthProvider != null && command.wfcAuthProvider.shouldRetryUnresolvedSeeds()) {
             retrySeedWaveAfterAuthBootstrap(preparedPaths);
+        }
+    }
+
+    private void runDeferredRequiredSeedChecks(List<DeferredSeedRequiredCheck> deferredChecks) {
+        for (DeferredSeedRequiredCheck check : deferredChecks) {
+            CatsExecutionCancelledException.check();
+            if (isCleanupGraceExpired()) {
+                return;
+            }
+            runFuzzers(check.data(), List.of(check.onlyRequiredFuzzer()));
         }
     }
 
@@ -903,6 +918,11 @@ final class FuzzerWaveExecutor {
     }
 
     private void runSeedFuzzersForPath(List<FuzzingData> fuzzingData, List<Fuzzer> configuredFuzzers) {
+        runSeedFuzzersForPath(fuzzingData, configuredFuzzers, null);
+    }
+
+    private void runSeedFuzzersForPath(List<FuzzingData> fuzzingData, List<Fuzzer> configuredFuzzers,
+                                       List<DeferredSeedRequiredCheck> deferredRequiredChecks) {
         List<Fuzzer> seedFuzzers = seedFuzzers(configuredFuzzers);
         if (seedFuzzers.isEmpty()) {
             return;
@@ -913,12 +933,44 @@ final class FuzzerWaveExecutor {
                 .sorted(Comparator.comparingInt(data -> seedMethodOrder(data.getMethod())))
                 .toList();
         List<FuzzingData> remainingData = nonDelete.stream().filter(data -> !seedData.contains(data)).toList();
-        runFuzzers(seedData, seedFuzzers);
-        runFuzzers(remainingData, List.of(seedFuzzers.getFirst()));
+        Fuzzer happyPathFuzzer = seedFuzzers.getFirst();
+        runFuzzers(seedData, List.of(happyPathFuzzer));
+        if (seedFuzzers.size() > 1) {
+            runOrDeferRequiredSeedChecks(seedData, seedFuzzers.get(1), deferredRequiredChecks);
+        }
+        runFuzzers(remainingData, List.of(happyPathFuzzer));
         List<FuzzingData> deletes = deleteData(fuzzingData);
         if (!deletes.isEmpty()) {
-            deferredHappyPathDeletes.add(new DeferredHappyPathDelete(fuzzingData, deletes, List.of(seedFuzzers.getFirst())));
+            deferredHappyPathDeletes.add(new DeferredHappyPathDelete(fuzzingData, deletes, List.of(happyPathFuzzer)));
         }
+    }
+
+    private void runOrDeferRequiredSeedChecks(List<FuzzingData> seedData, Fuzzer onlyRequiredFuzzer,
+                                              List<DeferredSeedRequiredCheck> deferredRequiredChecks) {
+        if (deferredRequiredChecks == null) {
+            runFuzzers(seedData, List.of(onlyRequiredFuzzer));
+            return;
+        }
+        List<FuzzingData> unresolved = new ArrayList<>();
+        List<FuzzingData> succeeded = new ArrayList<>();
+        for (FuzzingData data : seedData) {
+            if (hasSucceededInPool(data)) {
+                succeeded.add(data);
+            } else {
+                unresolved.add(data);
+            }
+        }
+        if (!unresolved.isEmpty()) {
+            runFuzzers(unresolved, List.of(onlyRequiredFuzzer));
+        }
+        if (!succeeded.isEmpty()) {
+            deferredRequiredChecks.add(new DeferredSeedRequiredCheck(List.copyOf(succeeded), onlyRequiredFuzzer));
+        }
+    }
+
+    private boolean hasSucceededInPool(FuzzingData data) {
+        return command.runtimeResourcePool != null
+                && command.runtimeResourcePool.hasSucceededWithUnmodifiedRequest(data.getContractPath(), data.getMethod());
     }
 
     private List<FuzzingData> nonDeleteData(List<FuzzingData> fuzzingData) {

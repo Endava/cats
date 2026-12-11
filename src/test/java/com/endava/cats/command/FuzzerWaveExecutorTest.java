@@ -9,11 +9,16 @@ import com.endava.cats.args.StopArguments;
 import com.endava.cats.exception.CatsExecutionLimitReachedException;
 import com.endava.cats.factory.FuzzingDataFactory;
 import com.endava.cats.fuzzer.api.Fuzzer;
+import com.endava.cats.fuzzer.fields.OnlyRequiredFieldsFuzzer;
 import com.endava.cats.fuzzer.http.HappyPathFuzzer;
 import com.endava.cats.fuzzer.special.RandomFuzzer;
 import com.endava.cats.http.HttpMethod;
+import com.endava.cats.io.ServiceData;
 import com.endava.cats.logging.PrettyLoggerFactory;
+import com.endava.cats.model.CatsRequest;
+import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.FuzzingData;
+import com.endava.cats.pool.RuntimeResourcePool;
 import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.tui.event.CatsExecutionEventPublisher;
 import io.quarkus.test.junit.QuarkusTest;
@@ -201,5 +206,99 @@ class FuzzerWaveExecutorTest {
                 "HAPPY:DELETE /sessions/{id}",
                 "CRASH:DELETE /sessions/{id}",
                 "RANDOM");
+    }
+
+    @Test
+    void shouldDeferOnlyRequiredFieldsForSucceededSeedsWhileKeepingImmediateFallbackForFailedProducers() {
+        List<String> events = new ArrayList<>();
+        ProcessingArguments realProcessing = new ProcessingArguments();
+        FilesArguments realFiles = new FilesArguments();
+        RuntimeResourcePool realPool = new RuntimeResourcePool(realProcessing, realFiles);
+
+        HappyPathFuzzer happyPath = Mockito.mock(HappyPathFuzzer.class);
+        Mockito.when(happyPath.skipForHttpMethods()).thenReturn(List.of());
+        Mockito.when(happyPath.isApplicableTo(Mockito.any())).thenReturn(true);
+        Mockito.doAnswer(inv -> {
+            FuzzingData d = inv.getArgument(0);
+            events.add("HAPPY:" + d.getMethod() + " " + d.getPath());
+            if ("/user/createWithList".equals(d.getPath()) || "/user".equals(d.getPath())) {
+                ServiceData sd = ServiceData.builder()
+                        .relativePath(d.getPath()).contractPath(d.getContractPath())
+                        .httpMethod(d.getMethod()).payload(d.getPayload()).contentType("application/json").build();
+                realPool.observe(sd, CatsRequest.builder().httpMethod(d.getMethod().name())
+                        .url("http://localhost" + d.getPath()).payload(d.getPayload()).build(),
+                        CatsResponse.from(200, "{\"username\":\"theUser\"}", "", 0));
+            }
+            return null;
+        }).when(happyPath).fuzz(Mockito.any());
+
+        OnlyRequiredFieldsFuzzer onlyRequired = Mockito.mock(OnlyRequiredFieldsFuzzer.class);
+        Mockito.when(onlyRequired.skipForHttpMethods()).thenReturn(List.of());
+        Mockito.when(onlyRequired.isApplicableTo(Mockito.any())).thenReturn(true);
+        Mockito.doAnswer(inv -> {
+            FuzzingData d = inv.getArgument(0);
+            events.add("REQUIRED:" + d.getMethod() + " " + d.getPath());
+            return null;
+        }).when(onlyRequired).fuzz(Mockito.any());
+
+        CatsCommand cmd = new CatsCommand();
+        FilterArguments filterArguments = Mockito.mock(FilterArguments.class);
+        ProcessingArguments processingArguments = Mockito.mock(ProcessingArguments.class);
+        FilesArguments filesArguments = Mockito.mock(FilesArguments.class);
+        ReportingArguments reportingArguments = Mockito.mock(ReportingArguments.class);
+        StopArguments stopArguments = Mockito.mock(StopArguments.class);
+        FuzzingDataFactory fuzzingDataFactory = Mockito.mock(FuzzingDataFactory.class);
+        TestCaseListener testCaseListener = Mockito.mock(TestCaseListener.class);
+        CatsExecutionEventPublisher eventPublisher = Mockito.mock(CatsExecutionEventPublisher.class);
+        ReflectionTestUtils.setField(cmd, "filterArguments", filterArguments);
+        ReflectionTestUtils.setField(cmd, "processingArguments", processingArguments);
+        ReflectionTestUtils.setField(cmd, "filesArguments", filesArguments);
+        ReflectionTestUtils.setField(cmd, "reportingArguments", reportingArguments);
+        ReflectionTestUtils.setField(cmd, "stopArguments", stopArguments);
+        ReflectionTestUtils.setField(cmd, "fuzzingDataFactory", fuzzingDataFactory);
+        ReflectionTestUtils.setField(cmd, "testCaseListener", testCaseListener);
+        ReflectionTestUtils.setField(cmd, "executionEventPublisher", eventPublisher);
+        ReflectionTestUtils.setField(cmd, "runtimeResourcePool", realPool);
+
+        List<String> pathOrder = List.of("/user/createWithList", "/orders", "/user");
+        Mockito.when(filterArguments.getPathsToRun(Mockito.any())).thenReturn(pathOrder);
+        Mockito.when(filterArguments.isHttpMethodSupplied(Mockito.any())).thenReturn(true);
+        Mockito.when(filterArguments.isDryRun()).thenReturn(false);
+        Mockito.when(filterArguments.filterOutFuzzersNotMatchingHttpMethodsAndPath(Mockito.anySet(), Mockito.anyString()))
+                .thenReturn(List.of(happyPath, onlyRequired));
+        Mockito.when(filterArguments.getSecondPhaseFuzzers()).thenReturn(List.of());
+        Mockito.when(processingArguments.isReuseSuccessfulResources()).thenReturn(true);
+        Mockito.when(processingArguments.isPreseedCollectionGets()).thenReturn(false);
+        Mockito.when(processingArguments.matchesXxxSelection(Mockito.any())).thenReturn(true);
+        Mockito.when(filesArguments.getPathsOrder()).thenReturn(pathOrder);
+
+        FuzzingData createList = FuzzingData.builder().path("/user/createWithList").contractPath("/user/createWithList")
+                .method(HttpMethod.POST).payload("[{\"username\":\"u\"}]").build();
+        FuzzingData postOrder = FuzzingData.builder().path("/orders").contractPath("/orders")
+                .method(HttpMethod.POST).payload("{\"item\":\"x\"}").build();
+        FuzzingData postUser = FuzzingData.builder().path("/user").contractPath("/user")
+                .method(HttpMethod.POST).payload("{\"username\":\"u\"}").build();
+
+        OpenAPI openAPI = new OpenAPI().paths(new Paths()
+                .addPathItem("/user/createWithList", new PathItem().post(new Operation()))
+                .addPathItem("/orders", new PathItem().post(new Operation()))
+                .addPathItem("/user", new PathItem().post(new Operation())));
+        Mockito.when(fuzzingDataFactory.fromPathItem(Mockito.eq("/user/createWithList"), Mockito.any(), Mockito.any()))
+                .thenReturn(List.of(createList));
+        Mockito.when(fuzzingDataFactory.fromPathItem(Mockito.eq("/orders"), Mockito.any(), Mockito.any()))
+                .thenReturn(List.of(postOrder));
+        Mockito.when(fuzzingDataFactory.fromPathItem(Mockito.eq("/user"), Mockito.any(), Mockito.any()))
+                .thenReturn(List.of(postUser));
+
+        FuzzerWaveExecutor executor = new FuzzerWaveExecutor(cmd, PrettyLoggerFactory.getLogger(FuzzerWaveExecutorTest.class));
+        executor.startFuzzing(openAPI);
+
+        Assertions.assertThat(events).containsExactly(
+                "HAPPY:POST /user/createWithList",
+                "HAPPY:POST /orders",
+                "REQUIRED:POST /orders",
+                "HAPPY:POST /user",
+                "REQUIRED:POST /user/createWithList",
+                "REQUIRED:POST /user");
     }
 }
