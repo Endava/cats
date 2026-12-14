@@ -78,6 +78,9 @@ public class ListCommand implements Runnable, CommandLine.IExitCodeGenerator {
     private final ProfileLoader profileLoader;
     private int exitCode = CatsExitCode.OK;
 
+    @CommandLine.Spec
+    CommandLine.Model.CommandSpec spec;
+
     @Inject
     @CommandLine.Mixin
     ConfigOptions configOptions;
@@ -148,7 +151,8 @@ public class ListCommand implements Runnable, CommandLine.IExitCodeGenerator {
 
     private void renderProfileEntry(ProfileLoader.Profile profile) {
         logger.noFormat("");
-        logger.noFormat("  {} {}  {}", AnsiUtils.dim("·"), AnsiUtils.bold(profile.name()), AnsiUtils.dim(profile.description()));
+        logger.noFormat("  {} {}  {}", AnsiUtils.dim("·"), AnsiUtils.bold(profile.name()),
+                AnsiUtils.dim(profile.displayDescription()));
         logger.noFormat("    {}", String.join(", ", profile.fuzzers()));
     }
 
@@ -158,7 +162,14 @@ public class ListCommand implements Runnable, CommandLine.IExitCodeGenerator {
         }
         profileLoader.resetToBuiltInProfiles();
         if (configOptions.getProjectConfig() != null) {
-            profileLoader.loadProfiles(configOptions.getProjectConfig().customProfiles());
+            try {
+                profileLoader.loadProfiles(configOptions.getProjectConfig().customProfiles());
+            } catch (IllegalArgumentException e) {
+                if (spec != null) {
+                    throw new CommandLine.ParameterException(spec.commandLine(), e.getMessage(), e);
+                }
+                throw e;
+            }
         }
     }
 

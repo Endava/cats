@@ -94,6 +94,11 @@ successful setup steps in `cats replay --stateful`. `--srw` (`--skipReportingFor
 
 Other profiles: `compliance`, `type-coercion`, `health-check`, `full` (default). Inspect any profile with `cats explain --type PROFILE <name>`.
 
+Customize a profile without duplicating its fuzzer list:
+- Add fuzzers on top of `--profile` via `--addFuzzers` (and remove specific ones with `--skipFuzzers`):
+  `cats -c <spec> -s <url> --profile ci --addFuzzers RandomResources,PutIdempotency --skipFuzzers DummyContentLengthHeaders`
+- Define custom profiles in `--profileFile profiles.yml` or `cats.yml` (`profiles:`) using `extends:` (single parent name or list of parents, e.g. `extends: ci` or `extends: [quick, type-coercion]`) plus optional `fuzzers:` to append.
+
 ### Scoped / Targeted Fuzzing & OpenAPI Overlays
 ```bash
 # Apply OpenAPI Overlay 1.0/1.1 files (repeatable or comma-separated; also supported via `overlay:` in cats.yml)

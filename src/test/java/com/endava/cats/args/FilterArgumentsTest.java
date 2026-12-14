@@ -51,6 +51,9 @@ class FilterArgumentsTest {
         ReflectionTestUtils.setField(filterArguments, "processingArguments", processingArguments);
         ReflectionTestUtils.setField(filterArguments, "skipFuzzers", Collections.emptyList());
         ReflectionTestUtils.setField(filterArguments, "suppliedFuzzers", Collections.emptyList());
+        ReflectionTestUtils.setField(filterArguments, "addFuzzers", Collections.emptyList());
+        ReflectionTestUtils.setField(filterArguments, "profile", "full");
+        ReflectionTestUtils.setField(filterArguments, "customProfileFile", null);
         ReflectionTestUtils.setField(filterArguments, "skipFields", Collections.emptyList());
         ReflectionTestUtils.setField(filterArguments, "paths", Collections.emptyList());
         ReflectionTestUtils.setField(filterArguments, "fuzzersToBeRunComputed", false);
@@ -882,5 +885,131 @@ class FilterArgumentsTest {
                 .isNotEmpty()
                 .contains("HappyPath", "OnlyRequiredFields", "SqlInjectionInStringFields", "MassAssignment")
                 .doesNotContain("BooleanStringInBooleanFields");
+    }
+
+    @Test
+    void shouldAddFuzzersOnTopOfProfileAndPreserveProfileStatus() {
+        new CommandLine(filterArguments).parseArgs(
+                "--profile", "health-check", "--addFuzzers", "RemoveFields,CheckDeletedResourcesNotAvailable,HappyPath");
+
+        filterArguments.applyProfile(spec);
+
+        Assertions.assertThat(filterArguments.isProfileIgnored()).isFalse();
+        Assertions.assertThat(filterArguments.getEffectiveProfile()).isEqualTo("health-check");
+        Assertions.assertThat(filterArguments.getSuppliedFuzzers())
+                .containsExactly("HappyPath", "RemoveFields", "CheckDeletedResourcesNotAvailable");
+        Assertions.assertThat(filterArguments.getFirstPhaseFuzzersForPath())
+                .containsExactlyInAnyOrder("HappyPathFuzzer", "RemoveFieldsFuzzer");
+        Assertions.assertThat(filterArguments.getSecondPhaseFuzzers())
+                .singleElement().isInstanceOf(CheckDeletedResourcesNotAvailableFuzzer.class);
+    }
+
+    @Test
+    void shouldAllowSkipFuzzersToExcludeProfileAndAddedFuzzers() {
+        new CommandLine(filterArguments).parseArgs(
+                "--profile", "health-check",
+                "--addFuzzer", "RemoveFields,OnlyRequiredFields",
+                "--skipFuzzers", "RemoveFields");
+
+        filterArguments.applyProfile(spec);
+
+        Assertions.assertThat(filterArguments.getFirstPhaseFuzzersForPath())
+                .containsExactlyInAnyOrder("HappyPathFuzzer", "OnlyRequiredFieldsFuzzer")
+                .doesNotContain("RemoveFieldsFuzzer");
+    }
+
+    @Test
+    void shouldKeepAllFuzzersEnabledWhenAddFuzzersUsedWithFullProfile() {
+        new CommandLine(filterArguments).parseArgs("--profile", "full", "--addFuzzers", "RemoveFields");
+
+        filterArguments.applyProfile(spec);
+
+        Assertions.assertThat(filterArguments.getSuppliedFuzzers()).isEmpty();
+        Assertions.assertThat(filterArguments.getFirstPhaseFuzzersForPath()).hasSizeGreaterThan(100);
+    }
+
+    @Test
+    void shouldMergeAddFuzzersWithExplicitFuzzersWhenBothSupplied() {
+        new CommandLine(filterArguments).parseArgs(
+                "--profile", "security",
+                "--fuzzers", "HappyPath",
+                "--addFuzzers", "RemoveFields,HappyPath");
+
+        filterArguments.applyProfile(spec);
+
+        Assertions.assertThat(filterArguments.isProfileIgnored()).isTrue();
+        Assertions.assertThat(filterArguments.getSuppliedFuzzers()).containsExactly("HappyPath", "RemoveFields");
+    }
+
+    @Test
+    void shouldApplyExtendedProfileFromCustomProfileFileAndAddFuzzers() throws Exception {
+        Path tempFile = Files.createTempFile("extended-profile", ".yml");
+        Files.writeString(tempFile, """
+                profiles:
+                  payment-smoke:
+                    description: "Extended health check"
+                    extends: health-check
+                    fuzzers:
+                      - OnlyRequiredFields
+                """);
+        try {
+            new CommandLine(filterArguments).parseArgs(
+                    "--profileFile", tempFile.toString(),
+                    "--profile", "payment-smoke",
+                    "--addFuzzers", "RemoveFields");
+
+            filterArguments.applyProfile(spec);
+
+            Assertions.assertThat(filterArguments.getSuppliedFuzzers())
+                    .containsExactly("HappyPath", "OnlyRequiredFields", "RemoveFields");
+        } finally {
+            Files.deleteIfExists(tempFile);
+        }
+    }
+
+    @Test
+    void shouldThrowParameterExceptionWhenProfileFileHasInvalidExtendsOrIsMissing() throws Exception {
+        Path missingFile = Path.of("does-not-exist-profiles.yml");
+        ReflectionTestUtils.setField(filterArguments, "customProfileFile", missingFile);
+        Assertions.assertThatThrownBy(() -> filterArguments.applyProfile(spec))
+                .isInstanceOf(CommandLine.ParameterException.class)
+                .hasMessageContaining("Custom profile file not found");
+
+        Path tempFile = Files.createTempFile("invalid-extends", ".yml");
+        Files.writeString(tempFile, """
+                profiles:
+                  broken:
+                    extends: unknown-parent
+                """);
+        try {
+            ReflectionTestUtils.setField(filterArguments, "customProfileFile", tempFile);
+            ReflectionTestUtils.setField(filterArguments, "profile", "broken");
+
+            Assertions.assertThatThrownBy(() -> filterArguments.applyProfile(spec))
+                    .isInstanceOf(CommandLine.ParameterException.class)
+                    .hasMessageContaining("unknown-parent");
+        } finally {
+            Files.deleteIfExists(tempFile);
+        }
+    }
+
+    @Test
+    void shouldResetAddFuzzersInCustomFilter() {
+        filterArguments.setAddFuzzers(List.of("RemoveFields"));
+        filterArguments.customFilter("FunctionalFlowFuzzer");
+
+        Assertions.assertThat(filterArguments.getAddFuzzers()).isEmpty();
+        Assertions.assertThat(filterArguments.getFirstPhaseFuzzersForPath()).containsOnly("FunctionalFlowFuzzer");
+    }
+
+    @Test
+    void shouldInvalidateCachedFuzzersWhenApplyProfileRuns() {
+        Assertions.assertThat(filterArguments.getFirstPhaseFuzzersForPath()).hasSizeGreaterThan(100);
+
+        new CommandLine(filterArguments).parseArgs("--profile", "health-check", "--addFuzzers", "RemoveFields");
+        filterArguments.applyProfile(spec);
+
+        Assertions.assertThat(filterArguments.getFirstPhaseFuzzersForPath())
+                .containsExactlyInAnyOrder("HappyPathFuzzer", "RemoveFieldsFuzzer");
     }
 }

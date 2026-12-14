@@ -199,6 +199,47 @@ class CatsProjectConfigLoaderTest {
         Assertions.assertThatThrownBy(() -> CatsProjectConfigLoader.load(invalidProfileFile, true))
                 .isInstanceOf(CatsConfigValidationException.class)
                 .hasMessageContaining("fuzzers");
+
+        Path invalidExtendsFile = tempDir.resolve("invalid-extends.yml");
+        Files.writeString(invalidExtendsFile, """
+                profiles:
+                  broken:
+                    extends: "   "
+                """);
+        Assertions.assertThatThrownBy(() -> CatsProjectConfigLoader.load(invalidExtendsFile, true))
+                .isInstanceOf(CatsConfigValidationException.class)
+                .hasMessageContaining("extends");
+    }
+
+    @Test
+    void shouldLoadCustomProfilesWithSingleAndMultipleExtendsInCatsYml() throws IOException {
+        Path configPath = tempDir.resolve("cats-extends.yml");
+        Files.writeString(configPath, """
+                profile: payment-ci
+                options:
+                  addFuzzers:
+                    - RandomResources
+                profiles:
+                  payment-ci:
+                    description: "CI plus payment fuzzers"
+                    extends: ci
+                    fuzzers:
+                      - PutIdempotency
+                  combined:
+                    description: "Combined without extra fuzzers"
+                    extends:
+                      - quick
+                      - type-coercion
+                """);
+
+        CatsProjectConfig config = CatsProjectConfigLoader.load(configPath, true);
+
+        Assertions.assertThat(config.rootOptionDefaults()).containsEntry("addFuzzers", "RandomResources");
+        Assertions.assertThat(config.customProfiles().get("payment-ci").extendsProfiles()).containsExactly("ci");
+        Assertions.assertThat(config.customProfiles().get("payment-ci").fuzzers()).containsExactly("PutIdempotency");
+        Assertions.assertThat(config.customProfiles().get("combined").extendsProfiles())
+                .containsExactly("quick", "type-coercion");
+        Assertions.assertThat(config.customProfiles().get("combined").fuzzers()).isEmpty();
     }
 
     @Test

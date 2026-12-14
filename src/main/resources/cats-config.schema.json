@@ -74,11 +74,37 @@
       "description": "Custom fuzzer profiles.",
       "additionalProperties": {
         "type": "object",
-        "required": ["fuzzers"],
+        "anyOf": [
+          {
+            "required": ["fuzzers"]
+          },
+          {
+            "required": ["extends"]
+          }
+        ],
         "additionalProperties": false,
         "properties": {
           "description": {
             "type": "string"
+          },
+          "extends": {
+            "description": "Parent profile name or ordered list of parent profile names to inherit fuzzers from.",
+            "oneOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "\\S"
+              },
+              {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "\\S"
+                }
+              }
+            ]
           },
           "fuzzers": {
             "type": "array",

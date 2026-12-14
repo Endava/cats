@@ -28,6 +28,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 /**
@@ -323,9 +324,27 @@ public final class CatsProjectConfigLoader {
                     ? def.get("description").asText()
                     : "";
             List<String> fuzzers = extractStringList(def.get("fuzzers"));
-            profiles.put(name, new ProfileLoader.Profile(name, description, fuzzers));
+            List<String> extendsProfiles = extractProfileExtends(def.get("extends"));
+            profiles.put(name, new ProfileLoader.Profile(name, description, fuzzers, extendsProfiles));
         });
         return profiles;
+    }
+
+    private static List<String> extractProfileExtends(JsonNode extendsNode) {
+        if (extendsNode == null || extendsNode.isNull()) {
+            return List.of();
+        }
+        if (extendsNode.isTextual()) {
+            String parent = extendsNode.asText().trim();
+            return parent.isEmpty() ? List.of() : List.of(parent);
+        }
+        if (extendsNode.isArray()) {
+            return extractStringList(extendsNode).stream()
+                    .map(String::trim)
+                    .filter(Predicate.not(String::isEmpty))
+                    .toList();
+        }
+        return List.of();
     }
 
     private static Properties extractFuzzersConfig(JsonNode node) {

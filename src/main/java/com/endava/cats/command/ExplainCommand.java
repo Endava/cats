@@ -44,6 +44,9 @@ import java.util.Locale;
 public class ExplainCommand implements Runnable {
     private final PrettyLogger logger = PrettyLoggerFactory.getConsoleLogger();
 
+    @CommandLine.Spec
+    CommandLine.Model.CommandSpec spec;
+
     @Inject
     @CommandLine.Mixin
     ConfigOptions configOptions;
@@ -119,7 +122,8 @@ public class ExplainCommand implements Runnable {
     }
 
     private void renderProfile(ProfileLoader.Profile profile) {
-        logger.noFormat("{}{}{}", AnsiUtils.bold(profile.name()), ConsoleUtils.dotSeparator(), AnsiUtils.dim(profile.description()));
+        logger.noFormat("{}{}{}", AnsiUtils.bold(profile.name()), ConsoleUtils.dotSeparator(),
+                AnsiUtils.dim(profile.displayDescription()));
         for (String fuzzerName : profile.fuzzers()) {
             fuzzers.stream()
                     .filter(fuzzer -> ConsoleUtils.removeFuzzerSuffix(fuzzer.toString())
@@ -141,7 +145,14 @@ public class ExplainCommand implements Runnable {
         }
         profileLoader.resetToBuiltInProfiles();
         if (configOptions.getProjectConfig() != null) {
-            profileLoader.loadProfiles(configOptions.getProjectConfig().customProfiles());
+            try {
+                profileLoader.loadProfiles(configOptions.getProjectConfig().customProfiles());
+            } catch (IllegalArgumentException e) {
+                if (spec != null) {
+                    throw new CommandLine.ParameterException(spec.commandLine(), e.getMessage(), e);
+                }
+                throw e;
+            }
         }
     }
 

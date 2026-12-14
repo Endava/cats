@@ -331,8 +331,9 @@ class CatsMainTest {
                 profiles:
                   custom-team:
                     description: "Custom team profile"
+                    extends: health-check
                     fuzzers:
-                      - HappyPath
+                      - RemoveFields
                 """);
 
         PrintStream originalOut = System.out;
@@ -347,14 +348,39 @@ class CatsMainTest {
             int explainCode = catsMain.run("explain", "--type", "PROFILE", "custom-team", "--configFile", catsYml.toString());
 
             Assertions.assertThat(listCode).isEqualTo(CatsExitCode.OK);
-            Assertions.assertThat(listOut.toString(StandardCharsets.UTF_8)).contains("custom-team");
+            Assertions.assertThat(listOut.toString(StandardCharsets.UTF_8))
+                    .contains("custom-team")
+                    .contains("\"extends\"")
+                    .contains("health-check")
+                    .contains("RemoveFields");
             Assertions.assertThat(explainCode).isEqualTo(CatsExitCode.OK);
             Assertions.assertThat(explainOut.toString(StandardCharsets.UTF_8))
                     .contains("custom-team")
                     .contains("Custom team profile")
-                    .contains("HappyPath");
+                    .contains("extends: health-check")
+                    .contains("HappyPath")
+                    .contains("RemoveFields");
         } finally {
             System.setOut(originalOut);
+            resetSharedSingletons();
+        }
+    }
+
+    @Test
+    void shouldReturnUsageExitCodeWhenCatsYmlProfileExtendsUnknownProfile() throws IOException {
+        Path catsYml = tempDir.resolve("cats-bad-extends.yml");
+        Files.writeString(catsYml, """
+                profiles:
+                  broken:
+                    extends: non-existent-parent
+                """);
+        try {
+            int listCode = catsMain.run("list", "--profiles", "--configFile", catsYml.toString());
+            int explainCode = catsMain.run("explain", "--type", "PROFILE", "broken", "--configFile", catsYml.toString());
+
+            Assertions.assertThat(listCode).isEqualTo(CatsExitCode.USAGE);
+            Assertions.assertThat(explainCode).isEqualTo(CatsExitCode.USAGE);
+        } finally {
             resetSharedSingletons();
         }
     }
@@ -542,6 +568,7 @@ class CatsMainTest {
         apiArguments.setContract(null);
         apiArguments.setServer(null);
         filterArguments.setSkipFuzzers(Collections.emptyList());
+        filterArguments.setAddFuzzers(Collections.emptyList());
         configOptions.setResolvedConfigFile(null);
         configOptions.setProjectConfig(null);
         profileLoader.resetToBuiltInProfiles();

@@ -344,4 +344,242 @@ class ProfileLoaderTest {
             Assertions.assertThat(profileLoader.getProfile("ci")).isPresent();
         }
     }
+
+    @Nested
+    @DisplayName("Profile Inheritance (extends)")
+    class ProfileInheritanceTests {
+
+        @Test
+        @DisplayName("Should extend a single built-in profile and append deduplicated fuzzers")
+        void shouldExtendSingleBuiltInProfile() throws IOException {
+            Path tempFile = Files.createTempFile("extends-single", ".yml");
+            Files.writeString(tempFile, """
+                    profiles:
+                      payment-health:
+                        description: "Health check plus extra fuzzers"
+                        extends: health-check
+                        fuzzers:
+                          - HappyPath
+                          - RemoveFields
+                          - MassAssignment
+                    """);
+            try {
+                profileLoader.loadCustomProfiles(tempFile);
+                ProfileLoader.Profile profile = profileLoader.getProfile("payment-health").orElseThrow();
+
+                Assertions.assertThat(profile.extendsProfiles()).containsExactly("health-check");
+                Assertions.assertThat(profile.fuzzers())
+                        .containsExactly("HappyPath", "RemoveFields", "MassAssignment");
+            } finally {
+                Files.deleteIfExists(tempFile);
+            }
+        }
+
+        @Test
+        @DisplayName("Should extend multiple profiles and support multi-level forward-referenced chains")
+        void shouldExtendMultipleAndChainedProfilesRegardlessOfDeclarationOrder() throws IOException {
+            Path tempFile = Files.createTempFile("extends-multi-chain", ".yml");
+            Files.writeString(tempFile, """
+                    profiles:
+                      leaf:
+                        description: "Leaf combining mid and health-check"
+                        extends:
+                          - mid
+                          - health-check
+                        fuzzers:
+                          - MassAssignment
+                      mid:
+                        description: "Mid extending base"
+                        extends: base
+                        fuzzers:
+                          - RemoveFields
+                      base:
+                        fuzzers:
+                          - OnlyRequiredFields
+                    """);
+            try {
+                profileLoader.loadCustomProfiles(tempFile);
+                ProfileLoader.Profile leaf = profileLoader.getProfile("leaf").orElseThrow();
+
+                Assertions.assertThat(leaf.extendsProfiles()).containsExactly("mid", "health-check");
+                Assertions.assertThat(leaf.fuzzers())
+                        .containsExactly("OnlyRequiredFields", "RemoveFields", "HappyPath", "MassAssignment");
+                Assertions.assertThat(profileLoader.getProfile("base").orElseThrow().description()).isEmpty();
+            } finally {
+                Files.deleteIfExists(tempFile);
+            }
+        }
+
+        @Test
+        @DisplayName("Should allow overriding a built-in profile while extending its built-in definition")
+        void shouldAllowSelfOverrideExtendingBuiltInProfile() throws IOException {
+            Path tempFile = Files.createTempFile("extends-self-builtin", ".yml");
+            Files.writeString(tempFile, """
+                    profiles:
+                      health-check:
+                        description: "Extended health check"
+                        extends: health-check
+                        fuzzers:
+                          - OnlyRequiredFields
+                    """);
+            try {
+                profileLoader.loadCustomProfiles(tempFile);
+                ProfileLoader.Profile profile = profileLoader.getProfile("health-check").orElseThrow();
+
+                Assertions.assertThat(profile.description()).isEqualTo("Extended health check");
+                Assertions.assertThat(profile.fuzzers()).containsExactly("HappyPath", "OnlyRequiredFields");
+            } finally {
+                Files.deleteIfExists(tempFile);
+            }
+        }
+
+        @Test
+        @DisplayName("Should keep all fuzzers enabled when extending full profile")
+        void shouldPreserveAllFuzzersSemanticsWhenExtendingFullProfile() throws IOException {
+            Path tempFile = Files.createTempFile("extends-full", ".yml");
+            Files.writeString(tempFile, """
+                    profiles:
+                      custom-full:
+                        description: "Extends full"
+                        extends: full
+                        fuzzers:
+                          - RemoveFields
+                    """);
+            try {
+                profileLoader.loadCustomProfiles(tempFile);
+                ProfileLoader.Profile profile = profileLoader.getProfile("custom-full").orElseThrow();
+
+                Assertions.assertThat(profile.fuzzers()).isEmpty();
+                Assertions.assertThat(profile.extendsProfiles()).containsExactly("full");
+            } finally {
+                Files.deleteIfExists(tempFile);
+            }
+        }
+
+        @Test
+        @DisplayName("Should reject unknown parent profile without mutating loaded profiles")
+        void shouldRejectUnknownParentAtomically() throws IOException {
+            Path tempFile = Files.createTempFile("extends-unknown", ".yml");
+            Files.writeString(tempFile, """
+                    profiles:
+                      valid-one:
+                        fuzzers:
+                          - HappyPath
+                      broken-one:
+                        extends: does-not-exist
+                        fuzzers:
+                          - RemoveFields
+                    """);
+            try {
+                Assertions.assertThatThrownBy(() -> profileLoader.loadCustomProfiles(tempFile))
+                        .isInstanceOf(IllegalArgumentException.class)
+                        .hasMessageContaining("broken-one")
+                        .hasMessageContaining("does-not-exist");
+                Assertions.assertThat(profileLoader.getProfile("valid-one")).isEmpty();
+            } finally {
+                Files.deleteIfExists(tempFile);
+            }
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {
+                """
+                profiles:
+                  self-loop:
+                    extends: self-loop
+                    fuzzers:
+                      - HappyPath
+                """,
+                """
+                profiles:
+                  alpha:
+                    extends: beta
+                  beta:
+                    extends: alpha
+                """,
+                """
+                profiles:
+                  p1:
+                    extends: p2
+                  p2:
+                    extends: p3
+                  p3:
+                    extends: p1
+                """
+        })
+        @DisplayName("Should detect cyclic profile inheritance")
+        void shouldDetectCyclicInheritance(String yamlContent) throws IOException {
+            Path tempFile = Files.createTempFile("extends-cycle", ".yml");
+            Files.writeString(tempFile, yamlContent);
+            try {
+                Assertions.assertThatThrownBy(() -> profileLoader.loadCustomProfiles(tempFile))
+                        .isInstanceOf(IllegalArgumentException.class)
+                        .hasMessageContaining("Cyclic profile inheritance detected");
+            } finally {
+                Files.deleteIfExists(tempFile);
+            }
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {
+                """
+                profiles:
+                  bad:
+                    extends: ""
+                """,
+                """
+                profiles:
+                  bad:
+                    extends: []
+                """,
+                """
+                profiles:
+                  bad:
+                    extends: 42
+                """,
+                """
+                notProfiles: {}
+                """
+        })
+        @DisplayName("Should reject malformed extends or missing profiles root")
+        void shouldRejectMalformedProfileFile(String yamlContent) throws IOException {
+            Path tempFile = Files.createTempFile("extends-invalid", ".yml");
+            Files.writeString(tempFile, yamlContent);
+            try {
+                Assertions.assertThatThrownBy(() -> profileLoader.loadCustomProfiles(tempFile))
+                        .isInstanceOf(IllegalArgumentException.class);
+            } finally {
+                Files.deleteIfExists(tempFile);
+            }
+        }
+
+        @Test
+        @DisplayName("Should resolve extends when loading inline profile map from config")
+        void shouldResolveExtendsFromInlineProfileMap() {
+            profileLoader.loadProfiles(Map.of(
+                    "team-health", new ProfileLoader.Profile(
+                            "team-health", "Team health check", List.of("RemoveFields"), List.of("health-check"))));
+
+            ProfileLoader.Profile resolved = profileLoader.getProfile("team-health").orElseThrow();
+            Assertions.assertThat(resolved.fuzzers()).containsExactly("HappyPath", "RemoveFields");
+            Assertions.assertThat(resolved.extendsProfiles()).containsExactly("health-check");
+            Assertions.assertThat(resolved.displayDescription()).isEqualTo("Team health check (extends: health-check)");
+            Assertions.assertThat(new ProfileLoader.Profile("p", "", List.of(), List.of("ci")).displayDescription())
+                    .isEqualTo("extends: ci");
+        }
+
+        @Test
+        @DisplayName("Should normalize map key name and reject blank extends entries in loadProfiles")
+        void shouldNormalizeKeyNameAndRejectBlankExtendsInLoadProfiles() {
+            Assertions.assertThatThrownBy(() -> profileLoader.loadProfiles(Map.of(
+                    "cyclic-key", new ProfileLoader.Profile("different-name", "", List.of(), List.of("cyclic-key")))))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("Cyclic profile inheritance detected");
+
+            Assertions.assertThatThrownBy(() -> profileLoader.loadProfiles(Map.of(
+                    "blank-parent", new ProfileLoader.Profile("blank-parent", "", List.of(), List.of("   ")))))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("must not be blank");
+        }
+    }
 }

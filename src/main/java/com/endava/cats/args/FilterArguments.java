@@ -37,9 +37,11 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -103,6 +105,12 @@ public class FilterArguments {
             description = "A comma separated list of fuzzers to be run. They can be full or partial Fuzzer names. All available can be listed using: @|bold cats list -f|@", split = ",")
     @Setter
     private List<String> suppliedFuzzers;
+
+    @CommandLine.Option(names = {"--addFuzzers", "--addFuzzer"},
+            description = "A comma separated list of additional fuzzers to run on top of the selected @|bold --profile|@ (or @|bold --fuzzers|@). " +
+                    "They can be full or partial Fuzzer names. All available can be listed using: @|bold cats list -f|@", split = ",")
+    @Setter
+    private List<String> addFuzzers;
 
     @CommandLine.Option(names = {"-p", "--paths", "--path"},
             description = "A comma separated list of paths to test. If no path is supplied, all paths will be considered. All available paths can be listed using: @|bold cats list -p -c api.yml|@", split = ",")
@@ -430,6 +438,22 @@ public class FilterArguments {
      */
     public List<String> getSuppliedFuzzers() {
         return Optional.ofNullable(this.suppliedFuzzers).orElse(Collections.emptyList());
+    }
+
+    /**
+     * Returns additional fuzzers supplied via {@code --addFuzzers} to merge on top of the active profile.
+     *
+     * @return trimmed non-blank fuzzer names to add, or an empty list if none supplied
+     */
+    public List<String> getAddFuzzers() {
+        if (this.addFuzzers == null || this.addFuzzers.isEmpty()) {
+            return List.of();
+        }
+        return this.addFuzzers.stream()
+                .filter(Objects::nonNull)
+                .map(String::trim)
+                .filter(Predicate.not(String::isEmpty))
+                .toList();
     }
 
     /**
@@ -776,37 +800,75 @@ public class FilterArguments {
      */
     public void applyProfile(CommandLine.Model.CommandSpec spec) {
         this.profileIgnored = false;
-        profileLoader.resetToBuiltInProfiles();
-        if (configOptions != null && configOptions.getProjectConfig() != null) {
-            profileLoader.loadProfiles(configOptions.getProjectConfig().customProfiles());
-        }
-        if (customProfileFile != null && Files.exists(customProfileFile)) {
-            profileLoader.loadCustomProfiles(customProfileFile);
-        }
+        this.fuzzersToBeRunComputed = false;
+        this.fuzzersToBeRun.clear();
+        loadConfiguredProfiles(spec);
 
-        // If user explicitly specified fuzzers, prioritize that over profile
+        List<String> extraFuzzers = getAddFuzzers();
         if (suppliedFuzzers != null && !suppliedFuzzers.isEmpty()) {
-            this.profileIgnored = true;
-            logger.info("Using user-specified fuzzers: {} fuzzers (profile ignored)", suppliedFuzzers.size());
+            applyExplicitFuzzers(extraFuzzers);
             return;
         }
 
-        Optional<ProfileLoader.Profile> selectedProfile = profileLoader.getProfile(profile);
-
-        if (selectedProfile.isEmpty()) {
-            throw new CommandLine.ParameterException(spec.commandLine(),
-                    "Profile '" + profile + "' not found. Available profiles: " + profileLoader.getAvailableProfiles());
-        }
-
-        ProfileLoader.Profile profileConfig = selectedProfile.get();
+        ProfileLoader.Profile profileConfig = profileLoader.getProfile(profile)
+                .orElseThrow(() -> new CommandLine.ParameterException(spec.commandLine(),
+                        "Profile '" + profile + "' not found. Available profiles: " + profileLoader.getAvailableProfiles()));
 
         if (profileConfig.fuzzers().isEmpty()) {
-            logger.info("Using profile '{}' - ALL fuzzers enabled", profile);
+            logFullProfile(extraFuzzers);
             return;
         }
 
-        logger.info("Using profile '{}': {} fuzzers", profile, profileConfig.fuzzers().size());
-        this.suppliedFuzzers = List.copyOf(profileConfig.fuzzers());
+        List<String> combined = mergeFuzzers(profileConfig.fuzzers(), extraFuzzers);
+        if (extraFuzzers.isEmpty()) {
+            logger.info("Using profile '{}': {} fuzzers", profile, combined.size());
+        } else {
+            logger.info("Using profile '{}' with {} added fuzzer(s): {} fuzzers", profile, extraFuzzers.size(), combined.size());
+        }
+        this.suppliedFuzzers = combined;
+    }
+
+    private void loadConfiguredProfiles(CommandLine.Model.CommandSpec spec) {
+        profileLoader.resetToBuiltInProfiles();
+        try {
+            if (configOptions != null && configOptions.getProjectConfig() != null) {
+                profileLoader.loadProfiles(configOptions.getProjectConfig().customProfiles());
+            }
+            if (customProfileFile != null) {
+                if (!Files.exists(customProfileFile)) {
+                    throw new CommandLine.ParameterException(spec.commandLine(),
+                            "Custom profile file not found: " + customProfileFile);
+                }
+                profileLoader.loadCustomProfiles(customProfileFile);
+            }
+        } catch (IllegalArgumentException e) {
+            throw new CommandLine.ParameterException(spec.commandLine(), e.getMessage(), e);
+        }
+    }
+
+    private void applyExplicitFuzzers(List<String> extraFuzzers) {
+        this.profileIgnored = true;
+        if (!extraFuzzers.isEmpty()) {
+            this.suppliedFuzzers = mergeFuzzers(suppliedFuzzers, extraFuzzers);
+        }
+        logger.info("Using user-specified fuzzers: {} fuzzers (profile ignored)", suppliedFuzzers.size());
+    }
+
+    private void logFullProfile(List<String> extraFuzzers) {
+        if (extraFuzzers.isEmpty()) {
+            logger.info("Using profile '{}' - ALL fuzzers enabled", profile);
+        } else {
+            logger.info("Using profile '{}' - ALL fuzzers already enabled (--addFuzzers has no additional effect)", profile);
+        }
+    }
+
+    private static List<String> mergeFuzzers(List<String> baseFuzzers, List<String> extraFuzzers) {
+        if (extraFuzzers.isEmpty()) {
+            return List.copyOf(baseFuzzers);
+        }
+        Set<String> merged = new LinkedHashSet<>(baseFuzzers);
+        merged.addAll(extraFuzzers);
+        return List.copyOf(merged);
     }
 
     public String getEffectiveProfile() {
@@ -828,6 +890,7 @@ public class FilterArguments {
      */
     public void customFilter(String specialFuzzer) {
         this.suppliedFuzzers = List.of(specialFuzzer);
+        this.addFuzzers = Collections.emptyList();
         this.profileIgnored = true;
         this.paths = Collections.emptyList();
         this.skipFuzzers = new ArrayList<>();
