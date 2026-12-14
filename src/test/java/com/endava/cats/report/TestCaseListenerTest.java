@@ -2136,14 +2136,17 @@ class TestCaseListenerTest {
         System.setErr(new PrintStream(captured));
         try {
             testCaseListener.startSession();
+            Mockito.when(executionStatisticsListener.getSuccess()).thenReturn(0L);
             testCaseListener.notifySummaryWaveStarted(1, 2, "Seed");
             testCaseListener.notifySummaryObservers("/a");
             testCaseListener.notifySummaryObservers("/b");
+            Mockito.when(executionStatisticsListener.getSuccess()).thenReturn(5L);
             Mockito.when(executionStatisticsListener.resultAsStringPerPath("/a")).thenReturn("E 1, W 2, S 5");
             Mockito.when(executionStatisticsListener.resultAsStringPerPath("/b")).thenReturn("E 2, W 1, S 6");
             testCaseListener.notifySummaryWaveStarted(2, 2, "Full");
             testCaseListener.notifySummaryObservers("/a");
             testCaseListener.notifySummaryObservers("/b");
+            Mockito.when(executionStatisticsListener.getSuccess()).thenReturn(11L);
             ReflectionTestUtils.invokeMethod(testCaseListener, "markAllPathsAsDone");
         } finally {
             System.setErr(originalErr);

@@ -626,6 +626,45 @@ class ConsoleProgressRendererTest {
     }
 
     @Test
+    void shouldSuppressEmptyZeroTestWaveRowsInBothColorAndNonColorModes() {
+        ReportingArguments colorArgs = parseArgs();
+        ExecutionStatisticsListener colorStats = new ExecutionStatisticsListener();
+        long[] clockNanos = {1_000_000_000L};
+        ConsoleProgressRenderer colorRenderer = new ConsoleProgressRenderer(colorArgs, colorStats, () -> clockNanos[0]);
+
+        String colorOutput = captureStderr(() -> {
+            colorRenderer.onWaveStarted(1, 2, "Crash");
+            colorRenderer.onProgress("/payments", "RR", 1);
+            clockNanos[0] += 6_000_000L;
+            colorRenderer.onWaveStarted(2, 2, "Full");
+            colorStats.increaseErrors("/payments");
+            colorRenderer.onProgress("/payments", "LNORAH", 1);
+            colorRenderer.finishSession();
+        });
+        String colorPlain = ConsoleUtils.stripAnsi(colorOutput);
+        Assertions.assertThat(colorPlain.lines().filter(l -> l.endsWith("✔")).toList())
+                .hasSize(1)
+                .allSatisfy(line -> Assertions.assertThat(line).contains("2/2 Full").contains("E 1"));
+        Assertions.assertThat(colorPlain).doesNotContain("1/2 Crash        1 path");
+
+        ReportingArguments plainArgs = parseArgs("--no-color");
+        ExecutionStatisticsListener plainStats = new ExecutionStatisticsListener();
+        ConsoleProgressRenderer plainRenderer = new ConsoleProgressRenderer(plainArgs, plainStats, () -> clockNanos[0]);
+        String plainOutput = captureStderr(() -> {
+            plainRenderer.onWaveStarted(1, 2, "Crash");
+            plainRenderer.onProgress("/payments", "RR", 1);
+            plainRenderer.onWaveStarted(2, 2, "Full");
+            plainStats.increaseSuccess("/payments");
+            plainRenderer.onProgress("/payments", "LNORAH", 1);
+            plainRenderer.finishSession();
+        });
+        Assertions.assertThat(ConsoleUtils.stripAnsi(plainOutput))
+                .doesNotContain("1/2 Crash")
+                .contains("2/2 Full")
+                .contains("S 1");
+    }
+
+    @Test
     void shouldSkipEmptyLintingRowWhenOnlyGlobalLintersExecuted() {
         ReportingArguments args = parseArgs();
         ExecutionStatisticsListener stats = new ExecutionStatisticsListener();

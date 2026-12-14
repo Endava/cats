@@ -688,6 +688,8 @@ class FilterArgumentsTest {
         Assertions.assertThat(suppliedFuzzers)
                 .containsExactlyInAnyOrder("SqlInjectionInStringFieldsFuzzer", "HappyPathFuzzer")
                 .hasSize(2);
+        Assertions.assertThat(filterArguments.isProfileIgnored()).isTrue();
+        Assertions.assertThat(filterArguments.getEffectiveProfile()).isEqualTo("custom");
     }
 
     @ParameterizedTest

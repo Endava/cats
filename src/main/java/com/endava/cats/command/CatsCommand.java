@@ -606,7 +606,7 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
     private void initGlobalData(OpenAPI openAPI) {
         CatsConfiguration catsConfiguration = new CatsConfiguration(appVersion, apiArguments.getContract(), apiArguments.getServer(), filterArguments.getHttpMethods(),
                 filterArguments.getFirstPhaseFuzzersForPath().size() + filterArguments.getSecondPhaseFuzzers().size(), filterArguments.getTotalFuzzersOrLinters(),
-                filterArguments.getPathsToRun(openAPI).size(), openAPI.getPaths().size(), filterArguments.getProfile(),
+                filterArguments.getPathsToRun(openAPI).size(), openAPI.getPaths().size(), filterArguments.getEffectiveProfile(),
                 apiArguments.getMaxRequestsPerMinute(), apiArguments.getMaxRateLimitRetries(), apiArguments.getMaxRetryAfterInSec(),
                 apiArguments.getEffectiveMaxRedirects());
 
@@ -776,6 +776,12 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
         if (isOnlySpecialFuzzer(FuzzerTypes.RANDOM)) {
             return "%s%s%s%srandom%sseed %d".formatted(pathsLabel, sep, opsLabel, sep, sep, CatsRandom.getStoredSeed());
         }
+        if (filterArguments.isProfileIgnored()) {
+            return "%s%s%s%s%s%sseed %d".formatted(
+                    pathsLabel, sep, opsLabel, sep,
+                    ConsoleUtils.pluralize(configuredFuzzers, "fuzzer"), sep,
+                    CatsRandom.getStoredSeed());
+        }
         String profile = Optional.ofNullable(filterArguments.getProfile()).orElse("full");
         return "%s%s%s%s%s%sprofile %s%sseed %d".formatted(
                 pathsLabel, sep, opsLabel, sep,
@@ -866,7 +872,7 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
         logger.config("{} configured fuzzers out of {} total fuzzers (profile: {})",
                 AnsiUtils.blue(filterArguments.getFirstPhaseFuzzersForPath().size() + filterArguments.getSecondPhaseFuzzers().size()),
                 AnsiUtils.blue(filterArguments.getTotalFuzzersOrLinters()),
-                AnsiUtils.blue(filterArguments.getProfile()));
+                AnsiUtils.blue(filterArguments.getEffectiveProfile()));
         logger.config("{} configured paths out of {} total OpenAPI paths",
                 AnsiUtils.blue(filterArguments.getPathsToRun(openAPI).size()),
                 AnsiUtils.blue(openAPI.getPaths().size()));

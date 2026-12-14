@@ -200,6 +200,9 @@ public class FilterArguments {
     @Getter
     private String profile = "full";
 
+    @Getter
+    private boolean profileIgnored;
+
     @CommandLine.Option(
             names = {"--profileFile"},
             description = "Path to custom profile configuration file (YAML)")
@@ -772,6 +775,7 @@ public class FilterArguments {
      * @param spec the PicoCli command spec for error reporting
      */
     public void applyProfile(CommandLine.Model.CommandSpec spec) {
+        this.profileIgnored = false;
         profileLoader.resetToBuiltInProfiles();
         if (configOptions != null && configOptions.getProjectConfig() != null) {
             profileLoader.loadProfiles(configOptions.getProjectConfig().customProfiles());
@@ -782,6 +786,7 @@ public class FilterArguments {
 
         // If user explicitly specified fuzzers, prioritize that over profile
         if (suppliedFuzzers != null && !suppliedFuzzers.isEmpty()) {
+            this.profileIgnored = true;
             logger.info("Using user-specified fuzzers: {} fuzzers (profile ignored)", suppliedFuzzers.size());
             return;
         }
@@ -804,6 +809,13 @@ public class FilterArguments {
         this.suppliedFuzzers = List.copyOf(profileConfig.fuzzers());
     }
 
+    public String getEffectiveProfile() {
+        if (profileIgnored) {
+            return "custom";
+        }
+        return Optional.ofNullable(profile).orElse("full");
+    }
+
     public void setSkipFuzzersForExtension(List<String> skipFuzzersForExtension) {
         this.skipFuzzersForExtension = skipFuzzersForExtension;
         this.skipFuzzersForExtensionMap.clear();
@@ -816,6 +828,7 @@ public class FilterArguments {
      */
     public void customFilter(String specialFuzzer) {
         this.suppliedFuzzers = List.of(specialFuzzer);
+        this.profileIgnored = true;
         this.paths = Collections.emptyList();
         this.skipFuzzers = new ArrayList<>();
         this.skipPathFuzzers.clear();

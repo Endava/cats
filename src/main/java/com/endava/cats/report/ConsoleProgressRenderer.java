@@ -185,7 +185,7 @@ final class ConsoleProgressRenderer {
         }
         boolean includePreseed = waveIndex == 1 && activeWave == null && waveHasActivity;
         if (!includePreseed && waveHasActivity) {
-            finalizeActiveScope();
+            finalizeActiveScope(false);
         }
         long baseErrors = includePreseed ? 0 : nonGlobalErrors();
         long baseWarns = includePreseed ? 0 : nonGlobalWarns();
@@ -237,7 +237,7 @@ final class ConsoleProgressRenderer {
                 renderGlobalRow(true);
                 globalRendered = true;
             } else {
-                finalizeActiveScope();
+                finalizeActiveScope(true);
             }
         }
         if (hasGlobal && !globalRendered) {
@@ -340,7 +340,7 @@ final class ConsoleProgressRenderer {
         }
     }
 
-    private void finalizeActiveScope() {
+    private void finalizeActiveScope(boolean sessionEnding) {
         long waveErrors = currentScopeErrors();
         long waveWarns = currentScopeWarns();
         long waveSuccess = currentScopeSuccess();
@@ -351,6 +351,16 @@ final class ConsoleProgressRenderer {
         synchronized (renderLock) {
             cancelTickerTaskLocked();
             latestLiveState = null;
+            if (waveErrors + waveWarns + waveSuccess == 0L) {
+                if (reportingArguments.isColor() && liveRowOpen) {
+                    ConsoleUtils.renderRawRow("\r", "");
+                }
+                if (sessionEnding) {
+                    liveRowOpen = false;
+                }
+                waveHasActivity = false;
+                return;
+            }
             String row = formatCompletedRow(pathCount, elapsed, waveErrors, waveWarns, waveSuccess);
             String prefix = reportingArguments.isColor() && liveRowOpen ? "\r" : firstRowPrefix();
             ConsoleUtils.renderRawRow(prefix, row);
@@ -474,7 +484,6 @@ final class ConsoleProgressRenderer {
         String prefix = liveRowOpen ? "\r" : firstRowPrefix();
         ConsoleUtils.renderRawRow(prefix, liveRow);
         liveRowOpen = true;
-        anyRowRendered = true;
     }
 
     private String firstRowPrefix() {
