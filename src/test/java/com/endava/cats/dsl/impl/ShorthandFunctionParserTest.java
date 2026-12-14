@@ -1,8 +1,10 @@
 package com.endava.cats.dsl.impl;
 
 import com.endava.cats.dsl.api.Parser;
+import com.endava.cats.generator.format.api.ValidDataFormat;
 import com.endava.cats.util.CatsRandom;
 import io.quarkus.test.junit.QuarkusTest;
+import jakarta.inject.Inject;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -18,6 +20,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 @QuarkusTest
 class ShorthandFunctionParserTest {
+
+    @Inject
+    ValidDataFormat validDataFormat;
 
     private ShorthandFunctionParser parser;
 
@@ -357,6 +362,51 @@ class ShorthandFunctionParserTest {
         void shouldHandleWhitespace(String expression) {
             String result = parser.parse(expression, Map.of());
             assertThat(result).hasSize(10).matches("[a-zA-Z0-9]+");
+        }
+    }
+
+    @Nested
+    @DisplayName("OpenAPI format generator shorthands")
+    class FormatGeneratorShorthands {
+
+        @ParameterizedTest
+        @ValueSource(strings = {"#(cardnumber)", "#(cardNumber)", "#(card-number)", "#(card_number)"})
+        @DisplayName("Should delegate cardnumber shorthand variants to CardNumberGenerator")
+        void shouldGenerateCardNumberViaRegisteredGenerator(String expression) {
+            String result = parser.parse(expression, Map.of());
+            assertThat(result).matches("\\d{15,16}");
+        }
+
+        @Test
+        @DisplayName("Should delegate registered OpenAPI formats and compose with string helpers")
+        void shouldGenerateRegisteredFormatsAndComposeWithHelpers() {
+            assertThat(parser.parse("#(iban)", Map.of())).matches("[A-Z]{2}[0-9A-Z]{10,}");
+            assertThat(parser.parse("#(bic)", Map.of())).matches("[A-Z0-9]{8,11}");
+            assertThat(parser.parse("#(ipv4)", Map.of())).matches("\\d+\\.\\d+\\.\\d+\\.\\d+");
+            assertThat(parser.parse("#(semver)", Map.of())).matches("\\d+\\.\\d+\\.\\d+.*");
+            assertThat(parser.parse("#(hexColor)", Map.of())).matches("#[0-9a-fA-F]{6}");
+            assertThat(parser.parse("#(substring(cardnumber, 0, 6))", Map.of())).matches("\\d{6}");
+            assertThat(parser.parse("#(upper(iban))", Map.of())).matches("[A-Z0-9]+");
+            assertThat(parser.parse("#(upper(${iban}))", Map.of(Parser.REQUEST, "{\"iban\":\"de123\"}"))).isEqualTo("DE123");
+            assertThat(parser.parse("CARD-#(cardnumber)", Map.of())).matches("CARD-\\d{15,16}");
+            assertThat(parser.parse("#(nonExistentFormat999)", Map.of())).isEqualTo("#(nonExistentFormat999)");
+        }
+
+        @Test
+        @DisplayName("Should resolve every registered OpenAPI format key without errors")
+        void shouldResolveAllRegisteredFormatKeysSafely() {
+            assertThat(validDataFormat.getRegisteredShorthandFormats())
+                    .hasSizeGreaterThan(100)
+                    .contains("cardnumber", "iban", "bic", "ipv4", "jwt", "ssn", "vin", "semver");
+
+            for (String key : validDataFormat.getRegisteredShorthandFormats()) {
+                String expr = "#(" + key + ")";
+                String resolved = parser.parse(expr, Map.of());
+                assertThat(resolved)
+                        .as("Shorthand %s should resolve to a value", expr)
+                        .isNotBlank()
+                        .isNotEqualTo(expr);
+            }
         }
     }
 }

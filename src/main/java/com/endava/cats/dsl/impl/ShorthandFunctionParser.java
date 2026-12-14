@@ -18,6 +18,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -41,6 +42,7 @@ import java.util.function.UnaryOperator;
  *     <li>{@code #(pick(v1,v2,...))} or {@code #(oneOf(v1,v2,...))} - random selection from candidates</li>
  *     <li>{@code #(uuid)}, {@code #(ulid)}, {@code #(email)}, {@code #(bool)}, {@code #(epoch)}, {@code #(epochMillis)}</li>
  *     <li>{@code #(now)}, {@code #(today)}, {@code #(todayPlus(N))}, {@code #(todayMinus(N))}</li>
+ *     <li>{@code #(<openApiFormat>)} - any registered {@code ValidDataFormatGenerator} format or alias (e.g. {@code #(cardnumber)}, {@code #(iban)}, {@code #(bic)}, {@code #(currencyCode)})</li>
  * </ul>
  */
 public class ShorthandFunctionParser implements Parser {
@@ -54,6 +56,17 @@ public class ShorthandFunctionParser implements Parser {
     private static final Set<String> SUBSTRING_FUNCTIONS = Set.of("substring", "substr");
     private static final String REPLACE_FUNCTION = "replace";
     private static final ContextExpressionParser CONTEXT_PARSER = new ContextExpressionParser();
+    private static volatile Function<String, Optional<String>> formatResolver = _ -> Optional.empty();
+
+    /**
+     * Registers a fallback resolver for OpenAPI format-generator shorthands (e.g. {@code #(iban)}, {@code #(cardnumber)}).
+     * Built-in shorthand functions always take precedence over format-generator lookups.
+     *
+     * @param resolver function mapping a shorthand name to a generated value, or empty if unknown
+     */
+    public static void registerFormatResolver(Function<String, Optional<String>> resolver) {
+        formatResolver = resolver != null ? resolver : _ -> Optional.empty();
+    }
 
     private static final Map<String, Function<int[], String>> PARAMETERIZED_FUNCTIONS = Map.ofEntries(
             Map.entry("alphanumeric", args -> args.length == 1 ? CatsRandom.alphanumeric(args[0]) : CatsRandom.alphanumeric(args[0], args[1])),
@@ -200,7 +213,13 @@ public class ShorthandFunctionParser implements Parser {
 
     private String evaluateNoArgFunction(String inner) {
         Supplier<String> supplier = NO_ARG_FUNCTIONS.get(inner.toLowerCase(Locale.ROOT));
-        return supplier != null ? supplier.get() : null;
+        if (supplier != null) {
+            return supplier.get();
+        }
+        if (inner.indexOf('(') >= 0) {
+            return null;
+        }
+        return formatResolver.apply(inner).orElse(null);
     }
 
     private static String generateUlid() {

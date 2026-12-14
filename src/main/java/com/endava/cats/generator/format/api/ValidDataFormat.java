@@ -1,24 +1,39 @@
 package com.endava.cats.generator.format.api;
 
+import com.endava.cats.dsl.impl.ShorthandFunctionParser;
 import com.endava.cats.util.CatsModelUtils;
+import io.quarkus.runtime.Startup;
 import io.swagger.v3.oas.models.media.Schema;
+import jakarta.annotation.PostConstruct;
 import jakarta.enterprise.inject.Instance;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import org.apache.commons.lang3.StringUtils;
 
+import java.util.Base64;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
 
 /**
  * A subclass of {@link DataFormat} that represents a valid data format.
  */
+@Startup
 @Singleton
 public class ValidDataFormat extends DataFormat<ValidDataFormatGenerator> {
     private static final int MAX_CACHED_PATTERNS = 512;
+    private static final Pattern FORMAT_TOKEN_PATTERN = Pattern.compile("[A-Za-z][A-Za-z0-9_-]*");
     private final Map<String, Pattern> patternCache = new ConcurrentHashMap<>();
+    private final AtomicReference<Map<String, FormatBinding>> shorthandIndex = new AtomicReference<>();
+
+    private record FormatBinding(ValidDataFormatGenerator generator, String canonicalFormat) {
+    }
 
     /**
      * Injects an {@link Instance} of {@link ValidDataFormatGenerator} into the constructor.
@@ -28,6 +43,11 @@ public class ValidDataFormat extends DataFormat<ValidDataFormatGenerator> {
     @Inject
     public ValidDataFormat(Instance<ValidDataFormatGenerator> generators) {
         super(generators);
+    }
+
+    @PostConstruct
+    void registerShorthandResolver() {
+        ShorthandFunctionParser.registerFormatResolver(this::generateByFormatName);
     }
 
     /**
@@ -85,6 +105,91 @@ public class ValidDataFormat extends DataFormat<ValidDataFormatGenerator> {
             return Optional.empty();
         }
         return Optional.of(candidate);
+    }
+
+    /**
+     * Generates a valid value by OpenAPI format name or generator shorthand alias (e.g. {@code cardnumber},
+     * {@code card-number}, {@code iban}, {@code bic}). Matching is case- and punctuation-insensitive via
+     * {@link PropertySanitizer#sanitize(String)}.
+     *
+     * @param formatName the requested format or shorthand alias
+     * @return a generated string value, or empty if no registered generator matches or produces a value
+     */
+    public Optional<String> generateByFormatName(String formatName) {
+        if (StringUtils.isBlank(formatName)) {
+            return Optional.empty();
+        }
+        String trimmed = formatName.trim();
+        if (!FORMAT_TOKEN_PATTERN.matcher(trimmed).matches()) {
+            return Optional.empty();
+        }
+        String key = PropertySanitizer.sanitize(trimmed);
+        FormatBinding binding = getOrBuildShorthandIndex().get(key);
+        if (binding == null) {
+            return Optional.empty();
+        }
+        Schema<?> schema = new Schema<>().type("string").format(binding.canonicalFormat());
+        return formatGeneratedValue(binding.generator().generate(schema));
+    }
+
+    /**
+     * Returns all sanitized shorthand format keys automatically registered from CDI {@link ValidDataFormatGenerator} beans.
+     *
+     * @return unmodifiable set of registered sanitized format keys
+     */
+    public Set<String> getRegisteredShorthandFormats() {
+        return getOrBuildShorthandIndex().keySet();
+    }
+
+    private Map<String, FormatBinding> getOrBuildShorthandIndex() {
+        Map<String, FormatBinding> existing = shorthandIndex.get();
+        if (existing != null) {
+            return existing;
+        }
+        Map<String, FormatBinding> built = buildShorthandIndex();
+        return shorthandIndex.compareAndSet(null, built) ? built : shorthandIndex.get();
+    }
+
+    private Map<String, FormatBinding> buildShorthandIndex() {
+        if (generators == null) {
+            return Map.of();
+        }
+        Map<String, FormatBinding> index = new LinkedHashMap<>();
+        generators.stream()
+                .sorted(Comparator.comparing(g -> g.getClass().getSimpleName()))
+                .forEach(generator -> indexGeneratorFormats(generator, index));
+        return Map.copyOf(index);
+    }
+
+    private static void indexGeneratorFormats(ValidDataFormatGenerator generator, Map<String, FormatBinding> index) {
+        List<String> formats = generator instanceof OpenAPIFormat openApiFormat && openApiFormat.matchingFormats() != null
+                ? openApiFormat.matchingFormats() : List.of();
+        String defaultFormat = formats.isEmpty() ? "" : formats.getFirst();
+        formats.stream()
+                .filter(StringUtils::isNotBlank)
+                .forEach(fmt -> indexAlias(fmt, fmt, generator, index));
+        List<String> aliases = Optional.ofNullable(generator.shorthandAliases()).orElseGet(List::of);
+        aliases.stream()
+                .filter(StringUtils::isNotBlank)
+                .forEach(alias -> indexAlias(alias, defaultFormat.isEmpty() ? alias : defaultFormat, generator, index));
+    }
+
+    private static void indexAlias(String alias, String canonicalFormat, ValidDataFormatGenerator generator,
+                                   Map<String, FormatBinding> index) {
+        String key = PropertySanitizer.sanitize(alias);
+        if (!key.isEmpty()) {
+            index.putIfAbsent(key, new FormatBinding(generator, canonicalFormat));
+        }
+    }
+
+    private static Optional<String> formatGeneratedValue(Object generated) {
+        if (generated == null) {
+            return Optional.empty();
+        }
+        if (generated instanceof byte[] bytes) {
+            return Optional.of(Base64.getEncoder().encodeToString(bytes));
+        }
+        return Optional.of(String.valueOf(generated));
     }
 
     private static String resolvePropertyName(Schema<?> schema, String propertyName) {

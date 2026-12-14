@@ -182,4 +182,19 @@ class ValidDataFormatTest {
         Assertions.assertThat(validDataFormat.generateExactLength(currencySchema, "currency", 5)).isEmpty();
         Assertions.assertThat(validDataFormat.generateExactLength(null, "currency", 3)).isEmpty();
     }
+
+    @Test
+    void shouldGenerateValuesByFormatNameAndHandleBlankOrUnknownNames() {
+        Assertions.assertThat(validDataFormat.generateByFormatName(null)).isEmpty();
+        Assertions.assertThat(validDataFormat.generateByFormatName("   ")).isEmpty();
+        Assertions.assertThat(validDataFormat.generateByFormatName("---")).isEmpty();
+        Assertions.assertThat(validDataFormat.generateByFormatName("unknown-format-xyz")).isEmpty();
+
+        Assertions.assertThat(validDataFormat.generateByFormatName("cardnumber"))
+                .isPresent().get().asString().matches("\\d{15,16}");
+        Assertions.assertThat(validDataFormat.generateByFormatName("card-number"))
+                .isPresent().get().asString().matches("\\d{15,16}");
+        Assertions.assertThat(validDataFormat.generateByFormatName("IBAN"))
+                .isPresent().get().asString().matches("[A-Z]{2}[0-9A-Z]{10,}");
+    }
 }

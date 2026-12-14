@@ -340,6 +340,7 @@ Types: standalone `#(...)` expressions are automatically converted to a JSON num
 - **`#(now)`** / **`#(nowPlusDays(days))`** / **`#(nowMinusDays(days))`** / **`#(nowPlusHours(hours))`** — ISO-8601 UTC timestamp
 - **`#(epoch)`** / **`#(epochMillis)`** — current Unix epoch timestamp in seconds or milliseconds
 - **`#(sha256(expr))`** / **`#(md5(expr))`** / **`#(base64(expr))`** / **`#(base64Url(expr))`** / **`#(urlEncode(expr))`** — composable encoding & hashing helpers
+- **`#(<openApiFormat>)`** — automatically delegates to any registered CATS OpenAPI format generator (case- and punctuation-insensitive, e.g. `#(cardnumber)`, `#(card-number)`, `#(iban)`, `#(bic)`, `#(currencyCode)`, `#(firstName)`, `#(phoneNumber)`, `#(ipv4)`, `#(jwt)`, `#(ssn)`, `#(vin)`, `#(semver)`). Composes with all string helpers (e.g. `#(substring(cardnumber, 0, 6))`, `#(upper(iban))`). Run `cats list --formats` to see all available format names.
 
 ---
 
