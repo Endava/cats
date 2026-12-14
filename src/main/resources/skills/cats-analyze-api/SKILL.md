@@ -1,6 +1,6 @@
 ---
 name: cats-analyze-api
-description: "Validate, lint, and analyze OpenAPI/Swagger specifications with CATS without needing a running server. Computes the 0-100 Fuzzability Score, Producer-to-Consumer dependency chains, orphan path parameters, reusability metrics, and 58 contract linting checks."
+description: "Validate, lint, and analyze OpenAPI/Swagger specifications with CATS without needing a running server. Computes the 0-100 Fuzzability Score, Producer-to-Consumer dependency chains, orphan path parameters, reusability metrics, 68 contract linters, 13 portfolio linters, and custom --rules."
 argument-hint: "-c <openapi.yml>"
 allowed-tools:
   - read
@@ -99,7 +99,7 @@ cats lint --portfolio "./repos/*_contract" --reportFormat HTML_JS,SARIF -j
 cats lint --portfolio "./svc-a-contract,./svc-b-contract" --exclude "**/fixtures/**"
 ```
 
-Run custom declarative lint rules (`--rules <file.yml>[,<file2.yml>] [--rulesOnly]`) in **either** single-contract (`-c`) or multi-contract (`--portfolio`) mode. Syntax aligns directly with `flows.yml` (`imports`, `variables`, `ruleTags`, `skipRuleTags`, `rules` with `name`, `description`, `tags`, `severity: warn|error`, `on: contract|server|operation|parameter|response|schema|property`, `when:`/`if:`, and `expect:` with `that:`, `forbid: true`, `require: true`, `consistent:`, `unique:`):
+Run custom declarative lint rules (`--rules <file.yml>[,<file2.yml>] [--rulesOnly]`) in **either** single-contract (`-c`) or multi-contract (`--portfolio`) mode (see `/cats-write-lint-rules` for the full YAML DSL, 7 targets, and recipes):
 ```bash
 cats lint -c <spec> --rules rules.yml --rulesOnly -j
 cats lint --portfolio "./repos/*_contract" --rules org-rules.yml --reportFormat HTML_JS,SARIF

@@ -75,12 +75,16 @@ class InitCommandTest {
         initCommand.run();
 
         Assertions.assertThat(initCommand.getExitCode()).isEqualTo(CommandLine.ExitCode.OK);
-        Assertions.assertThat(initCommand.getLastResult().writtenFiles()).hasSize(25);
+        Assertions.assertThat(initCommand.getLastResult().writtenFiles()).hasSize(30);
         Assertions.assertThat(tempDir.resolve(".devin/skills/cats/SKILL.md")).exists();
         Assertions.assertThat(tempDir.resolve(".agents/skills/cats-analyze-api/SKILL.md")).exists();
+        Assertions.assertThat(tempDir.resolve(".devin/skills/cats-write-lint-rules/SKILL.md")).exists();
         Assertions.assertThat(tempDir.resolve(".claude/skills/cats-write-tests/SKILL.md")).exists();
         Assertions.assertThat(tempDir.resolve(".opencode/skills/cats-fuzz-api/SKILL.md")).exists();
         Assertions.assertThat(tempDir.resolve(".cursor/skills/cats-triage-results/SKILL.md")).exists();
+        Assertions.assertThat(Files.readString(tempDir.resolve(".devin/skills/cats-write-lint-rules/SKILL.md")))
+                .contains("--rules")
+                .contains("expect:");
         Assertions.assertThat(Files.readString(tempDir.resolve(".claude/skills/cats-write-tests/SKILL.md")))
                 .contains("--functionalFlow")
                 .doesNotContain("functionalFuzzerFile");
@@ -96,8 +100,9 @@ class InitCommandTest {
         initCommand.run();
 
         Assertions.assertThat(initCommand.getExitCode()).isEqualTo(CommandLine.ExitCode.OK);
-        Assertions.assertThat(initCommand.getLastResult().writtenFiles()).hasSize(15);
+        Assertions.assertThat(initCommand.getLastResult().writtenFiles()).hasSize(18);
         Assertions.assertThat(tempHome.resolve(".config/devin/skills/cats/SKILL.md")).exists();
+        Assertions.assertThat(tempHome.resolve(".config/devin/skills/cats-write-lint-rules/SKILL.md")).exists();
         Assertions.assertThat(tempHome.resolve(".claude/skills/cats-fuzz-api/SKILL.md")).exists();
         Assertions.assertThat(tempHome.resolve(".config/opencode/skills/cats-triage-results/SKILL.md")).exists();
         Assertions.assertThat(tempHome.resolve(".cursor/skills/cats/SKILL.md")).doesNotExist();
@@ -105,7 +110,7 @@ class InitCommandTest {
         // Second run without --force skips existing global skill files
         initCommand.run();
         Assertions.assertThat(initCommand.getLastResult().writtenFiles()).isEmpty();
-        Assertions.assertThat(initCommand.getLastResult().skippedFiles()).hasSize(15);
+        Assertions.assertThat(initCommand.getLastResult().skippedFiles()).hasSize(18);
     }
 
     @Test

@@ -66,6 +66,7 @@ public class InitCommand implements Runnable, CommandLine.IExitCodeGenerator {
     static final List<String> BUNDLED_SKILL_NAMES = List.of(
             "cats",
             "cats-analyze-api",
+            "cats-write-lint-rules",
             "cats-write-tests",
             "cats-fuzz-api",
             "cats-triage-results");
@@ -226,7 +227,7 @@ public class InitCommand implements Runnable, CommandLine.IExitCodeGenerator {
 
     private record ContractScaffold(List<String> securityHeaderNames, List<String> unresolvedParams, String suggestedCommand) {
         private static final String SKILLS_SUGGESTION =
-                "Invoke /cats, /cats-analyze-api, /cats-write-tests, /cats-fuzz-api, or /cats-triage-results in your AI coding agent";
+                "Invoke /cats, /cats-analyze-api, /cats-write-lint-rules, /cats-write-tests, /cats-fuzz-api, or /cats-triage-results in your AI coding agent";
 
         static ContractScaffold defaultForSkills() {
             return new ContractScaffold(List.of(), List.of(), SKILLS_SUGGESTION);

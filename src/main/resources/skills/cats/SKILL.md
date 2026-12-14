@@ -17,10 +17,11 @@ triggers:
 
 Use this orchestrator skill to run a complete, closed-loop API quality and security workflow with CATS. For focused tasks, delegate to or follow the specialized CATS skills:
 
-1. **`/cats-analyze-api`** — Validate the OpenAPI contract, compute the 0–100 Fuzzability Score & Producer $\rightarrow$ Consumer dependency chains, and run the contract linters (`cats validate`, `cats analyze`, `cats stats`, `cats lint`).
-2. **`/cats-fuzz-api`** — Run a pre-flight smoke probe (`cats smoke`), configure auth/headers, and execute stateful negative, boundary, and security fuzzing (`cats`, `cats random`, `cats template`, `cats run security.yml`).
-3. **`/cats-triage-results`** — Triage the problems of `cats-report` per operation, walk the per-occurrence decision tree, mine `refData.yml` / `correlations.yml`, replay reproducers, verify fixes live (`cats triage --verify`), and compare baselines (`cats compare`).
-4. **`/cats-write-tests`** — Generate schema-valid payloads (`cats generate`), write stateful multi-step functional flows (`cats run flows.yml`), cross-field correlation rules (`correlations:`), and reference data (`refData.yml`).
+1. **`/cats-analyze-api`** — Validate the OpenAPI contract, compute the 0–100 Fuzzability Score & Producer $\rightarrow$ Consumer dependency chains, and run the built-in contract & portfolio linters (`cats validate`, `cats analyze`, `cats stats`, `cats lint`).
+2. **`/cats-write-lint-rules`** — Author and verify custom declarative OpenAPI lint rulesets (`--rules` / `--rulesOnly`) for single contracts and multi-contract service portfolios.
+3. **`/cats-fuzz-api`** — Run a pre-flight smoke probe (`cats smoke`), configure auth/headers, and execute stateful negative, boundary, and security fuzzing (`cats`, `cats random`, `cats template`, `cats run security.yml`).
+4. **`/cats-triage-results`** — Triage the problems of `cats-report` per operation, walk the per-occurrence decision tree, mine `refData.yml` / `correlations.yml`, replay reproducers, verify fixes live (`cats triage --verify`), and compare baselines (`cats compare`).
+5. **`/cats-write-tests`** — Generate schema-valid payloads (`cats generate`), write stateful multi-step functional flows (`cats run flows.yml`), cross-field correlation rules (`correlations:`), and reference data (`refData.yml`).
 
 ---
 
