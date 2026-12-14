@@ -30,6 +30,9 @@ import com.endava.cats.factory.FuzzingDataFactory;
 import com.endava.cats.fuzzer.FuzzerTypes;
 import com.endava.cats.fuzzer.api.Fuzzer;
 import com.endava.cats.fuzzer.executor.SimpleExecutor;
+import com.endava.cats.fuzzer.rules.LintRuleDocument;
+import com.endava.cats.fuzzer.rules.LintRuleEngine;
+import com.endava.cats.fuzzer.rules.LintRuleParser;
 import com.endava.cats.fuzzer.special.FunctionalFlowFuzzer;
 import com.endava.cats.fuzzer.special.FunctionalFlowParser;
 import com.endava.cats.fuzzer.special.RandomFuzzer;
@@ -68,6 +71,7 @@ import org.eclipse.microprofile.config.inject.ConfigProperty;
 import picocli.AutoComplete;
 import picocli.CommandLine;
 
+import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -256,6 +260,9 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
     @Inject
     RandomFuzzer randomFuzzer;
 
+    @Inject
+    LintRuleEngine lintRuleEngine;
+
     @Getter
     @ConfigProperty(name = "quarkus.application.version", defaultValue = "1.0.0")
     String appVersion;
@@ -267,6 +274,8 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
     @Getter
     private boolean skippedDueToNoSpecChanges;
     private boolean breakingChangesViolated;
+    private List<File> activeLintRulesFiles = List.of();
+    private boolean activeRulesOnly;
     private final FuzzerWaveExecutor waveExecutor;
 
     void setSuppressJsonSummary(boolean suppressJsonSummary) {
@@ -326,6 +335,8 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
         context.getFilesArguments().ifPresent(filesArguments::copyFrom);
         context.getSkippedHttpMethods().ifPresent(filterArguments::setSkippedHttpMethods);
         context.getTotalCountType().ifPresent(filterArguments::setTotalCountType);
+        this.activeLintRulesFiles = context.getLintRulesFiles().orElse(List.of());
+        this.activeRulesOnly = context.getRulesOnly().orElse(false);
 
         // Run normal execution
         this.run();
@@ -415,6 +426,8 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
     }
 
     private void finishSession(boolean fuzzingCompleted, boolean parameterError) {
+        this.activeLintRulesFiles = List.of();
+        this.activeRulesOnly = false;
         executionStopController.finishSession();
         ExecutionSummary executionSummary = testCaseListener.endSession();
         if (fuzzingCompleted && !reportingArguments.isConsoleOutputSuppressed()) {
@@ -468,6 +481,7 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
         OpenAPI openAPI = this.createOpenAPI();
         CatsExecutionCancelledException.check();
         this.checkOpenAPI(openAPI);
+        LintRuleDocument customLintRules = parseActiveLintRules();
         SpecDiffScope diffScope = resolveSpecDiffScope(openAPI);
         if (diffScope != null && diffScope.isEmpty()) {
             skippedDueToNoSpecChanges = true;
@@ -487,13 +501,33 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
         this.initSchemaWalker(openAPI);
         testCaseListener.setProgressLabel(resolveProgressLabel());
         testCaseListener.renderFuzzingHeader();
-        if (diffScope == null) {
-            this.startFuzzing(openAPI);
-        } else {
-            this.startFuzzing(openAPI, diffScope);
+        if (!activeRulesOnly) {
+            if (diffScope == null) {
+                this.startFuzzing(openAPI);
+            } else {
+                this.startFuzzing(openAPI, diffScope);
+            }
+        }
+        if (customLintRules != null) {
+            CatsExecutionCancelledException.check();
+            lintRuleEngine.executeForSingleContract(apiArguments.getContract(), openAPI, customLintRules);
         }
         CatsExecutionCancelledException.check();
         this.executeCustomFuzzer();
+    }
+
+    private LintRuleDocument parseActiveLintRules() {
+        if (activeLintRulesFiles == null || activeLintRulesFiles.isEmpty()) {
+            if (activeRulesOnly) {
+                throw new CatsUsageException("--rulesOnly requires at least one --rules file");
+            }
+            return null;
+        }
+        LintRuleDocument doc = LintRuleParser.parseFiles(activeLintRulesFiles);
+        if (activeRulesOnly && doc.activeRules().isEmpty()) {
+            throw new CatsUsageException("No active custom lint rules found in --rules file(s) after tag filtering");
+        }
+        return doc;
     }
 
     private SpecDiffScope resolveSpecDiffScope(OpenAPI openAPI) {

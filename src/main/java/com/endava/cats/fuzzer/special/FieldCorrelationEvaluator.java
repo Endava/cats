@@ -15,14 +15,17 @@ import org.apache.commons.lang3.StringUtils;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -31,7 +34,10 @@ import java.util.stream.Stream;
  * boolean correlation assertions (`expect.that:`).
  */
 public final class FieldCorrelationEvaluator {
-    private static final List<String> OPERATORS = List.of(">=", "<=", "!=", "==", "=", ">", "<", " contains ", " matches ");
+    private static final List<String> OPERATORS = List.of(
+            ">=", "<=", "!=", "==", "=", ">", "<",
+            " not contains ", " not matches ", " contains ", " matches "
+    );
     private static final int MAX_SANITIZED_OPERAND_LENGTH = 4096;
 
     private FieldCorrelationEvaluator() {
@@ -483,12 +489,16 @@ public final class FieldCorrelationEvaluator {
             return false;
         }
         String leftStr = sanitizeOperand(left);
-        String rightStr = "matches".equalsIgnoreCase(op) ? String.valueOf(right).trim() : sanitizeOperand(right);
+        boolean isRegexOp = "matches".equalsIgnoreCase(op) || "not matches".equalsIgnoreCase(op);
+        String rightStr = isRegexOp ? String.valueOf(right).trim() : sanitizeOperand(right);
         if ("contains".equalsIgnoreCase(op)) {
-            return leftStr.contains(rightStr);
+            return evaluateContains(left, leftStr, rightStr);
         }
-        if ("matches".equalsIgnoreCase(op)) {
-            return Pattern.compile(rightStr).matcher(leftStr).matches();
+        if ("not contains".equalsIgnoreCase(op)) {
+            return !evaluateContains(left, leftStr, rightStr);
+        }
+        if (isRegexOp) {
+            return evaluateRegexMatch(leftStr, rightStr, "not matches".equalsIgnoreCase(op));
         }
         int cmp = compareValues(leftStr, rightStr);
         return switch (op) {
@@ -500,6 +510,25 @@ public final class FieldCorrelationEvaluator {
             case "<=" -> cmp <= 0;
             default -> false;
         };
+    }
+
+    private static boolean evaluateContains(Object left, String leftStr, String rightStr) {
+        if (left instanceof Collection<?> collection) {
+            return collection.stream()
+                    .filter(Objects::nonNull)
+                    .map(FieldCorrelationEvaluator::sanitizeOperand)
+                    .anyMatch(rightStr::equals);
+        }
+        return leftStr.contains(rightStr);
+    }
+
+    private static boolean evaluateRegexMatch(String value, String regex, boolean negated) {
+        try {
+            boolean matched = Pattern.compile(regex).matcher(value).matches();
+            return negated != matched;
+        } catch (PatternSyntaxException _) {
+            return false;
+        }
     }
 
     private static String sanitizeOperand(Object operand) {

@@ -11,7 +11,7 @@ test-report
 cats-report
 log
 examples
-rules
+/rules
 __pycache__
 pom_native.xml
 cats*.tar.gz

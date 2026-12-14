@@ -22,6 +22,7 @@ import com.endava.cats.command.model.PathListEntry;
 import com.endava.cats.command.model.ValidContractEntry;
 import com.endava.cats.config.CatsConfigDiscovery;
 import com.endava.cats.config.CatsProjectConfig;
+import com.endava.cats.fuzzer.rules.LintRuleDocument;
 import com.endava.cats.fuzzer.special.mutators.api.CustomMutatorConfig;
 import com.endava.cats.model.CatsRequest;
 import com.endava.cats.model.CatsResponse;
@@ -296,6 +297,8 @@ import java.util.UUID;
         SpecDiffModels.OperationChange.class, SpecDiffModels.OperationKey.class,
         SpecDiffModels.ChangeType.class, SpecDiffModels.SpecDiffResult.class,
         OverlayApplyResult.class,
+        LintRuleDocument.class, LintRuleDocument.LintRule.class, LintRuleDocument.RuleExpectation.class,
+        LintRuleDocument.RuleSeverity.class, LintRuleDocument.RuleTarget.class,
         InitCommand.InitResult.class, InitCommand.AgentPlatform.class,
         CatsProjectConfig.class, CatsConfigDiscovery.DiscoveredConfig.class,
         ComparisonResult.class, OccurrenceKey.class, OccurrenceDelta.class, OccurrenceDelta.State.class, OccurrenceDelta.MatchedBy.class,

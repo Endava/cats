@@ -6,24 +6,21 @@ import com.endava.cats.fuzzer.portfolio.api.PortfolioContext;
 import com.endava.cats.fuzzer.portfolio.base.BasePortfolioLinter;
 import com.endava.cats.fuzzer.portfolio.base.PortfolioDriftFormatter;
 import com.endava.cats.model.FuzzingData;
+import com.endava.cats.openapi.OpenApiSchemaFlattener;
+import com.endava.cats.openapi.OpenApiSchemaFlattener.FlattenedObjectSchema;
 import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.util.CatsModelUtils;
-import com.endava.cats.util.CatsUtil;
 import com.endava.cats.util.OpenApiUtils;
 import io.swagger.v3.oas.models.media.Schema;
 import jakarta.inject.Singleton;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Comparator;
-import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.TreeMap;
 import java.util.stream.Collectors;
 
@@ -76,7 +73,7 @@ public class SharedComponentSchemaDriftPortfolioLinter extends BasePortfolioLint
             if (schema == null || !CatsModelUtils.isNotGeneratedPattern(name)) {
                 return;
             }
-            FlattenedObject flattened = flattenObjectSchema(schema, components);
+            FlattenedObjectSchema flattened = OpenApiSchemaFlattener.flatten(schema, components);
             if (flattened.properties().isEmpty()) {
                 return;
             }
@@ -85,7 +82,7 @@ public class SharedComponentSchemaDriftPortfolioLinter extends BasePortfolioLint
                     .computeIfAbsent(name, _ -> new LinkedHashMap<>())
                     .computeIfAbsent(props, _ -> new ArrayList<>())
                     .add(contract.name());
-            String posture = classifyAdditionalPropertiesPosture(schema, components);
+            String posture = classifyAdditionalPropertiesPosture(flattened);
             if (posture != null) {
                 postureCounts.merge(posture, 1, Integer::sum);
             }
@@ -93,64 +90,13 @@ public class SharedComponentSchemaDriftPortfolioLinter extends BasePortfolioLint
         return PortfolioDriftFormatter.dominantKey(postureCounts);
     }
 
-    @SuppressWarnings("rawtypes")
-    private static String classifyAdditionalPropertiesPosture(Schema<?> rawSchema, Map<String, Schema> components) {
-        Schema<?> resolved = CatsModelUtils.resolveSchema(rawSchema, components);
-        if (resolved == null) {
+    private static String classifyAdditionalPropertiesPosture(FlattenedObjectSchema flattened) {
+        if (flattened.isTypedMap()) {
             return null;
         }
-        Object additional = resolved.getAdditionalProperties();
-        if (additional instanceof Schema<?>) {
-            return null;
-        }
-        if (Boolean.FALSE.equals(additional) || hasClosedAllOfBranch(resolved, components)) {
-            return "closed (additionalProperties: false)";
-        }
-        return "open (additionalProperties: true/omitted)";
-    }
-
-    @SuppressWarnings("rawtypes")
-    private static boolean hasClosedAllOfBranch(Schema<?> schema, Map<String, Schema> components) {
-        if (CatsUtil.isEmpty(schema.getAllOf())) {
-            return false;
-        }
-        for (Schema<?> branch : schema.getAllOf()) {
-            Schema<?> resolved = CatsModelUtils.resolveSchema(branch, components);
-            if (resolved != null && Boolean.FALSE.equals(resolved.getAdditionalProperties())) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    @SuppressWarnings("rawtypes")
-    private static FlattenedObject flattenObjectSchema(Schema<?> root, Map<String, Schema> components) {
-        Map<String, Schema<?>> properties = new TreeMap<>();
-        Set<String> required = new LinkedHashSet<>();
-        Set<Schema<?>> visited = Collections.newSetFromMap(new IdentityHashMap<>());
-        collectFlattenedProperties(root, components, visited, new FlattenedObject(properties, required));
-        return new FlattenedObject(properties, required);
-    }
-
-    @SuppressWarnings("rawtypes")
-    private static void collectFlattenedProperties(Schema<?> rawSchema, Map<String, Schema> components,
-                                                   Set<Schema<?>> visited, FlattenedObject acc) {
-        Schema<?> schema = CatsModelUtils.resolveSchema(rawSchema, components);
-        if (schema == null || !visited.add(schema)) {
-            return;
-        }
-        if (CatsUtil.isNotEmpty(schema.getAllOf())) {
-            for (Schema<?> branch : schema.getAllOf()) {
-                collectFlattenedProperties(branch, components, visited, acc);
-            }
-        }
-        if (CatsUtil.isNotEmpty(schema.getRequired())) {
-            acc.required().addAll(schema.getRequired());
-        }
-        if (schema.getProperties() != null) {
-            schema.getProperties().forEach((nameObj, propSchema) ->
-                    acc.properties().put(String.valueOf(nameObj), (Schema<?>) propSchema));
-        }
+        return flattened.isClosed()
+                ? "closed (additionalProperties: false)"
+                : "open (additionalProperties: true/omitted)";
     }
 
     private static void formatSchemaDiff(String schemaName, Map<Map<String, String>, List<String>> variantMap,
@@ -206,14 +152,11 @@ public class SharedComponentSchemaDriftPortfolioLinter extends BasePortfolioLint
         return String.join(", ", parts);
     }
 
-    private static Map<String, String> schemaPropertyMap(FlattenedObject flattened) {
+    private static Map<String, String> schemaPropertyMap(FlattenedObjectSchema flattened) {
         Map<String, String> props = new TreeMap<>();
         flattened.properties().forEach((propName, rawProp) ->
                 props.put(propName, propertyDescriptor(rawProp, flattened.required().contains(propName))));
         return props;
-    }
-
-    private record FlattenedObject(Map<String, Schema<?>> properties, Set<String> required) {
     }
 
     private static String propertyDescriptor(Schema<?> prop, boolean isRequired) {

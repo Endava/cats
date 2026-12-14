@@ -47,6 +47,8 @@ public class CommandContext {
     private Integer limitXxxOfCombinations;
     private FilesArguments filesArguments;
     private FilterArguments.TotalCountType totalCountType;
+    private List<File> lintRulesFiles;
+    private Boolean rulesOnly;
 
     public Optional<String> getFuzzerType() {
         return Optional.ofNullable(fuzzerType);
@@ -174,5 +176,13 @@ public class CommandContext {
 
     public Optional<Boolean> getSkipDeprecated() {
         return Optional.ofNullable(skipDeprecated);
+    }
+
+    public Optional<List<File>> getLintRulesFiles() {
+        return Optional.ofNullable(lintRulesFiles);
+    }
+
+    public Optional<Boolean> getRulesOnly() {
+        return Optional.ofNullable(rulesOnly);
     }
 }

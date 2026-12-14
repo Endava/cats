@@ -233,13 +233,24 @@ public class TestCaseListener {
      * @param fuzzer the class representing the fuzzer
      */
     public void beforeFuzz(Class<?> fuzzer, String path, String httpMethod) {
-        String clazz = ConsoleUtils.removeFuzzerSuffix(fuzzer.getSimpleName()).replaceAll("[a-z]", "");
+        beforeFuzz(ConsoleUtils.removeFuzzerSuffix(fuzzer.getSimpleName()), path, httpMethod);
+    }
+
+    /**
+     * Performs setup actions before fuzzing for a named fuzzer or custom rule.
+     *
+     * @param fuzzerName the display/rule name to record in reports and events
+     * @param path       the contract path
+     * @param httpMethod the HTTP method
+     */
+    public void beforeFuzz(String fuzzerName, String path, String httpMethod) {
+        String clazz = fuzzerName.replaceAll("[a-z]", "");
         MDC.put(FUZZER, clazz);
-        MDC.put(FUZZER_KEY, ConsoleUtils.removeFuzzerSuffix(fuzzer.getSimpleName()));
+        MDC.put(FUZZER_KEY, fuzzerName);
         MDC.put(CONTRACT_PATH, path);
         MDC.put(HTTP_METHOD, httpMethod);
         executionEventPublisher.publish(new CatsExecutionEvent.FuzzerStarted(Instant.now(),
-                ConsoleUtils.removeFuzzerSuffix(fuzzer.getSimpleName()), path, httpMethod));
+                fuzzerName, path, httpMethod));
         this.notifySummaryObservers(path);
     }
 

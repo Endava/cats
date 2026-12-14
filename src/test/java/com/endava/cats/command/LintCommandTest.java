@@ -11,10 +11,15 @@ import jakarta.inject.Inject;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mockito;
 import org.springframework.test.util.ReflectionTestUtils;
 import picocli.CommandLine;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Collections;
 import java.util.List;
 
@@ -112,6 +117,47 @@ class LintCommandTest {
             Assertions.assertThat(lintCommand.getExitCode()).isEqualTo(CatsExitCode.USAGE);
         } finally {
             ReflectionTestUtils.setField(lintCommand, "portfolio", null);
+        }
+    }
+
+    @Test
+    void shouldRejectRulesOnlyWithoutRulesOption() {
+        ReflectionTestUtils.setField(lintCommand, "contract", "src/test/resources/petstore-empty.yml");
+        ReflectionTestUtils.setField(lintCommand, "rulesOnly", true);
+        ReflectionTestUtils.setField(lintCommand, "rules", null);
+        try {
+            lintCommand.run();
+            Assertions.assertThat(lintCommand.getExitCode()).isEqualTo(CatsExitCode.USAGE);
+        } finally {
+            ReflectionTestUtils.setField(lintCommand, "rulesOnly", false);
+        }
+    }
+
+    @Test
+    void shouldRunCustomRulesOnlyOnSingleContractEndToEnd(@TempDir Path tempDir) throws IOException {
+        Path rulesFile = tempDir.resolve("rules.yml");
+        Files.writeString(rulesFile, """
+                rules:
+                  - name: "forbidPetsRoute"
+                    description: "Custom rule forbids /pets"
+                    severity: error
+                    on: operation
+                    when: "path matches '^/pets/.*'"
+                    expect:
+                      forbid: true
+                """, StandardCharsets.UTF_8);
+
+        ReflectionTestUtils.setField(lintCommand, "contract", "src/test/resources/petstore-empty.yml");
+        ReflectionTestUtils.setField(lintCommand, "rules", List.of(rulesFile.toFile()));
+        ReflectionTestUtils.setField(lintCommand, "rulesOnly", true);
+        try {
+            lintCommand.run();
+            Mockito.verify(testCaseListener, Mockito.never()).afterFuzz("/pets/{id}");
+            Mockito.verify(testCaseListener).afterFuzz("N/A");
+            Assertions.assertThat(lintCommand.getExitCode()).isEqualTo(CatsExitCode.FINDINGS);
+        } finally {
+            ReflectionTestUtils.setField(lintCommand, "rules", null);
+            ReflectionTestUtils.setField(lintCommand, "rulesOnly", false);
         }
     }
 }

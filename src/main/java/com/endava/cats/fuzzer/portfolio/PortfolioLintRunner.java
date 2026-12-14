@@ -5,9 +5,13 @@ import com.endava.cats.args.ReportingArguments;
 import com.endava.cats.command.CatsExitCode;
 import com.endava.cats.command.model.CatsRunJsonOutput;
 import com.endava.cats.context.CatsGlobalContext;
+import com.endava.cats.exception.CatsUsageException;
 import com.endava.cats.fuzzer.portfolio.api.LoadedContract;
 import com.endava.cats.fuzzer.portfolio.api.PortfolioContext;
 import com.endava.cats.fuzzer.portfolio.api.PortfolioLinter;
+import com.endava.cats.fuzzer.rules.LintRuleDocument;
+import com.endava.cats.fuzzer.rules.LintRuleEngine;
+import com.endava.cats.fuzzer.rules.LintRuleParser;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
 import com.endava.cats.model.CatsConfiguration;
@@ -27,6 +31,7 @@ import jakarta.inject.Singleton;
 import org.apache.commons.lang3.StringUtils;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 
+import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -47,6 +52,9 @@ public class PortfolioLintRunner {
     private final ReportingArguments reportingArguments;
     private final QualityGateArguments qualityGateArguments;
     private final CatsGlobalContext globalContext;
+
+    @Inject
+    LintRuleEngine lintRuleEngine;
 
     @ConfigProperty(name = "quarkus.application.version", defaultValue = "1.0.0")
     String appVersion = "1.0.0";
@@ -70,20 +78,37 @@ public class PortfolioLintRunner {
         boolean suppressed = reportingArguments.isQuiet() || reportingArguments.isJsonOutput();
         reportingArguments.processLogData();
         try {
+            CustomRulesOptions customRulesOpts = request.customRules();
+            if (customRulesOpts.rulesOnly() && customRulesOpts.files().isEmpty()) {
+                return handleUsageError("--rulesOnly requires at least one --rules file");
+            }
+            LintRuleDocument customRules = parseCustomRules(customRulesOpts);
             List<Path> specPaths = PortfolioContractDiscovery.discover(request.inputs(), request.excludes());
             if (specPaths.isEmpty()) {
                 return handleUsageError("No OpenAPI contracts matched --portfolio %s".formatted(request.inputs()));
             }
-            List<PortfolioLinter> selected = selectLinters(request.includeLinters(), request.skipLinters());
-            if (selected.isEmpty()) {
-                return handleUsageError("No portfolio linters selected after applying --linters/--skipLinters filters");
+            List<PortfolioLinter> selected = customRulesOpts.rulesOnly()
+                    ? List.of()
+                    : selectLinters(request.linterFilter().includeLinters(), request.linterFilter().skipLinters());
+            int customRuleCount = customRules == null ? 0 : customRules.activeRules().size();
+            if (selected.isEmpty() && customRuleCount == 0) {
+                return handleUsageError("No portfolio linters or custom rules selected after applying filters");
             }
-            return executePortfolioSession(specPaths, selected, request.inputs());
+            return executePortfolioSession(specPaths, selected, customRules, request.inputs());
+        } catch (CatsUsageException e) {
+            return handleUsageError(e.getMessage());
         } finally {
             if (suppressed) {
                 reportingArguments.restoreLogDataAfterSuppression();
             }
         }
+    }
+
+    private static LintRuleDocument parseCustomRules(CustomRulesOptions options) {
+        if (options == null || options.files().isEmpty()) {
+            return null;
+        }
+        return LintRuleParser.parseFiles(options.files());
     }
 
     private int handleUsageError(String message) {
@@ -102,9 +127,11 @@ public class PortfolioLintRunner {
                 .toList();
     }
 
-    private int executePortfolioSession(List<Path> specPaths, List<PortfolioLinter> selected, List<String> inputs) {
+    private int executePortfolioSession(List<Path> specPaths, List<PortfolioLinter> selected,
+                                        LintRuleDocument customRules, List<String> inputs) {
         int exitCode = CatsExitCode.OK;
         ExecutionSummary summary = null;
+        int customRuleCount = customRules == null ? 0 : customRules.activeRules().size();
         try {
             testCaseListener.startSession();
             PortfolioContext portfolio = loadPortfolio(specPaths);
@@ -116,9 +143,9 @@ public class PortfolioLintRunner {
                 exitCode = CatsExitCode.RUNTIME_ERROR;
                 return exitCode;
             }
-            printStartupBanner(portfolio, selected.size(), inputs);
+            printStartupBanner(portfolio, selected.size(), customRuleCount, inputs);
             testCaseListener.initReportingPath();
-            initPortfolioContext(portfolio, selected.size(), inputs);
+            initPortfolioContext(portfolio, selected.size() + customRuleCount, inputs);
             testCaseListener.setProgressLabel("Portfolio");
             testCaseListener.renderFuzzingHeader();
             for (PortfolioLinter linter : selected) {
@@ -128,6 +155,9 @@ public class PortfolioLintRunner {
                 } finally {
                     testCaseListener.afterFuzz("N/A");
                 }
+            }
+            if (customRules != null && customRuleCount > 0) {
+                lintRuleEngine.executeForPortfolio(portfolio, customRules);
             }
         } catch (IOException | RuntimeException e) {
             executionStatisticsListener.markFailed(e.toString());
@@ -183,17 +213,21 @@ public class PortfolioLintRunner {
         globalContext.init(new OpenAPI(), List.of("application/json"), new Properties(), config, Set.of(), Set.of());
     }
 
-    private void printStartupBanner(PortfolioContext portfolio, int linterCount, List<String> inputs) {
+    private void printStartupBanner(PortfolioContext portfolio, int linterCount, int customRuleCount, List<String> inputs) {
         if (reportingArguments.isConsoleOutputSuppressed()) {
             return;
         }
         String sep = ConsoleUtils.dotSeparator();
         String version = StringUtils.isNotBlank(appVersion) ? " " + appVersion : "";
         ConsoleUtils.renderLine("%s%s%s%s".formatted(AnsiUtils.bold("CATS"), version, sep, "portfolio " + String.join(", ", inputs)));
-        ConsoleUtils.renderLine("%s%s%s".formatted(
+        String customSuffix = customRuleCount > 0
+                ? sep + ConsoleUtils.pluralize(customRuleCount, "custom rule")
+                : "";
+        ConsoleUtils.renderLine("%s%s%s%s".formatted(
                 ConsoleUtils.pluralize(portfolio.contractCount(), "contract"),
                 sep,
-                ConsoleUtils.pluralize(linterCount, "portfolio linter")));
+                ConsoleUtils.pluralize(linterCount, "portfolio linter"),
+                customSuffix));
         if (!portfolio.parseFailures().isEmpty()) {
             logger.warning("Skipped {} unreadable contract(s): {}", portfolio.parseFailures().size(), portfolio.parseFailures());
         }
@@ -243,7 +277,33 @@ public class PortfolioLintRunner {
                 : "";
     }
 
+    public record LinterFilter(List<String> includeLinters, List<String> skipLinters) {
+        public LinterFilter {
+            includeLinters = includeLinters == null ? List.of() : List.copyOf(includeLinters);
+            skipLinters = skipLinters == null ? List.of() : List.copyOf(skipLinters);
+        }
+    }
+
+    public record CustomRulesOptions(List<File> files, boolean rulesOnly) {
+        public static final CustomRulesOptions NONE = new CustomRulesOptions(List.of(), false);
+
+        public CustomRulesOptions {
+            files = files == null ? List.of() : List.copyOf(files);
+        }
+    }
+
     public record PortfolioRunRequest(List<String> inputs, List<String> excludes,
-                                      List<String> includeLinters, List<String> skipLinters) {
+                                      LinterFilter linterFilter, CustomRulesOptions customRules) {
+        public PortfolioRunRequest {
+            inputs = inputs == null ? List.of() : List.copyOf(inputs);
+            excludes = excludes == null ? List.of() : List.copyOf(excludes);
+            linterFilter = linterFilter == null ? new LinterFilter(List.of(), List.of()) : linterFilter;
+            customRules = customRules == null ? CustomRulesOptions.NONE : customRules;
+        }
+
+        public PortfolioRunRequest(List<String> inputs, List<String> excludes,
+                                   List<String> includeLinters, List<String> skipLinters) {
+            this(inputs, excludes, new LinterFilter(includeLinters, skipLinters), CustomRulesOptions.NONE);
+        }
     }
 }

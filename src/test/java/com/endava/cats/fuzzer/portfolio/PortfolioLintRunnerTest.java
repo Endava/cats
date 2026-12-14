@@ -2,6 +2,8 @@ package com.endava.cats.fuzzer.portfolio;
 
 import com.endava.cats.args.ReportingArguments;
 import com.endava.cats.command.CatsExitCode;
+import com.endava.cats.fuzzer.portfolio.PortfolioLintRunner.CustomRulesOptions;
+import com.endava.cats.fuzzer.portfolio.PortfolioLintRunner.LinterFilter;
 import com.endava.cats.fuzzer.portfolio.PortfolioLintRunner.PortfolioRunRequest;
 import com.endava.cats.fuzzer.portfolio.api.PortfolioLinter;
 import io.quarkus.test.junit.QuarkusTest;
@@ -340,6 +342,132 @@ class PortfolioLintRunnerTest {
         } finally {
             ReflectionTestUtils.setField(reportingArguments, "reportFormat", prevFormats);
             ReflectionTestUtils.setField(reportingArguments, "outputReportFolder", prevOutput);
+        }
+    }
+
+    @Test
+    void shouldRunCustomPortfolioRulesEndToEndAndWriteSarif() throws IOException {
+        Path svcA = Files.createDirectories(tempDir.resolve("cr_svc_a"));
+        Path svcB = Files.createDirectories(tempDir.resolve("cr_svc_b"));
+        Path rulesFile = tempDir.resolve("org-rules.yml");
+        Path reportDir = tempDir.resolve("custom-rules-sarif");
+
+        Files.writeString(svcA.resolve("orders.yaml"), """
+                openapi: 3.0.3
+                info:
+                  title: Orders
+                  version: "1.0"
+                  x-audience: public
+                  x-api-id: dup-api
+                servers:
+                  - url: https://api.acme.com/orders/v1
+                paths:
+                  /orders:
+                    get:
+                      parameters:
+                        - name: X-Tenant-Id
+                          in: header
+                          required: true
+                          schema:
+                            type: string
+                      responses:
+                        '200':
+                          description: ok
+                """, StandardCharsets.UTF_8);
+
+        Files.writeString(svcB.resolve("billing.yaml"), """
+                openapi: 3.0.3
+                info:
+                  title: Billing
+                  version: "1.0"
+                  x-audience: public
+                  x-api-id: dup-api
+                servers:
+                  - url: https://rogue.acme.com/billing/v1
+                paths:
+                  /billing:
+                    get:
+                      parameters:
+                        - name: Tenant-Id
+                          in: header
+                          required: false
+                          schema:
+                            type: string
+                      responses:
+                        '200':
+                          description: ok
+                """, StandardCharsets.UTF_8);
+
+        Files.writeString(rulesFile, """
+                variables:
+                  gatewayHost: "api\\\\.acme\\\\.com"
+                rules:
+                  - name: "publicGatewayHost"
+                    description: "Public APIs must use production gateway"
+                    severity: error
+                    on: server
+                    when: "contract.x-audience == 'public'"
+                    expect:
+                      that:
+                        - "url matches '^https://${gatewayHost}/.*'"
+                  - name: "uniqueApiId"
+                    description: "Every API must have a unique x-api-id"
+                    severity: error
+                    on: contract
+                    expect:
+                      unique: "${x-api-id}"
+                  - name: "consistentTenantHeader"
+                    description: "Tenant header must be consistent"
+                    severity: warn
+                    on: parameter
+                    when: "in == 'header' && name matches '(?i).*tenant.*'"
+                    expect:
+                      consistent: "${name} (${type}, required=${required})"
+                """, StandardCharsets.UTF_8);
+
+        List<ReportingArguments.ReportFormat> prevFormats = reportingArguments.getReportFormat();
+        String prevOutput = reportingArguments.getOutputReportFolder();
+        try {
+            ReflectionTestUtils.setField(reportingArguments, "reportFormat",
+                    List.of(ReportingArguments.ReportFormat.SARIF));
+            ReflectionTestUtils.setField(reportingArguments, "outputReportFolder", reportDir.toString());
+
+            int exitCode = portfolioLintRunner.run(new PortfolioRunRequest(
+                    List.of(tempDir.resolve("cr_*").toString()),
+                    List.of(),
+                    new LinterFilter(List.of(), List.of()),
+                    new CustomRulesOptions(List.of(rulesFile.toFile()), true)));
+
+            Assertions.assertThat(exitCode).isEqualTo(CatsExitCode.FINDINGS);
+            String sarif = Files.readString(reportDir.resolve("cats-report.sarif"), StandardCharsets.UTF_8);
+            Assertions.assertThat(sarif)
+                    .contains("CustomRule:publicGatewayHost")
+                    .contains("CustomRule:uniqueApiId")
+                    .contains("CustomRule:consistentTenantHeader");
+        } finally {
+            ReflectionTestUtils.setField(reportingArguments, "reportFormat", prevFormats);
+            ReflectionTestUtils.setField(reportingArguments, "outputReportFolder", prevOutput);
+        }
+    }
+
+    @Test
+    void shouldReturnUsageExitCodeForMissingOrInvalidCustomRulesInTextAndJsonModes() {
+        int missingFileExit = portfolioLintRunner.run(new PortfolioRunRequest(
+                List.of(tempDir.toString()), List.of(),
+                new LinterFilter(List.of(), List.of()),
+                new CustomRulesOptions(List.of(tempDir.resolve("does-not-exist.yml").toFile()), false)));
+        Assertions.assertThat(missingFileExit).isEqualTo(CatsExitCode.USAGE);
+
+        boolean prevJson = reportingArguments.isJsonOutput();
+        try {
+            ReflectionTestUtils.setField(reportingArguments, "jsonOutput", true);
+            int rulesOnlyNoFiles = portfolioLintRunner.run(new PortfolioRunRequest(
+                    List.of(tempDir.toString()), List.of(),
+                    new LinterFilter(List.of(), List.of()),
+                    new CustomRulesOptions(List.of(), true)));
+            Assertions.assertThat(rulesOnlyNoFiles).isEqualTo(CatsExitCode.USAGE);
+        } finally {
+            ReflectionTestUtils.setField(reportingArguments, "jsonOutput", prevJson);
         }
     }
 }

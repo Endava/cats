@@ -7,9 +7,9 @@ import com.endava.cats.fuzzer.portfolio.api.PortfolioContext;
 import com.endava.cats.fuzzer.portfolio.base.BasePortfolioLinter;
 import com.endava.cats.fuzzer.portfolio.base.PortfolioDriftFormatter;
 import com.endava.cats.model.FuzzingData;
+import com.endava.cats.openapi.OpenApiSchemaFlattener;
 import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.util.CatsModelUtils;
-import com.endava.cats.util.CatsUtil;
 import com.endava.cats.util.OpenApiUtils;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.Operation;
@@ -21,8 +21,6 @@ import io.swagger.v3.oas.models.responses.ApiResponse;
 import jakarta.inject.Singleton;
 
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -165,30 +163,12 @@ public class PaginationConventionDriftPortfolioLinter extends BasePortfolioLinte
             if (media == null || media.getSchema() == null) {
                 continue;
             }
-            Set<String> keys = new TreeSet<>();
-            collectObjectPropertyNames(media.getSchema(), components, Collections.newSetFromMap(new IdentityHashMap<>()), keys);
+            Set<String> keys = OpenApiSchemaFlattener.flatten(media.getSchema(), components).properties().keySet();
             if (!keys.isEmpty()) {
                 return String.join(",", keys);
             }
         }
         return null;
-    }
-
-    @SuppressWarnings("rawtypes")
-    private static void collectObjectPropertyNames(Schema<?> rawSchema, Map<String, Schema> components,
-                                                   Set<Schema<?>> visited, Set<String> keys) {
-        Schema<?> resolved = CatsModelUtils.resolveSchema(rawSchema, components);
-        if (resolved == null || !visited.add(resolved)) {
-            return;
-        }
-        if (CatsUtil.isNotEmpty(resolved.getAllOf())) {
-            for (Schema<?> branch : resolved.getAllOf()) {
-                collectObjectPropertyNames(branch, components, visited, keys);
-            }
-        }
-        if (resolved.getProperties() != null) {
-            resolved.getProperties().keySet().forEach(key -> keys.add(String.valueOf(key)));
-        }
     }
 
     private static void recordIfPresent(Map<String, List<String>> map, String key, String contractName) {

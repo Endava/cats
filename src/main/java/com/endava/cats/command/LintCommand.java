@@ -4,10 +4,14 @@ import com.endava.cats.args.FilterArguments;
 import com.endava.cats.args.NamingArguments;
 import com.endava.cats.args.QualityGateArguments;
 import com.endava.cats.args.ReportingArguments;
+import com.endava.cats.command.model.CatsRunJsonOutput;
 import com.endava.cats.command.model.CommandContext;
 import com.endava.cats.command.model.ConfigOptions;
 import com.endava.cats.fuzzer.FuzzerTypes;
 import com.endava.cats.fuzzer.portfolio.PortfolioLintRunner;
+import com.endava.cats.fuzzer.portfolio.PortfolioLintRunner.CustomRulesOptions;
+import com.endava.cats.fuzzer.portfolio.PortfolioLintRunner.LinterFilter;
+import com.endava.cats.fuzzer.portfolio.PortfolioLintRunner.PortfolioRunRequest;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
@@ -38,10 +42,10 @@ import java.util.Optional;
         footerHeading = "%n@|bold,underline Examples:|@%n",
         footer = {"  Lint an OpenAPI contract:",
                 "    cats lint -c openapi.yml",
-                "", "  Lint an OpenAPI contract and set expected naming convention for JSON objects to camelCase:",
-                "    cats lint -c openapi.yml --jsonObjectsNaming CAMEL",
-                "", "  Run cross-contract portfolio consistency linters across folders or glob patterns:",
-                "    cats lint --portfolio \"./repos/*_contract\" --reportFormat HTML_JS,SARIF"},
+                "", "  Lint an OpenAPI contract with custom declarative YAML rules:",
+                "    cats lint -c openapi.yml --rules rules.yml",
+                "", "  Run cross-contract portfolio consistency linters and custom org rules:",
+                "    cats lint --portfolio \"./repos/*_contract\" --rules org-rules.yml --reportFormat HTML_JS,SARIF"},
         synopsisHeading = "%nUsage: ",
         versionProvider = VersionProvider.class)
 @Unremovable
@@ -76,6 +80,14 @@ public class LintCommand implements Runnable, CommandLine.IExitCodeGenerator {
     @CommandLine.Option(names = {"--exclude"}, split = ",",
             description = "Glob pattern(s) to exclude when discovering contracts for @|bold --portfolio|@. Repeatable or comma-separated.")
     private List<String> excludes;
+
+    @CommandLine.Option(names = {"--rules", "--rule"}, split = ",",
+            description = "Custom declarative lint rules YAML file(s) aligned with @|bold flows.yml|@ syntax (@|bold variables|@, @|bold imports|@, @|bold rules|@ with @|bold on|@/@|bold when|@/@|bold expect|@). Works with both @|bold -c|@ and @|bold --portfolio|@. Repeatable or comma-separated.")
+    private List<File> rules;
+
+    @CommandLine.Option(names = {"--rulesOnly"},
+            description = "Run only custom rules supplied via @|bold --rules|@, skipping built-in linters.")
+    private boolean rulesOnly;
 
     @CommandLine.Option(names = {"--overlay"}, split = ",",
             description = "OpenAPI Overlay 1.0/1.1 YAML/JSON file(s) applied to the contract in supplied order. Repeatable or comma-separated.")
@@ -143,6 +155,10 @@ public class LintCommand implements Runnable, CommandLine.IExitCodeGenerator {
     @Override
     public void run() {
         portfolioExitCode = null;
+        if (rulesOnly && (rules == null || rules.isEmpty())) {
+            recordUsageError("--rulesOnly requires at least one --rules file");
+            return;
+        }
         if (portfolio != null && !portfolio.isEmpty()) {
             runPortfolioLint();
             return;
@@ -151,6 +167,8 @@ public class LintCommand implements Runnable, CommandLine.IExitCodeGenerator {
         context.setContract(contract);
         context.setOverlays(Optional.ofNullable(overlays).orElse(Collections.emptyList()));
         context.setStrictOverlay(strictOverlay);
+        context.setLintRulesFiles(Optional.ofNullable(rules).orElse(Collections.emptyList()));
+        context.setRulesOnly(rulesOnly);
         context.setServer("http://empty");
         context.setFuzzerType(FuzzerTypes.LINTER);
         if (linters != null && !linters.isEmpty()) {
@@ -178,14 +196,24 @@ public class LintCommand implements Runnable, CommandLine.IExitCodeGenerator {
 
     private void runPortfolioLint() {
         if (contract != null && !contract.isBlank()) {
-            logger.fatal("--portfolio cannot be combined with -c/--contract");
-            portfolioExitCode = CatsExitCode.USAGE;
+            recordUsageError("--portfolio cannot be combined with -c/--contract");
             return;
         }
-        PortfolioLintRunner.PortfolioRunRequest request = new PortfolioLintRunner.PortfolioRunRequest(
+        PortfolioRunRequest request = new PortfolioRunRequest(
                 portfolio, Optional.ofNullable(excludes).orElse(Collections.emptyList()),
-                linters, skipLinters);
+                new LinterFilter(linters, skipLinters),
+                new CustomRulesOptions(Optional.ofNullable(rules).orElse(Collections.emptyList()), rulesOnly));
         portfolioExitCode = portfolioLintRunner.run(request);
+    }
+
+    private void recordUsageError(String message) {
+        if (reportingArguments != null && reportingArguments.isJsonOutput()) {
+            CatsRunJsonOutput jsonOutput = CatsRunJsonOutput.from(CatsExitCode.USAGE, null, null, List.of(), null);
+            PrettyLoggerFactory.getConsoleLogger().noFormat(jsonOutput.toJson());
+        } else {
+            logger.fatal("{}", message);
+        }
+        portfolioExitCode = CatsExitCode.USAGE;
     }
 
     @Override
