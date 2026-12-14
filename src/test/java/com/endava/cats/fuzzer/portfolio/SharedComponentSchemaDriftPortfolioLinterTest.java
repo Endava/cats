@@ -100,6 +100,38 @@ class SharedComponentSchemaDriftPortfolioLinterTest {
                         && msg.contains("changed")));
     }
 
+    @Test
+    void shouldFlattenAllOfComposedSchemasAndDetectAdditionalPropertiesPostureDrift() {
+        Schema<?> baseEntity = new Schema<>().type("object")
+                .required(List.of("id"))
+                .addProperty("id", new Schema<>().type("string").format("uuid"));
+        Schema<?> composedA = new Schema<>()
+                .allOf(List.of(
+                        new Schema<>().$ref("#/components/schemas/BaseEntity"),
+                        new Schema<>().type("object").addProperty("total", new Schema<>().type("integer").format("int64"))))
+                .additionalProperties(false);
+        Schema<?> composedB = new Schema<>()
+                .allOf(List.of(
+                        new Schema<>().$ref("#/components/schemas/BaseEntity"),
+                        new Schema<>().type("object").addProperty("total", new Schema<>().type("number").format("double"))));
+
+        PortfolioContext ctx = new PortfolioContext(List.of(
+                new LoadedContract("svc-a", Path.of("a.yaml"), new OpenAPI().components(
+                        new Components().addSchemas("BaseEntity", baseEntity).addSchemas("Order", composedA)), "3.0.3"),
+                new LoadedContract("svc-b", Path.of("b.yaml"), new OpenAPI().components(
+                        new Components().addSchemas("BaseEntity", baseEntity).addSchemas("Order", composedB)), "3.0.3")),
+                List.of());
+
+        linter.lint(ctx);
+
+        Mockito.verify(testCaseListener).reportResultWarn(Mockito.any(), Mockito.any(),
+                Mockito.eq("OpenAPI version or shared component schema drift detected across portfolio"),
+                Mockito.argThat((String msg) -> msg.contains("Shared component schema 'Order'")
+                        && msg.contains("total (number:double vs integer:int64)")
+                        && msg.contains("Component schema additionalProperties posture")
+                        && msg.contains("closed (additionalProperties: false)")));
+    }
+
     private static Schema<?> amountSchema(String valueType, String valueFormat) {
         return new Schema<>().type("object")
                 .required(List.of("value", "currency"))

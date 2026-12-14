@@ -34,16 +34,21 @@ class PortfolioLintRunnerTest {
         List<PortfolioLinter> all = portfolioLintRunner.getAllRegisteredPortfolioLinters();
 
         Assertions.assertThat(all)
-                .hasSize(8)
+                .hasSize(13)
                 .extracting(PortfolioLinter::name)
                 .containsExactlyInAnyOrder(
                         "DomainFieldDriftPortfolioLinter",
+                        "EffectiveSecurityAndScopeDriftPortfolioLinter",
                         "ErrorEnvelopeDriftPortfolioLinter",
                         "ErrorStatusConventionDriftPortfolioLinter",
                         "NamingConventionDriftPortfolioLinter",
                         "PaginationConventionDriftPortfolioLinter",
+                        "ResourceIdentifierDriftPortfolioLinter",
+                        "RouteAndOperationCollisionPortfolioLinter",
                         "SecuritySchemeDriftPortfolioLinter",
+                        "ServerAndExposureBoundaryPortfolioLinter",
                         "SharedComponentSchemaDriftPortfolioLinter",
+                        "SharedEnumDriftPortfolioLinter",
                         "StandardHeaderDriftPortfolioLinter"
                 );
     }
@@ -56,7 +61,7 @@ class PortfolioLintRunnerTest {
                 .containsExactlyInAnyOrder("ErrorEnvelopeDriftPortfolioLinter", "DomainFieldDriftPortfolioLinter");
 
         List<PortfolioLinter> skipped = portfolioLintRunner.selectLinters(List.of(), List.of("NamingConvention", "SecurityScheme"));
-        Assertions.assertThat(skipped).hasSize(6);
+        Assertions.assertThat(skipped).hasSize(11);
     }
 
     @Test
@@ -199,6 +204,141 @@ class PortfolioLintRunnerTest {
             Assertions.assertThat(jsonExit).isEqualTo(CatsExitCode.OK);
         } finally {
             ReflectionTestUtils.setField(reportingArguments, "jsonOutput", prevJson);
+            ReflectionTestUtils.setField(reportingArguments, "outputReportFolder", prevOutput);
+        }
+    }
+
+    @Test
+    void shouldRunPhaseOnePortfolioLintersEndToEndWithRealOpenApiParserAndReportAllFindings() throws IOException {
+        Path svcA = Files.createDirectories(tempDir.resolve("p1_orders"));
+        Path svcB = Files.createDirectories(tempDir.resolve("p1_billing"));
+        Path reportDir = tempDir.resolve("p1-report");
+
+        Files.writeString(svcA.resolve("orders.yaml"), """
+                openapi: 3.0.3
+                info:
+                  title: Orders
+                  version: "1.0"
+                servers:
+                  - url: https://api.acme.com/v1
+                security:
+                  - oauth: [orders:write]
+                paths:
+                  /customers/{customerId}:
+                    get:
+                      operationId: getCustomer
+                      parameters:
+                        - name: customerId
+                          in: path
+                          required: true
+                          schema:
+                            type: string
+                            format: uuid
+                      responses:
+                        '200':
+                          description: ok
+                    post:
+                      operationId: updateCustomer
+                      parameters:
+                        - name: customerId
+                          in: path
+                          required: true
+                          schema:
+                            type: string
+                            format: uuid
+                      responses:
+                        '200':
+                          description: ok
+                components:
+                  securitySchemes:
+                    oauth:
+                      type: oauth2
+                      flows:
+                        clientCredentials:
+                          tokenUrl: https://auth.acme.com/token
+                          scopes:
+                            orders:write: Write orders
+                  schemas:
+                    OrderStatus:
+                      type: string
+                      enum: [PENDING, CANCELED]
+                """, StandardCharsets.UTF_8);
+
+        Files.writeString(svcB.resolve("billing.yaml"), """
+                openapi: 3.0.3
+                info:
+                  title: Billing
+                  version: "1.0"
+                servers:
+                  - url: https://api.acme.com/v1
+                  - url: http://localhost:8080
+                paths:
+                  /customers/{id}:
+                    get:
+                      operationId: getCustomer
+                      parameters:
+                        - name: id
+                          in: path
+                          required: true
+                          schema:
+                            type: integer
+                            format: int64
+                      responses:
+                        '200':
+                          description: ok
+                    post:
+                      operationId: mutateCustomer
+                      parameters:
+                        - name: id
+                          in: path
+                          required: true
+                          schema:
+                            type: integer
+                            format: int64
+                      responses:
+                        '200':
+                          description: ok
+                  /internal/reconcile:
+                    get:
+                      operationId: reconcile
+                      responses:
+                        '200':
+                          description: ok
+                components:
+                  securitySchemes:
+                    basicAuth:
+                      type: http
+                      scheme: basic
+                  schemas:
+                    OrderStatus:
+                      type: string
+                      enum: [PENDING, CANCELLED]
+                """, StandardCharsets.UTF_8);
+
+        List<ReportingArguments.ReportFormat> prevFormats = reportingArguments.getReportFormat();
+        String prevOutput = reportingArguments.getOutputReportFolder();
+        try {
+            ReflectionTestUtils.setField(reportingArguments, "reportFormat",
+                    List.of(ReportingArguments.ReportFormat.SARIF));
+            ReflectionTestUtils.setField(reportingArguments, "outputReportFolder", reportDir.toString());
+
+            int exitCode = portfolioLintRunner.run(new PortfolioRunRequest(
+                    List.of(tempDir.resolve("p1_*").toString()),
+                    List.of(),
+                    List.of("RouteAndOperationCollision", "EffectiveSecurityAndScope",
+                            "ServerAndExposureBoundary", "SharedEnumDrift", "ResourceIdentifierDrift"),
+                    List.of()));
+
+            Assertions.assertThat(exitCode).isEqualTo(CatsExitCode.OK);
+            String sarif = Files.readString(reportDir.resolve("cats-report.sarif"), StandardCharsets.UTF_8);
+            Assertions.assertThat(sarif)
+                    .contains("RouteAndOperationCollisionPortfolioLinter")
+                    .contains("EffectiveSecurityAndScopeDriftPortfolioLinter")
+                    .contains("ServerAndExposureBoundaryPortfolioLinter")
+                    .contains("SharedEnumDriftPortfolioLinter")
+                    .contains("ResourceIdentifierDriftPortfolioLinter");
+        } finally {
+            ReflectionTestUtils.setField(reportingArguments, "reportFormat", prevFormats);
             ReflectionTestUtils.setField(reportingArguments, "outputReportFolder", prevOutput);
         }
     }

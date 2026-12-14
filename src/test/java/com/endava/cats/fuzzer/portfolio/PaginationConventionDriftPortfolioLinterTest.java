@@ -94,12 +94,39 @@ class PaginationConventionDriftPortfolioLinterTest {
                 Mockito.argThat((String msg) -> msg.contains("pagination-headers") && msg.contains("envelope-object")));
     }
 
+    @Test
+    void shouldDetectPaginationEnvelopePropertyNameDriftIncludingAllOfComposition() {
+        Schema<?> itemsEnv = new Schema<>().type("object")
+                .addProperty("items", new Schema<>().type("array").items(new Schema<>().type("string")))
+                .addProperty("nextCursor", new Schema<>().type("string"));
+        Schema<?> dataEnv = new Schema<>().allOf(List.of(
+                new Schema<>().type("object").addProperty("data", new Schema<>().type("array").items(new Schema<>().type("string"))),
+                new Schema<>().type("object").addProperty("pageToken", new Schema<>().type("string"))));
+
+        PortfolioContext ctx = new PortfolioContext(List.of(
+                paginatedContractWithSchema("svc-a", List.of("cursor", "limit"), itemsEnv),
+                paginatedContractWithSchema("svc-b", List.of("cursor", "limit"), itemsEnv),
+                paginatedContractWithSchema("svc-c", List.of("cursor", "limit"), dataEnv)), List.of());
+
+        linter.lint(ctx);
+
+        Mockito.verify(testCaseListener).reportResultWarn(Mockito.any(), Mockito.any(),
+                Mockito.eq("Pagination convention drift detected across portfolio"),
+                Mockito.argThat((String msg) -> msg.contains("Pagination response envelope fields")
+                        && msg.contains("majority [items,nextCursor]")
+                        && msg.contains("[data,pageToken] in [svc-c]")));
+    }
+
     private static LoadedContract paginatedContract(String name, List<String> params, boolean bareArray) {
-        Operation get = new Operation();
-        params.forEach(p -> get.addParametersItem(new Parameter().name(p).in("query")));
         Schema<?> respSchema = bareArray
                 ? new Schema<>().type("array").items(new Schema<>().type("string"))
                 : new Schema<>().type("object");
+        return paginatedContractWithSchema(name, params, respSchema);
+    }
+
+    private static LoadedContract paginatedContractWithSchema(String name, List<String> params, Schema<?> respSchema) {
+        Operation get = new Operation();
+        params.forEach(p -> get.addParametersItem(new Parameter().name(p).in("query")));
         get.responses(new ApiResponses().addApiResponse("200", new ApiResponse().content(
                 new Content().addMediaType("application/json", new MediaType().schema(respSchema)))));
         OpenAPI api = new OpenAPI().paths(new Paths().addPathItem("/items", new PathItem().get(get)));
