@@ -95,7 +95,8 @@ class FilterArgumentsTest {
                         "JsonNestingDepthFuzzer", "NumericParserBoundaryFieldsFuzzer",
                         "RegexEngineAndPatternDifferentialFieldsFuzzer", "UnicodeNormalizationDifferentialFieldsFuzzer",
                         "ContentTypeParameterDifferentialHeadersFuzzer", "CombinatorialBoundaryAndHeaderHavocFuzzer",
-                        "HeadGetParityAndAuthBypassFuzzer", "PathNormalizationAclBypassFuzzer").hasSize(278);
+                        "HeadGetParityAndAuthBypassFuzzer", "PathNormalizationAclBypassFuzzer",
+                        "ErrorGuidedInputRepairFuzzer").hasSize(279);
     }
 
     @Test
@@ -177,7 +178,7 @@ class FilterArgumentsTest {
 
     @Test
     void shouldReturnAllRegisteredFuzzers() {
-        Assertions.assertThat(filterArguments.getAllRegisteredFuzzers()).hasSize(297);
+        Assertions.assertThat(filterArguments.getAllRegisteredFuzzers()).hasSize(298);
     }
 
     @Test
@@ -432,7 +433,7 @@ class FilterArgumentsTest {
 
     @Test
     void shouldReturnFuzzersAsClasses() {
-        Assertions.assertThat(filterArguments.getFirstPhaseFuzzersAsFuzzers()).hasSize(183);
+        Assertions.assertThat(filterArguments.getFirstPhaseFuzzersAsFuzzers()).hasSize(184);
     }
 
     @Test
@@ -462,13 +463,13 @@ class FilterArgumentsTest {
 
     @Test
     void shouldCountTotalFuzzers() {
-        Assertions.assertThat(filterArguments.getTotalFuzzers()).isEqualTo(198);
+        Assertions.assertThat(filterArguments.getTotalFuzzers()).isEqualTo(199);
 
         ReflectionTestUtils.setField(checkArguments, "includeWhitespaces", true);
         ReflectionTestUtils.setField(checkArguments, "includeEmojis", true);
         ReflectionTestUtils.setField(checkArguments, "includeControlChars", true);
         try {
-            Assertions.assertThat(filterArguments.getTotalFuzzers()).isEqualTo(225);
+            Assertions.assertThat(filterArguments.getTotalFuzzers()).isEqualTo(226);
         } finally {
             ReflectionTestUtils.setField(checkArguments, "includeWhitespaces", false);
             ReflectionTestUtils.setField(checkArguments, "includeEmojis", false);
@@ -482,7 +483,7 @@ class FilterArgumentsTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"ALL,266", "FUZZERS,198", "LINTERS,68"})
+    @CsvSource({"ALL,267", "FUZZERS,199", "LINTERS,68"})
     void shouldCountBaseOnCountType(FilterArguments.TotalCountType countType, int expectedCount) {
         filterArguments.setTotalCountType(countType);
         Assertions.assertThat(filterArguments.getTotalFuzzersOrLinters()).isEqualTo(expectedCount);

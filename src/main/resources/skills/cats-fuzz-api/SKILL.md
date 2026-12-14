@@ -89,7 +89,7 @@ successful setup steps in `cats replay --stateful`. `--srw` (`--skipReportingFor
 | **`quick`** | Fast app-focused CI suite: negative validation, boundaries, domain rules & stateful behavior (54 fuzzers) | `cats -c <spec> -s <url> --profile quick` |
 | **`ci`** | Balanced functional, boundary, type-coercion & security suite (92 fuzzers) | `cats -c <spec> -s <url> --profile ci` |
 | **`security`** | OWASP API Top 10 and decoder robustness (SQLi, NoSQLi, XSS, Command/LDAP/XXE/SSTI injection, SSRF, IDOR, Mass Assignment, Auth Bypass, Access-Policy Oracles, Security Headers) (74 fuzzers) | `cats -c <spec> -s <url> --profile security` |
-| **`coverage`** | Fast positive + field-removal fuzzers to maximize `2XX` operation & code coverage (10 fuzzers) | `cats -c <spec> -s <url> --profile coverage` |
+| **`coverage`** | Fast positive + field-removal fuzzers to maximize `2XX` operation & code coverage (11 fuzzers) | `cats -c <spec> -s <url> --profile coverage` |
 | **`crash`** | High-yield boundary, type-coercion, control-char & injection fuzzers targeting `5XX` server faults (76 fuzzers) | `cats -c <spec> -s <url> --profile crash` |
 
 Other profiles: `compliance`, `type-coercion`, `health-check`, `full` (default). Inspect any profile with `cats explain --type PROFILE <name>`.

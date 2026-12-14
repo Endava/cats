@@ -440,6 +440,7 @@ profiles:
       - QueryObjectAsRequestBody
       - RemoveFields
       - NumericValuesInStringFields
+      - ErrorGuidedInputRepair
 
   # ============================================
   # CRASH PROFILE

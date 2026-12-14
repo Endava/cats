@@ -1,0 +1,62 @@
+package com.endava.cats.fuzzer.http;
+
+import com.endava.cats.fuzzer.http.ErrorResponseHintExtractor.RepairHint;
+import com.endava.cats.fuzzer.http.ErrorResponseHintExtractor.ValueDomain;
+import io.quarkus.test.junit.QuarkusTest;
+import org.assertj.core.api.Assertions;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+
+import java.util.Map;
+
+@QuarkusTest
+class ErrorResponseHintExtractorTest {
+
+    @Test
+    void shouldAttributeEchoedValueAndInferNumericDomain() {
+        String body = "{\"trace\":\"java.lang.NumberFormatException: For input string: \\\"PDHLSJNYYPAJDAJQNUVVV\\\"\"}";
+        Map<String, String> sent = Map.of("QTY", "PDHLSJNYYPAJDAJQNUVVV", "Total", "XZSYBFLKVC");
+
+        RepairHint hint = ErrorResponseHintExtractor.extract(body, sent);
+
+        Assertions.assertThat(hint.isActionable()).isTrue();
+        Assertions.assertThat(hint.blamedFields()).containsExactly("QTY");
+        Assertions.assertThat(hint.domain()).isEqualTo(ValueDomain.INTEGER);
+    }
+
+    @Test
+    void shouldExtractAllowedLiteralsAndAttributeNamedField() {
+        String body = "{\"message\":\"Invalid parameter order: must be one of [asc, desc]\"}";
+        Map<String, String> sent = Map.of("order", "RANDOM", "limit", "20");
+
+        RepairHint hint = ErrorResponseHintExtractor.extract(body, sent);
+
+        Assertions.assertThat(hint.isActionable()).isTrue();
+        Assertions.assertThat(hint.blamedFields()).containsExactly("order");
+        Assertions.assertThat(hint.domain()).isEqualTo(ValueDomain.ALLOWED_LITERAL);
+        Assertions.assertThat(hint.allowedLiterals()).containsExactly("asc", "desc");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "Cannot deserialize LocalDateTime for createdAt, createdAt, DATE_TIME",
+            "Invalid date format yyyy-MM-dd for startDate, startDate, DATE",
+            "Invalid UUID string for accountId, accountId, UUID",
+            "Cannot deserialize Boolean for active, active, BOOLEAN"
+    })
+    void shouldInferSpecializedDomainsFromErrorBodies(String body, String field, ValueDomain expected) {
+        RepairHint hint = ErrorResponseHintExtractor.extract(body, Map.of(field, "BADVAL"));
+
+        Assertions.assertThat(hint.isActionable()).isTrue();
+        Assertions.assertThat(hint.blamedFields()).contains(field);
+        Assertions.assertThat(hint.domain()).isEqualTo(expected);
+    }
+
+    @Test
+    void shouldReturnEmptyHintForBlankOrOpaqueErrors() {
+        Assertions.assertThat(ErrorResponseHintExtractor.extract("", Map.of("a", "foo")).isActionable()).isFalse();
+        Assertions.assertThat(ErrorResponseHintExtractor.extract("Bad Request", Map.of("a", "foo")).isActionable()).isFalse();
+        Assertions.assertThat(ErrorResponseHintExtractor.extract("NumberFormatException", Map.of()).isActionable()).isFalse();
+    }
+}
