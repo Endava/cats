@@ -168,7 +168,7 @@ function TuiPreview() {
             <div><span className={styles.ansiBlue}>OpenAPI specs:</span> openapi.yml</div>
             <div><span className={styles.ansiBlue}>API base url:</span> https://staging.api.dev</div>
             <div>
-              <span className={styles.ansiBlue}>Configured:</span> 3/3 paths • 92/225 fuzzers • HTTP methods: POST, GET, PATCH, DELETE, OPTIONS
+              <span className={styles.ansiBlue}>Configured:</span> 3/3 paths • 92/226 fuzzers • HTTP methods: POST, GET, PATCH, DELETE, OPTIONS
             </div>
             <div className={styles.tuiCounts}>
               <span className={styles.ansiGreen}>Success: 422</span>
@@ -295,7 +295,7 @@ function HtmlReportPreview() {
               </div>
               <div className={styles.reportDiagRow}>
                 <span>Fuzzers / Paths in scope <small>(profile: ci)</small></span>
-                <b>92/225 fuzzers · 3/3 paths</b>
+                <b>92/226 fuzzers · 3/3 paths</b>
               </div>
             </div>
           </div>

@@ -90,7 +90,7 @@ cats triage -r cats-report --verify -s https://api.example.com -H 'Authorization
 | **HTTP Fuzzers** | `HappyPath`, authentication & path-normalization ACL bypass, `HEAD`/`GET` parity, multi-identity access-policy oracles (WFC 304/305/307), BOLA/IDOR, HTTP verb tampering & method-override tunneling (`X-HTTP-Method-Override`), `Idempotency-Key` conflict detection, `PUT` idempotency, partial `PATCH` omitted-field preservation, `GET` pagination limit enforcement, `ETag` preconditions, cross-parent isolation, post-delete availability, and opt-in Wave 5 undocumented shadow-path inference (`--inferUndocumentedPaths`). | [HTTP Fuzzers](/docs/fuzzers/http-fuzzers) |
 | **Stateful Functional Flows** | Declarative `steps:` YAML workflows with schema-backed payload generation, cross-step `$steps` / `save` correlation, `expect.that` assertions, `poll` / `delayMs` async helpers, `repeat`, `forEach` data tables, and `correlate` rules. | [Functional Flow Fuzzer](/docs/fuzzers/special-fuzzers/functional-fuzzer) |
 | **Continuous & Spec-less Fuzzing** | Time- or count-bounded mutation fuzzing with 44 built-in mutators (`cats random`), custom dictionary fuzzing (`SecurityFuzzer`), and template-based fuzzing without an OpenAPI spec (`cats template`). | [Mutators](/docs/getting-started/mutators) · [Template Fuzzer](/docs/fuzzers/special-fuzzers/template-fuzzer) |
-| **Contract Linters (`58`)** | Offline OpenAPI 3.0/3.1 structural, semantic, and REST naming checks: ambiguous `oneOf` variants, default/example schema conformance, contradictory bounds, request/response symmetry, pagination & error consistency, and REST path role analysis. | [Contract Linters](/docs/fuzzers/linters) |
+| **Contract Linters (`68`) & Portfolio Linters (`8`)** | Offline OpenAPI 3.0/3.1 structural, semantic, raw-AST, and REST naming checks: unresolved `$ref`/siblings, composition/nullability, regex portability/ReDoS, `readOnly`/`writeOnly` directionality, idempotency/`PATCH` & status/header semantics, security/parameter/path/type hygiene, example & default schema conformance, plus cross-contract consistency linting across service portfolios via `cats lint --portfolio`. | [Contract Linters](/docs/fuzzers/linters) |
 
 ---
 
@@ -102,7 +102,8 @@ cats triage -r cats-report --verify -s https://api.example.com -H 'Authorization
 | Scaffold unified `cats.yml` project config and starter `functionalTests.yml` | `cats init -c openapi.yml` |
 | Install CATS skills for Devin, Claude Code, Codex, OpenCode, or Cursor | `cats init --skills` |
 | Verify server reachability and auth (1 request per endpoint) | `cats smoke -c openapi.yml -s http://localhost:8080` |
-| Run fast PR/CI fuzzing suite (full or changed operations only) | `cats -c openapi.yml -s http://localhost:8080 --profile ci --changedSince git:main:openapi.yml` |
+| Run fast app-focused CI fuzzing suite on every build | `cats -c openapi.yml -s http://localhost:8080 --profile quick` |
+| Run deeper CI fuzzing scoped to PR contract changes | `cats -c openapi.yml -s http://localhost:8080 --profile ci --changedSince git:main:openapi.yml` |
 | Apply OpenAPI Overlay 1.0/1.1 files on top of the contract | `cats -c openapi.yml --overlay domain.overlay.yml -s http://localhost:8080` |
 | Run OWASP API Security Top 10 audit | `cats -c openapi.yml -s http://localhost:8080 --profile security` |
 | Execute stateful YAML functional or security flows | `cats run -c openapi.yml -s http://localhost:8080 flow.yml` |
@@ -110,5 +111,6 @@ cats triage -r cats-report --verify -s https://api.example.com -H 'Authorization
 | Replay a test with its upstream `2XX` producer chain | `cats replay Test42 --stateful` |
 | Export a failing test + producer chain as a runnable `steps:` flow | `cats replay Test42 --exportFlow reproducer.yml` |
 | Gate CI against a baseline report (console, JSON, or Markdown) | `cats compare --baseline ./baseline-report --target ./cats-report --markdown` |
-| Lint OpenAPI contract offline | `cats lint -c openapi.yml --strict` |
+| Lint OpenAPI contract offline (68 linters) | `cats lint -c openapi.yml --strict` |
+| Audit cross-contract consistency across a portfolio (8 linters) | `cats lint --portfolio "./services/**/openapi.yml" --reportFormat HTML_JS,SARIF` |
 | Explain any fuzzer, linter, profile, mutator, or error reason | `cats explain --type fuzzer ReadOnlyFieldsMassAssignment` |

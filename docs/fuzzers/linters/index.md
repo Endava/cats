@@ -17,13 +17,14 @@ Usually a good OpenAPI contract must follow several good practices in order to m
 - avoid using `xml` payload unless there is a really good reason (like documenting an old API for example)
 - json types and properties do not use the same naming (like having a `Pet` with a property named `pet`)
 
-CATS has currently 58 registered `Linter` Fuzzers or Linters. The names below
+CATS has currently 68 registered `Linter` Fuzzers (plus 8 cross-contract `@PortfolioLinter` checks via `cats lint --portfolio`). The names below
 match the current output of `cats list --linters`:
 - `ArraySchemaLimitGlobalLinter` - verifies that all global array schemas specify maxItems
 - `ArraySchemaLimitPathLevelLinter` - verifies that array schemas specify maxItems for inline schemas of the current path/method
 - `ArrayWithoutItemsLinter` - detects array schemas that do not define an `items` property
 - `AuthResponseCodesConsistencyLinter` - checks authentication response codes against declared security. It also flags `401` on public operations or on unsecured operations without security schemes, and checks for `401` or `4XX` coverage when a non-public operation documents `403`
 - `CollectionPaginationLinter` - verifies that collection GET operations support pagination
+- `CompositionAndNullabilitySemanticsLinter` - detects unsatisfiable `allOf` compositions, required-only circular `$ref` cycles, invalid `nullable` usage, `required`+`default` contradictions, and redundant single-item composition wrappers
 - `ContradictorySchemaConstraintsLinter` - detects contradictory or invalid schema constraints (min > max bounds, invalid regex patterns, undeclared required fields, and invalid enum defaults/examples)
 - `DeleteHasBodyLinter` - checks if DELETE methods have a body
 - `EmptyPathsLinter` - verifies that each path contains at least one operation
@@ -37,6 +38,7 @@ match the current output of `cats list --linters`:
 - `HeadersCaseLinter` - verifies that HTTP headers follow naming conventions
 - `HttpMethodConsistencyLinter` - flags missing REST HTTP methods (POST on collection paths and GET, PUT/PATCH, DELETE on item paths) across resource groups
 - `HttpStatusCodeInRangeLinter` - verifies that response codes are between 100 and 599
+- `IdempotencyAndPatchSemanticsLinter` - verifies that state-creating POST operations document idempotency keys (configurable via `--idempotencyHeader`) and conflict responses, and that PATCH schemas support partial updates (including `allOf`-composed schemas)
 - `JsonObjectsCaseLinter` - verifies that JSON elements follow naming conventions
 - `MissingOperationMetadataLinter` - verifies that every operation defines a non-blank operationId and at least one of summary or description
 - `MultipleSuccessCodesLinter` - flags operations with multiple 2xx response codes
@@ -45,7 +47,9 @@ match the current output of `cats list --linters`:
 - `OneOfAmbiguousVariantsLinter` - detects oneOf schemas without a discriminator where one variant accepts every instance of another variant, making payloads match more than one variant
 - `OperationIdVerbPrefixLinter` - verifies operationId prefixes for HTTP methods
 - `PaginationConsistencyLinter` - verifies that paginated GET operations across the contract use consistent pagination parameter names and return pagination metadata rather than a bare array
+- `ParameterIntegrityAndSerializationLinter` - validates parameter uniqueness, forbids manual `Authorization`/`Content-Type`/`Accept` headers, checks OAS `style` matrices, and enforces explicit array/object query serialization using raw OpenAPI AST inspection
 - `PatchWithoutBodyLinter` - verifies that PATCH operations define a request body
+- `PathAmbiguityAndHygieneLinter` - detects identical or mutually ambiguous path templates, empty path placeholders, query strings embedded in paths, and trailing slashes on paths or servers
 - `PathCaseLinter` - verifies that path elements follow naming conventions
 - `PathNounsLinter` - verifies that path elements use nouns and custom action segments are terminal and nested under a resource
 - `PathParameterDeclarationLinter` - verifies that URL path template variables (`{param}`) match declared `in: path` parameters and have `required: true`
@@ -54,21 +58,27 @@ match the current output of `cats list --linters`:
 - `PathVariableConsistencyLinter` - verifies that path variables use consistent names per resource segment and consistent schema types/formats across all operations
 - `PolymorphismDiscriminatorLinter` - validates that oneOf/anyOf discriminator definitions specify a non-blank propertyName present in sub-schemas and valid mapping references
 - `PostWithoutBodyLinter` - verifies that POST operations define a request body
-- `PropertySemanticsConsistencyLinter` - verifies that audit timestamp properties share a consistent type/format across schemas and flags floating-point monetary fields
+- `PropertySemanticsConsistencyLinter` - verifies that audit timestamp and shared domain properties share consistent types/formats across schemas and flags floating-point monetary fields
 - `PutWithoutBodyLinter` - verifies that PUT operations define a request body
 - `QueryParamsCaseLinter` - verifies that query parameters follow naming conventions
 - `RecommendedHttpCodesLinter` - verifies recommended response codes
+- `RegexSemanticsAndPortabilityLinter` - checks regex patterns for ECMA-262 portability, ReDoS nested quantifiers, anchoring differentials, and required request string blank-input safety
 - `ResourceSchemaSymmetryLinter` - verifies that properties shared between write request schemas (POST/PUT/PATCH) and GET response schemas within a resource group have consistent types and formats
 - `ResponsesWithBodiesLinter` - verifies response bodies are present except for 204 and 304
-- `SchemaValueConformanceLinter` - detects default and example values that violate the type, format, length, range, pattern or item constraints of their own schema
+- `SchemaDirectionMutabilityLinter` - verifies that `readOnly` and `writeOnly` annotations are consistent with request-only and response-only schema directionality (including `allOf`-composed schemas)
+- `SchemaTypeAndFormatHygieneLinter` - detects schema type/keyword mismatches, duplicate or mistyped enum values, non-standard or drifting formats, negative count bounds, class/property name clashes, and duplicate component schemas using raw OpenAPI AST inspection
+- `SchemaValueConformanceLinter` - detects default and example values (across schemas, `MediaType`, parameters, headers, objects, and composed `allOf`/`oneOf`/`anyOf` schemas) that violate the type, format, length, range, pattern, or item constraints of their schema
 - `SecuritySchemesLinter` - verifies valid security schemes are configured
+- `SecurityTransportAndAuthHygieneLinter` - checks HTTPS transport on servers and auth URLs, insecure auth schemes and OAuth2 flows, undefined OAuth2 scopes, anonymous write fallbacks, and unsafe Markdown content
 - `SensitiveDataInQueryLinter` - flags query parameters whose names indicate credentials, secrets, or sensitive PII (such as password, secret, apiKey, accessToken, ssn, cvv, cardNumber)
+- `StatusCodeAndHeaderSemanticsLinter` - validates RFC 9110 and REST status/header semantics (forbids `204`/`205` bodies and `201` on `GET`/`DELETE`/`PATCH`, checks `Location` on `201`, `Retry-After` on `429`, error schemas on `200`, bare array `GET`s, and `POST` on item paths)
 - `StringSchemaLimitGlobalLinter` - verifies string schemas have `maxLength` or `enum`
 - `StringSchemaPathLevelLinter` - verifies limits for inline path-level string schemas
 - `TopLevelElementsLinter` - verifies meaningful contract-level metadata
 - `TracingHeadersLinter` - verifies recommended tracing headers
 - `UnconstrainedAdditionalPropertiesLinter` - flags request body object schemas that explicitly allow unconstrained additionalProperties (true or an untyped free-form schema)
 - `UniqueOperationIdsLinter` - verifies that operationIds are unique
+- `UnresolvedRefAndSiblingsLinter` - detects unresolved local or relative external `$ref` pointers and illegal sibling keywords alongside `$ref` in OpenAPI 3.0 specifications
 - `UnusedExamplesLinter` - flags unreferenced component examples
 - `UnusedHeadersLinter` - flags unreferenced component headers
 - `UnusedParametersLinter` - flags unreferenced component parameters
@@ -101,6 +111,30 @@ Naming conventions can be configured using the following arguments:
 - `--queryParamsNaming=<queryParamsNaming>` Naming strategy for query parameters. Default: `SNAKE`
 - `--enumsNaming=<enumsNaming>` Naming strategy for enums. Default: `UPPER_UNDERSCORE`
 - `--operationPrefixMapFile=FILE` Custom properties file mapping HTTP verbs to allowed `operationId` verb prefixes.
+- `--idempotencyHeader=<headerName>` Expected HTTP header name for idempotent `POST` operations checked by `IdempotencyAndPatchSemanticsLinter` (e.g., `Idempotency-Key`). When omitted, any header name containing `idempotency` is accepted.
+
+### Cross-Contract Portfolio Linting (`cats lint --portfolio`)
+
+CATS can audit consistency across **multiple OpenAPI contracts** (folders, files, or glob/globstar patterns) using `cats lint --portfolio`:
+
+```bash
+cats lint --portfolio "./repos/*_contract" --reportFormat HTML_JS,SARIF
+cats lint --portfolio "./services/**/openapi.yml" --exclude "**/fixtures/**" -j
+```
+
+- `--portfolio=PATH_OR_GLOB,...` discovers OpenAPI contracts across folders, files, or glob patterns (repeatable or comma-separated; mutually exclusive with `-c` / `--contract`).
+- `--exclude=GLOB,...` excludes matching paths during contract discovery (repeatable or comma-separated).
+- Supports `--linters`, `--skipLinters`, `--strict`, quality gates (`--failOn`, `--qualityGate`), and all report formats (`HTML_JS`, `SARIF`, `JUNIT`, `-j`).
+
+CATS ships with **8 built-in `@PortfolioLinter` checks**:
+- `DomainFieldDriftPortfolioLinter` - detects type and format drift on shared domain property names across contracts in a portfolio
+- `ErrorEnvelopeDriftPortfolioLinter` - detects 4xx/5xx error response envelope schema drift across contracts
+- `ErrorStatusConventionDriftPortfolioLinter` - detects validation error status code (`400` vs `422`) and error response media type drift across contracts
+- `NamingConventionDriftPortfolioLinter` - detects path, query parameter, JSON property, and enum naming convention drift across contracts
+- `PaginationConventionDriftPortfolioLinter` - detects pagination query parameter naming and response envelope style drift across contracts
+- `SecuritySchemeDriftPortfolioLinter` - detects authentication security scheme drift across contracts
+- `SharedComponentSchemaDriftPortfolioLinter` - detects OpenAPI version family fragmentation and structural drift across identically named component schemas in a portfolio
+- `StandardHeaderDriftPortfolioLinter` - detects naming, schema, and requiredness drift on platform tracing and idempotency headers across contracts
 
 
 :::info

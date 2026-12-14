@@ -9,7 +9,7 @@ hide_table_of_contents: true
 | **Full Fuzzer Name** | `MultipartMissingPartHeadersFuzzer` |
 | **Log Key** | **MMPHF** |
 | **Description** | Sends `multipart/form-data` requests in which a part has no `Content-Disposition` header or no part name. The expectation is that APIs reject the request as invalid. |
-| **Enabled by default?** | Yes (included in `quick`, `ci`, `crash`, and `full` profiles) |
+| **Enabled by default?** | Yes (included in `ci`, `crash`, and `full` profiles) |
 | **Expected result** | `4XX` |
 | **Fuzzing logic** | Encodes the request as usual and, for each top-level property of the payload, sends two variants: *1.* the part has no `Content-Disposition` header; *2.* the part has a `Content-Disposition: form-data` header without a `name` (file parts keep their `Content-Type` header). |
 | **Conditions when this fuzzer will be skipped** | When the payload is empty, the request body is not a `multipart/form-data` payload, or the path and HTTP method were already fuzzed (for example, for `oneOf`/`anyOf` payloads). |

@@ -26,7 +26,7 @@ const WORKFLOW_STEPS = [
   {
     step: '2',
     title: 'Fuzz in execution waves',
-    tagline: 'Run 225 fuzzers with automatic resource correlation.',
+    tagline: 'Run 226 fuzzers with automatic resource correlation.',
     description:
       'Execute fuzzers across four breadth-first waves (Seed, Coverage, Crash, Full) plus optional Wave 5 undocumented-path inference. CATS reuses IDs and ETags from 2XX responses, learns volatile fields passively, and defers DELETE and session-disrupting operations.',
     commands: [
@@ -100,7 +100,7 @@ const CAPABILITIES = [
   {
     title: 'OpenAPI 2.0, 3.0, and 3.1 fuzzing & linting',
     body: 'Tests numeric and string bounds, exclusiveMinimum/Maximum, multipleOf, minItems/maxItems, const/not, allOf/oneOf/anyOf composition, type coercion, Unicode edge cases, and OpenAPI Overlay 1.0/1.1 patches.',
-    meta: '225 fuzzers · 58 linters · 108 format generators',
+    meta: '226 fuzzers · 68 linters · 8 portfolio linters · 108 format generators',
     to: '/docs/fuzzers/field-fuzzers',
   },
   {

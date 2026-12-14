@@ -15,6 +15,7 @@ See `cats list --fuzzers` for the full list in your installed version.
 - `EmptyBody` - send an empty-string body
 - `EmptyJsonArrayBody` - send an empty JSON array body
 - `EmptyJsonBody` - send an empty JSON object body
+- `ErrorGuidedInputRepair` - repair failing operations during the coverage wave using error-body feedback, unconstrained-string domain projection, and optional-field partitioning to unlock `2XX` baselines
 - `HappyPath` - send a request with all fields and headers populated
 - `HeadGetParityAndAuthBypass` - probe documented `GET` endpoints with authenticated and unauthenticated `HEAD` to detect verb-based auth bypasses, non-empty `HEAD` bodies, crashes, and `Content-Type` divergence
 - `HttpMethodOverrideTunneling` - send `POST` (and documented `GET`/`HEAD` when mutating verbs exist) requests with HTTP method-override headers to detect verb tunneling
