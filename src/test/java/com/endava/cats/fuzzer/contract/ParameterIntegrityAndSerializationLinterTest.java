@@ -170,6 +170,66 @@ class ParameterIntegrityAndSerializationLinterTest {
     }
 
     @Test
+    void shouldReportDeepObjectExplodeFalseAndResolveRawRefAndPathLevelParameters() {
+        String yaml = """
+                openapi: 3.0.1
+                info:
+                  title: Ref Params
+                  version: "1.0"
+                paths:
+                  /search:
+                    parameters:
+                      - $ref: '#/components/parameters/TagsParam'
+                    get:
+                      parameters:
+                        - name: filter
+                          in: query
+                          style: deepObject
+                          explode: false
+                          schema:
+                            type: object
+                        - name: untyped
+                          in: query
+                      responses:
+                        '200':
+                          description: ok
+                components:
+                  parameters:
+                    TagsParam:
+                      name: tags
+                      in: query
+                      style: form
+                      explode: true
+                      schema:
+                        type: array
+                        items:
+                          type: string
+                """;
+        OpenAPI openAPI = OpenApiUtils.readOpenApiFromContents(yaml);
+        globalContext.setRawOpenApiDocument(RawOpenApiLoader.loadFromContent(yaml).orElseThrow());
+        FuzzingData data = FuzzingData.builder()
+                .path("/search").method(HttpMethod.GET)
+                .pathItem(openAPI.getPaths().get("/search")).openApi(openAPI).build();
+
+        linter.fuzz(data);
+
+        Mockito.verify(testCaseListener).reportResultError(
+                Mockito.any(), Mockito.eq(data),
+                Mockito.eq("Invalid parameter declarations found"),
+                Mockito.contains("deepObject' with explode: false"));
+
+        ParameterIntegrityAndSerializationLinter noCtxLinter = new ParameterIntegrityAndSerializationLinter(testCaseListener, null);
+        Operation blankParamOp = new Operation().parameters(List.of(new Parameter().name("").in("query")));
+        FuzzingData blankData = FuzzingData.builder()
+                .path("/blank").method(HttpMethod.GET)
+                .pathItem(new PathItem().get(blankParamOp)).openApi(new OpenAPI()).build();
+        noCtxLinter.fuzz(blankData);
+        Mockito.verify(testCaseListener).reportResultInfo(
+                Mockito.any(), Mockito.eq(blankData),
+                Mockito.eq("All parameters are unique, valid, and explicitly serialized"));
+    }
+
+    @Test
     void shouldReturnDescriptionAndClassName() {
         Assertions.assertThat(linter).hasToString("ParameterIntegrityAndSerializationLinter");
         Assertions.assertThat(linter.description()).contains("Authorization").contains("serialization");

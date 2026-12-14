@@ -187,20 +187,22 @@ public class SchemaValueConformanceLinter extends BaseLinter {
 
     private static void checkContentExamples(String baseLocation, Content content, Direction direction,
                                              ValidationContext ctx, Set<String> invalidExamples) {
-        for (Map.Entry<String, MediaType> entry : content.entrySet()) {
-            MediaType mediaType = entry.getValue();
-            if (mediaType == null || mediaType.getSchema() == null) {
-                continue;
-            }
-            Schema<?> resolvedSchema = CatsModelUtils.resolveSchema(mediaType.getSchema(), ctx.componentSchemas());
-            if (!isValidatableMediaType(entry.getKey(), resolvedSchema)) {
-                continue;
-            }
-            String location = "%s (%s)".formatted(baseLocation, entry.getKey());
-            ValidationTarget target = new ValidationTarget(location, mediaType.getSchema(), direction, true);
-            collectViolations(target, "example", mediaType.getExample(), ctx.validator(), invalidExamples);
-            checkNamedExamples(target, mediaType.getExamples(), false, ctx, invalidExamples);
+        content.forEach((mediaKey, mediaType) -> checkMediaTypeExamples(baseLocation, mediaKey, mediaType, direction, ctx, invalidExamples));
+    }
+
+    private static void checkMediaTypeExamples(String baseLocation, String mediaKey, MediaType mediaType,
+                                               Direction direction, ValidationContext ctx, Set<String> invalidExamples) {
+        if (mediaType == null || mediaType.getSchema() == null) {
+            return;
         }
+        Schema<?> resolvedSchema = CatsModelUtils.resolveSchema(mediaType.getSchema(), ctx.componentSchemas());
+        if (!isValidatableMediaType(mediaKey, resolvedSchema)) {
+            return;
+        }
+        String location = "%s (%s)".formatted(baseLocation, mediaKey);
+        ValidationTarget target = new ValidationTarget(location, mediaType.getSchema(), direction, true);
+        collectViolations(target, "example", mediaType.getExample(), ctx.validator(), invalidExamples);
+        checkNamedExamples(target, mediaType.getExamples(), false, ctx, invalidExamples);
     }
 
     private static void checkResponseHeaders(String respLabel, Map<String, Header> headers,
@@ -208,22 +210,25 @@ public class SchemaValueConformanceLinter extends BaseLinter {
         if (headers == null) {
             return;
         }
-        for (Map.Entry<String, Header> entry : headers.entrySet()) {
-            Header header = resolveHeader(entry.getValue(), ctx.openAPI());
-            if (header == null || header.getSchema() == null) {
-                continue;
-            }
-            Schema<?> headerSchema = CatsModelUtils.resolveSchema(header.getSchema(), ctx.componentSchemas());
-            if (headerSchema == null) {
-                continue;
-            }
-            String location = "Header '%s' of %s".formatted(entry.getKey(), respLabel);
-            ValidationTarget target = new ValidationTarget(location, headerSchema, Direction.RESPONSE, true);
-            if (!isSerializedArrayExample(header.getExample(), headerSchema)) {
-                collectViolations(target, "example", header.getExample(), ctx.validator(), invalidExamples);
-            }
-            checkNamedExamples(target, header.getExamples(), true, ctx, invalidExamples);
+        headers.forEach((headerName, rawHeader) -> checkResponseHeader(respLabel, headerName, rawHeader, ctx, invalidExamples));
+    }
+
+    private static void checkResponseHeader(String respLabel, String headerName, Header rawHeader,
+                                            ValidationContext ctx, Set<String> invalidExamples) {
+        Header header = resolveHeader(rawHeader, ctx.openAPI());
+        if (header == null || header.getSchema() == null) {
+            return;
         }
+        Schema<?> headerSchema = CatsModelUtils.resolveSchema(header.getSchema(), ctx.componentSchemas());
+        if (headerSchema == null) {
+            return;
+        }
+        String location = "Header '%s' of %s".formatted(headerName, respLabel);
+        ValidationTarget target = new ValidationTarget(location, headerSchema, Direction.RESPONSE, true);
+        if (!isSerializedArrayExample(header.getExample(), headerSchema)) {
+            collectViolations(target, "example", header.getExample(), ctx.validator(), invalidExamples);
+        }
+        checkNamedExamples(target, header.getExamples(), true, ctx, invalidExamples);
     }
 
     private static void checkNamedExamples(ValidationTarget target, Map<String, Example> examples,
@@ -231,17 +236,21 @@ public class SchemaValueConformanceLinter extends BaseLinter {
         if (examples == null || examples.isEmpty()) {
             return;
         }
-        for (Map.Entry<String, Example> entry : examples.entrySet()) {
-            Example example = resolveExample(entry.getValue(), ctx.componentExamples());
-            if (example == null || example.getValue() == null) {
-                continue;
-            }
-            if (skipSerializedArray && isSerializedArrayExample(example.getValue(), target.schema())) {
-                continue;
-            }
-            collectViolations(target, "example '%s'".formatted(entry.getKey()), example.getValue(),
-                    ctx.validator(), invalidExamples);
+        examples.forEach((exampleName, rawExample) ->
+                checkNamedExample(target, exampleName, rawExample, skipSerializedArray, ctx, invalidExamples));
+    }
+
+    private static void checkNamedExample(ValidationTarget target, String exampleName, Example rawExample,
+                                          boolean skipSerializedArray, ValidationContext ctx, Set<String> invalidExamples) {
+        Example example = resolveExample(rawExample, ctx.componentExamples());
+        if (example == null || example.getValue() == null) {
+            return;
         }
+        if (skipSerializedArray && isSerializedArrayExample(example.getValue(), target.schema())) {
+            return;
+        }
+        collectViolations(target, "example '%s'".formatted(exampleName), example.getValue(),
+                ctx.validator(), invalidExamples);
     }
 
     private static Example resolveExample(Example example, Map<String, Example> componentExamples) {

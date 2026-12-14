@@ -1,7 +1,6 @@
 package com.endava.cats.fuzzer.http;
 
 import com.endava.cats.fuzzer.http.ErrorResponseHintExtractor.RepairHint;
-import com.endava.cats.fuzzer.http.ErrorResponseHintExtractor.ValueDomain;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.CatsRandom;

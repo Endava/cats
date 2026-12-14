@@ -185,6 +185,9 @@ public class SchemaTypeAndFormatHygieneLinter extends BaseLinter {
     }
 
     private static void checkTypeKeywordMismatch(String location, Schema<?> schema, Set<String> errors) {
+        if (schema == null) {
+            return;
+        }
         String primaryType = CatsModelUtils.getPrimaryType(schema);
         if ("object".equalsIgnoreCase(primaryType) && schema.getItems() != null) {
             errors.add("Schema '%s' declares type 'object' together with 'items' (valid only on arrays)".formatted(location));
@@ -328,8 +331,7 @@ public class SchemaTypeAndFormatHygieneLinter extends BaseLinter {
         Map<String, String> sorted = new TreeMap<>();
         schema.getProperties().forEach((propNameObj, rawProp) -> {
             String propName = String.valueOf(propNameObj);
-            Schema<?> prop = (Schema<?>) rawProp;
-            sorted.put(propName, propertySignature(prop, required.contains(propName)));
+            sorted.put(propName, propertySignature(rawProp, required.contains(propName)));
         });
         return sorted.toString();
     }

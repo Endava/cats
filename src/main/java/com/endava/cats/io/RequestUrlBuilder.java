@@ -179,6 +179,9 @@ final class RequestUrlBuilder {
         Map<String, Object> currentPathRefData = FilesArguments.resolveRefData(filesArguments, data.getRelativePath(), data.getHttpMethod());
         logger.debug("Path reference data replacement: path {} has the following reference data: {}",
                 data.getRelativePath(), SensitiveDataPolicy.maskFieldsForDisplay(currentPathRefData, reportingArguments));
+        if (currentUrl == null || currentPathRefData == null || currentPathRefData.isEmpty()) {
+            return currentUrl;
+        }
         String updatedUrl = currentUrl;
         for (Map.Entry<String, Object> entry : currentPathRefData.entrySet()) {
             String valueToReplace = DynamicValueResolver.resolve(String.valueOf(entry.getValue()), authArguments.getDynamicVariablesContext());
@@ -189,6 +192,9 @@ final class RequestUrlBuilder {
     }
 
     private String replacePathParams(String path, String processedPayload, ServiceData data) {
+        if (path == null) {
+            return null;
+        }
         Set<String> pathVariables = OpenApiUtils.getPathVariables(path);
         if (pathVariables.isEmpty()) {
             return path;

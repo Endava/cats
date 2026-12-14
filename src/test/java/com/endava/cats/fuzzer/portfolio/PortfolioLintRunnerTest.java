@@ -172,4 +172,34 @@ class PortfolioLintRunnerTest {
             ReflectionTestUtils.setField(reportingArguments, "outputReportFolder", prevOutput);
         }
     }
+
+    @Test
+    void shouldHandleNoSelectedLintersJsonOutputPartialParseFailuresAndDuplicateParentFolders() throws IOException {
+        Path shared = Files.createDirectories(tempDir.resolve("shared_contracts"));
+        Path validA = shared.resolve("a.yaml");
+        Path validB = shared.resolve("b.yaml");
+        Path broken = shared.resolve("broken.yaml");
+        Path reportDir = tempDir.resolve("json-report");
+
+        Files.writeString(validA, "openapi: 3.0.3\ninfo:\n  title: A\n  version: '1'\npaths: {}\n", StandardCharsets.UTF_8);
+        Files.writeString(validB, "swagger: '2.0'\ninfo:\n  title: B\n  version: '1'\npaths: {}\n", StandardCharsets.UTF_8);
+        Files.writeString(broken, "openapi: 3.0.3\npaths: [:::\n", StandardCharsets.UTF_8);
+
+        int noLinters = portfolioLintRunner.run(new PortfolioRunRequest(
+                List.of(shared.toString()), List.of(), List.of("NonExistentPortfolioLinter"), List.of()));
+        Assertions.assertThat(noLinters).isEqualTo(CatsExitCode.USAGE);
+
+        boolean prevJson = reportingArguments.isJsonOutput();
+        String prevOutput = reportingArguments.getOutputReportFolder();
+        try {
+            ReflectionTestUtils.setField(reportingArguments, "jsonOutput", true);
+            ReflectionTestUtils.setField(reportingArguments, "outputReportFolder", reportDir.toString());
+            int jsonExit = portfolioLintRunner.run(new PortfolioRunRequest(
+                    List.of(shared.toString()), List.of(), List.of("SecurityScheme"), List.of()));
+            Assertions.assertThat(jsonExit).isEqualTo(CatsExitCode.OK);
+        } finally {
+            ReflectionTestUtils.setField(reportingArguments, "jsonOutput", prevJson);
+            ReflectionTestUtils.setField(reportingArguments, "outputReportFolder", prevOutput);
+        }
+    }
 }

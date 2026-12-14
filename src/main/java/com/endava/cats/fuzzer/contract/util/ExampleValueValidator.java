@@ -182,7 +182,7 @@ public final class ExampleValueValidator {
         private void validateChoiceSchema(JsonNode value, Schema<?> schema, ValidationState state) {
             boolean isOneOf = CatsModelUtils.hasOneOf(schema);
             List<Schema> rawBranches = isOneOf ? schema.getOneOf() : schema.getAnyOf();
-            List<Schema> branches = CatsModelUtils.filterPolymorphicBaseSchemas(rawBranches, ExampleValueValidator.this::resolveSchemaByRef)
+            List<Schema> branches = CatsModelUtils.filterPolymorphicBaseSchemas(rawBranches, this::resolveSchemaByRef)
                     .stream()
                     .filter(branch -> !isNullOnlySchema(branch))
                     .toList();
@@ -409,130 +409,152 @@ public final class ExampleValueValidator {
                         .map(String::valueOf).toList()));
             }
         }
-    }
 
-    @SuppressWarnings("rawtypes")
-    private Optional<DiscriminatorHolder> findDiscriminatorHolder(Schema<?> unionSchema, List<Schema> branches) {
-        if (unionSchema.getDiscriminator() != null && StringUtils.isNotBlank(unionSchema.getDiscriminator().getPropertyName())) {
-            return Optional.of(new DiscriminatorHolder(unionSchema.getDiscriminator(), unionSchema));
-        }
-        Set<Schema<?>> visited = Collections.newSetFromMap(new IdentityHashMap<>());
-        for (Schema<?> branch : branches) {
-            Optional<DiscriminatorHolder> found = findDiscriminatorInAllOf(branch, visited);
-            if (found.isPresent()) {
-                return found;
+        @SuppressWarnings("rawtypes")
+        private Optional<DiscriminatorHolder> findDiscriminatorHolder(Schema<?> unionSchema, List<Schema> branches) {
+            if (unionSchema.getDiscriminator() != null && StringUtils.isNotBlank(unionSchema.getDiscriminator().getPropertyName())) {
+                return Optional.of(new DiscriminatorHolder(unionSchema.getDiscriminator(), unionSchema));
             }
-        }
-        return Optional.empty();
-    }
-
-    private Optional<DiscriminatorHolder> findDiscriminatorInAllOf(Schema<?> schema, Set<Schema<?>> visited) {
-        Schema<?> resolved = CatsModelUtils.resolveSchema(schema, componentSchemas);
-        if (resolved == null || !visited.add(resolved)) {
-            return Optional.empty();
-        }
-        if (resolved.getDiscriminator() != null && StringUtils.isNotBlank(resolved.getDiscriminator().getPropertyName())) {
-            return Optional.of(new DiscriminatorHolder(resolved.getDiscriminator(), resolved));
-        }
-        if (resolved.getAllOf() == null) {
-            return Optional.empty();
-        }
-        for (Object item : resolved.getAllOf()) {
-            if (item instanceof Schema<?> sub) {
-                Optional<DiscriminatorHolder> found = findDiscriminatorInAllOf(sub, visited);
+            Set<Schema<?>> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+            for (Schema<?> branch : branches) {
+                Optional<DiscriminatorHolder> found = findDiscriminatorInAllOf(branch, visited);
                 if (found.isPresent()) {
                     return found;
                 }
             }
+            return Optional.empty();
         }
-        return Optional.empty();
-    }
 
-    @SuppressWarnings("rawtypes")
-    private Optional<Schema> selectBranchByDiscriminator(String discValue, DiscriminatorHolder holder, List<Schema> branches) {
-        Discriminator discriminator = holder.discriminator();
-        if (hasExplicitDiscriminatorMapping(discriminator)) {
-            String mappedRef = discriminator.getMapping().get(discValue);
-            if (mappedRef != null) {
-                String targetName = CatsModelUtils.getSimpleRef(mappedRef);
-                return findBranchByName(branches, targetName)
-                        .or(() -> Optional.ofNullable(resolveSchemaByRef(mappedRef)));
+        private Optional<DiscriminatorHolder> findDiscriminatorInAllOf(Schema<?> schema, Set<Schema<?>> visited) {
+            Schema<?> resolved = CatsModelUtils.resolveSchema(schema, componentSchemas);
+            if (resolved == null || !visited.add(resolved)) {
+                return Optional.empty();
+            }
+            if (resolved.getDiscriminator() != null && StringUtils.isNotBlank(resolved.getDiscriminator().getPropertyName())) {
+                return Optional.of(new DiscriminatorHolder(resolved.getDiscriminator(), resolved));
+            }
+            if (resolved.getAllOf() == null) {
+                return Optional.empty();
+            }
+            for (Object item : resolved.getAllOf()) {
+                if (item instanceof Schema<?> sub) {
+                    Optional<DiscriminatorHolder> found = findDiscriminatorInAllOf(sub, visited);
+                    if (found.isPresent()) {
+                        return found;
+                    }
+                }
             }
             return Optional.empty();
         }
-        List<String> siblingNames = branches.stream()
-                .map(Schema::get$ref)
-                .filter(StringUtils::isNotBlank)
-                .map(CatsModelUtils::getSimpleRef)
-                .toList();
-        DiscriminatorContext inferCtx = new DiscriminatorContext(
-                holder.ownerSchema(), null, discriminator.getPropertyName(), siblingNames);
-        List<Schema> matches = branches.stream()
-                .filter(branch -> branchMatchesDiscriminatorValue(branch, discValue, discriminator.getPropertyName(), inferCtx))
-                .toList();
-        return matches.size() == 1 ? Optional.of(matches.getFirst()) : Optional.empty();
-    }
 
-    private boolean branchMatchesDiscriminatorValue(Schema<?> branch, String discValue,
-                                                    String propName, DiscriminatorContext inferCtx) {
-        Schema<?> resolved = CatsModelUtils.resolveSchema(branch, componentSchemas);
-        if (resolved != null && propertyAllowsLiteral(resolved, propName, discValue)) {
-            return true;
-        }
-        if (StringUtils.isBlank(branch.get$ref())) {
-            return false;
-        }
-        String simpleName = CatsModelUtils.getSimpleRef(branch.get$ref());
-        Optional<String> inferred = discriminatorInference.inferValue(simpleName, inferCtx);
-        if (inferred.isPresent() && inferred.get().equals(discValue)) {
-            return true;
-        }
-        return DISCRIMINATOR_CASINGS.stream()
-                .map(casing -> WordUtils.convertToDetectedCasing(simpleName, casing))
-                .anyMatch(discValue::equals);
-    }
-
-    private boolean propertyAllowsLiteral(Schema<?> schema, String propName, String literal) {
-        Map<String, Schema<?>> props = new LinkedHashMap<>();
-        collectAllOfProperties(schema, props, Collections.newSetFromMap(new IdentityHashMap<>()));
-        Schema<?> resolved = CatsModelUtils.resolveSchema(props.get(propName), componentSchemas);
-        if (resolved == null) {
-            return false;
-        }
-        if (resolved.getConst() != null) {
-            return literal.equals(String.valueOf(resolved.getConst()));
-        }
-        return !CatsUtil.isEmpty(resolved.getEnum())
-                && resolved.getEnum().stream().anyMatch(item -> item != null && literal.equals(String.valueOf(item)));
-    }
-
-    @SuppressWarnings("rawtypes")
-    private Optional<Schema> findBranchByName(List<Schema> branches, String targetSimpleName) {
-        return branches.stream()
-                .filter(branch -> branch.get$ref() != null
-                        && CatsModelUtils.getSimpleRef(branch.get$ref()).equalsIgnoreCase(targetSimpleName))
-                .findFirst();
-    }
-
-    @SuppressWarnings("rawtypes")
-    private void collectAllOfProperties(Schema<?> schema, Map<String, Schema<?>> target, Set<Schema<?>> visited) {
-        Schema<?> resolved = CatsModelUtils.resolveSchema(schema, componentSchemas);
-        if (resolved == null || !visited.add(resolved)) {
-            return;
-        }
-        if (resolved.getProperties() != null) {
-            resolved.getProperties().forEach((name, prop) -> {
-                if (prop != null) {
-                    target.putIfAbsent(name, prop);
+        @SuppressWarnings("rawtypes")
+        private Optional<Schema> selectBranchByDiscriminator(String discValue, DiscriminatorHolder holder, List<Schema> branches) {
+            Discriminator discriminator = holder.discriminator();
+            if (hasExplicitDiscriminatorMapping(discriminator)) {
+                String mappedRef = discriminator.getMapping().get(discValue);
+                if (mappedRef != null) {
+                    String targetName = CatsModelUtils.getSimpleRef(mappedRef);
+                    return findBranchByName(branches, targetName)
+                            .or(() -> Optional.ofNullable(resolveSchemaByRef(mappedRef)));
                 }
-            });
+                return Optional.empty();
+            }
+            List<String> siblingNames = branches.stream()
+                    .map(Schema::get$ref)
+                    .filter(StringUtils::isNotBlank)
+                    .map(CatsModelUtils::getSimpleRef)
+                    .toList();
+            DiscriminatorContext inferCtx = new DiscriminatorContext(
+                    holder.ownerSchema(), null, discriminator.getPropertyName(), siblingNames);
+            List<Schema> matches = branches.stream()
+                    .filter(branch -> branchMatchesDiscriminatorValue(branch, discValue, discriminator.getPropertyName(), inferCtx))
+                    .toList();
+            return matches.size() == 1 ? Optional.of(matches.getFirst()) : Optional.empty();
         }
-        if (resolved.getAllOf() != null) {
-            for (Object branch : resolved.getAllOf()) {
-                if (branch instanceof Schema<?> branchSchema) {
-                    collectAllOfProperties(branchSchema, target, visited);
+
+        private boolean branchMatchesDiscriminatorValue(Schema<?> branch, String discValue,
+                                                        String propName, DiscriminatorContext inferCtx) {
+            Schema<?> resolved = CatsModelUtils.resolveSchema(branch, componentSchemas);
+            if (resolved != null && propertyAllowsLiteral(resolved, propName, discValue)) {
+                return true;
+            }
+            if (StringUtils.isBlank(branch.get$ref())) {
+                return false;
+            }
+            String simpleName = CatsModelUtils.getSimpleRef(branch.get$ref());
+            Optional<String> inferred = discriminatorInference.inferValue(simpleName, inferCtx);
+            if (inferred.isPresent() && inferred.get().equals(discValue)) {
+                return true;
+            }
+            return DISCRIMINATOR_CASINGS.stream()
+                    .map(casing -> WordUtils.convertToDetectedCasing(simpleName, casing))
+                    .anyMatch(discValue::equals);
+        }
+
+        private boolean propertyAllowsLiteral(Schema<?> schema, String propName, String literal) {
+            Map<String, Schema<?>> props = new LinkedHashMap<>();
+            collectAllOfProperties(schema, props, Collections.newSetFromMap(new IdentityHashMap<>()));
+            Schema<?> resolved = CatsModelUtils.resolveSchema(props.get(propName), componentSchemas);
+            if (resolved == null) {
+                return false;
+            }
+            if (resolved.getConst() != null) {
+                return literal.equals(String.valueOf(resolved.getConst()));
+            }
+            return !CatsUtil.isEmpty(resolved.getEnum())
+                    && resolved.getEnum().stream().anyMatch(item -> item != null && literal.equals(String.valueOf(item)));
+        }
+
+        @SuppressWarnings("rawtypes")
+        private Optional<Schema> findBranchByName(List<Schema> branches, String targetSimpleName) {
+            return branches.stream()
+                    .filter(branch -> branch.get$ref() != null
+                            && CatsModelUtils.getSimpleRef(branch.get$ref()).equalsIgnoreCase(targetSimpleName))
+                    .findFirst();
+        }
+
+        @SuppressWarnings("rawtypes")
+        private void collectAllOfProperties(Schema<?> schema, Map<String, Schema<?>> target, Set<Schema<?>> visited) {
+            Schema<?> resolved = CatsModelUtils.resolveSchema(schema, componentSchemas);
+            if (resolved == null || !visited.add(resolved)) {
+                return;
+            }
+            if (resolved.getProperties() != null) {
+                resolved.getProperties().forEach((name, prop) -> {
+                    if (prop != null) {
+                        target.putIfAbsent(name, prop);
+                    }
+                });
+            }
+            if (resolved.getAllOf() != null) {
+                for (Object branch : resolved.getAllOf()) {
+                    if (branch instanceof Schema<?> branchSchema) {
+                        collectAllOfProperties(branchSchema, target, visited);
+                    }
                 }
             }
+        }
+
+        private boolean isNullOnlySchema(Schema<?> rawSchema) {
+            Schema<?> resolved = CatsModelUtils.resolveSchema(rawSchema, componentSchemas);
+            if (resolved == null) {
+                return false;
+            }
+            if ("null".equals(resolved.getType())) {
+                return true;
+            }
+            return !CatsUtil.isEmpty(resolved.getTypes())
+                    && resolved.getTypes().size() == 1
+                    && resolved.getTypes().contains("null");
+        }
+
+        @SuppressWarnings("rawtypes")
+        private Schema resolveSchemaByRef(String ref) {
+            if (ref == null) {
+                return null;
+            }
+            Schema direct = componentSchemas.get(ref);
+            return direct != null ? direct : componentSchemas.get(CatsModelUtils.getSimpleRef(ref));
         }
     }
 
@@ -571,19 +593,6 @@ public final class ExampleValueValidator {
             return resolved.getAllOf().stream().allMatch(branch -> isNullableSchema(branch, visited));
         }
         return declaredTypes(resolved).isEmpty();
-    }
-
-    private boolean isNullOnlySchema(Schema<?> rawSchema) {
-        Schema<?> resolved = CatsModelUtils.resolveSchema(rawSchema, componentSchemas);
-        if (resolved == null) {
-            return false;
-        }
-        if ("null".equals(resolved.getType())) {
-            return true;
-        }
-        return !CatsUtil.isEmpty(resolved.getTypes())
-                && resolved.getTypes().size() == 1
-                && resolved.getTypes().contains("null");
     }
 
     private static boolean shouldIgnoreRequiredProperty(Schema<?> propSchema, Direction direction) {
@@ -694,15 +703,6 @@ public final class ExampleValueValidator {
     @SuppressWarnings("rawtypes")
     private static boolean allBranchesAreNamedRefs(List<Schema> branches) {
         return !branches.isEmpty() && branches.stream().allMatch(branch -> StringUtils.isNotBlank(branch.get$ref()));
-    }
-
-    @SuppressWarnings("rawtypes")
-    private Schema resolveSchemaByRef(String ref) {
-        if (ref == null) {
-            return null;
-        }
-        Schema direct = componentSchemas.get(ref);
-        return direct != null ? direct : componentSchemas.get(CatsModelUtils.getSimpleRef(ref));
     }
 
     private static String at(String path) {

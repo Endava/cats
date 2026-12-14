@@ -2,6 +2,7 @@ package com.endava.cats.fuzzer.contract;
 
 import com.endava.cats.args.NamingArguments;
 import com.endava.cats.http.HttpMethod;
+import com.endava.cats.model.CatsHeader;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.report.TestCaseListener;
 import io.quarkus.test.junit.QuarkusTest;
@@ -24,6 +25,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 @QuarkusTest
 class IdempotencyAndPatchSemanticsLinterTest {
@@ -185,6 +187,58 @@ class IdempotencyAndPatchSemanticsLinterTest {
         Mockito.verify(testCaseListener).reportResultWarn(Mockito.any(), Mockito.eq(d5),
                 Mockito.eq("Idempotency or PATCH semantic issues detected"),
                 Mockito.contains("marks all 2 properties as required"));
+    }
+
+    @Test
+    void shouldHandleCatsHeadersFallbackCreatingOpIdWebhookAndEdgePatchCases() {
+        Operation opByPrefix = new Operation().operationId("createInvoice")
+                .responses(new ApiResponses().addApiResponse("200", new ApiResponse().description("OK"))
+                        .addApiResponse("409", new ApiResponse().description("Conflict")));
+        FuzzingData withCatsHeader = FuzzingData.builder()
+                .path("/invoices").method(HttpMethod.POST)
+                .pathItem(new PathItem().post(opByPrefix))
+                .headers(Set.of(CatsHeader.from("Idempotency-Key", "abc", true, null)))
+                .responseCodes(Set.of("200", "409"))
+                .openApi(new OpenAPI())
+                .build();
+        linter.fuzz(withCatsHeader);
+        Mockito.verify(testCaseListener).reportResultInfo(Mockito.any(), Mockito.eq(withCatsHeader),
+                Mockito.eq("Operation satisfies idempotency and PATCH semantics"));
+
+        Operation webhookOp = new Operation().operationId("handleWebhook")
+                .responses(new ApiResponses().addApiResponse("201", new ApiResponse().description("Created")));
+        FuzzingData webhookData = FuzzingData.builder()
+                .path("/webhooks/stripe").method(HttpMethod.POST)
+                .pathItem(new PathItem().post(webhookOp)).openApi(new OpenAPI()).build();
+        linter.fuzz(webhookData);
+        Mockito.verify(testCaseListener).reportResultInfo(Mockito.any(), Mockito.eq(webhookData),
+                Mockito.eq("Operation satisfies idempotency and PATCH semantics"));
+
+        Operation emptyPatch = new Operation();
+        FuzzingData emptyPatchData = FuzzingData.builder()
+                .path("/items-empty/{id}").method(HttpMethod.PATCH)
+                .pathItem(new PathItem().patch(emptyPatch)).openApi(new OpenAPI()).build();
+        linter.fuzz(emptyPatchData);
+        Mockito.verify(testCaseListener).reportResultInfo(Mockito.any(), Mockito.eq(emptyPatchData),
+                Mockito.eq("Operation satisfies idempotency and PATCH semantics"));
+
+        Schema<?> singleProp = new Schema<>().type("object").properties(Map.of("only", new Schema<>().type("string")));
+        Schema<?> validJsonPatch = new Schema<>().type("array").items(new Schema<>().type("object"));
+        OpenAPI api = new OpenAPI().components(new Components()
+                .addSchemas("SingleProp", singleProp)
+                .addSchemas("ValidJsonPatch", validJsonPatch));
+        FuzzingData singlePropData = FuzzingData.builder().path("/items-single/{id}").method(HttpMethod.PATCH)
+                .pathItem(new PathItem().patch(patchOp("application/json", "#/components/schemas/SingleProp")))
+                .openApi(api).build();
+        FuzzingData validJsonPatchData = FuzzingData.builder().path("/items-jsonpatch/{id}").method(HttpMethod.PATCH)
+                .pathItem(new PathItem().patch(patchOp("application/json-patch+json", "#/components/schemas/ValidJsonPatch")))
+                .openApi(api).build();
+        linter.fuzz(singlePropData);
+        linter.fuzz(validJsonPatchData);
+        Mockito.verify(testCaseListener).reportResultInfo(Mockito.any(), Mockito.eq(singlePropData),
+                Mockito.eq("Operation satisfies idempotency and PATCH semantics"));
+        Mockito.verify(testCaseListener).reportResultInfo(Mockito.any(), Mockito.eq(validJsonPatchData),
+                Mockito.eq("Operation satisfies idempotency and PATCH semantics"));
     }
 
     @Test

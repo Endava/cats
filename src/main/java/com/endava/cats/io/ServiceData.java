@@ -255,9 +255,13 @@ public class ServiceData {
         if (!allowed.isEmpty() && !allowed.contains(candidateStr)) {
             return false;
         }
-        if (!matchesSchemaPrimitiveType(leaf, candidateValue, candidateStr)) {
-            return false;
-        }
+        return matchesSchemaPrimitiveType(leaf, candidateValue, candidateStr)
+                && matchesLengthAndPattern(leaf, candidateStr)
+                && CatsModelUtils.isValueMatchingFormat(leaf, candidateStr)
+                && matchesExtendedRuntimeFormat(leaf.getFormat(), candidateStr);
+    }
+
+    private static boolean matchesLengthAndPattern(Schema<?> leaf, String candidateStr) {
         if (leaf.getMinLength() != null && candidateStr.length() < leaf.getMinLength()) {
             return false;
         }
@@ -266,15 +270,12 @@ public class ServiceData {
         }
         if (StringUtils.isNotBlank(leaf.getPattern())) {
             try {
-                if (!candidateStr.matches(leaf.getPattern())) {
-                    return false;
-                }
+                return candidateStr.matches(leaf.getPattern());
             } catch (RuntimeException _) {
                 // ignore non-Java regex syntax
             }
         }
-        return CatsModelUtils.isValueMatchingFormat(leaf, candidateStr)
-                && matchesExtendedRuntimeFormat(leaf.getFormat(), candidateStr);
+        return true;
     }
 
     private static boolean matchesSchemaPrimitiveType(Schema<?> leaf, Object candidateValue, String candidateStr) {

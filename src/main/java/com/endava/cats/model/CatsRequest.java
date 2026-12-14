@@ -164,6 +164,9 @@ public class CatsRequest {
     }
 
     static String extractBasePath(String serverUrl) {
+        if (StringUtils.isBlank(serverUrl)) {
+            return "";
+        }
         String origin = extractOrigin(serverUrl);
         if (origin.isEmpty()) {
             return "";

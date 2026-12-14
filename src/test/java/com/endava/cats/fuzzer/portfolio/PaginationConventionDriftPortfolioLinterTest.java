@@ -8,6 +8,7 @@ import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.Operation;
 import io.swagger.v3.oas.models.PathItem;
 import io.swagger.v3.oas.models.Paths;
+import io.swagger.v3.oas.models.headers.Header;
 import io.swagger.v3.oas.models.media.Content;
 import io.swagger.v3.oas.models.media.MediaType;
 import io.swagger.v3.oas.models.media.Schema;
@@ -65,6 +66,32 @@ class PaginationConventionDriftPortfolioLinterTest {
                         && msg.contains("[cursor,limit] in [svc-c]")
                         && msg.contains("[bare-array] in [svc-c]")));
         Assertions.assertThat(linter.description()).contains("pagination");
+    }
+
+    @Test
+    void shouldClassifyPaginationHeadersAndHandleNonPaginatedOrEmptyContracts() {
+        Operation headerPaginated = new Operation()
+                .addParametersItem(new Parameter().name("page").in("query"))
+                .addParametersItem(new Parameter().name("X-Trace").in("header"))
+                .responses(new ApiResponses()
+                        .addApiResponse("400", new ApiResponse())
+                        .addApiResponse("200", new ApiResponse().addHeaderObject("X-Total-Count", new Header())));
+        OpenAPI headerApi = new OpenAPI().paths(new Paths()
+                .addPathItem("/items", new PathItem().get(headerPaginated))
+                .addPathItem("/nopag", new PathItem().get(new Operation()))
+                .addPathItem("/post-only", new PathItem().post(new Operation())));
+
+        PortfolioContext ctx = new PortfolioContext(List.of(
+                new LoadedContract("svc-hdr", Path.of("hdr.yaml"), headerApi, "3.0.3"),
+                paginatedContract("svc-env", List.of("page"), false),
+                new LoadedContract("svc-empty", Path.of("empty.yaml"), new OpenAPI(), "3.0.3"),
+                new LoadedContract("svc-null", Path.of("null.yaml"), null, "3.0.3")), List.of());
+
+        linter.lint(ctx);
+
+        Mockito.verify(testCaseListener).reportResultWarn(Mockito.any(), Mockito.any(),
+                Mockito.eq("Pagination convention drift detected across portfolio"),
+                Mockito.argThat((String msg) -> msg.contains("pagination-headers") && msg.contains("envelope-object")));
     }
 
     private static LoadedContract paginatedContract(String name, List<String> params, boolean bareArray) {

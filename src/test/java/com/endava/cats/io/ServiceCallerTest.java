@@ -3200,7 +3200,7 @@ class ServiceCallerTest {
     }
 
     @Test
-    void shouldNotRetryWithWildcardAcceptWhenMutatedControlledOrAlreadyWildcard() throws Exception {
+    void shouldNotRetryWithWildcardAcceptWhenMutatedControlledOrAlreadyWildcard() {
         serviceCaller.initHttpClient();
         serviceCaller.initRateLimiter();
 

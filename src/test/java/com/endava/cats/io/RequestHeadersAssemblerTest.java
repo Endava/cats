@@ -79,8 +79,9 @@ class RequestHeadersAssemblerTest {
                 .extracting(KeyValuePair::getValue).containsExactly(JsonUtils.JSON_PATCH);
         Assertions.assertThat(headers).filteredOn(h -> "X-Protected".equalsIgnoreCase(h.getKey()))
                 .extracting(KeyValuePair::getValue).containsExactly("kept");
-        Assertions.assertThat(headers).noneMatch(h -> "X-User".equalsIgnoreCase(h.getKey()));
-        Assertions.assertThat(headers).anyMatch(h -> "Authorization".equalsIgnoreCase(h.getKey()));
+        Assertions.assertThat(headers)
+                .noneMatch(h -> "X-User".equalsIgnoreCase(h.getKey()))
+                .anyMatch(h -> "Authorization".equalsIgnoreCase(h.getKey()));
     }
 
     @Test

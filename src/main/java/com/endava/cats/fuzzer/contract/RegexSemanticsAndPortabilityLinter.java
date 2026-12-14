@@ -147,7 +147,7 @@ public class RegexSemanticsAndPortabilityLinter extends BaseLinter {
         if (compiled == null) {
             return;
         }
-        int probeLen = schema.getMinLength() != null ? Math.min(Math.max(schema.getMinLength(), 1), MAX_BLANK_PROBE_LEN) : 3;
+        int probeLen = schema.getMinLength() != null ? Math.clamp(schema.getMinLength(), 1, MAX_BLANK_PROBE_LEN) : 3;
         if (schema.getMaxLength() != null && schema.getMaxLength() >= 1) {
             probeLen = Math.min(probeLen, schema.getMaxLength());
         }
@@ -182,21 +182,23 @@ public class RegexSemanticsAndPortabilityLinter extends BaseLinter {
 
     static boolean hasNonEcma262Construct(String pattern) {
         boolean inCharClass = false;
-        for (int i = 0; i < pattern.length(); i++) {
+        int i = 0;
+        while (i < pattern.length()) {
             char c = pattern.charAt(i);
             if (c == '\\' && i + 1 < pattern.length()) {
                 if (isNonEcmaEscape(pattern, i)) {
                     return true;
                 }
+                i += 2;
+            } else {
+                if (c == '[') {
+                    inCharClass = true;
+                } else if (c == ']' && inCharClass) {
+                    inCharClass = false;
+                } else if (!inCharClass && (isInlineFlagOrAtomicGroup(pattern, i) || isPossessiveQuantifier(pattern, i))) {
+                    return true;
+                }
                 i++;
-                continue;
-            }
-            if (c == '[') {
-                inCharClass = true;
-            } else if (c == ']' && inCharClass) {
-                inCharClass = false;
-            } else if (!inCharClass && (isInlineFlagOrAtomicGroup(pattern, i) || isPossessiveQuantifier(pattern, i))) {
-                return true;
             }
         }
         return false;
@@ -229,17 +231,16 @@ public class RegexSemanticsAndPortabilityLinter extends BaseLinter {
     static boolean hasNestedQuantifierReDoS(String pattern) {
         Deque<Boolean> groupHasInnerQuantifier = new ArrayDeque<>();
         boolean inCharClass = false;
+        boolean escaped = false;
         for (int i = 0; i < pattern.length(); i++) {
             char c = pattern.charAt(i);
-            if (c == '\\') {
-                i++;
-                continue;
-            }
-            if (c == '[' || c == ']') {
+            if (escaped) {
+                escaped = false;
+            } else if (c == '\\') {
+                escaped = true;
+            } else if (c == '[' || c == ']') {
                 inCharClass = c == '[';
-                continue;
-            }
-            if (!inCharClass && processReDoSChar(pattern, i, c, groupHasInnerQuantifier)) {
+            } else if (!inCharClass && processReDoSChar(pattern, i, c, groupHasInnerQuantifier)) {
                 return true;
             }
         }

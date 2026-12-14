@@ -223,6 +223,36 @@ class CompositionAndNullabilitySemanticsLinterTest {
     }
 
     @Test
+    void shouldHandleInlineAllOfRequiredCyclesSingleRefAllOfPropsAndAdditionalPropertiesFalseSchema() {
+        Schema<?> nodeA = new Schema<>().type("object").allOf(List.of(
+                new Schema<>().type("object")
+                        .required(List.of("b"))
+                        .properties(Map.of("b", new Schema<>().allOf(List.of(new Schema<>().$ref("#/components/schemas/NodeB")))))
+        ));
+        Schema<?> nodeB = new Schema<>().type("object")
+                .required(List.of("a"))
+                .properties(Map.of("a", new Schema<>().$ref("#/components/schemas/NodeA")));
+        Schema<?> closed1 = new Schema<>().type("object")
+                .additionalProperties(new Schema<>().booleanSchemaValue(false))
+                .properties(Map.of("p1", new Schema<>().type("string")));
+        Schema<?> closed2 = new Schema<>().type("object")
+                .properties(Map.of("p2", new Schema<>().type("string")));
+        Schema<?> badClosed = new Schema<>().allOf(List.of(closed1, closed2));
+
+        OpenAPI openAPI = new OpenAPI().components(new Components()
+                .addSchemas("NodeA", nodeA)
+                .addSchemas("NodeB", nodeB)
+                .addSchemas("BadClosed", badClosed));
+        FuzzingData data = FuzzingData.builder().openApi(openAPI).build();
+        linter.fuzz(data);
+
+        Mockito.verify(testCaseListener).reportResultError(
+                Mockito.any(), Mockito.eq(data),
+                Mockito.eq("Unsatisfiable schema composition or invalid nullability found"),
+                Mockito.argThat((String msg) -> msg.contains("Required-only circular $ref cycle detected")));
+    }
+
+    @Test
     void shouldReturnDescriptionAndClassName() {
         Assertions.assertThat(linter).hasToString("CompositionAndNullabilitySemanticsLinter");
         Assertions.assertThat(linter.description()).contains("allOf").contains("nullable");

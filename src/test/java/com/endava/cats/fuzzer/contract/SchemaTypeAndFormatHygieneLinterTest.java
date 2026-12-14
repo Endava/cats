@@ -15,8 +15,10 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
 import java.math.BigDecimal;
+import java.util.Date;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 @QuarkusTest
 class SchemaTypeAndFormatHygieneLinterTest {
@@ -174,6 +176,70 @@ class SchemaTypeAndFormatHygieneLinterTest {
                 Mockito.argThat((String msg) -> msg.contains("declares type 'object' together with 'items'")
                         && msg.contains("enum value 'abc' does not match declared type 'integer'")
                         && msg.contains("duplicate enum value 'X'")));
+    }
+
+    @Test
+    @SuppressWarnings("JavaUtilDate")
+    void shouldHandleOas31TypeArraysRawEnumVariantsSampleSkippingAndDateUuidEnums() {
+        String yaml = """
+                openapi: 3.1.0
+                info:
+                  title: OAS 3.1 Hygiene
+                  version: "1.0"
+                paths: {}
+                components:
+                  schemas:
+                    ArrProps:
+                      type: ["null", "array"]
+                      properties:
+                        extra:
+                          type: string
+                    BoolEnum:
+                      type: boolean
+                      enum: [true, "bad-bool", null]
+                    NumEnum:
+                      type: number
+                      enum: [1, 1.0, "bad-num"]
+                    ObjEnum:
+                      type: object
+                      enum: [{a: 1}, {a: 1}]
+                    WithSample:
+                      type: object
+                      example:
+                        type: object
+                        items: { type: string }
+                """;
+        OpenAPI parsed = OpenApiUtils.readOpenApiFromContents(yaml);
+        globalContext.setRawOpenApiDocument(RawOpenApiLoader.loadFromContent(yaml).orElseThrow());
+        FuzzingData data = FuzzingData.builder().openApi(parsed).build();
+
+        linter.fuzz(data);
+
+        Mockito.verify(testCaseListener).reportResultError(
+                Mockito.any(), Mockito.eq(data),
+                Mockito.eq("Schema type or enum integrity errors found"),
+                Mockito.argThat((String msg) -> msg.contains("declares type 'array' together with 'properties'")
+                        && msg.contains("bad-bool")
+                        && msg.contains("bad-num")
+                        && msg.contains("duplicate enum value")));
+
+        SchemaTypeAndFormatHygieneLinter noRawLinter = new SchemaTypeAndFormatHygieneLinter(testCaseListener, null);
+        Schema<?> miscEnums = new Schema<>().type("object").properties(Map.of(
+                "flag", new Schema<>().type("boolean")._enum(List.of(true, "bad")),
+                "ratio", new Schema<>().type("number")._enum(List.of(1.5, "bad")),
+                "dates", new Schema<>().type("string")._enum(List.of(new Date(), UUID.randomUUID())),
+                "count", new Schema<>().type("integer").exclusiveMinimumValue(BigDecimal.valueOf(-2))
+        ));
+        OpenAPI nonRawApi = new OpenAPI().components(new Components().addSchemas("Misc", miscEnums));
+        FuzzingData nonRawData = FuzzingData.builder().openApi(nonRawApi).build();
+        noRawLinter.fuzz(nonRawData);
+
+        Mockito.verify(testCaseListener).reportResultError(
+                Mockito.any(), Mockito.eq(nonRawData),
+                Mockito.eq("Schema type or enum integrity errors found"),
+                Mockito.argThat((String msg) -> msg.contains("does not match declared type 'boolean'")
+                        && msg.contains("does not match declared type 'number'")
+                        && msg.contains("allows negative values")));
     }
 
     @Test

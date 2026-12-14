@@ -62,6 +62,30 @@ class SecuritySchemeDriftPortfolioLinterTest {
         Assertions.assertThat(linter.description()).contains("security scheme");
     }
 
+    @Test
+    void shouldFormatOAuth2BasicUnknownApiKeyAndNullOpenApiSchemes() {
+        SecurityScheme oauth2 = new SecurityScheme().type(SecurityScheme.Type.OAUTH2);
+        SecurityScheme basicNoFormat = new SecurityScheme().type(SecurityScheme.Type.HTTP).scheme("basic");
+        SecurityScheme apiKeyNoIn = new SecurityScheme().type(SecurityScheme.Type.APIKEY).name("k");
+        SecurityScheme untyped = new SecurityScheme();
+
+        PortfolioContext ctx = new PortfolioContext(List.of(
+                contract("svc-oauth", oauth2),
+                contract("svc-basic", basicNoFormat),
+                contract("svc-apikey", apiKeyNoIn),
+                contract("svc-untyped", untyped),
+                new LoadedContract("svc-null", Path.of("n.yaml"), null, "3.0.3")), List.of());
+
+        linter.lint(ctx);
+
+        Mockito.verify(testCaseListener).reportResultWarn(Mockito.any(), Mockito.any(),
+                Mockito.eq("Security scheme drift detected across portfolio"),
+                Mockito.argThat((String msg) -> msg.contains("oauth2")
+                        && msg.contains("http:basic")
+                        && msg.contains("apiKey:unknown")
+                        && msg.contains("[none]")));
+    }
+
     private static SecurityScheme bearerJwt() {
         return new SecurityScheme().type(SecurityScheme.Type.HTTP).scheme("bearer").bearerFormat("JWT");
     }

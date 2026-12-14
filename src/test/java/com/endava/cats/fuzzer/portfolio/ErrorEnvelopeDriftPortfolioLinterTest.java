@@ -74,6 +74,32 @@ class ErrorEnvelopeDriftPortfolioLinterTest {
         Assertions.assertThat(linter.description()).contains("error response envelope");
     }
 
+    @Test
+    void shouldExtractComposedAllOfErrorPropertiesAndIgnoreNonJsonOrEmptyContracts() {
+        Schema<?> baseErr = new Schema<>().type("object").addProperty("code", new Schema<>().type("string"));
+        Schema<?> extErr = new Schema<>().allOf(List.of(
+                new Schema<>().$ref("#/components/schemas/BaseErr"),
+                new Schema<>().type("object").addProperty("detail", new Schema<>().type("string"))));
+        Operation getComposed = new Operation().responses(new ApiResponses()
+                .addApiResponse("200", new ApiResponse().content(new Content().addMediaType("application/json",
+                        new MediaType().schema(new Schema<>().type("object").addProperty("ok", new Schema<>().type("boolean"))))))
+                .addApiResponse("500", new ApiResponse().content(new Content()
+                        .addMediaType("text/plain", new MediaType().schema(new Schema<>().type("string")))
+                        .addMediaType("application/problem+json", new MediaType().schema(extErr)))));
+        OpenAPI apiComposed = new OpenAPI()
+                .components(new Components().addSchemas("BaseErr", baseErr))
+                .paths(new Paths().addPathItem("/items", new PathItem().get(getComposed)));
+
+        LoadedContract cComposed = new LoadedContract("svc-composed", Path.of("comp.yaml"), apiComposed, "3.0.3");
+        LoadedContract cEmpty = new LoadedContract("svc-empty", Path.of("empty.yaml"), new OpenAPI(), "3.0.3");
+        LoadedContract cNullApi = new LoadedContract("svc-null", Path.of("null.yaml"), null, "3.0.3");
+
+        linter.lint(new PortfolioContext(List.of(cComposed, cEmpty, cNullApi), List.of()));
+
+        Mockito.verify(testCaseListener).reportResultInfo(Mockito.any(), Mockito.any(),
+                Mockito.eq("All contracts use a consistent error response envelope"));
+    }
+
     private static LoadedContract contract(String name, Map<String, String> errorProps) {
         return contract(name, "400", errorProps);
     }

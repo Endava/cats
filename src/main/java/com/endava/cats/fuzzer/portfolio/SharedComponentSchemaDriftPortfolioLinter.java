@@ -133,8 +133,7 @@ public class SharedComponentSchemaDriftPortfolioLinter extends BasePortfolioLint
         Map<String, String> props = new TreeMap<>();
         schema.getProperties().forEach((propNameObj, rawProp) -> {
             String propName = String.valueOf(propNameObj);
-            Schema<?> prop = (Schema<?>) rawProp;
-            props.put(propName, propertyDescriptor(prop, required.contains(propName)));
+            props.put(propName, propertyDescriptor(rawProp, required.contains(propName)));
         });
         return props;
     }

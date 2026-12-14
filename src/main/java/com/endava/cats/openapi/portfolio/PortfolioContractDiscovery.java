@@ -132,32 +132,12 @@ public final class PortfolioContractDiscovery {
             Files.walkFileTree(baseDir, Set.of(), maxDepth, new SimpleFileVisitor<>() {
                 @Override
                 public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
-                    if (dir.equals(baseDir)) {
-                        return FileVisitResult.CONTINUE;
-                    }
-                    if (isIgnoredDir(dir) || isExcluded(baseDir, dir, excludes)) {
-                        return FileVisitResult.SKIP_SUBTREE;
-                    }
-                    Path rel = baseDir.relativize(dir);
-                    if (matcher.matches(rel)) {
-                        matchedDirs.add(dir.toAbsolutePath().normalize());
-                        return FileVisitResult.SKIP_SUBTREE;
-                    }
-                    return FileVisitResult.CONTINUE;
+                    return handleGlobDirectory(baseDir, dir, matcher, excludes, matchedDirs);
                 }
 
                 @Override
                 public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
-                    Path rel = baseDir.relativize(file);
-                    if (attrs.isDirectory()) {
-                        if (!isIgnoredDir(file) && !isExcluded(baseDir, file, excludes) && matcher.matches(rel)) {
-                            matchedDirs.add(file.toAbsolutePath().normalize());
-                        }
-                        return FileVisitResult.CONTINUE;
-                    }
-                    if (matcher.matches(rel) && !isExcluded(baseDir, file, excludes) && isRootOpenApiFile(file)) {
-                        discovered.add(file.toAbsolutePath().normalize());
-                    }
+                    handleGlobEntry(baseDir, file, attrs, matcher, excludes, matchedDirs, discovered);
                     return FileVisitResult.CONTINUE;
                 }
             });
@@ -165,6 +145,38 @@ public final class PortfolioContractDiscovery {
             LOGGER.debug("Error traversing glob base '{}': {}", baseDir, e.getMessage());
         }
         matchedDirs.forEach(dir -> scanDirectory(baseDir, dir, excludes, discovered));
+    }
+
+    private static FileVisitResult handleGlobDirectory(Path baseDir, Path dir, PathMatcher matcher,
+                                                       List<PathMatcher> excludes, List<Path> matchedDirs) {
+        if (dir.equals(baseDir)) {
+            return FileVisitResult.CONTINUE;
+        }
+        if (isIgnoredDir(dir) || isExcluded(baseDir, dir, excludes)) {
+            return FileVisitResult.SKIP_SUBTREE;
+        }
+        if (matcher.matches(baseDir.relativize(dir))) {
+            matchedDirs.add(dir.toAbsolutePath().normalize());
+            return FileVisitResult.SKIP_SUBTREE;
+        }
+        return FileVisitResult.CONTINUE;
+    }
+
+    private static void handleGlobEntry(Path baseDir, Path file, BasicFileAttributes attrs, PathMatcher matcher,
+                                        List<PathMatcher> excludes, List<Path> matchedDirs, Set<Path> discovered) {
+        Path rel = baseDir.relativize(file);
+        if (!matcher.matches(rel) || isExcluded(baseDir, file, excludes)) {
+            return;
+        }
+        if (attrs.isDirectory()) {
+            if (!isIgnoredDir(file)) {
+                matchedDirs.add(file.toAbsolutePath().normalize());
+            }
+            return;
+        }
+        if (isRootOpenApiFile(file)) {
+            discovered.add(file.toAbsolutePath().normalize());
+        }
     }
 
     private static void scanDirectory(Path directory, List<PathMatcher> excludes, Set<Path> discovered) {

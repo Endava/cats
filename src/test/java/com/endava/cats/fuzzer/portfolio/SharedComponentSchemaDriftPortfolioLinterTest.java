@@ -67,6 +67,39 @@ class SharedComponentSchemaDriftPortfolioLinterTest {
         Assertions.assertThat(linter.description()).contains("OpenAPI version").contains("component schemas");
     }
 
+    @Test
+    void shouldDescribeMissingExtraChangedRefArrayAndTiedBaselineSchemaDiffs() {
+        Schema<?> base = new Schema<>().type("object")
+                .required(List.of("id"))
+                .addProperty("id", new Schema<>().type("string"))
+                .addProperty("owner", new Schema<>().$ref("#/components/schemas/User"))
+                .addProperty("tags", new Schema<>().type("array").items(new Schema<>().type("string")))
+                .addProperty("refs", new Schema<>().type("array").items(new Schema<>().$ref("#/components/schemas/Tag")))
+                .addProperty("removedField", new Schema<>().type("integer"));
+        Schema<?> outlier = new Schema<>().type("object")
+                .addProperty("id", new Schema<>().type("integer"))
+                .addProperty("owner", new Schema<>().$ref("#/components/schemas/User"))
+                .addProperty("tags", new Schema<>().type("array").items(new Schema<>().type("string")))
+                .addProperty("refs", new Schema<>().type("array").items(new Schema<>().$ref("#/components/schemas/Tag")))
+                .addProperty("addedField", new Schema<>());
+
+        PortfolioContext ctx = new PortfolioContext(List.of(
+                new LoadedContract("svc-a", Path.of("a.yaml"),
+                        new OpenAPI().components(new Components().addSchemas("Order", base).addSchemas("Empty", new Schema<>().type("string"))), "3"),
+                new LoadedContract("svc-b", Path.of("b.yaml"),
+                        new OpenAPI().components(new Components().addSchemas("Order", outlier)), "")),
+                List.of());
+
+        linter.lint(ctx);
+
+        Mockito.verify(testCaseListener).reportResultWarn(Mockito.any(), Mockito.any(),
+                Mockito.eq("OpenAPI version or shared component schema drift detected across portfolio"),
+                Mockito.argThat((String msg) -> msg.contains("baseline")
+                        && msg.contains("missing")
+                        && msg.contains("extra")
+                        && msg.contains("changed")));
+    }
+
     private static Schema<?> amountSchema(String valueType, String valueFormat) {
         return new Schema<>().type("object")
                 .required(List.of("value", "currency"))

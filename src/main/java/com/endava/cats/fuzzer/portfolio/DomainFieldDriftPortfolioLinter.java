@@ -85,7 +85,7 @@ public class DomainFieldDriftPortfolioLinter extends BasePortfolioLinter {
         }
         schema.getProperties().forEach((propNameObj, rawProp) -> {
             String propName = String.valueOf(propNameObj);
-            Schema<?> resolved = CatsModelUtils.resolveSchema((Schema<?>) rawProp, components);
+            Schema<?> resolved = CatsModelUtils.resolveSchema(rawProp, components);
             if (resolved == null) {
                 return;
             }

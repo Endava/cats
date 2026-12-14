@@ -24,6 +24,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 
@@ -107,20 +108,25 @@ public class PaginationConventionDriftPortfolioLinter extends BasePortfolioLinte
         if (getOp.getResponses() == null) {
             return null;
         }
-        for (Map.Entry<String, ApiResponse> entry : getOp.getResponses().entrySet()) {
-            if (entry.getKey() == null || !entry.getKey().startsWith("2")) {
-                continue;
-            }
-            ApiResponse resp = OpenApiUtils.resolveApiResponse(entry.getValue(), openAPI);
-            if (resp == null) {
-                continue;
-            }
-            if (hasPaginationHeaders(resp)) {
-                return "pagination-headers";
-            }
-            if (resp.getContent() != null) {
-                return isBareArray(resp, components) ? "bare-array" : "envelope-object";
-            }
+        return getOp.getResponses().entrySet().stream()
+                .filter(entry -> entry.getKey() != null && entry.getKey().startsWith("2"))
+                .map(entry -> OpenApiUtils.resolveApiResponse(entry.getValue(), openAPI))
+                .map(resp -> classifyResolvedResponse(resp, components))
+                .filter(Objects::nonNull)
+                .findFirst()
+                .orElse(null);
+    }
+
+    @SuppressWarnings("rawtypes")
+    private static String classifyResolvedResponse(ApiResponse resp, Map<String, Schema> components) {
+        if (resp == null) {
+            return null;
+        }
+        if (hasPaginationHeaders(resp)) {
+            return "pagination-headers";
+        }
+        if (resp.getContent() != null) {
+            return isBareArray(resp, components) ? "bare-array" : "envelope-object";
         }
         return null;
     }

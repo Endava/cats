@@ -222,25 +222,36 @@ public class CompositionAndNullabilitySemanticsLinter extends BaseLinter {
 
     @SuppressWarnings("rawtypes")
     private static void followRequiredEdges(Schema<?> schema, CheckState state, CycleState cycle) {
-        if (CatsUtil.isNotEmpty(schema.getRequired()) && schema.getProperties() != null) {
-            for (String reqProp : schema.getRequired()) {
-                Schema<?> propSchema = schema.getProperties().get(reqProp);
-                String targetRef = extractNonNullableRef(propSchema);
-                if (targetRef != null) {
-                    detectRequiredCycle(CatsModelUtils.getSimpleRef(targetRef), new Schema<>().$ref(targetRef), state, cycle);
-                }
+        followRequiredProperties(schema, state, cycle);
+        followAllOfEdges(schema, state, cycle);
+    }
+
+    @SuppressWarnings("rawtypes")
+    private static void followRequiredProperties(Schema<?> schema, CheckState state, CycleState cycle) {
+        if (CatsUtil.isEmpty(schema.getRequired()) || schema.getProperties() == null) {
+            return;
+        }
+        for (String reqProp : schema.getRequired()) {
+            String targetRef = extractNonNullableRef(schema.getProperties().get(reqProp));
+            if (targetRef != null) {
+                detectRequiredCycle(CatsModelUtils.getSimpleRef(targetRef), new Schema<>().$ref(targetRef), state, cycle);
             }
         }
-        if (CatsUtil.isNotEmpty(schema.getAllOf())) {
-            for (Schema<?> sub : schema.getAllOf()) {
-                if (sub == null) {
-                    continue;
-                }
-                if (sub.get$ref() != null) {
-                    detectRequiredCycle(CatsModelUtils.getSimpleRef(sub.get$ref()), sub, state, cycle);
-                } else {
-                    followRequiredEdges(sub, state, cycle);
-                }
+    }
+
+    @SuppressWarnings("rawtypes")
+    private static void followAllOfEdges(Schema<?> schema, CheckState state, CycleState cycle) {
+        if (CatsUtil.isEmpty(schema.getAllOf())) {
+            return;
+        }
+        for (Schema<?> sub : schema.getAllOf()) {
+            if (sub == null) {
+                continue;
+            }
+            if (sub.get$ref() != null) {
+                detectRequiredCycle(CatsModelUtils.getSimpleRef(sub.get$ref()), sub, state, cycle);
+            } else {
+                followRequiredEdges(sub, state, cycle);
             }
         }
     }

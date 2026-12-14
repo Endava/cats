@@ -90,24 +90,28 @@ public final class RawOpenApiLoader {
         enqueueExternalRefFiles(rootPath, rootNode, documents, missingFiles, queue);
 
         while (!queue.isEmpty() && documents.size() < MAX_FILES) {
-            Path next = queue.poll();
-            if (documents.containsKey(next) || missingFiles.contains(next)) {
-                continue;
-            }
-            if (!Files.isRegularFile(next)) {
-                missingFiles.add(next);
-                continue;
-            }
-            JsonNode parsed = parseFile(next);
-            if (parsed == null) {
-                missingFiles.add(next);
-                continue;
-            }
-            documents.put(next, parsed);
-            enqueueExternalRefFiles(next, parsed, documents, missingFiles, queue);
+            loadExternalFile(queue.poll(), documents, missingFiles, queue);
         }
 
         return new RawOpenApiDocument(rootPath, rootNode, extractVersion(rootNode), documents, missingFiles);
+    }
+
+    private static void loadExternalFile(Path next, Map<Path, JsonNode> documents,
+                                         Set<Path> missingFiles, Deque<Path> queue) {
+        if (next == null || documents.containsKey(next) || missingFiles.contains(next)) {
+            return;
+        }
+        if (!Files.isRegularFile(next)) {
+            missingFiles.add(next);
+            return;
+        }
+        JsonNode parsed = parseFile(next);
+        if (parsed == null) {
+            missingFiles.add(next);
+            return;
+        }
+        documents.put(next, parsed);
+        enqueueExternalRefFiles(next, parsed, documents, missingFiles, queue);
     }
 
     private static void enqueueExternalRefFiles(Path currentFile, JsonNode node,
@@ -185,6 +189,9 @@ public final class RawOpenApiLoader {
     }
 
     private static String extractVersion(JsonNode root) {
+        if (root == null) {
+            return null;
+        }
         JsonNode openapi = root.get("openapi");
         if (openapi != null && openapi.isTextual()) {
             return openapi.asText();

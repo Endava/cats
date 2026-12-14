@@ -1,5 +1,6 @@
 package com.endava.cats.openapi.portfolio;
 
+import com.endava.cats.fuzzer.portfolio.api.PortfolioContext;
 import io.quarkus.test.junit.QuarkusTest;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -71,12 +72,48 @@ class PortfolioContractDiscoveryTest {
     }
 
     @Test
-    void shouldHandleEmptyOrMissingInputsAndFormatDisplayNames() {
+    void shouldHandleEmptyOrMissingInputsAndFormatDisplayNames() throws IOException {
+        Assertions.assertThat(PortfolioContractDiscovery.discover(null, null)).isEmpty();
         Assertions.assertThat(PortfolioContractDiscovery.discover(List.of(), List.of())).isEmpty();
-        Assertions.assertThat(PortfolioContractDiscovery.discover(List.of("   ", tempDir.resolve("nope").toString()), List.of())).isEmpty();
+        Assertions.assertThat(PortfolioContractDiscovery.discover(List.of("   ", tempDir.resolve("nope").toString()), List.of(" "))).isEmpty();
+        Assertions.assertThat(PortfolioContractDiscovery.discover(List.of(tempDir.resolve("missing_dir/*.yaml").toString()), List.of())).isEmpty();
+        Assertions.assertThat(PortfolioContractDiscovery.discover(List.of("~/cats-nonexistent-portfolio-xyz-9999"), List.of())).isEmpty();
+
+        Path jsonOverlay = tempDir.resolve("ov.json");
+        Path pkgJson = tempDir.resolve("package.json");
+        Path textFile = tempDir.resolve("readme.txt");
+        Path validSpec = tempDir.resolve("valid.yml");
+        Files.writeString(jsonOverlay, "{\"overlay\": \"1.0.0\", \"actions\": []}", StandardCharsets.UTF_8);
+        Files.writeString(pkgJson, "{\"openapi\": \"3.0.0\"}", StandardCharsets.UTF_8);
+        Files.writeString(textFile, "openapi: 3.0.0\n", StandardCharsets.UTF_8);
+        Files.writeString(validSpec, "openapi: 3.0.0\npaths: {}\n", StandardCharsets.UTF_8);
+
+        Assertions.assertThat(PortfolioContractDiscovery.isRootOpenApiFile(null)).isFalse();
+        Assertions.assertThat(PortfolioContractDiscovery.isRootOpenApiFile(tempDir)).isFalse();
+        Assertions.assertThat(PortfolioContractDiscovery.isRootOpenApiFile(jsonOverlay)).isFalse();
+        Assertions.assertThat(PortfolioContractDiscovery.isRootOpenApiFile(pkgJson)).isFalse();
+        Assertions.assertThat(PortfolioContractDiscovery.isRootOpenApiFile(textFile)).isFalse();
+        Assertions.assertThat(PortfolioContractDiscovery.isRootOpenApiFile(validSpec)).isTrue();
+
+        Assertions.assertThat(PortfolioContractDiscovery.discover(
+                List.of(validSpec.toString()), List.of("valid.yml"))).isEmpty();
+
+        Path subDir = Files.createDirectories(tempDir.resolve("trailing_contract"));
+        Path subSpec = subDir.resolve("api.yaml");
+        Files.writeString(subSpec, "openapi: 3.0.0\npaths: {}\n", StandardCharsets.UTF_8);
+        Assertions.assertThat(PortfolioContractDiscovery.discover(
+                List.of(tempDir.resolve("trailing_contract/").toString(), tempDir.resolve("trailing_*/").toString()), List.of()))
+                .containsExactly(subSpec.toAbsolutePath().normalize());
 
         Path sample = Path.of("/repos/payments_contract/payments.yaml");
+        Assertions.assertThat(PortfolioContractDiscovery.contractDisplayName(null, false)).isEqualTo("unknown");
+        Assertions.assertThat(PortfolioContractDiscovery.contractDisplayName(Path.of("standalone.yaml"), false)).isEqualTo("standalone.yaml");
         Assertions.assertThat(PortfolioContractDiscovery.contractDisplayName(sample, false)).isEqualTo("payments_contract");
         Assertions.assertThat(PortfolioContractDiscovery.contractDisplayName(sample, true)).isEqualTo("payments_contract/payments.yaml");
+
+        PortfolioContext emptyCtx = new PortfolioContext(null, null);
+        Assertions.assertThat(emptyCtx.contracts()).isEmpty();
+        Assertions.assertThat(emptyCtx.parseFailures()).isEmpty();
+        Assertions.assertThat(emptyCtx.contractCount()).isZero();
     }
 }

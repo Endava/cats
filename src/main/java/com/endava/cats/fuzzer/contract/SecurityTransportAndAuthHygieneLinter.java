@@ -247,12 +247,12 @@ public class SecurityTransportAndAuthHygieneLinter extends BaseLinter {
         if (LOCAL_HTTP_HOST.matcher("http://" + url.substring(close + 4)).find()) {
             return false;
         }
-        ServerVariable var = server.getVariables().get(url.substring(1, close));
-        if (var == null) {
+        ServerVariable variable = server.getVariables().get(url.substring(1, close));
+        if (variable == null) {
             return false;
         }
-        return "http".equalsIgnoreCase(var.getDefault())
-                || (var.getEnum() != null && var.getEnum().stream().anyMatch("http"::equalsIgnoreCase));
+        return "http".equalsIgnoreCase(variable.getDefault())
+                || (variable.getEnum() != null && variable.getEnum().stream().anyMatch("http"::equalsIgnoreCase));
     }
 
     private static void inspectMetadataMarkdown(SecurityScanState state) {

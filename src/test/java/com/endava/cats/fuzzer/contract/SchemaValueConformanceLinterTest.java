@@ -281,6 +281,58 @@ class SchemaValueConformanceLinterTest {
                         && !msg.contains("missing required property 'secretCode'")));
     }
 
+    @Test
+    void shouldResolveComponentRefHeadersExamplesAndSkipSerializedArrayExamples() {
+        String openApiYaml = """
+                openapi: 3.0.3
+                info: { title: Ref Examples API, version: "1.0" }
+                paths:
+                  /items:
+                    get:
+                      parameters:
+                        - name: tags
+                          in: query
+                          example: "a,b,c"
+                          schema:
+                            type: array
+                            items: { type: string }
+                      responses:
+                        '200':
+                          description: ok
+                          headers:
+                            X-Limit:
+                              $ref: '#/components/headers/LimitHeader'
+                          content:
+                            application/json:
+                              schema:
+                                type: integer
+                                minimum: 10
+                              examples:
+                                badRef:
+                                  $ref: '#/components/examples/BadIntExample'
+                components:
+                  headers:
+                    LimitHeader:
+                      example: -1
+                      schema:
+                        type: integer
+                        minimum: 0
+                  examples:
+                    BadIntExample:
+                      value: 2
+                """;
+        OpenAPI openAPI = new OpenAPIParser().readContents(openApiYaml, null, null).getOpenAPI();
+        FuzzingData data = FuzzingData.builder().openApi(openAPI).build();
+        linter.fuzz(data);
+
+        Mockito.verify(testCaseListener).reportResultWarn(
+                Mockito.any(), Mockito.eq(data),
+                Mockito.eq("Example values not conforming to their schema found"),
+                Mockito.argThat((String msg) -> msg.contains("Header 'X-Limit'")
+                        && msg.contains("example 'badRef'")
+                        && !msg.contains("tags")));
+    }
+
     private static OpenAPI parse(String contract) throws Exception {
         return new OpenAPIParser().readContents(Files.readString(Path.of(contract)), null, null).getOpenAPI();
     }

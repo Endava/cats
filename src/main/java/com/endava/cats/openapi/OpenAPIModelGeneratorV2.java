@@ -2794,7 +2794,7 @@ public class OpenAPIModelGeneratorV2 {
             requiredNames.addAll(resolved.getRequired());
         }
         if (resolved.getProperties() != null) {
-            resolved.getProperties().forEach((k, v) -> properties.putIfAbsent(String.valueOf(k), (Schema<?>) v));
+            resolved.getProperties().forEach((k, v) -> properties.putIfAbsent(String.valueOf(k), v));
         }
         if (resolved.getAllOf() != null) {
             resolved.getAllOf().forEach(sub -> collectDirectPropertiesAndRequired(sub, requiredNames, properties, visited));
@@ -2802,24 +2802,24 @@ public class OpenAPIModelGeneratorV2 {
     }
 
     private boolean hasEnumOrConstConflict(Map<String, Schema<?>> properties, JsonObject exampleObj) {
-        for (Map.Entry<String, Schema<?>> entry : properties.entrySet()) {
-            JsonElement val = exampleObj.get(entry.getKey());
-            if (val == null || !val.isJsonPrimitive()) {
-                continue;
-            }
-            Schema<?> prop = resolveSchemaRef(entry.getValue());
-            if (prop == null) {
-                continue;
-            }
-            if (prop.getConst() != null && !String.valueOf(prop.getConst()).equals(val.getAsString())) {
-                return true;
-            }
-            if (!CatsUtil.isEmpty(prop.getEnum())
-                    && prop.getEnum().stream().noneMatch(e -> e != null && String.valueOf(e).equals(val.getAsString()))) {
-                return true;
-            }
+        return properties.entrySet().stream()
+                .anyMatch(entry -> hasPropertyEnumOrConstConflict(entry.getKey(), entry.getValue(), exampleObj));
+    }
+
+    private boolean hasPropertyEnumOrConstConflict(String key, Schema<?> schema, JsonObject exampleObj) {
+        JsonElement val = exampleObj.get(key);
+        if (val == null || !val.isJsonPrimitive()) {
+            return false;
         }
-        return false;
+        Schema<?> prop = resolveSchemaRef(schema);
+        if (prop == null) {
+            return false;
+        }
+        if (prop.getConst() != null && !String.valueOf(prop.getConst()).equals(val.getAsString())) {
+            return true;
+        }
+        return !CatsUtil.isEmpty(prop.getEnum())
+                && prop.getEnum().stream().noneMatch(e -> e != null && String.valueOf(e).equals(val.getAsString()));
     }
 
     private boolean isReadOnlySchema(Schema<?> schema) {

@@ -6,6 +6,7 @@ import com.endava.cats.http.HttpMethod;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.util.CatsRandom;
 import io.quarkus.test.junit.QuarkusTest;
+import io.swagger.v3.oas.models.media.Discriminator;
 import io.swagger.v3.oas.models.media.Schema;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -85,5 +86,109 @@ class InputRepairPlannerTest {
         String repairedLit = InputRepairPlanner.applyDomainRepair("{\"dir\":\"BAD\"}", data, "dir",
                 new RepairHint(List.of("dir"), ValueDomain.ALLOWED_LITERAL, List.of("asc", "desc")), 1).orElseThrow();
         Assertions.assertThat(repairedLit).isEqualTo("{\"dir\":\"desc\"}");
+    }
+
+    @Test
+    void shouldHandleAllRepairDomainsAttemptLimitsAndImmutableFields() {
+        Schema<?> intSchema = new Schema<>().type("integer");
+        Schema<?> boolSchema = new Schema<>().type("boolean");
+        Schema<?> constSchema = new Schema<>().type("string")._const("FIXED");
+        Schema<?> singleEnum = new Schema<>().type("string")._enum(List.of("ONLY"));
+        Schema<?> tinyStr = new Schema<>().type("string").maxLength(0);
+        Schema<?> contradictoryLen = new Schema<>().type("string").minLength(5).maxLength(2);
+        Schema<?> root = new Schema<>().type("object").discriminator(new Discriminator().propertyName("kind"));
+        FuzzingData data = FuzzingData.builder()
+                .path("/orders")
+                .method(HttpMethod.POST)
+                .reqSchema(root)
+                .requestPropertyTypes(Map.of(
+                        "count", intSchema, "active", boolSchema, "fixed", constSchema,
+                        "single", singleEnum, "tiny", tinyStr, "badLen", contradictoryLen,
+                        "kind", new Schema<>().type("string")))
+                .parameterPropertyTypes(Map.of("flag", new Schema<>().type("string")))
+                .build();
+
+        Assertions.assertThat(InputRepairPlanner.applyDomainRepair("{\"fixed\":\"X\"}", data, "fixed",
+                new RepairHint(List.of("fixed"), ValueDomain.INTEGER, List.of()), 0)).isEmpty();
+        Assertions.assertThat(InputRepairPlanner.applyDomainRepair("{\"single\":\"X\"}", data, "single",
+                new RepairHint(List.of("single"), ValueDomain.INTEGER, List.of()), 0)).isEmpty();
+        Assertions.assertThat(InputRepairPlanner.applyDomainRepair("{\"kind\":\"A\"}", data, "kind",
+                new RepairHint(List.of("kind"), ValueDomain.INTEGER, List.of()), 0)).isEmpty();
+        Assertions.assertThat(InputRepairPlanner.applyDomainRepair("{\"tiny\":\"X\"}", data, "tiny",
+                new RepairHint(List.of("tiny"), ValueDomain.INTEGER, List.of()), 0)).isEmpty();
+        Assertions.assertThat(InputRepairPlanner.applyDomainRepair("{\"badLen\":\"X\"}", data, "badLen",
+                new RepairHint(List.of("badLen"), ValueDomain.INTEGER, List.of()), 0)).isEmpty();
+
+        Assertions.assertThat(InputRepairPlanner.applyDomainRepair("{\"count\":\"BAD\"}", data, "count",
+                new RepairHint(List.of("count"), ValueDomain.INTEGER, List.of()), 0)).contains("{\"count\":1}");
+        Assertions.assertThat(InputRepairPlanner.applyDomainRepair("{\"count\":\"BAD\"}", data, "count",
+                new RepairHint(List.of("count"), ValueDomain.INTEGER, List.of()), 1)).contains("{\"count\":0}");
+        Assertions.assertThat(InputRepairPlanner.applyDomainRepair("{\"count\":\"BAD\"}", data, "count",
+                new RepairHint(List.of("count"), ValueDomain.INTEGER, List.of()), 2)).isEmpty();
+
+        Assertions.assertThat(InputRepairPlanner.applyDomainRepair("{\"active\":\"BAD\"}", data, "active",
+                new RepairHint(List.of("active"), ValueDomain.BOOLEAN, List.of()), 0)).contains("{\"active\":true}");
+        Assertions.assertThat(InputRepairPlanner.applyDomainRepair("{\"active\":\"BAD\"}", data, "active",
+                new RepairHint(List.of("active"), ValueDomain.BOOLEAN, List.of()), 1)).contains("{\"active\":false}");
+        Assertions.assertThat(InputRepairPlanner.applyDomainRepair("{\"active\":\"BAD\"}", data, "active",
+                new RepairHint(List.of("active"), ValueDomain.BOOLEAN, List.of()), 2)).isEmpty();
+        Assertions.assertThat(InputRepairPlanner.applyDomainRepair("{\"flag\":\"BAD\"}", data, "flag",
+                new RepairHint(List.of("flag"), ValueDomain.BOOLEAN, List.of()), 0)).contains("{\"flag\":\"true\"}");
+
+        String expectedDateTime = LocalDate.now(ZoneOffset.UTC).plusDays(2) + "T10:15:30Z";
+        Assertions.assertThat(InputRepairPlanner.applyDomainRepair("{\"ts\":\"BAD\"}", data, "ts",
+                new RepairHint(List.of("ts"), ValueDomain.DATE_TIME, List.of()), 0))
+                .contains("{\"ts\":\"%s\"}".formatted(expectedDateTime));
+        Assertions.assertThat(InputRepairPlanner.applyDomainRepair("{\"ts\":\"BAD\"}", data, "ts",
+                new RepairHint(List.of("ts"), ValueDomain.DATE_TIME, List.of()), 1)).isEmpty();
+        Assertions.assertThat(InputRepairPlanner.applyDomainRepair("{\"d\":\"BAD\"}", data, "d",
+                new RepairHint(List.of("d"), ValueDomain.DATE, List.of()), 1)).isEmpty();
+        Assertions.assertThat(InputRepairPlanner.applyDomainRepair("{\"uid\":\"BAD\"}", data, "uid",
+                new RepairHint(List.of("uid"), ValueDomain.UUID, List.of()), 0)).isPresent();
+        Assertions.assertThat(InputRepairPlanner.applyDomainRepair("{\"uid\":\"BAD\"}", data, "uid",
+                new RepairHint(List.of("uid"), ValueDomain.UUID, List.of()), 1)).isEmpty();
+        Assertions.assertThat(InputRepairPlanner.applyDomainRepair("{\"x\":\"a\"}", data, "x",
+                new RepairHint(List.of("x"), ValueDomain.ALLOWED_LITERAL, List.of("a")), 0)).isEmpty();
+        Assertions.assertThat(InputRepairPlanner.applyDomainRepair("{\"x\":\"a\"}", data, "x",
+                new RepairHint(List.of("x"), ValueDomain.ALLOWED_LITERAL, List.of("b")), 5)).isEmpty();
+        Assertions.assertThat(InputRepairPlanner.applyDomainRepair("{\"x\":\"a\"}", data, "x",
+                new RepairHint(List.of("x"), ValueDomain.UNKNOWN, List.of()), 0)).isEmpty();
+    }
+
+    @Test
+    void shouldExtractNestedPrimitiveFieldsWithDepthAndCountCapsAndHandleEdgeSubsets() {
+        String nested = "{\"a\":{\"b\":{\"c\":{\"d\":{\"tooDeep\":\"x\"},\"ok\":\"v\"}}},\"top\":\"1\"}";
+        Map<String, String> extracted = InputRepairPlanner.extractSentPrimitiveFields(nested);
+        Assertions.assertThat(extracted).containsEntry("top", "1").containsEntry("a#b#c#ok", "v")
+                .doesNotContainKey("a#b#c#d#tooDeep");
+        Assertions.assertThat(InputRepairPlanner.extractSentPrimitiveFields("[1,2,3]")).isEmpty();
+
+        StringBuilder manyFields = new StringBuilder("{");
+        for (int i = 0; i < 45; i++) {
+            if (i > 0) {
+                manyFields.append(",");
+            }
+            manyFields.append("\"f").append(i).append("\":\"").append(i).append("\"");
+        }
+        manyFields.append("}");
+        Assertions.assertThat(InputRepairPlanner.extractSentPrimitiveFields(manyFields.toString())).hasSize(40);
+
+        FuzzingData schemaless = FuzzingData.builder().path("").method(HttpMethod.POST).build();
+        Assertions.assertThat(InputRepairPlanner.buildSimultaneousStringProjections("{\"a\":\"x\",\"b\":\"y\",\"n\":5}", schemaless))
+                .hasSize(2);
+        Assertions.assertThat(InputRepairPlanner.buildSimultaneousStringProjections("{\"a\":\"x\"}", schemaless)).isEmpty();
+        Assertions.assertThat(InputRepairPlanner.buildOptionalFieldDdminSubsets("[1,2]", schemaless)).isEmpty();
+        Assertions.assertThat(InputRepairPlanner.buildOptionalFieldDdminSubsets("{\"only\":1}", schemaless)).isEmpty();
+
+        FuzzingData withRequired = FuzzingData.builder()
+                .path("/items/{id}")
+                .method(HttpMethod.POST)
+                .allRequiredFields(List.of("req"))
+                .build();
+        List<String> subsets = InputRepairPlanner.buildOptionalFieldDdminSubsets(
+                "{\"id\":\"1\",\"req\":\"must\",\"opt1\":1,\"opt2\":2,\"opt3\":3,\"opt4\":4}", withRequired);
+        Assertions.assertThat(subsets)
+                .hasSize(2)
+                .allSatisfy(s -> Assertions.assertThat(s).contains("\"req\":\"must\"").contains("\"id\":\"1\""));
     }
 }

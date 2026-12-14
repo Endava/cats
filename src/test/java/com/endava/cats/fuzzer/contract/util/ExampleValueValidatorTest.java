@@ -11,6 +11,7 @@ import io.swagger.v3.oas.models.media.Schema;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 
@@ -93,10 +94,11 @@ class ExampleValueValidatorTest {
         JsonNode invalidConfig = Json.mapper().readTree("{\"version\":\"v1\",\"retries\":null,\"extra\":true,\"fourth\":1}");
         List<String> configProblems = validator.validate(invalidConfig, schemas.get("StrictConfig"), Direction.REQUEST, true);
 
-        Assertions.assertThat(configProblems).anySatisfy(p -> Assertions.assertThat(p).contains("more than maxProperties 3"));
-        Assertions.assertThat(configProblems).anySatisfy(p -> Assertions.assertThat(p).contains("'version' \"v1\" does not match const 'v2'"));
-        Assertions.assertThat(configProblems).anySatisfy(p -> Assertions.assertThat(p).contains("'retries' is null but schema is not nullable"));
-        Assertions.assertThat(configProblems).anySatisfy(p -> Assertions.assertThat(p).contains("property 'extra' is not allowed"));
+        Assertions.assertThat(configProblems)
+                .anySatisfy(p -> Assertions.assertThat(p).contains("more than maxProperties 3"))
+                .anySatisfy(p -> Assertions.assertThat(p).contains("'version' \"v1\" does not match const 'v2'"))
+                .anySatisfy(p -> Assertions.assertThat(p).contains("'retries' is null but schema is not nullable"))
+                .anySatisfy(p -> Assertions.assertThat(p).contains("property 'extra' is not allowed"));
 
         JsonNode validConfig = Json.mapper().readTree("{\"version\":\"v2\",\"label\":null}");
         Assertions.assertThat(validator.validate(validConfig, schemas.get("StrictConfig"), Direction.REQUEST, true)).isEmpty();
@@ -279,5 +281,149 @@ class ExampleValueValidatorTest {
         Schema<?> falseSchema = new Schema<>().booleanSchemaValue(false);
         Assertions.assertThat(validator.validate(numFive, falseSchema, Direction.REQUEST, true))
                 .containsExactly("value is disallowed by boolean false schema");
+        Schema<?> trueSchema = new Schema<>().booleanSchemaValue(true);
+        Assertions.assertThat(validator.validate(numFive, trueSchema, Direction.REQUEST, true)).isEmpty();
+        Assertions.assertThat(validator.validate(null, trueSchema, Direction.REQUEST, true)).isEmpty();
+        Assertions.assertThat(validator.validate(numFive, null, Direction.REQUEST, true)).isEmpty();
+    }
+
+    @Test
+    @SuppressWarnings("rawtypes")
+    void shouldValidateExplicitDiscriminatorMappingConstPropertyNumericArrayStringAndNullability() throws Exception {
+        String spec = """
+                openapi: 3.1.0
+                info: { title: Full Validator API, version: "1.0" }
+                paths: {}
+                components:
+                  schemas:
+                    CardPay:
+                      type: object
+                      required: [kind, last4]
+                      properties:
+                        kind: { type: string, const: card }
+                        last4: { type: string, minLength: 4, maxLength: 4, pattern: '^[0-9]{4}$' }
+                    BankPay:
+                      type: object
+                      required: [kind, iban]
+                      properties:
+                        kind: { type: string, enum: [bank] }
+                        iban: { type: string }
+                    MappedUnion:
+                      oneOf:
+                        - $ref: '#/components/schemas/CardPay'
+                        - $ref: '#/components/schemas/BankPay'
+                        - type: "null"
+                      discriminator:
+                        propertyName: kind
+                        mapping:
+                          card: '#/components/schemas/CardPay'
+                          bank: '#/components/schemas/BankPay'
+                    ConstUnion:
+                      oneOf:
+                        - $ref: '#/components/schemas/CardPay'
+                        - $ref: '#/components/schemas/BankPay'
+                      discriminator:
+                        propertyName: kind
+                    AmbiguousOneOf:
+                      oneOf:
+                        - type: integer
+                          minimum: 0
+                        - type: number
+                          maximum: 100
+                    BoundedTypes:
+                      type: object
+                      minProperties: 2
+                      properties:
+                        n:
+                          type: number
+                          exclusiveMinimum: 10
+                          exclusiveMaximum: 20
+                          multipleOf: 2.5
+                        i:
+                          type: integer
+                          minimum: 0
+                          exclusiveMinimum: true
+                          maximum: 10
+                          exclusiveMaximum: true
+                        tags:
+                          type: array
+                          minItems: 2
+                          maxItems: 3
+                          uniqueItems: true
+                          items: { type: string }
+                        email:
+                          type: string
+                          format: email
+                        secret:
+                          type: string
+                          writeOnly: true
+                        id:
+                          type: string
+                          readOnly: true
+                      required: [id, secret]
+                    NullableByEnum:
+                      type: string
+                      enum: [A, null]
+                    NullableByOneOf:
+                      oneOf:
+                        - type: string
+                        - type: "null"
+                """;
+        OpenAPI openAPI = new OpenAPIParser().readContents(spec, null, null).getOpenAPI();
+        Map<String, Schema> schemas = OpenApiUtils.getComponentSchemas(openAPI);
+        ExampleValueValidator validator = new ExampleValueValidator(schemas);
+
+        Assertions.assertThat(validator.validate(Json.mapper().readTree("{\"kind\":\"card\",\"last4\":\"1234\"}"),
+                schemas.get("MappedUnion"), Direction.REQUEST, true)).isEmpty();
+        Assertions.assertThat(validator.validate(Json.mapper().readTree("{\"kind\":\"crypto\"}"),
+                schemas.get("MappedUnion"), Direction.REQUEST, true))
+                .anySatisfy(p -> Assertions.assertThat(p).contains("does not match any variant"));
+        Assertions.assertThat(validator.validate(Json.mapper().readTree("null"),
+                schemas.get("MappedUnion"), Direction.REQUEST, true)).isEmpty();
+
+        Assertions.assertThat(validator.validate(Json.mapper().readTree("{\"kind\":\"bank\",\"iban\":\"DE123\"}"),
+                schemas.get("ConstUnion"), Direction.REQUEST, true)).isEmpty();
+        Assertions.assertThat(validator.validate(Json.mapper().readTree("{\"kind\":\"card\",\"last4\":\"12\"}"),
+                schemas.get("ConstUnion"), Direction.REQUEST, true))
+                .anySatisfy(p -> Assertions.assertThat(p).contains("less than minLength 4"));
+
+        Assertions.assertThat(validator.validate(Json.mapper().readTree("5"),
+                schemas.get("AmbiguousOneOf"), Direction.REQUEST, true)).isEmpty();
+        Assertions.assertThat(validator.validate(Json.mapper().readTree("\"not-a-number\""),
+                schemas.get("AmbiguousOneOf"), Direction.REQUEST, true))
+                .anySatisfy(p -> Assertions.assertThat(p).contains("does not match any oneOf variant"));
+
+        JsonNode badBounded = Json.mapper().readTree(
+                "{\"n\":10,\"tags\":[\"a\",\"a\",\"b\",\"c\"]}");
+        List<String> boundedProblems = validator.validate(badBounded, schemas.get("BoundedTypes"), Direction.SCHEMA, true);
+        Assertions.assertThat(boundedProblems)
+                .anySatisfy(p -> Assertions.assertThat(p).contains("exclusiveMinimum 10"))
+                .anySatisfy(p -> Assertions.assertThat(p).contains("more than maxItems 3"))
+                .anySatisfy(p -> Assertions.assertThat(p).contains("duplicate items"));
+
+        JsonNode underBounded = Json.mapper().readTree("{\"n\":20,\"tags\":[\"only\"]}");
+        List<String> underProblems = validator.validate(underBounded, schemas.get("BoundedTypes"), Direction.RESPONSE, true);
+        Assertions.assertThat(underProblems)
+                .anySatisfy(p -> Assertions.assertThat(p).contains("exclusiveMaximum 20"))
+                .anySatisfy(p -> Assertions.assertThat(p).contains("less than minItems 2"))
+                .anySatisfy(p -> Assertions.assertThat(p).contains("missing required property 'id'"));
+
+        Schema<?> oas30Exclusive = new Schema<>().type("integer")
+                .minimum(BigDecimal.ZERO).exclusiveMinimum(true)
+                .maximum(BigDecimal.TEN).exclusiveMaximum(true);
+        Assertions.assertThat(validator.validate(Json.mapper().readTree("0"), oas30Exclusive, Direction.REQUEST, true))
+                .anySatisfy(p -> Assertions.assertThat(p).contains("exclusive minimum 0"));
+        Assertions.assertThat(validator.validate(Json.mapper().readTree("10"), oas30Exclusive, Direction.REQUEST, true))
+                .anySatisfy(p -> Assertions.assertThat(p).contains("exclusive maximum 10"));
+
+        Assertions.assertThat(validator.validate(Json.mapper().readTree("{\"n\":11.1}"),
+                schemas.get("BoundedTypes"), Direction.SCHEMA, true))
+                .anySatisfy(p -> Assertions.assertThat(p).contains("not a multiple of 2.5"))
+                .anySatisfy(p -> Assertions.assertThat(p).contains("minProperties 2"));
+
+        Assertions.assertThat(validator.validate(Json.mapper().readTree("null"),
+                schemas.get("NullableByEnum"), Direction.REQUEST, true)).isEmpty();
+        Assertions.assertThat(validator.validate(Json.mapper().readTree("null"),
+                schemas.get("NullableByOneOf"), Direction.REQUEST, true)).isEmpty();
     }
 }

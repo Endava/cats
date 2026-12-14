@@ -13,7 +13,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -32,7 +31,7 @@ class RawOpenApiLoaderTest {
     })
     void shouldDetectSpecVersionsFromContent(String version, boolean is30, boolean is31Plus, boolean is20) {
         String key = version.startsWith("2.") ? "swagger" : "openapi";
-        String yaml = "%s: \"%s\"\npaths: {}\n".formatted(key, version);
+        String yaml = "%s: \"%s\"%npaths: {}%n".formatted(key, version);
 
         RawOpenApiDocument doc = RawOpenApiLoader.loadFromContent(yaml).orElseThrow();
 
@@ -225,9 +224,123 @@ class RawOpenApiLoaderTest {
     }
 
     @Test
-    void shouldReturnEmptyForRemoteOrMissingContract() {
-        assertThat(RawOpenApiLoader.load("https://example.com/openapi.yaml")).isEqualTo(Optional.empty());
-        assertThat(RawOpenApiLoader.load(tempDir.resolve("nope.yaml").toString())).isEqualTo(Optional.empty());
-        assertThat(RawOpenApiLoader.loadFromContent("   ")).isEqualTo(Optional.empty());
+    void shouldReturnEmptyForRemoteOrMissingContract() throws IOException {
+        assertThat(RawOpenApiLoader.load(null)).isEmpty();
+        assertThat(RawOpenApiLoader.load("   ")).isEmpty();
+        assertThat(RawOpenApiLoader.load("https://example.com/openapi.yaml")).isEmpty();
+        assertThat(RawOpenApiLoader.load("http://example.com/openapi.yaml")).isEmpty();
+        assertThat(RawOpenApiLoader.load(tempDir.resolve("nope.yaml").toString())).isEmpty();
+        assertThat(RawOpenApiLoader.load(tempDir.toString())).isEmpty();
+        assertThat(RawOpenApiLoader.loadFromContent("   ")).isEmpty();
+        assertThat(RawOpenApiLoader.loadFromContent("[1, 2, 3]")).isEmpty();
+        assertThat(RawOpenApiLoader.loadFromContent("{invalid json")).isEmpty();
+
+        Path arrayFile = tempDir.resolve("array.json");
+        Files.writeString(arrayFile, "[1, 2]", StandardCharsets.UTF_8);
+        assertThat(RawOpenApiLoader.load(arrayFile.toString())).isEmpty();
+
+        Path badJson = tempDir.resolve("bad.json");
+        Files.writeString(badJson, "{not-json", StandardCharsets.UTF_8);
+        assertThat(RawOpenApiLoader.load(badJson.toString())).isEmpty();
+    }
+
+    @Test
+    void shouldLoadJsonSpecWithOverlaysAndHandleMissingOrUnparseableExternalRefs() throws IOException {
+        Path brokenExt = tempDir.resolve("broken.yaml");
+        Files.writeString(brokenExt, ":\n  - : [bad", StandardCharsets.UTF_8);
+
+        Path jsonRoot = tempDir.resolve("spec.json");
+        Files.writeString(jsonRoot, """
+                {
+                  "openapi": "3.1.0",
+                  "paths": {},
+                  "components": {
+                    "schemas": {
+                      "A": {"$ref": "./missing.yaml#/X"},
+                      "B": {"$ref": "./broken.yaml#/Y"},
+                      "C": {"$ref": "https://example.com/ext.yaml#/Z"},
+                      "D": {"$ref": "urn:example:schema"},
+                      "E": {"$ref": "#/components/schemas/F"},
+                      "F": {"type": "string"}
+                    }
+                  }
+                }
+                """, StandardCharsets.UTF_8);
+
+        Path overlay = tempDir.resolve("overlay.yaml");
+        Files.writeString(overlay, """
+                overlay: 1.0.0
+                info:
+                  title: Add info
+                  version: 1.0.0
+                actions:
+                  - target: $.info
+                    update:
+                      title: Patched
+                """, StandardCharsets.UTF_8);
+
+        RawOpenApiDocument doc = RawOpenApiLoader.load(jsonRoot.toString(), List.of(overlay.toFile())).orElseThrow();
+        assertThat(doc.isOpenApi31OrHigher()).isTrue();
+        assertThat(doc.missingFiles()).contains(tempDir.resolve("missing.yaml").toAbsolutePath().normalize(),
+                brokenExt.toAbsolutePath().normalize());
+        assertThat(doc.resolveRef(jsonRoot, "./missing.yaml#/X").isBroken()).isTrue();
+        assertThat(doc.resolveRef(jsonRoot, "./broken.yaml#/Y").status()).isEqualTo(RefResolution.Status.MISSING_FILE);
+        assertThat(doc.resolveRef(jsonRoot, "https://example.com/ext.yaml#/Z").status()).isEqualTo(RefResolution.Status.UNSUPPORTED_URI);
+        assertThat(doc.resolveRef(jsonRoot, "urn:example:schema").status()).isEqualTo(RefResolution.Status.UNSUPPORTED_URI);
+        assertThat(doc.resolveRef(jsonRoot, "urn:example:schema").isBroken()).isFalse();
+        assertThat(doc.resolveRef(jsonRoot, "  ").status()).isEqualTo(RefResolution.Status.MISSING_POINTER);
+        assertThat(doc.resolveRef(jsonRoot, null).isBroken()).isTrue();
+        assertThat(doc.resolveRef(jsonRoot, "#/components/schemas/F").isBroken()).isFalse();
+
+        RawOpenApiDocument fallbackDoc = RawOpenApiLoader.load(jsonRoot.toString(), List.of(tempDir.resolve("no-overlay.yaml").toFile())).orElseThrow();
+        assertThat(fallbackDoc.openApiVersion()).isEqualTo("3.1.0");
+    }
+
+    @Test
+    void shouldResolvePointersDisplayPathsSampleValuesAndNodeLocations() {
+        RawOpenApiDocument memDoc = RawOpenApiLoader.loadFromContent("""
+                {
+                  "items": [{"name": "first"}],
+                  "a~b": {"c/d": "escaped"},
+                  "scalar": 42
+                }
+                """).orElseThrow();
+
+        assertThat(memDoc.isOpenApi30()).isFalse();
+        assertThat(memDoc.isOpenApi31OrHigher()).isFalse();
+        assertThat(memDoc.isSwagger20()).isFalse();
+        assertThat(memDoc.displayPath(null)).isEmpty();
+        assertThat(memDoc.displayPath(Path.of("other.yaml"))).isEmpty();
+        assertThat(memDoc.resolveRef(null, "#/items/0/name").targetNode().asText()).isEqualTo("first");
+        assertThat(memDoc.resolveRef(null, "#/items/99").status()).isEqualTo(RefResolution.Status.MISSING_POINTER);
+        assertThat(memDoc.resolveRef(null, "#/items/abc").status()).isEqualTo(RefResolution.Status.MISSING_POINTER);
+        assertThat(memDoc.resolveRef(null, "#/scalar/nested").status()).isEqualTo(RefResolution.Status.MISSING_POINTER);
+        assertThat(memDoc.resolveRef(null, "#/a~0b/c~1d").targetNode().asText()).isEqualTo("escaped");
+        assertThat(memDoc.resolveRef(null, "#invalid").status()).isEqualTo(RefResolution.Status.MISSING_POINTER);
+        assertThat(memDoc.resolveRef(null, "./rel.yaml#/X").status()).isEqualTo(RefResolution.Status.UNSUPPORTED_URI);
+        assertThat(RawOpenApiDocument.resolvePointer(null, "/a")).isNull();
+        assertThat(RawOpenApiDocument.resolvePointer(memDoc.root(), "")).isSameAs(memDoc.root());
+        assertThat(RawOpenApiDocument.resolvePointer(memDoc.root(), "/")).isSameAs(memDoc.root());
+        assertThat(RawOpenApiDocument.decodeUriPart(null)).isNull();
+        assertThat(RawOpenApiDocument.decodeUriPart("%ZZbad")).isEqualTo("%ZZbad");
+
+        assertThat(RawOpenApiDocument.isInsideSampleValue(null)).isFalse();
+        assertThat(RawOpenApiDocument.isInsideSampleValue("")).isFalse();
+        assertThat(RawOpenApiDocument.isInsideSampleValue("/components/schemas/Pet/example")).isTrue();
+        assertThat(RawOpenApiDocument.isInsideSampleValue("/components/schemas/Pet/default")).isTrue();
+        assertThat(RawOpenApiDocument.isInsideSampleValue("/components/examples/Sample/value")).isTrue();
+        assertThat(RawOpenApiDocument.isInsideSampleValue("/components/schemas/Pet/properties/example")).isFalse();
+
+        assertThat(new RawNodeLocation(null, null, null).formatted()).isEqualTo("#");
+        assertThat(new RawNodeLocation(null, "", "/paths").formatted()).isEqualTo("#/paths");
+        assertThat(new RawNodeLocation(null, "sub.yaml", "/a").formatted()).isEqualTo("sub.yaml#/a");
+
+        RawOpenApiDocument withNullMaps = new RawOpenApiDocument(tempDir.resolve("root.yaml"), memDoc.root(), null, null, null);
+        assertThat(withNullMaps.displayPath(tempDir.resolve("root.yaml"))).isEqualTo("root.yaml");
+        assertThat(withNullMaps.displayPath(tempDir.resolve("sub/part.yaml"))).isEqualTo("sub/part.yaml");
+        assertThat(withNullMaps.displayPath(Path.of("/completely/elsewhere/ext.yaml"))).isEqualTo("ext.yaml");
+        List<String> walked = new ArrayList<>();
+        withNullMaps.walkObjects((loc, _) -> walked.add(loc.formatted()));
+        assertThat(walked).contains("#", "#/items/0", "#/a~0b");
     }
 }

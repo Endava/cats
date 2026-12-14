@@ -16,11 +16,12 @@ final class ErrorResponseHintExtractor {
     private static final int MIN_ECHOED_VALUE_LENGTH = 3;
     private static final int MIN_FIELD_NAME_LENGTH = 2;
     private static final int MAX_EXTRACTED_LITERALS = 3;
-    private static final Pattern NUMBER_CUE = Pattern.compile(
-            "(?i)(numberformatexception|floatingdecimal|parseint|parselong|parsedouble|parsefloat"
-                    + "|not a valid.*(number|integer|long|double|float|decimal)"
-                    + "|cannot deserialize.*(integer|long|double|float|bigdecimal|biginteger|number)"
-                    + "|must be (a |an )?(number|integer|numeric)|expected (a |an )?(number|integer|numeric))");
+    private static final List<String> NUMBER_KEYWORDS = List.of(
+            "numberformatexception", "floatingdecimal", "parseint", "parselong", "parsedouble", "parsefloat");
+    private static final List<Pattern> NUMBER_CUES = List.of(
+            Pattern.compile("(?i)not a valid.*(?:number|integer|long|double|float|decimal)"),
+            Pattern.compile("(?i)cannot deserialize.*(?:integer|long|double|float|bigdecimal|biginteger|number)"),
+            Pattern.compile("(?i)(?:must be|expected) (?:an? )?(?:number|integer|numeric)"));
     private static final Pattern DATE_TIME_CUE = Pattern.compile(
             "(?i)(datetimeparseexception|localdatetime|offsetdatetime|zoneddatetime|instant|iso[- ]?8601)");
     private static final Pattern DATE_CUE = Pattern.compile(
@@ -125,7 +126,7 @@ final class ErrorResponseHintExtractor {
         if (!literals.isEmpty()) {
             return ValueDomain.ALLOWED_LITERAL;
         }
-        if (NUMBER_CUE.matcher(body).find()) {
+        if (matchesNumberCue(body)) {
             return ValueDomain.INTEGER;
         }
         if (DATE_TIME_CUE.matcher(body).find()) {
@@ -143,6 +144,12 @@ final class ErrorResponseHintExtractor {
         return ValueDomain.UNKNOWN;
     }
 
+    private static boolean matchesNumberCue(String body) {
+        String lowerBody = body.toLowerCase(Locale.ROOT);
+        return NUMBER_KEYWORDS.stream().anyMatch(lowerBody::contains)
+                || NUMBER_CUES.stream().anyMatch(pattern -> pattern.matcher(body).find());
+    }
+
     private static List<String> extractAllowedLiterals(String body) {
         Matcher matcher = ALLOWED_LIST_CUE.matcher(body);
         if (!matcher.find()) {
@@ -150,7 +157,7 @@ final class ErrorResponseHintExtractor {
         }
         List<String> result = new ArrayList<>();
         for (String raw : matcher.group(1).split(",")) {
-            String cleaned = raw.trim().replaceAll("^['\"]|['\"]$", "");
+            String cleaned = raw.trim().replaceAll("(^['\"])|(['\"]$)", "");
             if (SAFE_LITERAL.matcher(cleaned).matches() && !result.contains(cleaned)) {
                 result.add(cleaned);
                 if (result.size() >= MAX_EXTRACTED_LITERALS) {

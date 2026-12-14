@@ -136,7 +136,7 @@ class InsertRandomValuesInBodyFuzzerTest {
     }
 
     private static void assertAllStrictlyInvalidAndMarkedNotValidJson(List<ServiceData> sentCalls) {
-        Assertions.assertThat(sentCalls).allSatisfy(sent -> {
+        Assertions.assertThat(sentCalls).isNotEmpty().allSatisfy(sent -> {
             Assertions.assertThat(sent.isValidJson()).isFalse();
             Assertions.assertThat(sent.isReplaceRefData()).isFalse();
             Assertions.assertThatThrownBy(() -> STRICT_JSON.readTree(sent.getPayload()))

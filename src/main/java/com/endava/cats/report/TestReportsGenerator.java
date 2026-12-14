@@ -16,6 +16,7 @@ import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -27,7 +28,8 @@ import java.util.stream.Collectors;
 public class TestReportsGenerator {
     private final Map<ReportingArguments.ReportFormat, TestCaseExporter> exportersByFormat;
     private final ReportingArguments reportingArguments;
-    private volatile ReportCleanupProgressObserver cleanupProgressObserver = ReportCleanupProgressObserver.NOOP;
+    private final AtomicReference<ReportCleanupProgressObserver> cleanupProgressObserver =
+            new AtomicReference<>(ReportCleanupProgressObserver.NOOP);
 
     /**
      * Constructs a new TestReportsGenerator with the specified test case exporters and reporting arguments.
@@ -77,7 +79,7 @@ public class TestReportsGenerator {
      * @param observer progress observer, or {@code null} to disable notifications
      */
     public void setCleanupProgressObserver(ReportCleanupProgressObserver observer) {
-        this.cleanupProgressObserver = observer != null ? observer : ReportCleanupProgressObserver.NOOP;
+        this.cleanupProgressObserver.set(observer != null ? observer : ReportCleanupProgressObserver.NOOP);
     }
 
     /**
@@ -88,15 +90,16 @@ public class TestReportsGenerator {
      */
     public void initPath(String folder) throws IOException {
         reportingArguments.resetSensitiveData();
+        ReportCleanupProgressObserver observer = cleanupProgressObserver.get();
         List<TestCaseExporter> currentExporters = resolveSelectedExporters();
         TestCaseExporter currentPrimary = currentExporters.getFirst();
-        currentPrimary.initPath(folder, cleanupProgressObserver);
+        currentPrimary.initPath(folder, observer);
         for (TestCaseExporter exporter : currentExporters) {
             if (exporter != currentPrimary) {
                 if (currentPrimary.getReportingPath() != null) {
                     exporter.shareReportingPath(currentPrimary.getReportingPath(), currentPrimary.getT0());
                 } else {
-                    exporter.initPath(folder, cleanupProgressObserver);
+                    exporter.initPath(folder, observer);
                 }
             }
         }
@@ -106,7 +109,7 @@ public class TestReportsGenerator {
      * Waits for any asynchronous background report directory cleanup to finish before session exit.
      */
     public void awaitPendingCleanup() {
-        resolvePrimaryExporter().awaitPendingCleanup(cleanupProgressObserver);
+        resolvePrimaryExporter().awaitPendingCleanup(cleanupProgressObserver.get());
     }
 
     /**

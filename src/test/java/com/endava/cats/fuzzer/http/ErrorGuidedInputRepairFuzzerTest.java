@@ -135,4 +135,88 @@ class ErrorGuidedInputRepairFuzzerTest {
         Assertions.assertThat(fuzzer.skipForHttpMethods())
                 .containsExactly(HttpMethod.DELETE, HttpMethod.HEAD, HttpMethod.TRACE, HttpMethod.OPTIONS);
     }
+
+    @Test
+    void shouldSkipNonJsonObjectAndStopEarlyWhenInitialProbeReturnsNullOr2xx() {
+        fuzzer.fuzz(FuzzingData.builder().path("/arr").contractPath("/arr").method(HttpMethod.POST).payload("[1,2]").build());
+        fuzzer.fuzz(FuzzingData.builder().path("/bad").contractPath("/bad").method(HttpMethod.POST).payload("not-json").build());
+        Mockito.verifyNoInteractions(simpleExecutor);
+
+        ErrorGuidedInputRepairFuzzer noPoolFuzzer = new ErrorGuidedInputRepairFuzzer(simpleExecutor, testCaseListener, null);
+        Mockito.doAnswer(inv -> {
+            SimpleExecutorContext ctx = inv.getArgument(0);
+            ctx.getResponseProcessor().accept(null, ctx.getFuzzingData());
+            return null;
+        }).when(simpleExecutor).execute(Mockito.any());
+        noPoolFuzzer.fuzz(FuzzingData.builder().path("/null").contractPath("/null").method(HttpMethod.POST).payload("{\"a\":\"x\"}").build());
+        Mockito.verify(simpleExecutor, Mockito.times(1)).execute(Mockito.any());
+
+        Mockito.reset(simpleExecutor);
+        Mockito.doAnswer(inv -> {
+            SimpleExecutorContext ctx = inv.getArgument(0);
+            ctx.getResponseProcessor().accept(CatsResponse.builder().responseCode(200).body("{}").build(), ctx.getFuzzingData());
+            return null;
+        }).when(simpleExecutor).execute(Mockito.any());
+        noPoolFuzzer.fuzz(FuzzingData.builder().path("/ok").contractPath("/ok").method(HttpMethod.POST).payload("{\"a\":\"x\",\"b\":\"y\"}").build());
+        Mockito.verify(simpleExecutor, Mockito.times(1)).execute(Mockito.any());
+    }
+
+    @Test
+    void shouldRecoverViaSimultaneousStringProjectionAndHandleNonProgressingHillClimb() {
+        List<String> sentPayloads = new ArrayList<>();
+        Mockito.doAnswer(inv -> {
+            SimpleExecutorContext ctx = inv.getArgument(0);
+            String payload = ctx.getPayload();
+            sentPayloads.add(payload);
+            CatsResponse response = payload.contains("\"a\":\"1\"") && payload.contains("\"b\":\"1\"")
+                    ? CatsResponse.builder().responseCode(200).body("{\"ok\":true}").build()
+                    : CatsResponse.builder().responseCode(400).body("NumberFormatException on field a").build();
+            ctx.getResponseProcessor().accept(response, ctx.getFuzzingData());
+            return null;
+        }).when(simpleExecutor).execute(Mockito.any());
+
+        Schema<?> str = new Schema<>().type("string");
+        FuzzingData data = FuzzingData.builder()
+                .path("/calc").contractPath("/calc").method(HttpMethod.POST)
+                .payload("{\"a\":\"AAA\",\"b\":\"BBB\"}")
+                .requestPropertyTypes(Map.of("a", str, "b", str))
+                .build();
+
+        fuzzer.fuzz(data);
+
+        Assertions.assertThat(sentPayloads).anyMatch(p -> p.contains("\"a\":\"1\"") && p.contains("\"b\":\"1\""));
+        Mockito.verify(testCaseListener).reportResultInfo(
+                Mockito.any(), Mockito.any(), Mockito.contains("recovered"), Mockito.eq("200"));
+    }
+
+    @Test
+    void shouldProgressWhenErrorSignatureMatchesButBlamedFieldChanges() {
+        List<String> sentPayloads = new ArrayList<>();
+        Mockito.doAnswer(inv -> {
+            SimpleExecutorContext ctx = inv.getArgument(0);
+            String payload = ctx.getPayload();
+            sentPayloads.add(payload);
+            CatsResponse response;
+            if (payload.contains("\"first\":\"BAD1\"")) {
+                response = CatsResponse.builder().responseCode(400).body("Invalid integer for first").build();
+            } else if (payload.contains("\"second\":\"BAD2\"")) {
+                response = CatsResponse.builder().responseCode(400).body("Invalid integer for second").build();
+            } else {
+                response = CatsResponse.builder().responseCode(200).body("{}").build();
+            }
+            ctx.getResponseProcessor().accept(response, ctx.getFuzzingData());
+            return null;
+        }).when(simpleExecutor).execute(Mockito.any());
+
+        Schema<?> str = new Schema<>().type("string");
+        FuzzingData data = FuzzingData.builder()
+                .path("/pair").contractPath("/pair").method(HttpMethod.POST)
+                .payload("{\"first\":\"BAD1\",\"second\":\"BAD2\"}")
+                .requestPropertyTypes(Map.of("first", str, "second", str))
+                .build();
+
+        fuzzer.fuzz(data);
+
+        Assertions.assertThat(sentPayloads).contains("{\"first\":\"1\",\"second\":\"1\"}");
+    }
 }

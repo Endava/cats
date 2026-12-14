@@ -233,12 +233,10 @@ public record RawOpenApiDocument(
     private static void appendEscapedToken(StringBuilder sb, String token) {
         for (int i = 0; i < token.length(); i++) {
             char c = token.charAt(i);
-            if (c == '~') {
-                sb.append("~0");
-            } else if (c == '/') {
-                sb.append("~1");
-            } else {
-                sb.append(c);
+            switch (c) {
+                case '~' -> sb.append("~0");
+                case '/' -> sb.append("~1");
+                default -> sb.append(c);
             }
         }
     }

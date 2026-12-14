@@ -158,13 +158,13 @@ public class ApiArguments {
      * @return {@code 0} when redirects are disabled; otherwise the positive hop limit
      */
     public int getEffectiveMaxRedirects() {
-        if (Boolean.FALSE.equals(followRedirects)) {
-            return 0;
+        if (followRedirects != null) {
+            if (!followRedirects) {
+                return 0;
+            }
+            return maxRedirects != null ? Math.max(0, maxRedirects) : DEFAULT_MAX_REDIRECTS;
         }
-        if (maxRedirects != null) {
-            return Math.max(0, maxRedirects);
-        }
-        return Boolean.TRUE.equals(followRedirects) ? DEFAULT_MAX_REDIRECTS : 0;
+        return maxRedirects != null ? Math.max(0, maxRedirects) : 0;
     }
 
     /**

@@ -66,4 +66,14 @@ class CommandCanaryTest {
         Assertions.assertThat(CommandCanary.matchesConfirmation(evaluated, confirmPayload)).isTrue();
         Assertions.assertThat(CommandCanary.matchesConfirmation(stalePrimaryOnly, confirmPayload)).isFalse();
     }
+
+    @Test
+    void shouldHandleNullOrIncompletePayloadsAndEmptyResponses() {
+        Assertions.assertThat(CommandCanary.isPrimaryCanaryPayload(null)).isFalse();
+        Assertions.assertThat(CommandCanary.isPrimaryCanaryPayload(Integer.toString(CommandCanary.PRIMARY_LEFT))).isFalse();
+        Assertions.assertThat(CommandCanary.isPrimaryCanaryPayload("plain text")).isFalse();
+        Assertions.assertThat(CommandCanary.containsPrimaryProduct(null)).isFalse();
+        Assertions.assertThat(CommandCanary.containsPrimaryProduct(CatsResponse.builder().responseCode(200).body(null).build())).isFalse();
+        Assertions.assertThat(CommandCanary.containsPrimaryProduct(CatsResponse.builder().responseCode(200).body("").build())).isFalse();
+    }
 }

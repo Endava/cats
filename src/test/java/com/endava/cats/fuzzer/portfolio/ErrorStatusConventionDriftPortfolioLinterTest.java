@@ -65,6 +65,22 @@ class ErrorStatusConventionDriftPortfolioLinterTest {
         Assertions.assertThat(linter.description()).contains("400 vs 422");
     }
 
+    @Test
+    void shouldHandle422OnlyDefault5xxEmptyAndNullContracts() {
+        PortfolioContext ctx = new PortfolioContext(List.of(
+                contract("svc-422", List.of("422", "500"), "application/problem+json"),
+                contract("svc-default", List.of("200", "default"), "application/json"),
+                new LoadedContract("svc-empty", Path.of("empty.yaml"), new OpenAPI(), "3.0.3"),
+                new LoadedContract("svc-null", Path.of("null.yaml"), null, "3.0.3")), List.of());
+
+        linter.lint(ctx);
+
+        Mockito.verify(testCaseListener).reportResultWarn(Mockito.any(), Mockito.any(),
+                Mockito.eq("Error status code or error media type convention drift detected across portfolio"),
+                Mockito.argThat((String msg) -> msg.contains("application/problem+json")
+                        && msg.contains("application/json")));
+    }
+
     private static LoadedContract contract(String name, List<String> codes, String mediaType) {
         ApiResponses responses = new ApiResponses();
         for (String code : codes) {

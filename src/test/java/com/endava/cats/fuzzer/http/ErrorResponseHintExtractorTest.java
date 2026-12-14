@@ -58,5 +58,27 @@ class ErrorResponseHintExtractorTest {
         Assertions.assertThat(ErrorResponseHintExtractor.extract("", Map.of("a", "foo")).isActionable()).isFalse();
         Assertions.assertThat(ErrorResponseHintExtractor.extract("Bad Request", Map.of("a", "foo")).isActionable()).isFalse();
         Assertions.assertThat(ErrorResponseHintExtractor.extract("NumberFormatException", Map.of()).isActionable()).isFalse();
+        Assertions.assertThat(ErrorResponseHintExtractor.extract("NumberFormatException", null).isActionable()).isFalse();
+    }
+
+    @Test
+    void shouldHandleNestedFieldPathsWordBoundariesRegexNumberCuesAndLiteralCaps() {
+        RepairHint nested = ErrorResponseHintExtractor.extract(
+                "Field count must be an integer, not 'xyz'",
+                Map.of("meta#count", "ab", "x", "ab"));
+        Assertions.assertThat(nested.blamedFields()).containsExactly("meta#count");
+        Assertions.assertThat(nested.domain()).isEqualTo(ValueDomain.INTEGER);
+
+        RepairHint partialWord = ErrorResponseHintExtractor.extract(
+                "Cannot reorder items: expected a number",
+                Map.of("order", "x"));
+        Assertions.assertThat(partialWord.blamedFields()).isEmpty();
+        Assertions.assertThat(partialWord.isActionable()).isFalse();
+
+        RepairHint capped = ErrorResponseHintExtractor.extract(
+                "Invalid status: allowed values: ['A', \"B\", 'A', 'bad value!', 'C', 'D']",
+                Map.of("status", "ZZZ"));
+        Assertions.assertThat(capped.allowedLiterals()).containsExactly("A", "B", "C");
+        Assertions.assertThat(capped.domain()).isEqualTo(ValueDomain.ALLOWED_LITERAL);
     }
 }
