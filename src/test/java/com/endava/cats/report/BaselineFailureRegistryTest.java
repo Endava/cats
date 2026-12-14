@@ -10,6 +10,7 @@ import com.endava.cats.report.problem.ProblemCatalog;
 import com.endava.cats.report.problem.ResponseSchemaNames;
 import com.endava.cats.report.wfc.WfcFaultClassifier;
 import com.endava.cats.util.KeyValuePair;
+import com.google.gson.JsonParser;
 import io.quarkus.test.junit.QuarkusTest;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -210,6 +211,47 @@ class BaselineFailureRegistryTest {
 
         Assertions.assertThat(WfcFaultClassifier.classify(summaryAfter, annotated))
                 .isEqualTo(WfcFaultClassifier.classify(summaryBefore, unannotated));
+    }
+
+    @Test
+    void shouldHandleBlankFuzzerInvalidOperationJsonBodyFallbackAndSeedTestDetection() {
+        BaselineFailureRegistry registry = new BaselineFailureRegistry();
+        registry.recordOrAnnotate(null);
+
+        CatsTestCase blankFuzzer = testCase("Test 1", "   ", "error", "GET", "/items", 500, "{}", "{\"err\":\"boom\"}");
+        registry.recordOrAnnotate(blankFuzzer);
+
+        CatsTestCase placeholderOp = testCase("Test 2", "HappyPath", "error", "####", "####", 500, "{}", "{\"err\":\"boom\"}");
+        registry.recordOrAnnotate(placeholderOp);
+
+        CatsTestCase noResponse = testCase("Test 3", "HappyPath", "error", "GET", "/items", 500, "{}", "{\"err\":\"boom\"}");
+        noResponse.setResponse(null);
+        registry.recordOrAnnotate(noResponse);
+
+        CatsTestCase jsonBodyOnlySeed = new CatsTestCase();
+        jsonBodyOnlySeed.setTestId("Test 4");
+        jsonBodyOnlySeed.setFuzzer("HappyPathFuzzer");
+        jsonBodyOnlySeed.setResult("warning");
+        jsonBodyOnlySeed.setPath("/json-only");
+        jsonBodyOnlySeed.setRequest(CatsRequest.builder().httpMethod("POST").url("http://localhost:8080/json-only").payload("{}").build());
+        jsonBodyOnlySeed.setResponse(CatsResponse.builder().responseCode(500).body("")
+                .jsonBody(JsonParser.parseString("{\"error\":\"db failure\"}")).build());
+        registry.recordOrAnnotate(jsonBodyOnlySeed);
+
+        CatsTestCase matchingNonSeed = new CatsTestCase();
+        matchingNonSeed.setTestId("Test 5");
+        matchingNonSeed.setFuzzer("RemoveFieldsFuzzer");
+        matchingNonSeed.setResult("warning");
+        matchingNonSeed.setPath("/json-only");
+        matchingNonSeed.setRequest(CatsRequest.builder().httpMethod("POST").url("http://localhost:8080/json-only").payload("{}").build());
+        matchingNonSeed.setResponse(CatsResponse.builder().responseCode(500).body("")
+                .jsonBody(JsonParser.parseString("{\"error\":\"db failure\"}")).build());
+        registry.recordOrAnnotate(matchingNonSeed);
+        Assertions.assertThat(matchingNonSeed.getSameErrorAsBaselineTest()).isEqualTo("Test 4");
+
+        Assertions.assertThat(BaselineFailureRegistry.isSeedTestCase(null)).isFalse();
+        Assertions.assertThat(BaselineFailureRegistry.isSeedTestCase(jsonBodyOnlySeed)).isTrue();
+        Assertions.assertThat(BaselineFailureRegistry.isSeedTestCase(matchingNonSeed)).isFalse();
     }
 
     private static CatsTestCase testCase(String id, String fuzzer, String result, String method, String path,

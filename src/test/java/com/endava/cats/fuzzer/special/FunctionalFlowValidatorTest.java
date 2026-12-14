@@ -53,6 +53,22 @@ class FunctionalFlowValidatorTest {
 
         Assertions.assertThatCode(() -> FunctionalFlowValidator.validate(doc, doc.steps(), Map.of("ENV_SECRET", "top-secret")))
                 .doesNotThrowAnyException();
+        Assertions.assertThatCode(() -> FunctionalFlowValidator.validate(null, List.of(), Map.of()))
+                .doesNotThrowAnyException();
+        Assertions.assertThat(FunctionalFlowValidator.orderGlobalVariableKeys(null)).isEmpty();
+        Assertions.assertThat(FunctionalFlowValidator.orderGlobalVariableKeys(Map.of())).isEmpty();
+        Assertions.assertThat(FunctionalFlowValidator.orderGlobalVariableKeys(
+                Map.of("b", "${a}", "a", "root", "c", List.of(Map.of("k", "${b}")))))
+                .containsExactly("a", "b", "c");
+        Assertions.assertThat(FunctionalFlowValidator.orderGlobalVariableKeys(
+                Map.of("x", "${y}", "y", "${x}")))
+                .containsExactlyInAnyOrder("x", "y");
+        Assertions.assertThat(FunctionalFlowValidator.extractStandaloneIdentifier(null)).isEmpty();
+        Assertions.assertThat(FunctionalFlowValidator.extractStandaloneIdentifier(" ${foo} ")).contains("foo");
+        Assertions.assertThat(FunctionalFlowValidator.extractStandaloneIdentifier("prefix ${foo}")).isEmpty();
+        Assertions.assertThat(FunctionalFlowValidator.extractStandaloneOptionalIdentifier(null)).isEmpty();
+        Assertions.assertThat(FunctionalFlowValidator.extractStandaloneOptionalIdentifier(" ${opt?} ")).contains("opt");
+        Assertions.assertThat(FunctionalFlowValidator.extractStandaloneOptionalIdentifier("${req}")).isEmpty();
     }
 
     @Test

@@ -162,4 +162,39 @@ class SecurityTransportAndAuthHygieneLinterTest {
         Assertions.assertThat(linter).hasToString("SecurityTransportAndAuthHygieneLinter");
         Assertions.assertThat(linter.description()).contains("HTTPS").contains("OAuth2").contains("Markdown");
     }
+
+    @Test
+    void shouldCheckPathAndOperationLevelServersHttpOAuthUrlsAndTagMarkdown() {
+        OAuthFlows flows = new OAuthFlows()
+                .authorizationCode(new OAuthFlow()
+                        .authorizationUrl("http://auth.example.com/authorize")
+                        .tokenUrl("http://auth.example.com/token")
+                        .refreshUrl("http://auth.example.com/refresh")
+                        .scopes(new Scopes().addString("read", "Read")));
+        SecurityScheme oauth = new SecurityScheme()
+                .type(SecurityScheme.Type.OAUTH2)
+                .flows(flows);
+        Operation op = new Operation()
+                .servers(List.of(new Server().url("http://op.example.com")));
+        PathItem item = new PathItem()
+                .servers(List.of(new Server().url("http://path.example.com")))
+                .get(op);
+        OpenAPI openAPI = new OpenAPI()
+                .tags(List.of(new Tag().name("orders").description("<script>alert(1)</script>")))
+                .components(new Components().addSecuritySchemes("oauth", oauth))
+                .paths(new Paths().addPathItem("/orders", item));
+
+        FuzzingData data = FuzzingData.builder().openApi(openAPI).build();
+        linter.fuzz(data);
+
+        Mockito.verify(testCaseListener).reportResultWarn(
+                Mockito.any(), Mockito.eq(data),
+                Mockito.eq("Security transport or authentication hygiene issues detected"),
+                Mockito.argThat((String msg) -> msg.contains("http://path.example.com")
+                        && msg.contains("http://op.example.com")
+                        && msg.contains("http://auth.example.com/authorize")
+                        && msg.contains("http://auth.example.com/token")
+                        && msg.contains("http://auth.example.com/refresh")
+                        && msg.contains("Tag 'orders' description")));
+    }
 }

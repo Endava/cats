@@ -5,6 +5,7 @@ import com.endava.cats.args.FilesArguments;
 import com.endava.cats.args.FilterArguments;
 import com.endava.cats.args.ProcessingArguments;
 import com.endava.cats.args.ReportingArguments;
+import com.endava.cats.fuzzer.special.FunctionalFlowDocument.FieldCorrelationRule;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.model.RequestTarget;
 import com.endava.cats.pool.RuntimeResourcePool;
@@ -14,7 +15,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.io.File;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 @QuarkusTest
@@ -109,5 +112,40 @@ class RefDataPayloadRewriterTest {
                 .contains("\"currencyCode\":\"ZZZ\"")
                 .contains("\"unrelated\":\"KEEP_REF\"")
                 .doesNotContain("\"USD\"");
+    }
+
+    @Test
+    void shouldApplyConfiguredFieldCorrelationsRespectProtectedFieldsAndIgnoreMissingPath() {
+        var rule = new FieldCorrelationRule(
+                List.of("/orders"), "type == 'EXPRESS'",
+                Map.of("priority", "HIGH", "fuzzedField", "OVERWRITTEN"), List.of());
+        File corrFile = new File("correlations.yml");
+        ReflectionTestUtils.setField(filesArguments, "correlationsFile", corrFile);
+        ReflectionTestUtils.setField(filesArguments, "cachedCorrelationsFile", corrFile);
+        ReflectionTestUtils.setField(filesArguments, "cachedFileCorrelationRules", List.of(rule));
+
+        ServiceData disabled = ServiceData.builder().relativePath("/orders").httpMethod(HttpMethod.POST)
+                .contentType("application/json").replaceRefData(false).build();
+        Assertions.assertThat(rewriter.applyConfiguredFieldCorrelations(disabled, "{\"type\":\"EXPRESS\",\"priority\":\"LOW\"}"))
+                .contains("\"priority\":\"LOW\"");
+
+        ServiceData enabled = ServiceData.builder().relativePath("/orders").contractPath("/orders")
+                .httpMethod(HttpMethod.POST).contentType("application/json")
+                .mutationTarget(RequestTarget.body("fuzzedField"))
+                .dynamicVariables(Map.of("k", "v")).build();
+        String correlated = rewriter.applyConfiguredFieldCorrelations(enabled,
+                "{\"type\":\"EXPRESS\",\"priority\":\"LOW\",\"fuzzedField\":\"FUZZ\"}");
+        Assertions.assertThat(correlated)
+                .contains("\"priority\":\"HIGH\"")
+                .contains("\"fuzzedField\":\"FUZZ\"");
+
+        Map<String, Object> missingKeyRef = new LinkedHashMap<>();
+        missingKeyRef.put("does.not.exist", "val");
+        missingKeyRef.put("nullableField", null);
+        ReflectionTestUtils.setField(filesArguments, "refData", Map.of("/missing-key", missingKeyRef));
+        ServiceData missingData = ServiceData.builder().relativePath("/missing-key").httpMethod(HttpMethod.POST)
+                .contentType("application/json").build();
+        String afterMissing = rewriter.replacePayloadWithRefData(missingData, "{\"nullableField\":\"old\"}");
+        Assertions.assertThat(afterMissing).contains("\"nullableField\":null");
     }
 }

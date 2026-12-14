@@ -165,6 +165,20 @@ class CatsConfigDiscoveryTest {
     }
 
     @Test
+    void shouldHandleBlankExplicitPathEndOfOptionsNullArgsAndMissingContractDir() {
+        Assertions.assertThatThrownBy(() -> CatsConfigDiscovery.discover(new String[]{"--configFile="}, tempDir))
+                .isInstanceOf(CatsConfigValidationException.class)
+                .hasMessageContaining("must not be blank");
+
+        Assertions.assertThat(CatsConfigDiscovery.discover(new String[]{null, "--", "--configFile", "missing.yml"}, tempDir))
+                .isEmpty();
+        Assertions.assertThat(CatsConfigDiscovery.discover(new String[]{"-c", tempDir.resolve("no-such-dir/api.yml").toString()}, tempDir))
+                .isEmpty();
+        Assertions.assertThat(CatsConfigDiscovery.discover(null, tempDir)).isEmpty();
+        Assertions.assertThat(CatsConfigDiscovery.discover(new String[]{"--", "noop"})).isNotNull();
+    }
+
+    @Test
     void shouldNotSkipWorkingDirectoryConfigWhenContractOptionIsBlank() throws IOException {
         Path parentDir = Files.createDirectories(tempDir.resolve("blank-contract-parent"));
         Path childDir = Files.createDirectories(parentDir.resolve("service"));

@@ -67,6 +67,21 @@ class NamingConventionDriftPortfolioLinterTest {
         Assertions.assertThat(linter.description()).contains("naming convention drift");
     }
 
+    @Test
+    void shouldClassifyPascalKebabUpperSnakeAndHandleNullOrEmptyContracts() {
+        PortfolioContext ctx = new PortfolioContext(List.of(
+                contract("svc-pascal", "/PaymentOrders/{orderId}", "PageSize", "FirstName", "ActiveUser"),
+                contract("svc-kebab", "/payment-orders", "page-size", "first-name", "active-user"),
+                new LoadedContract("svc-empty", Path.of("empty.yaml"), new OpenAPI(), "3.0.3"),
+                new LoadedContract("svc-null", Path.of("null.yaml"), null, "3.0.3")), List.of());
+
+        linter.lint(ctx);
+
+        Mockito.verify(testCaseListener).reportResultWarn(Mockito.any(), Mockito.any(),
+                Mockito.eq("Naming convention drift detected across portfolio"),
+                Mockito.argThat((String msg) -> msg.contains("PascalCase") && msg.contains("kebab-case")));
+    }
+
     private static LoadedContract contract(String name, String path, String queryParam, String propName, String enumVal) {
         Schema<?> model = new Schema<>().type("object")
                 .addProperty(propName, new Schema<>().type("string")._enum(List.of(enumVal)));

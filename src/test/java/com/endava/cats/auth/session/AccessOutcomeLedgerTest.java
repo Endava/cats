@@ -90,6 +90,39 @@ class AccessOutcomeLedgerTest {
         ledger.recordObservation(obs(op, Identity.identified("u1"), 200, "http://localhost/items", Map.of(), true));
         Assertions.assertThat(ledger.count(op, Identity.identified("u1"), StatusClass.TWO_XX)).isEqualTo(2);
         Assertions.assertThat(ledger.first(op, Identity.identified("u1"), StatusClass.TWO_XX)).isPresent();
+
+        // Null guards, OTHER status class, snapshotsFor, tampered successfulFor, unmodified replacement, identity cap
+        Assertions.assertThat(ledger.first(null, Identity.anonymous(), StatusClass.TWO_XX)).isEmpty();
+        Assertions.assertThat(ledger.first(op, null, StatusClass.TWO_XX)).isEmpty();
+        Assertions.assertThat(ledger.first(op, Identity.anonymous(), null)).isEmpty();
+        Assertions.assertThat(ledger.isProvenProtected(null)).isFalse();
+        Assertions.assertThat(ledger.successfulFor(null)).isEmpty();
+        Assertions.assertThat(ledger.successfulFor(Identity.tampered())).isEmpty();
+        Assertions.assertThat(ledger.snapshotsFor(null, StatusClass.TWO_XX)).isEmpty();
+        Assertions.assertThat(ledger.snapshotsFor(op, null)).isEmpty();
+        Assertions.assertThat(ledger.snapshotsFor(new Operation("/absent", HttpMethod.GET), StatusClass.TWO_XX)).isEmpty();
+        Assertions.assertThat(ledger.snapshotsFor(op, StatusClass.TWO_XX)).hasSize(1);
+        Assertions.assertThat(ledger.count(null, Identity.anonymous(), StatusClass.TWO_XX)).isZero();
+        Assertions.assertThat(ledger.count(op, null, StatusClass.TWO_XX)).isZero();
+        Assertions.assertThat(ledger.count(op, Identity.anonymous(), null)).isZero();
+
+        AccessOutcomeLedger freshLedger = new AccessOutcomeLedger();
+        Operation modOp = new Operation("/mod", HttpMethod.POST);
+        freshLedger.recordObservation(obs(modOp, Identity.identified("u2"), 500, "http://localhost/mod", Map.of(), false));
+        Assertions.assertThat(freshLedger.first(modOp, Identity.identified("u2"), StatusClass.OTHER)).isEmpty();
+
+        freshLedger.recordObservation(obs(modOp, Identity.identified("u2"), 200, "http://localhost/mod-fuzzed", Map.of(), false));
+        freshLedger.recordObservation(obs(modOp, Identity.identified("u2"), 200, "http://localhost/mod-clean", Map.of(), true));
+        Assertions.assertThat(freshLedger.first(modOp, Identity.identified("u2"), StatusClass.TWO_XX))
+                .get().extracting(AccessOutcomeLedger.Snapshot::url).isEqualTo("http://localhost/mod-clean");
+
+        Operation manyIdsOp = new Operation("/many-ids", HttpMethod.GET);
+        for (int i = 0; i < AccessOutcomeLedger.MAX_IDENTITIES_PER_OPERATION + 5; i++) {
+            freshLedger.recordObservation(obs(manyIdsOp, Identity.identified("user-" + i), 200,
+                    "http://localhost/many-ids", Map.of(), true));
+        }
+        Assertions.assertThat(freshLedger.snapshotsFor(manyIdsOp, StatusClass.TWO_XX))
+                .hasSize(AccessOutcomeLedger.MAX_IDENTITIES_PER_OPERATION);
     }
 
     @Test

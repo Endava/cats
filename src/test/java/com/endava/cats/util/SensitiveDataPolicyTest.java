@@ -5,8 +5,12 @@ import com.endava.cats.model.CatsRequest;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.CatsTestCase;
 import com.endava.cats.model.RedirectHop;
+import com.endava.cats.model.RequestTarget;
 import com.google.gson.JsonParser;
 import io.quarkus.test.junit.QuarkusTest;
+import io.swagger.v3.oas.models.Components;
+import io.swagger.v3.oas.models.OpenAPI;
+import io.swagger.v3.oas.models.security.SecurityScheme;
 import org.junit.jupiter.api.Test;
 import picocli.CommandLine;
 
@@ -128,5 +132,73 @@ class SensitiveDataPolicyTest {
         assertThat(options.getReplayEnvironmentVariables()).containsExactly("ACCESS_TOKEN");
         assertThat(SensitiveDataPolicy.maskUrlForDisplay("https://example.test/page#overview", options))
                 .endsWith("#overview");
+    }
+
+    @Test
+    void shouldExtractOpenApiQueryApiKeysEnvVarsNormalizePathsAndMaskDisplayHeaders() {
+        OpenAPI api = new OpenAPI().components(new Components()
+                .addSecuritySchemes("qKey", new SecurityScheme().type(SecurityScheme.Type.APIKEY).in(SecurityScheme.In.QUERY).name("api_key"))
+                .addSecuritySchemes("hKey", new SecurityScheme().type(SecurityScheme.Type.APIKEY).in(SecurityScheme.In.HEADER).name("X-API-Key"))
+                .addSecuritySchemes("blankKey", new SecurityScheme().type(SecurityScheme.Type.APIKEY).in(SecurityScheme.In.QUERY).name("  ")));
+
+        assertThat(SensitiveDataPolicy.openApiQueryApiKeyNames(null)).isEmpty();
+        assertThat(SensitiveDataPolicy.openApiQueryApiKeyNames(new OpenAPI())).isEmpty();
+        assertThat(SensitiveDataPolicy.openApiQueryApiKeyNames(api)).containsExactly("api_key");
+
+        assertThat(SensitiveDataPolicy.normalizeFieldPath(null)).isEmpty();
+        assertThat(SensitiveDataPolicy.normalizeFieldPath("$[*].items[0].password")).isEqualTo("items#password");
+        assertThat(SensitiveDataPolicy.extractEnvVariableNames("  ")).isEmpty();
+        assertThat(SensitiveDataPolicy.extractEnvVariableNames("Bearer $$TOKEN_A and $$TOKEN_B")).containsExactly("TOKEN_A", "TOKEN_B");
+        assertThat(SensitiveDataPolicy.extractEnvVariableName("Bearer $$TOKEN_A")).contains("TOKEN_A");
+
+        ReportingArguments options = new ReportingArguments();
+        List<KeyValuePair<String, Object>> maskedList = SensitiveDataPolicy.maskHeadersForDisplay(
+                List.of(new KeyValuePair<>("Authorization", "Bearer secret"), new KeyValuePair<>("Accept", "application/json")), options);
+        assertThat(maskedList).extracting(KeyValuePair::getValue).containsExactly("$$Authorization", "application/json");
+
+        Map<String, Object> maskedMap = SensitiveDataPolicy.maskHeadersForDisplay(
+                Map.of("X-Api-Key", "k123", "X-Normal", "ok"), options);
+        assertThat(maskedMap).containsEntry("X-Api-Key", "$$XApiKey").containsEntry("X-Normal", "ok");
+    }
+
+    @Test
+    void shouldSanitizeRequestAndResponsePayloadsArraysFormsAndPreservedMutatedFields() {
+        ReportingArguments options = new ReportingArguments();
+        new CommandLine(options).parseArgs("--maskFields=secret,tokens");
+
+        CatsTestCase tc = new CatsTestCase();
+        tc.setPath("/auth?api_key=k1");
+        tc.setContractPath("/auth");
+        tc.setFullRequestPath("http://api.test/auth?api_key=k1");
+        tc.getRequestProvenance().addMutationTargets(List.of(RequestTarget.body("mutated"), RequestTarget.query("q")));
+        tc.setRequest(CatsRequest.builder()
+                .httpMethod("POST")
+                .url("http://api.test/auth?api_key=k1&q=fuzz")
+                .rawRequestTarget("/auth?api_key=k1")
+                .headers(new ArrayList<>(List.of(new KeyValuePair<>("Authorization", "Bearer tok"))))
+                .payload("[{\"secret\":\"s1\",\"tokens\":[\"t1\",\"t2\"]}]")
+                .build());
+        tc.setResponse(CatsResponse.builder()
+                .responseCode(200)
+                .headers(new ArrayList<>(List.of(new KeyValuePair<>("Set-Cookie", "sid=xyz"))))
+                .body("")
+                .jsonBody(JsonParser.parseString("{\"secret\":\"resp-secret\",\"ok\":true}"))
+                .build());
+
+        SensitiveDataPolicy.sanitize(tc, options);
+
+        assertThat(tc.getRequest().getHeaders().getFirst().getValue()).isEqualTo("$$Authorization");
+        assertThat(tc.getRequest().getPayload()).doesNotContain("s1", "t1", "t2");
+        assertThat(tc.getRequest().getUrl()).doesNotContain("k1").contains("q=fuzz");
+        assertThat(tc.getResponse().getHeader("Set-Cookie").getValue()).isEqualTo("[REDACTED]");
+        assertThat(tc.getResponse().getBody()).contains("[REDACTED]").doesNotContain("resp-secret");
+
+        String formMasked = SensitiveDataPolicy.maskPayloadForDisplay("secret=topsecret&plain=ok", options);
+        assertThat(formMasked).doesNotContain("topsecret").contains("plain=ok");
+
+        CatsResponse jsonOnlyResp = CatsResponse.builder().responseCode(200).body("")
+                .jsonBody(JsonParser.parseString("{\"secret\":\"hidden\"}")).build();
+        assertThat(SensitiveDataPolicy.maskResponsePayload(jsonOnlyResp, options)).contains("[REDACTED]");
+        assertThat(SensitiveDataPolicy.maskRequestPayload(tc, options)).doesNotContain("s1");
     }
 }

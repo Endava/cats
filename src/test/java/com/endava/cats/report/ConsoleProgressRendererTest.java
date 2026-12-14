@@ -487,6 +487,36 @@ class ConsoleProgressRendererTest {
     }
 
     @Test
+    void shouldHandleResetSinglePassLabelPreseedMergeAndCleanupGuards() {
+        ReportingArguments args = parseArgs();
+        ExecutionStatisticsListener stats = new ExecutionStatisticsListener();
+        long[] clock = {1_000_000L};
+        ConsoleProgressRenderer renderer = new ConsoleProgressRenderer(args, stats, () -> clock[0]);
+
+        renderer.setSinglePassLabel("  ");
+        renderer.setSinglePassLabel("  Lint  ");
+        renderer.onCleanupProgress(5);
+        renderer.onCleanupFinished(5);
+        renderer.onCleanupStarted("cats-report");
+        clock[0] += 500_000_000L;
+        renderer.onCleanupProgress(42);
+        clock[0] += 500_000_000L;
+        renderer.onCleanupFinished(100);
+        renderer.stopTicker();
+        renderer.reset();
+
+        String output = captureStderr(() -> {
+            stats.increaseSuccess("/preseed");
+            renderer.onProgress("/preseed", "HP", 1);
+            renderer.onWaveStarted(1, 4, "Seed");
+            stats.increaseSuccess("/a");
+            renderer.onProgress("/a", "HP", 2);
+            renderer.finishSession();
+        });
+        Assertions.assertThat(ConsoleUtils.stripAnsi(output)).contains("1/4 Seed").contains("✔");
+    }
+
+    @Test
     void shouldRenderHairlineLiveAndSettledCleanupRowWhenSlow() {
         ReportingArguments args = parseArgs();
         ExecutionStatisticsListener stats = new ExecutionStatisticsListener();
