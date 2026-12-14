@@ -100,7 +100,7 @@ const CAPABILITIES = [
   {
     title: 'OpenAPI 2.0, 3.0, and 3.1 fuzzing & linting',
     body: 'Tests numeric and string bounds, exclusiveMinimum/Maximum, multipleOf, minItems/maxItems, const/not, allOf/oneOf/anyOf composition, type coercion, Unicode edge cases, and OpenAPI Overlay 1.0/1.1 patches.',
-    meta: '226 fuzzers · 68 linters · 8 portfolio linters · 108 format generators',
+    meta: '226 fuzzers · 68 linters · 13 portfolio linters · custom --rules · 108 format generators',
     to: '/docs/fuzzers/field-fuzzers',
   },
   {

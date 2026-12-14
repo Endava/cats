@@ -276,7 +276,7 @@ expect:
 
 ### Supported expressions in `expect.that:`
 - **Logical operators**: `&&` (or `&`), `||` (or `|`), `!`
-- **Comparison operators**: `==` (or `=`), `!=`, `>`, `>=`, `<`, `<=`, `contains`, `matches` (regex), `is null`, `is not null`
+- **Comparison operators**: `==` (or `=`), `!=`, `>`, `>=`, `<`, `<=`, `contains`, `not contains`, `matches` (regex), `not matches` (regex), `is null`, `is not null`. On JSON arrays, `contains` and `not contains` perform exact element matching; on scalar strings, they perform substring matching.
 - **Operands & functions**:
   - `response.<fieldPath>` (or unqualified `<fieldPath>`) — field from the JSON response body
   - `request.<fieldPath>` (or `$request.<fieldPath>`) — field from the sent JSON request body

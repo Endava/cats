@@ -133,6 +133,17 @@ profiles:
       - HappyPath
       - OnlyRequiredFields
       - InvalidValuesInEnumsFields
+  orders-ci:
+    description: "CI suite with extra resource and idempotency checks"
+    extends: ci
+    fuzzers:
+      - RandomResources
+      - PutIdempotency
+  orders-combined:
+    description: "Combines quick and type-coercion profiles"
+    extends:
+      - quick
+      - type-coercion
 
 # Per-fuzzer expected response codes and fuzzer-specific settings (replaces --fuzzersConfig)
 fuzzersConfig:

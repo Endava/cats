@@ -56,7 +56,7 @@ The `Multipart*` fuzzers run only on operations that send `multipart/form-data` 
 - `crash`: `MultipartDuplicateParts`, `MultipartMalformedBoundary`, `MultipartMissingPartHeaders`, `MultipartEmptyFile`
 - `full`: all of them
 
-The active fuzzer profile is also displayed in the generated HTML summary report (`cats-report/index.html`).
+The active fuzzer profile is also displayed in the console summary and the generated HTML summary report (`cats-report/index.html`). When `--fuzzers` is supplied explicitly, it takes precedence over `--profile` and the ignored profile is hidden from the console banner and report summary.
 
 Use `cats smoke` or `--profile health-check` to run the minimal `health-check`
 profile before the full fuzzing run:
@@ -66,7 +66,32 @@ cats smoke -c openapi.yml -s http://localhost:8080
 cats -c openapi.yml -s http://localhost:8080 --profile health-check
 ```
 
-You can provide additional profiles either inline under `profiles:` in [`cats.yml`](./project-config.md) or in a standalone YAML file with `--profileFile`. Custom profiles defined in `cats.yml` are also displayed by `cats list --profiles` and `cats explain --type profile <name>`. The format is:
+## Customizing profiles (`--addFuzzers` and `extends:`)
+
+You can customize a profile without copying its entire fuzzer list in two ways:
+
+### Ad-hoc tweaks on the CLI (`--addFuzzers` and `--skipFuzzers`)
+
+Use `--addFuzzers` (alias `--addFuzzer`, comma-separated, full or partial names) to append extra fuzzers on top of `--profile` (or `--fuzzers`), and combine it with `--skipFuzzers` to drop specific checks:
+
+```bash
+cats -c openapi.yml -s http://localhost:8080 \
+  --profile ci \
+  --addFuzzers RandomResources,PutIdempotency \
+  --skipFuzzers DummyContentLengthHeaders
+```
+
+### Custom profiles and `extends:` inheritance (`cats.yml` or `--profileFile`)
+
+Define custom profiles inline under `profiles:` in [`cats.yml`](./project-config.md) or in a standalone YAML file passed with `--profileFile`. Custom profiles appear in `cats list --profiles` and `cats explain --type profile <name>`.
+
+Each profile may specify `fuzzers:`, `extends:`, or both:
+
+- `extends:` accepts either a **single parent profile name** (`extends: ci`) or an **ordered list of parent profiles** (`extends: [quick, type-coercion]`).
+- Fuzzers from parent profiles are merged in order and deduplicated, followed by any entries listed under `fuzzers:`.
+- A custom profile can even reuse a built-in profile name with `extends:` to extend that built-in profile (for example, defining `ci` with `extends: ci` plus extra fuzzers).
+- Unknown parent names and cyclic inheritance chains fail fast with exit code `2`.
+- Profile `fuzzers:` entries are matched by **exact normalized fuzzer name** (ignoring case and the optional `Fuzzer` suffix), so adding `RemoveFields` selects only `RemoveFieldsFuzzer` without accidentally pulling in other fuzzers whose names contain that substring.
 
 ```yaml
 profiles:
@@ -76,6 +101,17 @@ profiles:
       - HappyPath
       - OnlyRequiredFields
       - InvalidValuesInEnumsFields
-```
 
-If `--fuzzers` is supplied explicitly, it takes precedence over `--profile`.
+  orders-ci:
+    description: Built-in CI profile plus idempotency and random-resource checks
+    extends: ci
+    fuzzers:
+      - PutIdempotency
+      - RandomResources
+
+  quick-plus-coercion:
+    description: Combines quick and type-coercion profiles
+    extends:
+      - quick
+      - type-coercion
+```

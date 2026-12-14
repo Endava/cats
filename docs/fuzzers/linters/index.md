@@ -17,7 +17,7 @@ Usually a good OpenAPI contract must follow several good practices in order to m
 - avoid using `xml` payload unless there is a really good reason (like documenting an old API for example)
 - json types and properties do not use the same naming (like having a `Pet` with a property named `pet`)
 
-CATS has currently 68 registered `Linter` Fuzzers (plus 8 cross-contract `@PortfolioLinter` checks via `cats lint --portfolio`). The names below
+CATS has currently 68 registered `Linter` Fuzzers (plus 13 cross-contract `@PortfolioLinter` checks via `cats lint --portfolio`, and custom declarative YAML rulesets via `--rules`). The names below
 match the current output of `cats list --linters`:
 - `ArraySchemaLimitGlobalLinter` - verifies that all global array schemas specify maxItems
 - `ArraySchemaLimitPathLevelLinter` - verifies that array schemas specify maxItems for inline schemas of the current path/method
@@ -124,17 +124,37 @@ cats lint --portfolio "./services/**/openapi.yml" --exclude "**/fixtures/**" -j
 
 - `--portfolio=PATH_OR_GLOB,...` discovers OpenAPI contracts across folders, files, or glob patterns (repeatable or comma-separated; mutually exclusive with `-c` / `--contract`).
 - `--exclude=GLOB,...` excludes matching paths during contract discovery (repeatable or comma-separated).
-- Supports `--linters`, `--skipLinters`, `--strict`, quality gates (`--failOn`, `--qualityGate`), and all report formats (`HTML_JS`, `SARIF`, `JUNIT`, `-j`).
+- Supports `--linters`, `--skipLinters`, `--rules`, `--rulesOnly`, `--strict`, quality gates (`--failOn`, `--qualityGate`), and all report formats (`HTML_JS`, `SARIF`, `JUNIT`, `-j`).
 
-CATS ships with **8 built-in `@PortfolioLinter` checks**:
+CATS ships with **13 built-in `@PortfolioLinter` checks**:
 - `DomainFieldDriftPortfolioLinter` - detects type and format drift on shared domain property names across contracts in a portfolio
+- `EffectiveSecurityAndScopeDriftPortfolioLinter` - detects declared-but-unapplied write authentication, weak auth transport outliers (`http:basic`, `apiKey:query`), and OAuth2 scope naming convention drift across contracts
 - `ErrorEnvelopeDriftPortfolioLinter` - detects 4xx/5xx error response envelope schema drift across contracts
 - `ErrorStatusConventionDriftPortfolioLinter` - detects validation error status code (`400` vs `422`) and error response media type drift across contracts
 - `NamingConventionDriftPortfolioLinter` - detects path, query parameter, JSON property, and enum naming convention drift across contracts
-- `PaginationConventionDriftPortfolioLinter` - detects pagination query parameter naming and response envelope style drift across contracts
+- `PaginationConventionDriftPortfolioLinter` - detects pagination query parameter naming, response envelope style, and envelope field name drift (including `allOf`-composed envelopes) across contracts in a portfolio
+- `ResourceIdentifierDriftPortfolioLinter` - detects inconsistent path variable names and identifier types for shared resource segments and primary IDs across contracts
+- `RouteAndOperationCollisionPortfolioLinter` - detects duplicate HTTP routes (host-scoped), mutually ambiguous path templates, and colliding `operationId`s across contracts in a portfolio
 - `SecuritySchemeDriftPortfolioLinter` - detects authentication security scheme drift across contracts
-- `SharedComponentSchemaDriftPortfolioLinter` - detects OpenAPI version family fragmentation and structural drift across identically named component schemas in a portfolio
+- `ServerAndExposureBoundaryPortfolioLinter` - detects server transport drift, `localhost`/`http://`/internal DNS server leaks, gateway host outliers, and internal/admin route exposure drift across contracts
+- `SharedComponentSchemaDriftPortfolioLinter` - detects OpenAPI version family fragmentation, structural drift across identically named component schemas (recursively flattening `allOf`-composed schemas), and open vs. closed `additionalProperties` posture drift in a portfolio
+- `SharedEnumDriftPortfolioLinter` - detects missing, extra, or misspelled values across shared component enum schemas and domain enum fields in a portfolio
 - `StandardHeaderDriftPortfolioLinter` - detects naming, schema, and requiredness drift on platform tracing and idempotency headers across contracts
+
+### Custom Declarative Lint Rules (`--rules` & `--rulesOnly`)
+
+In addition to the built-in contract and portfolio linters, `cats lint` supports custom declarative YAML rulesets via `--rules` (alias `--rule`, repeatable or comma-separated) and `--rulesOnly` in **both** single-contract (`-c`) and multi-contract (`--portfolio`) modes:
+
+```bash
+# Run custom rules alongside the 68 built-in contract linters
+cats lint -c openapi.yml --rules org-rules.yml
+
+# Run ONLY custom rules against a contract or across a service portfolio
+cats lint -c openapi.yml --rules org-rules.yml --rulesOnly -j
+cats lint --portfolio "./services/**/openapi.yml" --rules base.yml,org-rules.yml --reportFormat HTML_JS,SARIF
+```
+
+The rules DSL aligns directly with CATS's `flows.yml` syntax (`imports`, `variables`, `ruleTags`, `skipRuleTags`, `when`/`if`, and `expect`) and projects resolved OpenAPI `$ref`s, inherited parameters, effective security, `allOf`-flattened schemas, and `x-*` extensions across 7 plain-English targets (`contract`, `server`, `operation`, `parameter`, `response`, `schema`, `property`) with zero JSONPath. See [Custom Declarative Lint Rules (`--rules`)](./custom-rules.md) for the complete reference.
 
 
 :::info

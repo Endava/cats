@@ -65,11 +65,12 @@ for Web Fuzzing Commons configuration.
 ## Fuzzer selection and scope
 
 - `-f, --fuzzers=FUZZER,...` (`--fuzzer`) runs only matching fuzzers. Full or partial names are accepted. Use `cats list --fuzzers` to see the current names.
+- `--addFuzzers=FUZZER,...` (`--addFuzzer`) adds extra fuzzers on top of the selected `--profile` (or `--fuzzers`). Full or partial names are accepted, and entries can be combined with `--skipFuzzers`.
 - `--skipFuzzers=FUZZER,...` (`--skipFuzzer`) ignores matching fuzzers. Scope a skip to an HTTP method with `METHOD=Fuzzer1;Fuzzer2` or to a method and an exact or wildcard path with `"METHOD /path*=Fuzzer1"`. Quote scoped entries in the shell. These entries also work under `options.skipFuzzers` in `cats.yml` and combine with extension-based skips.
 - `--skipFuzzersForExtension=EXTENSION=VALUE:Fuzzer1,Fuzzer2` (`--skipFuzzerForExtension`) skips fuzzers for endpoints having a matching OpenAPI extension.
 - `--mode=ALL|NEGATIVE|POSITIVE` selects all scenarios, only negative scenarios, or only positive/happy-path scenarios. Default: `ALL`.
 - `--profile=security|quick|compliance|ci|coverage|crash|type-coercion|health-check|full` selects a built-in or `cats.yml`-defined fuzzer profile. Default: `full`.
-- `--profileFile=FILE` loads custom fuzzer profiles from YAML.
+- `--profileFile=FILE` loads custom fuzzer profiles from YAML (supports `extends:` single- or multi-parent inheritance).
 - `-F, --checkFields` runs only Field Fuzzers.
 - `-A, --checkHeaders` runs only Header Fuzzers.
 - `-T, --checkHttp` runs only HTTP Fuzzers.
@@ -221,4 +222,4 @@ Every subcommand supports `--configFile=FILE` in addition to the options below:
 - `cats validate` requires `-c, --contract=FILE` and supports `--overlay`, `--strictOverlay`, `--detailed`, and `-j, --json`.
 - `cats template` supports `-X, --httpMethod`, `--data=BODY|@FILE`, `--targetFields=FIELD,...`, `-H, --header`, `--headers=FILE`, `--correlations=FILE`, `--followRedirects`, `--maxRedirects`, `--random`, `--seed`, plus standard auth, ignore, match, reporting, stop, and `-w, --words` options.
 - `cats random` supports `-p, --path`, `-X, --httpMethod`, `--overlay`, `--strictOverlay`, `--followRedirects`, `--maxRedirects`, `--contentType`, `--oneOfSelection` / `--anyOfSelection`, `--seed`, `-m, --mutators`, and stop/match/ignore/reporting options.
-- `cats lint` requires either `-c, --contract=FILE` (for single-contract linting across 68 contract linters) or `--portfolio=PATH_OR_GLOB,...` (mutually exclusive with `-c`, for cross-contract consistency linting across 8 portfolio linters with optional `--exclude=GLOB,...`). Supports `--overlay`, `--strictOverlay`, `--linters`, `--skipLinters`, `-p, --paths`, `--skipPaths`, `-t, --tags`, `--skipTags`, `--operationIds`, `--skipOperationIds`, `-X, --httpMethods`, `--skipHttpMethods`, `--skipDeprecatedOperations`, `--skipLintersForExtension`, naming options (`--pathNaming`, `--idempotencyHeader`, `--strict`, etc.), quality-gate options, and reporting options (`-j, --json`, `-q, --quiet`, `-o, --output`, `--reportFormat`).
+- `cats lint` requires either `-c, --contract=FILE` (for single-contract linting across 68 contract linters) or `--portfolio=PATH_OR_GLOB,...` (mutually exclusive with `-c`, for cross-contract consistency linting across 13 portfolio linters with optional `--exclude=GLOB,...`). Supports `--rules=FILE,...` (`--rule`, repeatable or comma-separated declarative YAML lint rulesets), `--rulesOnly` (run only custom `--rules`), `--overlay`, `--strictOverlay`, `--linters`, `--skipLinters`, `-p, --paths`, `--skipPaths`, `-t, --tags`, `--skipTags`, `--operationIds`, `--skipOperationIds`, `-X, --httpMethods`, `--skipHttpMethods`, `--skipDeprecatedOperations`, `--skipLintersForExtension`, naming options (`--pathNaming`, `--idempotencyHeader`, `--strict`, etc.), quality-gate options, and reporting options (`-j, --json`, `-q, --quiet`, `-o, --output`, `--reportFormat`).

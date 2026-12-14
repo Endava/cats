@@ -5,7 +5,7 @@ description: How to get meaningful results in a timely manner
 
 # Slicing Strategies
 
-CATS has over **225** fuzzers (plus **68** contract linters and **8** cross-contract portfolio linters). Some Fuzzers are executing multiple tests for every given field within the request.
+CATS has over **225** fuzzers (plus **68** contract linters and **13** cross-contract portfolio linters). Some Fuzzers are executing multiple tests for every given field within the request.
 For example `OnlyControlCharsInFieldsFuzzer` tries dozens of control character values for each request field. If a request has 15 fields, this results in hundreds of tests per endpoint.
 Considering that there are additional Fuzzers with the same magnitude, you can easily get to 20k tests being executed on a typical run. 
 This will result in huge reports and long-running times (i.e. minutes, rather than seconds).

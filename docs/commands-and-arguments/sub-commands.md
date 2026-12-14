@@ -41,7 +41,7 @@ All available subcommands are listed below:
 
 - `cats run` runs functional and targeted security flows written in the CATS `steps:` YAML format (supports `-j` / `--json` and `-q` / `--quiet`)
 
-- `cats lint` runs OpenAPI contract linters (68 single-contract linters, also called `Linter` Fuzzers) or cross-contract portfolio consistency linters (8 `@PortfolioLinter` checks via `--portfolio` and `--exclude`), supporting `--overlay` / `--strictOverlay`, `--idempotencyHeader`, `-j` / `--json`, and `-q` / `--quiet`
+- `cats lint` runs OpenAPI contract linters (68 single-contract linters, also called `Linter` Fuzzers), cross-contract portfolio consistency linters (13 `@PortfolioLinter` checks via `--portfolio` and `--exclude`), and custom declarative YAML rulesets (`--rules` / `--rulesOnly`) in either mode, supporting `--overlay` / `--strictOverlay`, `--idempotencyHeader`, `-j` / `--json`, and `-q` / `--quiet`
 
 - `cats info` prints environment and build debug information useful when submitting bug reports
 

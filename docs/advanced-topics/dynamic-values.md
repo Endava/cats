@@ -27,6 +27,8 @@ expiresAt: "#(nowPlusHours(2))"
 epochSeconds: "#(epoch)"
 signature: "#(sha256(cats))"
 quantity: "#(randomInt(1,10))"
+accountIban: "#(iban)"
+cardBin: "#(substring(cardnumber, 0, 6))"
 ```
 
 ### Identifiers, Strings, Numbers & Booleans
@@ -39,6 +41,14 @@ quantity: "#(randomInt(1,10))"
 - `#(randomInt(max))` or `#(randomInt(min,max))` — random integer in `[0, max)` or `[min, max)`
 - `#(bool)` (aliases `#(boolean)`, `#(randomBoolean)`) — random boolean (`true` or `false`)
 - `#(pick(v1,v2,...))` or `#(oneOf(v1,v2,...))` — picks one value at random from comma-separated candidates (supports quoted literals, context variables, and nested shorthand functions such as `#(pick(upper(alpha(4)),numeric(4)))`)
+
+### OpenAPI Format Generators (`#(<openApiFormat>)`)
+Every registered CATS OpenAPI format generator (`ValidDataFormatGenerator`) and its shorthand aliases are automatically available as `#(<format>)` functions:
+- Matching is **case- and punctuation-insensitive** (e.g. `#(cardnumber)` and `#(card-number)` resolve to the same generator).
+- Examples: `#(cardnumber)`, `#(iban)`, `#(bic)`, `#(currencyCode)`, `#(firstName)`, `#(lastName)`, `#(phoneNumber)`, `#(ipv4)`, `#(ipv6)`, `#(jwt)`, `#(ssn)`, `#(vin)`, `#(semver)`, `#(hostname)`, `#(uri)`.
+- Built-in shorthand functions above always take precedence when a name overlaps.
+- Composes with all string, encoding, and hashing helpers below (for example `#(substring(cardnumber, 0, 6))`, `#(upper(iban))`, or `#(sha256(jwt))`).
+- Run `cats list --formats` to see all available OpenAPI format names.
 
 ### Dates, Timestamps & Epoch
 - `#(now)` — current UTC `OffsetDateTime` (`ISO-8601`)
