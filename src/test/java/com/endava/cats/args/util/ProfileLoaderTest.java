@@ -149,13 +149,23 @@ class ProfileLoaderTest {
 
             Assertions.assertThat(profile).isPresent();
             Assertions.assertThat(profile.get().name()).isEqualTo("quick");
-            Assertions.assertThat(profile.get().description()).contains("Fast smoke test");
+            Assertions.assertThat(profile.get().description()).contains("Fast app-focused smoke suite");
             Assertions.assertThat(profile.get().fuzzers())
                     .contains(
                             "HappyPath",
                             "OnlyRequiredFields",
                             "RemoveFields",
-                            "NullValuesInFields"
+                            "NullValuesInFields",
+                            "NullElementsInArrayFields",
+                            "AllFieldsAtMaxBoundary",
+                            "PatchOmittedFieldsClobber",
+                            "CheckDeletedResourcesNotAvailable"
+                    )
+                    .doesNotContain(
+                            "UnsupportedContentTypesHeaders",
+                            "SqlInjectionInStringFields",
+                            "MassAssignment",
+                            "NumericValuesInStringFields"
                     );
         }
 

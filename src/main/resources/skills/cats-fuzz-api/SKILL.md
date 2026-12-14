@@ -86,7 +86,7 @@ successful setup steps in `cats replay --stateful`. `--srw` (`--skipReportingFor
 ### Built-In Fuzzer Profiles (`--profile`)
 | Profile | When to Use | Command |
 | :--- | :--- | :--- |
-| **`quick`** | Fast smoke + core boundary/required-field checks (27 fuzzers) | `cats -c <spec> -s <url> --profile quick` |
+| **`quick`** | Fast app-focused CI suite: negative validation, boundaries, domain rules & stateful behavior (54 fuzzers) | `cats -c <spec> -s <url> --profile quick` |
 | **`ci`** | Balanced functional, boundary, type-coercion & security suite (92 fuzzers) | `cats -c <spec> -s <url> --profile ci` |
 | **`security`** | OWASP API Top 10 and decoder robustness (SQLi, NoSQLi, XSS, Command/LDAP/XXE/SSTI injection, SSRF, IDOR, Mass Assignment, Auth Bypass, Access-Policy Oracles, Security Headers) (74 fuzzers) | `cats -c <spec> -s <url> --profile security` |
 | **`coverage`** | Fast positive + field-removal fuzzers to maximize `2XX` operation & code coverage (10 fuzzers) | `cats -c <spec> -s <url> --profile coverage` |

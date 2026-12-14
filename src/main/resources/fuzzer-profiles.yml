@@ -140,53 +140,80 @@ profiles:
 
   # ============================================
   # QUICK PROFILE
-  # Focus: Fast smoke test for CI/CD
+  # Focus: Fast app-level CI/CD suite
   # ============================================
   quick:
-    description: "Fast smoke test covering critical test scenarios"
+    description: "Fast app-focused smoke suite covering negative validation, boundaries, domain rules, and stateful behavior"
     fuzzers:
-      # Happy Path
+      # Seeding & Baseline (populates resource pool so {id} endpoints reach app code)
       - HappyPath
       - OnlyRequiredFields
 
-      # Required Fields
+      # Presence, Required & Null Handling
       - RemoveFields
       - NullValuesInFields
       - EmptyStringsInFields
+      - NullElementsInArrayFields
+      - EmptyJsonBody
+      - MultipartEmptyFile
 
-      # Type Validation
+      # Type & Structural Mismatches
       - StringsInNumericFields
-      - RandomStringsInBooleanFields
       - DecimalNumbersInIntegerFields
-      - NumericValuesInStringFields
+      - RandomStringsInBooleanFields
+      - ReplaceObjectsWithPrimitivesFields
+      - ReplacePrimitivesWithObjectsFields
+      - ReplaceArraysWithPrimitivesFields
 
-      # Boundary Testing (Key ones only)
+      # Numeric, String & Collection Boundaries
       - IntegerFieldsLeftBoundary
       - IntegerFieldsRightBoundary
       - SmallNegativeAndInt32BoundaryFields
+      - DecimalFieldsLeftBoundary
+      - DecimalFieldsRightBoundary
       - StringFieldsLeftBoundary
       - StringFieldsRightBoundary
+      - ExclusiveBoundaryNumbersInNumericFields
+      - NonMultipleOfNumbersInNumericFields
+      - UnderflowArraySizeFields
+      - UnderflowMapSizeFields
+      - DuplicateItemsInUniqueArraysFields
+      - AllFieldsAtMaxBoundary
 
-      # Format Validation
+      # Format, Enum & Schema Constraints
       - StringFormatTotallyWrongValues
+      - StringFormatAlmostValidValues
       - InvalidValuesInEnumsFields
+      - ConstAndNotSchemaFields
+      - OneOfMultipleBranchesMergedFields
+      - SwapDiscriminatorValuesFields
 
-      # Security Essentials
+      # Query, Search, Cursor & Code-Domain Crash Finders
+      - SortColumnOrmLeakFields
+      - SearchAndFilterExpressionFields
+      - CursorAndPaginationTokenFields
+      - TimezoneAndLocaleCodeFields
+
+      # Cross-Field Domain Rules & App Security Essentials
+      - MinGreaterThanMaxFields
+      - DateRangeInversion
+      - TemporalLogicFields
+      - ConfirmationFieldsMismatch
+      - MutuallyExclusiveFields
+      - ArithmeticTotalMismatchFields
+      - PathBodyIdMismatch
+      - ReadOnlyFieldsMassAssignment
+      - SensitiveDataExposure
       - BypassAuthentication
-      - MassAssignment
-      - SqlInjectionInStringFields
 
-      # HTTP Basics
-      - HttpMethods
-      - DummyContentTypeHeaders
-      - UnsupportedContentTypesHeaders
-
-      # Malformed Requests
-      - MalformedJson
-      - MultipartMalformedBoundary
-      - MultipartMissingPartHeaders
-      - MultipartEmptyFile
-      - EmptyJsonBody
+      # Stateful App Behavior & Integrity
+      - PatchOmittedFieldsClobber
+      - PartialUpdatePut
+      - PaginationLimitHonored
+      - FilterParameterHonored
+      - CheckDeletedResourcesNotAvailable
+      - RejectedUpdateSideEffects
+      - CheckReadsStillWork
 
   # ============================================
   # COMPLIANCE PROFILE

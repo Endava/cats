@@ -692,7 +692,7 @@ class FilterArgumentsTest {
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
             "security|MultipartDuplicateParts;MultipartOversizedFile;MultipartHostileFileNames",
-            "quick|MultipartMalformedBoundary;MultipartMissingPartHeaders;MultipartEmptyFile",
+            "quick|MultipartEmptyFile",
             "compliance|MultipartOversizedFile",
             "ci|MultipartMalformedBoundary;MultipartMissingPartHeaders;MultipartEmptyFile;MultipartHostileFileNames",
             "crash|MultipartDuplicateParts;MultipartMalformedBoundary;MultipartMissingPartHeaders;MultipartEmptyFile",
@@ -850,7 +850,7 @@ class FilterArgumentsTest {
 
         List<String> suppliedFuzzers = (List<String>) ReflectionTestUtils.getField(filterArguments, "suppliedFuzzers");
         Assertions.assertThat(suppliedFuzzers)
-                .contains("HappyPath", "RemoveFields", "SqlInjectionInStringFields")
+                .contains("HappyPath", "RemoveFields", "NullElementsInArrayFields", "BypassAuthentication")
                 .hasSizeGreaterThan(10);
     }
 
