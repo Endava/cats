@@ -50,7 +50,7 @@ class FilterArgumentsTest {
         ReflectionTestUtils.setField(filterArguments, "checkArguments", checkArguments);
         ReflectionTestUtils.setField(filterArguments, "processingArguments", processingArguments);
         ReflectionTestUtils.setField(filterArguments, "skipFuzzers", Collections.emptyList());
-        ReflectionTestUtils.setField(filterArguments, "suppliedFuzzers", Collections.emptyList());
+        filterArguments.setSuppliedFuzzers(Collections.emptyList());
         ReflectionTestUtils.setField(filterArguments, "addFuzzers", Collections.emptyList());
         ReflectionTestUtils.setField(filterArguments, "profile", "full");
         ReflectionTestUtils.setField(filterArguments, "customProfileFile", null);
@@ -1011,5 +1011,81 @@ class FilterArgumentsTest {
 
         Assertions.assertThat(filterArguments.getFirstPhaseFuzzersForPath())
                 .containsExactlyInAnyOrder("HappyPathFuzzer", "RemoveFieldsFuzzer");
+    }
+
+    @Test
+    void shouldMatchProfileFuzzersExactlyWithoutSubstringSpillover() {
+        new CommandLine(filterArguments).parseArgs("--profile", "quick");
+        filterArguments.applyProfile(spec);
+
+        List<String> firstPhase = filterArguments.getFirstPhaseFuzzersForPath();
+        int totalMatched = firstPhase.size() + filterArguments.getSecondPhaseFuzzers().size();
+
+        Assertions.assertThat(totalMatched).isEqualTo(54);
+        Assertions.assertThat(firstPhase)
+                .contains("StringsInNumericFieldsFuzzer")
+                .doesNotContain("NumericStringsInNumericFieldsFuzzer");
+    }
+
+    @Test
+    void shouldMatchCiProfileFuzzersExactlyWithoutSubstringSpillover() {
+        new CommandLine(filterArguments).parseArgs("--profile", "ci");
+        filterArguments.applyProfile(spec);
+
+        List<String> firstPhase = filterArguments.getFirstPhaseFuzzersForPath();
+        int totalMatched = firstPhase.size() + filterArguments.getSecondPhaseFuzzers().size();
+
+        Assertions.assertThat(totalMatched).isEqualTo(92);
+        Assertions.assertThat(firstPhase)
+                .contains("StringsInNumericFieldsFuzzer", "MassAssignmentFuzzer", "SqlInjectionInStringFieldsFuzzer", "HttpMethodsFuzzer")
+                .doesNotContain(
+                        "NumericStringsInNumericFieldsFuzzer",
+                        "AdditionalPropertiesMassAssignmentFieldsFuzzer",
+                        "NoSqlInjectionInStringFieldsFuzzer",
+                        "NonRestHttpMethodsFuzzer",
+                        "CustomHttpMethodsFuzzer");
+    }
+
+    @Test
+    void shouldMatchProfileFuzzersCaseInsensitivelyWithOrWithoutFuzzerSuffixWhileKeepingAddFuzzersPartial() throws Exception {
+        Path tempFile = Files.createTempFile("case-profile", ".yml");
+        Files.writeString(tempFile, """
+                profiles:
+                  mixed-case:
+                    description: "Mixed case and suffix profile"
+                    fuzzers:
+                      - happypath
+                      - stringsinnumericfieldsfuzzer
+                      - CHECKDELETEDRESOURCESNOTAVAILABLEFUZZER
+                """);
+        try {
+            new CommandLine(filterArguments).parseArgs(
+                    "--profileFile", tempFile.toString(),
+                    "--profile", "mixed-case",
+                    "--addFuzzers", "VeryLarge");
+
+            filterArguments.applyProfile(spec);
+
+            Assertions.assertThat(filterArguments.getFirstPhaseFuzzersForPath())
+                    .contains(
+                            "HappyPathFuzzer",
+                            "StringsInNumericFieldsFuzzer",
+                            "VeryLargeStringsInFieldsFuzzer",
+                            "VeryLargeStringsInHeadersFuzzer")
+                    .doesNotContain("NumericStringsInNumericFieldsFuzzer");
+            Assertions.assertThat(filterArguments.getSecondPhaseFuzzers())
+                    .singleElement().isInstanceOf(CheckDeletedResourcesNotAvailableFuzzer.class);
+        } finally {
+            Files.deleteIfExists(tempFile);
+        }
+    }
+
+    @Test
+    void shouldKeepCliFuzzersPartialSubstringMatchingUnchanged() {
+        new CommandLine(filterArguments).parseArgs("--fuzzers", "StringsInNumericFields");
+        filterArguments.applyProfile(spec);
+
+        Assertions.assertThat(filterArguments.getFirstPhaseFuzzersForPath())
+                .containsExactlyInAnyOrder("StringsInNumericFieldsFuzzer", "NumericStringsInNumericFieldsFuzzer");
     }
 }

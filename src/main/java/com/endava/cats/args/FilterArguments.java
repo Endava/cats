@@ -103,8 +103,9 @@ public class FilterArguments {
 
     @CommandLine.Option(names = {"-f", "--fuzzers", "--fuzzer"},
             description = "A comma separated list of fuzzers to be run. They can be full or partial Fuzzer names. All available can be listed using: @|bold cats list -f|@", split = ",")
-    @Setter
     private List<String> suppliedFuzzers;
+
+    private Set<String> profileFuzzerKeys = Set.of();
 
     @CommandLine.Option(names = {"--addFuzzers", "--addFuzzer"},
             description = "A comma separated list of additional fuzzers to run on top of the selected @|bold --profile|@ (or @|bold --fuzzers|@). " +
@@ -440,6 +441,11 @@ public class FilterArguments {
         return Optional.ofNullable(this.suppliedFuzzers).orElse(Collections.emptyList());
     }
 
+    public void setSuppliedFuzzers(List<String> suppliedFuzzers) {
+        this.suppliedFuzzers = suppliedFuzzers;
+        this.profileFuzzerKeys = Set.of();
+    }
+
     /**
      * Returns additional fuzzers supplied via {@code --addFuzzers} to merge on top of the active profile.
      *
@@ -680,8 +686,9 @@ public class FilterArguments {
         }
         List<String> secondPhaseFuzzersAsString = this.filterFuzzersByAnnotationWhenCheckArgumentSupplied(true, SecondPhaseFuzzer.class);
         List<String> suppliedFuzzerNames = this.getSuppliedFuzzers().stream().map(String::trim).toList();
+        List<String> extraFuzzers = this.getAddFuzzers();
         List<String> fuzzersExcludingSkipped = this.removeSkippedFuzzersGlobally(secondPhaseFuzzersAsString).stream()
-                .filter(fuzzer -> suppliedFuzzerNames.isEmpty() || suppliedFuzzerNames.stream().anyMatch(fuzzer::contains))
+                .filter(fuzzer -> matchesSelectedFuzzers(fuzzer, suppliedFuzzerNames, extraFuzzers))
                 .toList();
         return this.getAllRegisteredFuzzers().stream()
                 .filter(fuzzer -> fuzzersExcludingSkipped.contains(fuzzer.toString()))
@@ -733,12 +740,26 @@ public class FilterArguments {
 
         if (!this.getSuppliedFuzzers().isEmpty()) {
             List<String> suppliedFuzzerNames = suppliedFuzzers.stream().map(String::trim).toList();
+            List<String> extraFuzzers = this.getAddFuzzers();
             initialFuzzersList = initialFuzzersList.stream()
-                    .filter(fuzzer -> suppliedFuzzerNames.stream().anyMatch(fuzzer::contains))
+                    .filter(fuzzer -> matchesSelectedFuzzers(fuzzer, suppliedFuzzerNames, extraFuzzers))
                     .toList();
         }
 
         return initialFuzzersList;
+    }
+
+    private boolean matchesSelectedFuzzers(String fuzzerName, List<String> suppliedFuzzerNames, List<String> extraFuzzers) {
+        if (!profileFuzzerKeys.isEmpty()) {
+            return profileFuzzerKeys.contains(normalizeProfileFuzzerName(fuzzerName))
+                    || extraFuzzers.stream().anyMatch(fuzzerName::contains);
+        }
+        return suppliedFuzzerNames.isEmpty() || suppliedFuzzerNames.stream().anyMatch(fuzzerName::contains);
+    }
+
+    private static String normalizeProfileFuzzerName(String name) {
+        String lower = name.trim().toLowerCase(Locale.ROOT);
+        return lower.endsWith("fuzzer") ? lower.substring(0, lower.length() - "fuzzer".length()) : lower;
     }
 
     private List<String> constructFuzzersListFromCheckArguments() {
@@ -800,6 +821,7 @@ public class FilterArguments {
      */
     public void applyProfile(CommandLine.Model.CommandSpec spec) {
         this.profileIgnored = false;
+        this.profileFuzzerKeys = Set.of();
         this.fuzzersToBeRunComputed = false;
         this.fuzzersToBeRun.clear();
         loadConfiguredProfiles(spec);
@@ -825,6 +847,9 @@ public class FilterArguments {
         } else {
             logger.info("Using profile '{}' with {} added fuzzer(s): {} fuzzers", profile, extraFuzzers.size(), combined.size());
         }
+        this.profileFuzzerKeys = profileConfig.fuzzers().stream()
+                .map(FilterArguments::normalizeProfileFuzzerName)
+                .collect(Collectors.toUnmodifiableSet());
         this.suppliedFuzzers = combined;
     }
 
@@ -890,6 +915,7 @@ public class FilterArguments {
      */
     public void customFilter(String specialFuzzer) {
         this.suppliedFuzzers = List.of(specialFuzzer);
+        this.profileFuzzerKeys = Set.of();
         this.addFuzzers = Collections.emptyList();
         this.profileIgnored = true;
         this.paths = Collections.emptyList();

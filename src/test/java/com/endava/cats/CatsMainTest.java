@@ -568,6 +568,7 @@ class CatsMainTest {
         apiArguments.setContract(null);
         apiArguments.setServer(null);
         filterArguments.setSkipFuzzers(Collections.emptyList());
+        filterArguments.setSuppliedFuzzers(Collections.emptyList());
         filterArguments.setAddFuzzers(Collections.emptyList());
         configOptions.setResolvedConfigFile(null);
         configOptions.setProjectConfig(null);
