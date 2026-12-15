@@ -40,7 +40,7 @@ import java.util.UUID;
 @Linter
 @Singleton
 public class SchemaTypeAndFormatHygieneLinter extends BaseLinter {
-    private static final int MIN_DUPLICATE_SCHEMA_PROPERTIES = 3;
+    private static final int MIN_DUPLICATE_SCHEMA_PROPERTIES = 4;
     private static final Map<String, String> FORMAT_TYPO_SUGGESTIONS = Map.of(
             "base64", "byte",
             "datetime", "date-time",

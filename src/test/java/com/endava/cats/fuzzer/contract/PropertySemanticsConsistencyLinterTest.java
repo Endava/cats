@@ -41,6 +41,7 @@ class PropertySemanticsConsistencyLinterTest {
         Schema<?> currencyRef = new Schema<>().type("string").format("currencyCode");
         Schema<?> invoice = new Schema<>().type("object").properties(Map.of(
                 "totalAmount", new Schema<>().type("integer").format("int64"),
+                "price", new Schema<>().type("number"),
                 "createdAt", new Schema<>().type("string").format("date-time"),
                 "currency", new Schema<>().$ref("#/components/schemas/CurrencyCode"),
                 "value", new Schema<>().type("string"),

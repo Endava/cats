@@ -137,16 +137,15 @@ public class RegexSemanticsAndPortabilityLinter extends BaseLinter {
     }
 
     private static void checkBlankStringAcceptance(String location, Schema<?> schema, Set<String> violations) {
-        String label = location.startsWith("Parameter ") ? location : "'" + location + "'";
         String pattern = schema.getPattern();
         if (StringUtils.isBlank(pattern)) {
-            violations.add("Required request string %s has no pattern rejecting whitespace-only values".formatted(label));
             return;
         }
         Pattern compiled = compileOrNull(pattern);
         if (compiled == null) {
             return;
         }
+        String label = location.startsWith("Parameter ") ? location : "'" + location + "'";
         int probeLen = schema.getMinLength() != null ? Math.clamp(schema.getMinLength(), 1, MAX_BLANK_PROBE_LEN) : 3;
         if (schema.getMaxLength() != null && schema.getMaxLength() >= 1) {
             probeLen = Math.min(probeLen, schema.getMaxLength());

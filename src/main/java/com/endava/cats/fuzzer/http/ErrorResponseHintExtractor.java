@@ -14,7 +14,7 @@ import java.util.regex.Pattern;
 
 final class ErrorResponseHintExtractor {
     private static final int MIN_ECHOED_VALUE_LENGTH = 3;
-    private static final int MIN_FIELD_NAME_LENGTH = 2;
+    private static final int MIN_FIELD_NAME_LENGTH = 3;
     private static final int MAX_EXTRACTED_LITERALS = 3;
     private static final List<String> NUMBER_KEYWORDS = List.of(
             "numberformatexception", "floatingdecimal", "parseint", "parselong", "parsedouble", "parsefloat");
@@ -92,7 +92,7 @@ final class ErrorResponseHintExtractor {
     }
 
     private static boolean containsWordIgnoreCase(String lowerBody, String name) {
-        if (name.length() < MIN_FIELD_NAME_LENGTH) {
+        if (name.length() < MIN_FIELD_NAME_LENGTH && !"id".equalsIgnoreCase(name)) {
             return false;
         }
         String lowerName = name.toLowerCase(Locale.ROOT);

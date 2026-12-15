@@ -20,9 +20,11 @@ import com.endava.cats.model.FuzzingData;
 import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.util.ConsoleUtils;
 import jakarta.inject.Singleton;
+import org.apache.commons.lang3.StringUtils;
 
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 
@@ -95,6 +97,12 @@ public class AuthenticatedRejectedAsAnonymousFuzzer implements Fuzzer {
                     codeX, candidate.identity().name());
             return;
         }
+        if (isScopeOrStepUpChallenge(responseX)) {
+            testCaseListener.reportResultInfo(logger, data,
+                    "Confirmation replay returned 401 with an OAuth2 scope or step-up auth WWW-Authenticate challenge for identity '{}'; not a 401-vs-403 mismatch",
+                    candidate.identity().name());
+            return;
+        }
         if (!support.isSessionHealthy(candidate.identity().name())) {
             testCaseListener.reportResultInfo(logger, data,
                     "Inconclusive: session for identity '{}' was reported lost", candidate.identity().name());
@@ -121,6 +129,13 @@ public class AuthenticatedRejectedAsAnonymousFuzzer implements Fuzzer {
                 "Identity '{}' received 401 Unauthorized on {} {} while succeeding with {} on protected operation {} (expected 403 Forbidden per RFC 9110 section 15.5.2)",
                 candidate.identity().name(), data.getMethod(), data.getPath(),
                 responseY.responseCodeAsString(), candidate.proofY().snapshot().operation());
+    }
+
+    private static boolean isScopeOrStepUpChallenge(CatsResponse response) {
+        return Optional.ofNullable(response.getHeaders()).orElse(List.of()).stream()
+                .filter(header -> header != null && "www-authenticate".equalsIgnoreCase(header.getKey()))
+                .map(header -> StringUtils.defaultString(header.getValue()).toLowerCase(Locale.ROOT))
+                .anyMatch(val -> val.contains("insufficient_scope") || val.contains("insufficient_user_authentication"));
     }
 
     private Optional<Candidate> findCandidate(Operation opX) {

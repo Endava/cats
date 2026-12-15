@@ -16,16 +16,20 @@ import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.CatsResultFactory.Reason;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.report.TestCaseListener;
+import com.endava.cats.util.KeyValuePair;
 import io.quarkus.test.junit.QuarkusTest;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 @QuarkusTest
 class AuthenticatedRejectedAsAnonymousFuzzerTest {
@@ -44,7 +48,7 @@ class AuthenticatedRejectedAsAnonymousFuzzerTest {
         ledger = new AccessOutcomeLedger();
         wfcAuthProvider = Mockito.mock(WfcAuthProvider.class);
         Mockito.when(wfcAuthProvider.isEnabled()).thenReturn(true);
-        Mockito.when(wfcAuthProvider.getAuthenticationQueryParamNames()).thenReturn(java.util.Set.of());
+        Mockito.when(wfcAuthProvider.getAuthenticationQueryParamNames()).thenReturn(Set.of());
         sessionHealthMonitor = new SessionHealthMonitor(wfcAuthProvider);
         apiArguments = new ApiArguments();
         ReflectionTestUtils.setField(apiArguments, "server", "http://localhost:8080");
@@ -81,6 +85,34 @@ class AuthenticatedRejectedAsAnonymousFuzzerTest {
 
         Mockito.verify(testCaseListener).reportResultWarn(Mockito.any(), Mockito.eq(data),
                 Mockito.eq(Reason.AUTHENTICATED_REJECTED_AS_ANONYMOUS.value()), Mockito.anyString(),
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "Bearer realm=\"api\", error=\"insufficient_scope\", scope=\"admin:read\"",
+            "Bearer error=\"insufficient_user_authentication\", acr_values=\"mfa\""
+    })
+    void shouldReportInfoWhen401CarriesRfc6750OrRfc9470ScopeOrStepUpChallenge(String challenge) {
+        seedEligibleEvidence("alice");
+        FuzzingData data = fuzzingData("/reports", HttpMethod.GET);
+        fuzzer.fuzz(data);
+
+        ArgumentCaptor<SimpleExecutorContext> captor = ArgumentCaptor.forClass(SimpleExecutorContext.class);
+        Mockito.verify(simpleExecutor).execute(captor.capture());
+        CatsResponse response401 = CatsResponse.builder()
+                .responseCode(401)
+                .headers(List.of(
+                        new KeyValuePair<>("WWW-Authenticate", "Basic realm=\"api\""),
+                        new KeyValuePair<>("WWW-Authenticate", challenge)))
+                .body("{}")
+                .build();
+        captor.getValue().getResponseProcessor().accept(response401, data);
+
+        Mockito.verify(testCaseListener).reportResultInfo(Mockito.any(), Mockito.eq(data),
+                Mockito.contains("OAuth2 scope or step-up auth"), Mockito.eq("alice"));
+        Mockito.verify(simpleExecutor, Mockito.never()).replay(Mockito.any());
+        Mockito.verify(testCaseListener, Mockito.never()).reportResultWarn(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
     }
 

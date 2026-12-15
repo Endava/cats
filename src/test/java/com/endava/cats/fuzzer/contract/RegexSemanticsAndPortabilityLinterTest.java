@@ -51,12 +51,13 @@ class RegexSemanticsAndPortabilityLinterTest {
     @Test
     void shouldReportInfoForPortableAnchoredPatternsAndProtectedRequiredStrings() {
         Schema<?> createReq = new Schema<>().type("object")
-                .required(List.of("code", "email", "status", "label", "serverId"))
+                .required(List.of("code", "email", "status", "label", "plainName", "serverId"))
                 .properties(Map.of(
                         "code", new Schema<>().type("string").pattern("^[A-Z]{2}$"),
                         "email", new Schema<>().type("string").format("email"),
                         "status", new Schema<>().type("string")._enum(List.of("ACTIVE", "INACTIVE")),
                         "label", new Schema<>().type("string").pattern(".*\\S.*"),
+                        "plainName", new Schema<>().type("string").minLength(1),
                         "serverId", new Schema<>().type("string").readOnly(true)
                 ));
         Schema<?> respOnly = new Schema<>().type("object")
@@ -100,6 +101,8 @@ class RegexSemanticsAndPortabilityLinterTest {
 
         Operation post = new Operation()
                 .addParametersItem(new Parameter().name("q").in("query").required(true)
+                        .schema(new Schema<>().type("string").pattern("^[A-Za-z ]+$")))
+                .addParametersItem(new Parameter().name("plainParam").in("query").required(true)
                         .schema(new Schema<>().type("string")))
                 .requestBody(new RequestBody().content(new Content().addMediaType("application/json",
                         new MediaType().schema(new Schema<>().$ref("#/components/schemas/BadReq")))));
@@ -118,9 +121,10 @@ class RegexSemanticsAndPortabilityLinterTest {
                 Mockito.argThat((String msg) -> msg.contains("ECMA-262")
                         && msg.contains("ReDoS")
                         && msg.contains("unanchored")
-                        && msg.contains("has no pattern rejecting whitespace-only values")
                         && msg.contains("still accepts whitespace-only values")
                         && msg.contains("Parameter 'q' (in: query) of POST /items")
+                        && !msg.contains("noPattern")
+                        && !msg.contains("plainParam")
                         && !msg.contains("invalidSyntax"))
         );
     }

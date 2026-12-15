@@ -81,4 +81,19 @@ class ErrorResponseHintExtractorTest {
         Assertions.assertThat(capped.allowedLiterals()).containsExactly("A", "B", "C");
         Assertions.assertThat(capped.domain()).isEqualTo(ValueDomain.ALLOWED_LITERAL);
     }
+
+    @Test
+    void shouldIgnoreTwoCharEnglishStopWordsWhileStillAttributingIdField() {
+        RepairHint twoCharNoise = ErrorResponseHintExtractor.extract(
+                "Expected an integer in request to server",
+                Map.of("in", "x", "to", "y"));
+        Assertions.assertThat(twoCharNoise.blamedFields()).isEmpty();
+        Assertions.assertThat(twoCharNoise.isActionable()).isFalse();
+
+        RepairHint idField = ErrorResponseHintExtractor.extract(
+                "Field id must be an integer",
+                Map.of("id", "x"));
+        Assertions.assertThat(idField.blamedFields()).containsExactly("id");
+        Assertions.assertThat(idField.domain()).isEqualTo(ValueDomain.INTEGER);
+    }
 }

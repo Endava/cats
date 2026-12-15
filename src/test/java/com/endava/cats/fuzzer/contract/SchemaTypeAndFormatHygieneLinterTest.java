@@ -115,19 +115,33 @@ class SchemaTypeAndFormatHygieneLinterTest {
         Schema<?> dup1 = new Schema<>().type("object").properties(Map.of(
                 "id", new Schema<>().type("string"),
                 "name", new Schema<>().type("string"),
+                "description", new Schema<>().type("string"),
                 "enabled", new Schema<>().type("boolean")
         ));
         Schema<?> dup2 = new Schema<>().type("object").properties(Map.of(
                 "id", new Schema<>().type("string"),
                 "name", new Schema<>().type("string"),
+                "description", new Schema<>().type("string"),
                 "enabled", new Schema<>().type("boolean")
+        ));
+        Schema<?> smallDto1 = new Schema<>().type("object").properties(Map.of(
+                "street", new Schema<>().type("string"),
+                "city", new Schema<>().type("string"),
+                "zip", new Schema<>().type("string")
+        ));
+        Schema<?> smallDto2 = new Schema<>().type("object").properties(Map.of(
+                "street", new Schema<>().type("string"),
+                "city", new Schema<>().type("string"),
+                "zip", new Schema<>().type("string")
         ));
 
         OpenAPI openAPI = new OpenAPI().components(new Components()
                 .addSchemas("FormatHolder", formatHolder)
                 .addSchemas("Address", clash)
                 .addSchemas("RuleCreate", dup1)
-                .addSchemas("RuleUpdate", dup2));
+                .addSchemas("RuleUpdate", dup2)
+                .addSchemas("BillingAddress", smallDto1)
+                .addSchemas("ShippingAddress", smallDto2));
 
         FuzzingData data = FuzzingData.builder().openApi(openAPI).build();
         linter.fuzz(data);
@@ -139,7 +153,8 @@ class SchemaTypeAndFormatHygieneLinterTest {
                         && msg.contains("Inconsistent format spelling variants used across contract: [country-code, countryCode]")
                         && msg.contains("Numeric count/pagination property 'FormatHolder.pageSize' allows negative values")
                         && msg.contains("Component schema 'Address' declares property 'address' with the same name")
-                        && msg.contains("Duplicate identical component schemas detected: [RuleCreate, RuleUpdate]")));
+                        && msg.contains("Duplicate identical component schemas detected: [RuleCreate, RuleUpdate]")
+                        && !msg.contains("BillingAddress")));
     }
 
     @Test

@@ -91,9 +91,8 @@ public class PropertySemanticsConsistencyLinter extends BaseLinter {
         String primaryType = CatsModelUtils.getPrimaryType(propSchema);
 
         if (MONETARY_FIELD_NAMES.contains(normalized) && isFloatingPointMonetarySchema(propSchema)) {
-            String formatSuffix = StringUtils.isNotBlank(propSchema.getFormat()) ? " (" + propSchema.getFormat() + ")" : "";
-            state.violations().add("Monetary property '%s' uses floating-point type '%s'%s; prefer integer minor units or string decimal"
-                    .formatted(propLocation, primaryType, formatSuffix));
+            state.violations().add("Monetary property '%s' uses floating-point type '%s' (%s); prefer integer minor units or string decimal"
+                    .formatted(propLocation, primaryType, propSchema.getFormat()));
         }
 
         if (StringUtils.isBlank(primaryType)) {
@@ -149,7 +148,7 @@ public class PropertySemanticsConsistencyLinter extends BaseLinter {
             return false;
         }
         String format = propSchema.getFormat();
-        return format == null || "float".equalsIgnoreCase(format) || "double".equalsIgnoreCase(format);
+        return "float".equalsIgnoreCase(format) || "double".equalsIgnoreCase(format);
     }
 
     @SuppressWarnings("rawtypes")
