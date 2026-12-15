@@ -1,5 +1,6 @@
 package com.endava.cats.tui;
 
+import com.endava.cats.exception.ExecutionCancellation;
 import com.endava.cats.tui.event.CatsExecutionEvent;
 import com.endava.cats.tui.event.CatsExecutionEventPublisher;
 import dev.tamboui.backend.jline3.JLineBackend;
@@ -60,6 +61,7 @@ public class CatsTuiLauncher {
         CatsTuiState state = new CatsTuiState(maximumRetainedResults);
         AtomicBoolean sessionEnded = new AtomicBoolean();
         AtomicReference<RuntimeException> workerFailure = new AtomicReference<>();
+        ExecutionCancellation cancellation = new ExecutionCancellation();
         Thread worker = null;
         boolean cancellationRequested = false;
         RuntimeException terminalFailure = null;
@@ -82,7 +84,7 @@ public class CatsTuiLauncher {
                  eventQueue.offer(event);
              })) {
                 worker = Thread.ofVirtual().name("cats-fuzzing")
-                        .start(() -> runExecution(execution, eventQueue, workerFailure, sessionEnded));
+                        .start(() -> cancellation.run(() -> runExecution(execution, eventQueue, workerFailure, sessionEnded)));
                 try {
                     runner.run(() -> {
                         updateViewport(state, backend);
@@ -90,7 +92,10 @@ public class CatsTuiLauncher {
                         return CatsTuiView.render(state);
                     });
                 } finally {
-                    cancellationRequested = requestStop(worker, cancellationAction);
+                    if (worker.isAlive() && cancellation.request()) {
+                        cancellationRequested = true;
+                        cancellationAction.run();
+                    }
                 }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

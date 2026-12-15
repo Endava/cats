@@ -12,7 +12,7 @@ public final class CatsExecutionCancelledException extends RuntimeException {
      * Stops execution when the current worker has been interrupted.
      */
     public static void check() {
-        if (Thread.currentThread().isInterrupted()) {
+        if (ExecutionCancellation.isRequested()) {
             throw new CatsExecutionCancelledException();
         }
     }

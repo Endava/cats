@@ -5,6 +5,8 @@ import com.endava.cats.args.ApiArguments;
 import com.endava.cats.args.AuthArguments;
 import com.endava.cats.args.ReportingArguments;
 import com.endava.cats.exception.CatsException;
+import com.endava.cats.exception.CatsExecutionCancelledException;
+import com.endava.cats.exception.ExecutionCancellation;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.http.ResponseCodeFamily;
 import com.endava.cats.io.BoundedResponseBodyReader;
@@ -763,7 +765,10 @@ public class WfcAuthProvider {
                 return new WfcCredentials(headers, queryParams);
             }
         } catch (IOException e) {
+            CatsExecutionCancelledException.check();
             throw new CatsException("WFC Auth login failed for entry " + auth.getName(), e);
+        } finally {
+            ExecutionCancellation.clearAbortAction();
         }
     }
 
@@ -773,6 +778,8 @@ public class WfcAuthProvider {
         if (remainingTimeoutMillis > 0L) {
             call.timeout().timeout(remainingTimeoutMillis, TimeUnit.MILLISECONDS);
         }
+        CatsExecutionCancelledException.check();
+        ExecutionCancellation.onCancel(call::cancel);
         return call.execute();
     }
 

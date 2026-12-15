@@ -10,6 +10,8 @@ import com.endava.cats.auth.session.AccessOutcomeLedger;
 import com.endava.cats.auth.session.SessionHealthMonitor;
 import com.endava.cats.auth.wfc.WfcAuthProvider;
 import com.endava.cats.context.CatsGlobalContext;
+import com.endava.cats.exception.CatsExecutionCancelledException;
+import com.endava.cats.exception.ExecutionCancellation;
 import com.endava.cats.factory.FuzzingDataFactory;
 import com.endava.cats.fuzzer.api.Fuzzer;
 import com.endava.cats.fuzzer.executor.SimpleExecutor;
@@ -49,6 +51,8 @@ import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.parser.core.models.ParseOptions;
 import jakarta.inject.Inject;
 import javax.net.ssl.SSLHandshakeException;
+import okhttp3.Call;
+import okhttp3.EventListener;
 import okhttp3.HttpUrl;
 import okhttp3.Request;
 import okhttp3.Response;
@@ -537,6 +541,47 @@ class ServiceCallerTest {
                 .httpMethod(HttpMethod.GET).contentType("application/json").build());
 
         Mockito.verify(resourcePool).discard(Mockito.same(resolved));
+    }
+
+    @Test
+    void shouldCancelAResponseBodyReadAfterTheDispatcherHasReleasedTheCall() throws Exception {
+        serviceCaller.initHttpClient();
+        serviceCaller.initRateLimiter();
+        wireMockServer.stubFor(WireMock.get(WireMock.urlEqualTo("/pets/slow-cancel"))
+                .willReturn(WireMock.okJson("{\"id\":12345}").withChunkedDribbleDelay(5, 15_000)));
+
+        CountDownLatch readingBody = new CountDownLatch(1);
+        serviceCaller.okHttpClient = serviceCaller.okHttpClient.newBuilder().eventListener(new EventListener() {
+            @Override
+            public void responseBodyStart(Call call) {
+                readingBody.countDown();
+            }
+        }).build();
+        ExecutionCancellation cancellation = new ExecutionCancellation();
+        Thread canceller = Thread.ofVirtual().start(() -> cancelAfterBodyStarts(readingBody, cancellation));
+        try {
+            cancellation.run(() -> {
+                Assertions.assertThatThrownBy(() -> serviceCaller.call(ServiceData.builder()
+                        .relativePath("/pets/slow-cancel").payload("{}").headers(Set.of())
+                        .httpMethod(HttpMethod.GET).contentType("application/json").build()))
+                        .isInstanceOf(CatsExecutionCancelledException.class);
+                Assertions.assertThat(ExecutionCancellation.finish()).isTrue();
+            });
+            Assertions.assertThat(readingBody.getCount()).isZero();
+        } finally {
+            Thread.interrupted();
+            canceller.join(5_000);
+        }
+    }
+
+    private static void cancelAfterBodyStarts(CountDownLatch readingBody, ExecutionCancellation cancellation) {
+        try {
+            if (readingBody.await(8, TimeUnit.SECONDS)) {
+                cancellation.request();
+            }
+        } catch (InterruptedException _) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     @Test

@@ -2,10 +2,13 @@ package com.endava.cats.dsl.impl;
 
 import com.endava.cats.dsl.api.Parser;
 import com.endava.cats.exception.CatsException;
+import com.endava.cats.exception.CatsExecutionCancelledException;
+import com.endava.cats.exception.ExecutionCancellation;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
 
 import java.io.BufferedReader;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 
@@ -41,22 +44,35 @@ public class AuthScriptProviderParser implements Parser {
 
     private String runScript(String script) {
         logger.note("Running script {} to get credentials", script);
+        CatsExecutionCancelledException.check();
         try {
-            ProcessBuilder processBuilder = new ProcessBuilder(script);
-            processBuilder.redirectErrorStream(true);
-            StringBuilder builder = new StringBuilder();
-
-            try (BufferedReader reader = processBuilder.start().inputReader(StandardCharsets.UTF_8)) {
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    builder.append(line);
-                }
-            }
-
-            return builder.toString();
-        } catch (Exception e) {
+            Process process = new ProcessBuilder(script).redirectErrorStream(true).start();
+            ExecutionCancellation.onCancel(() -> stopScript(process));
+            String output = readScriptOutput(process);
+            CatsExecutionCancelledException.check();
+            return output;
+        } catch (IOException | RuntimeException e) {
+            CatsExecutionCancelledException.check();
             throw new CatsException(e);
+        } finally {
+            ExecutionCancellation.clearAbortAction();
         }
+    }
+
+    private static String readScriptOutput(Process process) throws IOException {
+        StringBuilder output = new StringBuilder();
+        try (BufferedReader reader = process.inputReader(StandardCharsets.UTF_8)) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                output.append(line);
+            }
+        }
+        return output.toString();
+    }
+
+    private static void stopScript(Process process) {
+        process.descendants().forEach(ProcessHandle::destroyForcibly);
+        process.destroyForcibly();
     }
 
     private boolean refreshIntervalElapsed(int authRefreshInterval) {

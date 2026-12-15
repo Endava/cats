@@ -195,16 +195,19 @@ class SmokeCommandTest {
         smokeCommand.run();
         Assertions.assertThat(smokeCommand.getExitCode()).isEqualTo(CatsExitCode.USAGE);
 
-        Mockito.when(catsCommand.getExitCode()).thenReturn(CatsExitCode.CANCELLED);
-        smokeCommand.run();
-        Assertions.assertThat(smokeCommand.getExitCode()).isEqualTo(CatsExitCode.CANCELLED);
-
-        Mockito.when(catsCommand.getExitCode()).thenReturn(CatsExitCode.RUNTIME_ERROR);
         Mockito.doAnswer(_ -> {
             catsCommand.executionEventPublisher.publish(new CatsExecutionEvent.TestCompleted(
                     Instant.now(), snapshot("GET", "/pets", 200, 10, "success")));
             return null;
         }).when(catsCommand).run();
+
+        Mockito.when(catsCommand.getExitCode()).thenReturn(CatsExitCode.CANCELLED);
+        smokeCommand.run();
+        Assertions.assertThat(smokeCommand.getExitCode()).isEqualTo(CatsExitCode.CANCELLED);
+        Assertions.assertThat(smokeCommand.getLastReport().verdict()).isEqualTo("CANCELLED");
+        Assertions.assertThat(smokeCommand.getLastReport().ok2xx()).isEqualTo(1);
+
+        Mockito.when(catsCommand.getExitCode()).thenReturn(CatsExitCode.RUNTIME_ERROR);
         smokeCommand.run();
         Assertions.assertThat(smokeCommand.getExitCode()).isEqualTo(CatsExitCode.RUNTIME_ERROR);
     }

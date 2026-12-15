@@ -25,7 +25,6 @@ import com.endava.cats.fuzzer.http.HappyPathFuzzer;
 import com.endava.cats.fuzzer.http.HttpMethodsFuzzer;
 import com.endava.cats.fuzzer.special.RandomFuzzer;
 import com.endava.cats.http.HttpMethod;
-import com.endava.cats.io.ServiceCaller;
 import com.endava.cats.model.ExecutionSummary;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.model.PayloadFormat;
@@ -143,23 +142,18 @@ class CatsCommandTest {
         CatsCommand command = new CatsCommand();
         ReportingArguments tuiArguments = Mockito.mock(ReportingArguments.class);
         CatsTuiLauncher launcher = Mockito.mock(CatsTuiLauncher.class);
-        ServiceCaller serviceCaller = Mockito.mock(ServiceCaller.class);
         Mockito.when(tuiArguments.isTui()).thenReturn(true);
         Mockito.when(tuiArguments.getTuiMaxResults()).thenReturn(10_000);
-        Mockito.when(launcher.run(Mockito.any(Runnable.class), Mockito.any(Runnable.class), Mockito.eq(10_000)))
+        Mockito.when(launcher.run(Mockito.any(Runnable.class), Mockito.eq(10_000)))
                 .thenReturn(true);
         ReflectionTestUtils.setField(command, "reportingArguments", tuiArguments);
         ReflectionTestUtils.setField(command, "tuiLauncher", launcher);
-        ReflectionTestUtils.setField(command, "serviceCaller", serviceCaller);
         ReflectionTestUtils.setField(command, "filterArguments", Mockito.mock(FilterArguments.class));
 
         command.run();
 
         Assertions.assertThat(command.getExitCode()).isEqualTo(CatsExitCode.CANCELLED);
-        ArgumentCaptor<Runnable> cancellationAction = ArgumentCaptor.forClass(Runnable.class);
-        Mockito.verify(launcher).run(Mockito.any(Runnable.class), cancellationAction.capture(), Mockito.eq(10_000));
-        cancellationAction.getValue().run();
-        Mockito.verify(serviceCaller).cancelActiveCalls();
+        Mockito.verify(launcher).run(Mockito.any(Runnable.class), Mockito.eq(10_000));
         Mockito.verify(tuiArguments).restoreLogDataAfterTui();
     }
 
@@ -170,11 +164,10 @@ class CatsCommandTest {
         CatsTuiLauncher launcher = Mockito.mock(CatsTuiLauncher.class);
         Mockito.when(tuiArguments.isTui()).thenReturn(true);
         Mockito.when(tuiArguments.getTuiMaxResults()).thenReturn(10);
-        Mockito.when(launcher.run(Mockito.any(Runnable.class), Mockito.any(Runnable.class), Mockito.eq(10)))
+        Mockito.when(launcher.run(Mockito.any(Runnable.class), Mockito.eq(10)))
                 .thenThrow(new IllegalStateException("terminal could not be opened"));
         ReflectionTestUtils.setField(command, "reportingArguments", tuiArguments);
         ReflectionTestUtils.setField(command, "tuiLauncher", launcher);
-        ReflectionTestUtils.setField(command, "serviceCaller", Mockito.mock(ServiceCaller.class));
         ReflectionTestUtils.setField(command, "filterArguments", Mockito.mock(FilterArguments.class));
 
         command.run();

@@ -411,8 +411,9 @@ class TestCaseListenerTest {
     void shouldCancelAfterPersistingTheCurrentTestCase() {
         FuzzingData fuzzingData = FuzzingData.builder().build();
         Runnable testExecution = () -> {
+            testCaseListener.reportInfo(logger, "Completed");
+            Thread.currentThread().interrupt();
         };
-        Thread.currentThread().interrupt();
         try {
             Assertions.assertThatThrownBy(() ->
                     testCaseListener.createAndExecuteTest(logger, fuzzer, testExecution, fuzzingData))
@@ -437,8 +438,50 @@ class TestCaseListenerTest {
                     .isInstanceOf(CatsExecutionCancelledException.class);
 
             Mockito.verify(executionStatisticsListener, Mockito.never()).increaseErrors(Mockito.any());
+            Mockito.verify(testReportsGenerator, Mockito.never()).writeTestCase(Mockito.any());
             Assertions.assertThat(testCaseListener.testCaseMap).isEmpty();
             Assertions.assertThat(MDC.get(TestCaseListener.ID)).isNull();
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
+    @Test
+    void shouldFlushPartialSummaryReportWithoutClosedByInterruptExceptionWhenThreadIsInterrupted(@TempDir Path tempDir) throws Exception {
+        ReflectionTestUtils.setField(testCaseListener, "reportingInitialized", true);
+        Mockito.doAnswer(_ -> {
+            Files.writeString(tempDir.resolve("cats-summary-report.json"), "{\"outcome\":\"CANCELLED\"}");
+            return null;
+        }).when(testReportsGenerator).writeSummary(Mockito.any(), Mockito.any(), Mockito.any());
+
+        Thread.currentThread().interrupt();
+        try {
+            ExecutionSummary summary = testCaseListener.endSession();
+            Assertions.assertThat(summary).isNotNull();
+            Assertions.assertThat(tempDir.resolve("cats-summary-report.json")).exists()
+                    .hasContent("{\"outcome\":\"CANCELLED\"}");
+            Assertions.assertThat(Thread.currentThread().isInterrupted()).isTrue();
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
+    @Test
+    void shouldEvaluateBaselineWithoutClosedByInterruptExceptionWhenThreadIsInterrupted(@TempDir Path tempDir) throws Exception {
+        Path baselineFile = tempDir.resolve("baseline.json");
+        Files.writeString(baselineFile, "{\"problemKeyVersion\":" + Problem.KEY_VERSION + ",\"problems\":[],\"testCases\":[]}");
+        QualityGateArguments qg = new QualityGateArguments();
+        ReflectionTestUtils.setField(qg, "baseline", baselineFile.toFile());
+        Mockito.when(executionSummaryProvider.getQualityGateArguments()).thenReturn(qg);
+        ReflectionTestUtils.setField(testCaseListener, "reportingInitialized", true);
+
+        Thread.currentThread().interrupt();
+        try {
+            ExecutionSummary summary = testCaseListener.endSession();
+            Assertions.assertThat(summary).isNotNull();
+            Assertions.assertThat(testCaseListener.isBaselineUsageError()).isFalse();
+            Assertions.assertThat(qg.getBaselineRegressionDetected()).isFalse();
+            Assertions.assertThat(Thread.currentThread().isInterrupted()).isTrue();
         } finally {
             Thread.interrupted();
         }

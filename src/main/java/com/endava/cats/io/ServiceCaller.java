@@ -12,6 +12,7 @@ import com.endava.cats.auth.session.SessionHealthMonitor;
 import com.endava.cats.auth.wfc.WfcAuthProvider;
 import com.endava.cats.dsl.api.Parser;
 import com.endava.cats.exception.CatsExecutionCancelledException;
+import com.endava.cats.exception.ExecutionCancellation;
 import com.endava.cats.fuzzer.special.FieldCorrelationEvaluator;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.http.ResponseCodeFamily;
@@ -167,15 +168,6 @@ public class ServiceCaller {
     }
 
     /**
-     * Cancels HTTP calls that are active or waiting in the client dispatcher.
-     */
-    public void cancelActiveCalls() {
-        if (okHttpClient != null) {
-            okHttpClient.dispatcher().cancelAll();
-        }
-    }
-
-    /**
      * When in dryRun mode ServiceCaller won't do any actual calls.
      *
      * @param data the current context data
@@ -247,8 +239,12 @@ public class ServiceCaller {
             this.recordResponse(response);
             this.observeRuntimeResources(data, effectiveRequest, response, resolvedRequest);
             return response;
+        } catch (CatsExecutionCancelledException e) {
+            this.discardRuntimeCorrelations(resolvedRequest);
+            throw e;
         } catch (IOException | IllegalStateException e) {
             this.discardRuntimeCorrelations(resolvedRequest);
+            CatsExecutionCancelledException.check();
             long duration = System.currentTimeMillis() - startTime;
             List<RedirectHop> partialRedirectChain = List.of();
             Exception rootCause = e;
@@ -791,8 +787,14 @@ public class ServiceCaller {
      */
     public CatsResponse callService(CatsRequest catsRequest, Set<String> responseValidationFields) throws IOException {
         Request request = buildHttpRequest(catsRequest);
-        return rateLimitRetryPolicy.execute(catsRequest,
-                () -> executeOnce(request, catsRequest, responseValidationFields));
+        try {
+            return rateLimitRetryPolicy.execute(catsRequest, () -> executeOnce(request, catsRequest, responseValidationFields));
+        } catch (IOException e) {
+            CatsExecutionCancelledException.check();
+            throw e;
+        } finally {
+            ExecutionCancellation.clearAbortAction();
+        }
     }
 
     private Request buildHttpRequest(CatsRequest catsRequest) {
@@ -873,6 +875,7 @@ public class ServiceCaller {
         if (remainingTimeoutMillis > 0L) {
             call.timeout().timeout(remainingTimeoutMillis, TimeUnit.MILLISECONDS);
         }
+        ExecutionCancellation.onCancel(call::cancel);
         long hopStartNanos = System.nanoTime();
         try {
             return call.execute();

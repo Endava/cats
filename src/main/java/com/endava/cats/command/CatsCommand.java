@@ -25,6 +25,7 @@ import com.endava.cats.exception.CatsException;
 import com.endava.cats.exception.CatsExecutionCancelledException;
 import com.endava.cats.exception.CatsExecutionLimitReachedException;
 import com.endava.cats.exception.CatsUsageException;
+import com.endava.cats.exception.ExecutionCancellation;
 import com.endava.cats.execution.ExecutionStopController;
 import com.endava.cats.factory.FuzzingDataFactory;
 import com.endava.cats.fuzzer.FuzzerTypes;
@@ -364,8 +365,7 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
             reportingArguments.processLogData();
             RuntimeException terminalFailure = null;
             try {
-                if (tuiLauncher.run(this::executeSession, serviceCaller::cancelActiveCalls,
-                        reportingArguments.getTuiMaxResults())) {
+                if (tuiLauncher.run(this::executeSession, reportingArguments.getTuiMaxResults())) {
                     exitCodeDueToErrors = CatsExitCode.CANCELLED;
                 }
             } catch (RuntimeException e) {
@@ -379,27 +379,25 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
             }
             return;
         }
-        executeSession();
+        ExecutionInterruptGuard.run(this::executeSession, reportingArguments.isConsoleOutputSuppressed());
     }
 
     private void executeSession() {
         boolean fuzzingCompleted = false;
         boolean parameterError = false;
+        Future<VersionChecker.CheckResult> newVersion = null;
         try {
             reportingArguments.processLogData();
             testCaseListener.startSession();
-            Future<VersionChecker.CheckResult> newVersion = this.checkForNewVersion();
+            newVersion = this.checkForNewVersion();
             executionStopController.startSession();
             this.doLogic();
             fuzzingCompleted = true;
             this.printVersion(newVersion);
         } catch (InterruptedException _) {
             Thread.currentThread().interrupt();
-            executionStatisticsListener.markCancelled("Execution cancelled by user");
-            exitCodeDueToErrors = CatsExitCode.CANCELLED;
-        } catch (CatsExecutionCancelledException e) {
-            executionStatisticsListener.markCancelled(e.getMessage());
-            exitCodeDueToErrors = CatsExitCode.CANCELLED;
+        } catch (CatsExecutionCancelledException _) {
+            Thread.currentThread().interrupt();
         } catch (CatsExecutionLimitReachedException e) {
             executionStatisticsListener.markLimitReached(e.getMessage());
             logger.complete(e.getMessage());
@@ -412,17 +410,34 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
             logger.fatal("{}", e.getMessage());
             exitCodeDueToErrors = CatsExitCode.USAGE;
         } catch (CatsException | IOException | ExecutionException | IllegalArgumentException e) {
-            executionStatisticsListener.markFailed(e.toString());
-            logger.fatal("Something went wrong while running CATS: {}", e.toString());
-            logger.debug("Stacktrace: {}", e);
-            exitCodeDueToErrors = CatsExitCode.RUNTIME_ERROR;
+            if (!ExecutionCancellation.isRequested()) {
+                executionStatisticsListener.markFailed(e.toString());
+                logger.fatal("Something went wrong while running CATS: {}", e.toString());
+                logger.debug("Stacktrace: {}", e);
+                exitCodeDueToErrors = CatsExitCode.RUNTIME_ERROR;
+            }
         } catch (RuntimeException e) {
-            executionStatisticsListener.markFailed(e.toString());
-            exitCodeDueToErrors = CatsExitCode.RUNTIME_ERROR;
-            throw e;
+            if (!ExecutionCancellation.isRequested()) {
+                executionStatisticsListener.markFailed(e.toString());
+                exitCodeDueToErrors = CatsExitCode.RUNTIME_ERROR;
+                throw e;
+            }
         } finally {
-            finishSession(fuzzingCompleted, parameterError);
+            boolean cancelled = finishExecution(newVersion);
+            finishSession(fuzzingCompleted && !cancelled, parameterError);
         }
+    }
+
+    private boolean finishExecution(Future<VersionChecker.CheckResult> newVersion) {
+        boolean cancelled = ExecutionCancellation.finish();
+        if (cancelled) {
+            executionStatisticsListener.markCancelled("Execution cancelled by user");
+            exitCodeDueToErrors = CatsExitCode.CANCELLED;
+        }
+        if (newVersion != null && !newVersion.isDone()) {
+            newVersion.cancel(true);
+        }
+        return cancelled;
     }
 
     private void finishSession(boolean fuzzingCompleted, boolean parameterError) {
@@ -447,7 +462,7 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
     }
 
     private void updateFinalExitCode(ExecutionSummary executionSummary, boolean parameterError) {
-        if (testCaseListener.isBaselineUsageError()) {
+        if (exitCodeDueToErrors != CatsExitCode.CANCELLED && testCaseListener.isBaselineUsageError()) {
             exitCodeDueToErrors = CatsExitCode.USAGE;
         } else if (!parameterError && exitCodeDueToErrors != CatsExitCode.USAGE
                 && executionSummary != null && executionSummary.outcome().status() == RunOutcome.Status.FAILED) {

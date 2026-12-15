@@ -7,8 +7,9 @@ import com.endava.cats.args.IgnoreArguments;
 import com.endava.cats.args.NamingArguments;
 import com.endava.cats.args.ReportingArguments;
 import com.endava.cats.context.CatsGlobalContext;
-import com.endava.cats.exception.UnsupportedReportException;
 import com.endava.cats.exception.CatsExecutionCancelledException;
+import com.endava.cats.exception.ExecutionCancellation;
+import com.endava.cats.exception.UnsupportedReportException;
 import com.endava.cats.execution.ExecutionStopController;
 import com.endava.cats.execution.ExecutionSummaryProvider;
 import com.endava.cats.fuzzer.api.Fuzzer;
@@ -300,6 +301,7 @@ public class TestCaseListener {
      * @param s              the runnable representing the test logic
      */
     public void createAndExecuteTest(PrettyLogger externalLogger, Fuzzer fuzzer, Runnable s, FuzzingData data) {
+        CatsExecutionCancelledException.check();
         executionStopController.checkBeforeTest();
         if (beforeDeleteTestCallback != null && data != null && data.getMethod() == HttpMethod.DELETE) {
             Map<String, String> savedMdc = MDC.getCopyOfContextMap();
@@ -312,19 +314,28 @@ public class TestCaseListener {
             }
         }
         this.startTestCase(data);
+        boolean cancelled = false;
         try {
             s.run();
         } catch (CatsExecutionCancelledException e) {
+            cancelled = true;
             throw e;
         } catch (Exception e) {
+            cancelled = ExecutionCancellation.isRequested();
+            CatsExecutionCancelledException.check();
             CatsResultFactory.CatsResult catsResult = CatsResultFactory.createUnexpectedException(fuzzer.getClass().getSimpleName(), Optional.ofNullable(e.getMessage()).orElse(""));
             this.reportResultError(externalLogger, data, catsResult.reason(), catsResult.message());
             externalLogger.error("Exception while processing: {}", e.getMessage());
             externalLogger.debug("Detailed stacktrace", e);
             this.checkForIOErrors(e);
         } finally {
-            this.endTestCase();
+            if ((cancelled || ExecutionCancellation.isRequested()) && currentTestCase().getResult() == null) {
+                this.cleanupTestCaseContext(MDC.get(ID));
+            } else {
+                this.endTestCase();
+            }
         }
+        CatsExecutionCancelledException.check();
         executionStopController.checkAfterTest();
     }
 
@@ -612,10 +623,11 @@ public class TestCaseListener {
             currentTestCase.setFuzzer(MDC.get(FUZZER_KEY));
             if (currentTestCase.countsTowardsTestLimit()) {
                 executionStatisticsListener.increaseProcessedTests();
+                recordTargetAvailability(currentTestCase);
             }
             if (currentTestCase.isNotSkipped()) {
                 baselineFailureRegistry.recordOrAnnotate(currentTestCase);
-                testReportsGenerator.writeTestCase(currentTestCase);
+                ExecutionCancellation.writeReport(() -> testReportsGenerator.writeTestCase(currentTestCase));
                 keepSummary(currentTestCase);
             } else {
                 SensitiveDataPolicy.sanitize(currentTestCase, reportingArguments);
@@ -638,15 +650,18 @@ public class TestCaseListener {
                         globalContext.getCatsConfiguration().pathsToRun());
             }
             logger.info(separatorLine());
-            CatsExecutionCancelledException.check();
         } finally {
-            CatsTestCase completed = testCaseMap.remove(testId);
-            if (completed != null) {
-                completed.setRequest(CatsRequest.empty());
-                completed.setResponse(CatsResponse.empty());
-            }
-            MDC.remove(ID);
+            cleanupTestCaseContext(testId);
         }
+    }
+
+    private void cleanupTestCaseContext(String testId) {
+        CatsTestCase completed = testCaseMap.remove(testId);
+        if (completed != null) {
+            completed.setRequest(CatsRequest.empty());
+            completed.setResponse(CatsResponse.empty());
+        }
+        MDC.remove(ID);
     }
 
     /**
@@ -879,6 +894,17 @@ public class TestCaseListener {
      * @return the immutable final execution summary shared by reports and presentation layers
      */
     public ExecutionSummary endSession() {
+        boolean interrupted = Thread.interrupted();
+        try {
+            return endSessionUninterrupted();
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    private ExecutionSummary endSessionUninterrupted() {
         diagnosticOnlyMode = false;
         List<Problem> problems = prepareProblems();
         this.lastProblems = problems;

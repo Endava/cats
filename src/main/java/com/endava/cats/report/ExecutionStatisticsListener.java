@@ -185,7 +185,8 @@ public class ExecutionStatisticsListener {
         int reportedEffectiveRpm = resolveReportedEffectiveRpm();
         return new ExecutionSummary(requestsAttempted, getAll(), getSuccess(), getWarns(), getErrors(),
                 getSkippedFromReporting(), authErrors, ioErrors, getResponseCodeDistribution(),
-                getTopFailingPaths(10), qualityGatePassed, qualityGateDescription, runOutcome,
+                getTopFailingPaths(10), qualityGatePassed && runOutcome.status() != RunOutcome.Status.CANCELLED,
+                qualityGateDescription, runOutcome,
                 throttledRequests, throttledRequestsRetried, throttledOperations.size(),
                 reportedEffectiveRpm, configuredRequestsPerMinute, getRateLimitedOperations());
     }

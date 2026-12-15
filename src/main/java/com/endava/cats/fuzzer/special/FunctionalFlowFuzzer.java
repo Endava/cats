@@ -6,6 +6,7 @@ import com.endava.cats.dsl.CatsDSLParser;
 import com.endava.cats.dsl.DynamicValueResolver;
 import com.endava.cats.dsl.api.Parser;
 import com.endava.cats.exception.CatsException;
+import com.endava.cats.exception.CatsExecutionCancelledException;
 import com.endava.cats.fuzzer.api.Fuzzer;
 import com.endava.cats.fuzzer.fields.RequiredOnlyPayloadGenerator;
 import com.endava.cats.fuzzer.special.FunctionalFlowDocument.BasePayloadMode;
@@ -657,6 +658,7 @@ public class FunctionalFlowFuzzer implements Fuzzer {
             Thread.sleep(millis);
         } catch (InterruptedException _) {
             Thread.currentThread().interrupt();
+            CatsExecutionCancelledException.check();
         }
     }
 

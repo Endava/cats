@@ -106,24 +106,24 @@ public class SmokeCommand implements Runnable, CommandLine.IExitCodeGenerator {
             catsCommand.setSuppressJsonSummary(false);
         }
         int parentExitCode = catsCommand.getExitCode();
-        if (parentExitCode == CatsExitCode.USAGE || parentExitCode == CatsExitCode.CANCELLED) {
+        if (parentExitCode == CatsExitCode.USAGE) {
             exitCode = parentExitCode;
             return;
         }
-        if (catsCommand.isSkippedDueToNoSpecChanges()) {
+        if (parentExitCode != CatsExitCode.CANCELLED && catsCommand.isSkippedDueToNoSpecChanges()) {
             lastReport = new SmokeReport(List.of(), 0, 0, 0, 0, 0, 0, 0, 0, 0, List.of(), "NO_CHANGES_DETECTED");
             exitCode = parentExitCode;
             renderReport(lastReport);
             return;
         }
-        lastReport = buildReport(capturedTests);
+        lastReport = buildReport(capturedTests, parentExitCode == CatsExitCode.CANCELLED);
         exitCode = resolveSmokeExitCode(parentExitCode, lastReport);
         renderReport(lastReport);
     }
 
     private static int resolveSmokeExitCode(int parentExitCode, SmokeReport report) {
-        if (parentExitCode == CatsExitCode.RUNTIME_ERROR) {
-            return CatsExitCode.RUNTIME_ERROR;
+        if (parentExitCode == CatsExitCode.RUNTIME_ERROR || parentExitCode == CatsExitCode.CANCELLED) {
+            return parentExitCode;
         }
         int computed = computeExitCode(report);
         return computed == CatsExitCode.OK && parentExitCode == CatsExitCode.FINDINGS
@@ -141,6 +141,10 @@ public class SmokeCommand implements Runnable, CommandLine.IExitCodeGenerator {
     }
 
     SmokeReport buildReport(List<TestResultSnapshot> tests) {
+        return buildReport(tests, false);
+    }
+
+    private SmokeReport buildReport(List<TestResultSnapshot> tests, boolean cancelled) {
         Map<String, OperationProbe> byOperation = new LinkedHashMap<>();
         for (TestResultSnapshot test : tests) {
             if (!isSkippedResult(test.result()) && !"SEED_ONLY".equals(test.resultIgnoreDetails())) {
@@ -167,7 +171,7 @@ public class SmokeCommand implements Runnable, CommandLine.IExitCodeGenerator {
                 .filter(p -> !ResponseCodeFamily.isValidCode(String.valueOf(p.statusCode())))
                 .count();
         List<String> unresolved = collectUnresolvedParameters();
-        String verdict = determineVerdict(probes.size(), ok2xx, redirectLoops, authErrors, server5xx, ioErrors);
+        String verdict = cancelled ? "CANCELLED" : determineVerdict(probes.size(), ok2xx, redirectLoops, authErrors, server5xx, ioErrors);
         return new SmokeReport(probes, probes.size(), ok2xx, redirects3xx, redirectLoops, authErrors, notFound404,
                 validation4xx, server5xx, ioErrors, unresolved, verdict);
     }

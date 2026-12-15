@@ -14,6 +14,7 @@ import com.endava.cats.context.CatsGlobalContext;
 import com.endava.cats.dsl.DynamicValueResolver;
 import com.endava.cats.exception.CatsExecutionCancelledException;
 import com.endava.cats.exception.CatsExecutionLimitReachedException;
+import com.endava.cats.exception.ExecutionCancellation;
 import com.endava.cats.execution.ExecutionStopController;
 import com.endava.cats.fuzzer.special.TemplateFuzzer;
 import com.endava.cats.http.HttpMethod;
@@ -192,6 +193,10 @@ public class TemplateFuzzCommand implements Runnable, CommandLine.IExitCodeGener
             throw new CommandLine.ParameterException(spec.commandLine(),
                     "--tui is not supported by the template command; use an OpenAPI-backed fuzzing command");
         }
+        ExecutionInterruptGuard.run(this::executeSession, reportingArguments.isConsoleOutputSuppressed());
+    }
+
+    private void executeSession() {
         boolean sessionStarted = false;
         boolean fuzzerStarted = false;
         boolean parameterError = false;
@@ -214,23 +219,30 @@ public class TemplateFuzzCommand implements Runnable, CommandLine.IExitCodeGener
         } catch (CatsExecutionLimitReachedException e) {
             executionStatisticsListener.markLimitReached(e.getMessage());
             logger.info("{}", e.getMessage());
-        } catch (CatsExecutionCancelledException e) {
-            executionStatisticsListener.markCancelled(e.getMessage());
-            exitCode = CatsExitCode.CANCELLED;
+        } catch (CatsExecutionCancelledException _) {
+            Thread.currentThread().interrupt();
         } catch (IOException e) {
-            executionStatisticsListener.markFailed(e.toString());
-            exitCode = CatsExitCode.RUNTIME_ERROR;
-            logger.debug("Exception while fuzzing given data!", e);
-            logger.error("Something went wrong while fuzzing. The data file does not exist or is not reachable: {}. Error message: {}", data, e.getMessage());
+            if (!ExecutionCancellation.isRequested()) {
+                executionStatisticsListener.markFailed(e.toString());
+                exitCode = CatsExitCode.RUNTIME_ERROR;
+                logger.debug("Exception while fuzzing given data!", e);
+                logger.error("Something went wrong while fuzzing. The data file does not exist or is not reachable: {}. Error message: {}", data, e.getMessage());
+            }
         } catch (CommandLine.ParameterException e) {
             parameterError = true;
             exitCode = CatsExitCode.USAGE;
             throw e;
         } catch (RuntimeException e) {
-            executionStatisticsListener.markFailed(e.toString());
-            exitCode = CatsExitCode.RUNTIME_ERROR;
-            throw e;
+            if (!ExecutionCancellation.isRequested()) {
+                executionStatisticsListener.markFailed(e.toString());
+                exitCode = CatsExitCode.RUNTIME_ERROR;
+                throw e;
+            }
         } finally {
+            if (ExecutionCancellation.finish()) {
+                executionStatisticsListener.markCancelled("Execution cancelled by user");
+                exitCode = CatsExitCode.CANCELLED;
+            }
             finishTemplateSession(sessionStarted, fuzzingPath, fuzzerStarted, parameterError);
         }
     }
