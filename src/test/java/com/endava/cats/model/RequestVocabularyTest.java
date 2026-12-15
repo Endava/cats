@@ -10,6 +10,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.util.List;
 import java.util.stream.Stream;
 
 @QuarkusTest
@@ -81,5 +82,15 @@ class RequestVocabularyTest {
     }, delimiter = '|')
     void shouldIgnoreNonJsonPayloadsAndNonIdentifyingValues(String payload, String url, String contractPath) {
         Assertions.assertThat(RequestVocabulary.from(payload, url, contractPath).values()).isEmpty();
+    }
+
+    @Test
+    void shouldExtractMutatedFieldNamesAndLeavesIgnoringWholeBodyTargets() {
+        RequestVocabulary vocabulary = RequestVocabulary.from(
+                "{\"address\":{\"city\":\"Paris\"}}", "/pets?status=ok", "/pets",
+                List.of("body.address#city", "query.status", "body", "method"));
+
+        Assertions.assertThat(vocabulary.mutatedFieldNames())
+                .containsExactlyInAnyOrder("address.city", "city", "status");
     }
 }

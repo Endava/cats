@@ -48,6 +48,7 @@ public class CatsTestReport {
     private final long stopAfterTests;
     private final long stopAfterErrors;
     private final long stopAfterTimeInSec;
+    private final Long stopAfterConsecutiveUnavailable;
     private final long throttledRequests;
     private final long throttledRequestsRetried;
     private final int throttledOperations;

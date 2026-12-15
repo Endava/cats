@@ -54,6 +54,7 @@ import com.endava.cats.util.SensitiveDataPolicy;
 import com.endava.cats.util.WordUtils;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
+import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
@@ -614,6 +615,12 @@ public class TestCaseListener {
      */
     public void addFullRequestPath(String fullRequestPath) {
         currentTestCase().setFullRequestPath(fullRequestPath);
+    }
+
+    private void recordTargetAvailability(CatsTestCase testCase) {
+        if (executionStopController != null && testCase.getResponse() != null) {
+            executionStopController.recordResponse(testCase.getContractPath(), testCase.getResponse().getResponseCode());
+        }
     }
 
     private void endTestCase() {
@@ -1233,7 +1240,7 @@ public class TestCaseListener {
     }
 
     private void checkForIOErrors(Exception e) {
-        if (e.getCause() instanceof IOException) {
+        if (!(e instanceof JsonParseException) && e.getCause() instanceof IOException) {
             executionStatisticsListener.increaseIoErrors();
         }
     }

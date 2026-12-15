@@ -7,10 +7,13 @@ import com.endava.cats.args.FilterArguments;
 import com.endava.cats.args.ReportingArguments;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.model.QueryParameterSerialization;
+import com.endava.cats.model.RequestTarget;
 import io.quarkus.test.junit.QuarkusTest;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.Map;
@@ -85,5 +88,135 @@ class RequestUrlBuilderTest {
         String url = urlBuilder.constructUrl(data, "{\"id\":\"7\"}", null, u -> u + "?token=abc");
 
         Assertions.assertThat(url).isEqualTo("http://localhost:8080/api/items/7?token=abc");
+    }
+
+    @Test
+    void shouldNotFailParsingTruncatedJsonBodyOnNonBodyPathParamOperation() {
+        ServiceData data = ServiceData.builder()
+                .relativePath("/sys/namespaces/{path}")
+                .contractPath("/sys/namespaces/{path}")
+                .httpMethod(HttpMethod.POST)
+                .sendsRequestBody(false)
+                .validJson(false)
+                .mutationTargets(Set.of(RequestTarget.requestBody()))
+                .build();
+
+        String url = urlBuilder.constructUrl(data, "{\"n\":{\"n\":{\"n\":1", null, UnaryOperator.identity());
+
+        Assertions.assertThat(url).isEqualTo("http://localhost:8080/api/sys/namespaces/");
+    }
+
+    @Test
+    void shouldUseRefDataPathParamsWhenMalformedJsonSentWithoutBodyMutationTarget() {
+        ReflectionTestUtils.setField(filesArguments, "refData", Map.of("/sys/namespaces/{path}", Map.of("path", "team-a")));
+        ServiceData data = ServiceData.builder()
+                .relativePath("/sys/namespaces/{path}")
+                .contractPath("/sys/namespaces/{path}")
+                .httpMethod(HttpMethod.POST)
+                .sendsRequestBody(false)
+                .validJson(false)
+                .build();
+
+        String url = urlBuilder.constructUrl(data, "{\"n\":{\"n\":1", null, UnaryOperator.identity());
+
+        Assertions.assertThat(url).isEqualTo("http://localhost:8080/api/sys/namespaces/team-a");
+    }
+
+    @Test
+    void shouldNotFailParsingTruncatedJsonWhenReplaceUrlParamsDisabled() {
+        ServiceData data = ServiceData.builder()
+                .relativePath("/sys/namespaces/{path}")
+                .contractPath("/sys/namespaces/{path}")
+                .httpMethod(HttpMethod.POST)
+                .sendsRequestBody(false)
+                .validJson(false)
+                .replaceUrlParams(false)
+                .build();
+
+        String url = urlBuilder.constructUrl(data, "{\"n\":{\"n\":1", null, UnaryOperator.identity());
+
+        Assertions.assertThat(url).isEqualTo("http://localhost:8080/api/sys/namespaces/");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "{}", "{\"value\":", "{\"value\":\"a=b\""})
+    void shouldResolveAnAvailablePathParameterBeforeRemovingPlaceholders(String processedPayload) {
+        ServiceData data = ServiceData.builder().relativePath("/items/{id}").httpMethod(HttpMethod.GET).build();
+
+        String url = urlBuilder.constructUrl(data, processedPayload, "{\"id\":7}", UnaryOperator.identity());
+
+        Assertions.assertThat(url).isEqualTo("http://localhost:8080/api/items/7");
+    }
+
+    @Test
+    void shouldKeepTheMissingValueMarkerForAValidRequestWithoutPathValues() {
+        ServiceData data = ServiceData.builder().relativePath("/items/{id}").httpMethod(HttpMethod.GET).build();
+
+        String url = urlBuilder.constructUrl(data, "{}", null, UnaryOperator.identity());
+
+        Assertions.assertThat(url).isEqualTo("http://localhost:8080/api/items/NOT_SET");
+    }
+
+    @Test
+    void shouldRetainFormParameterConversion() {
+        ServiceData data = ServiceData.builder().relativePath("/items/{id}").httpMethod(HttpMethod.GET).build();
+
+        String url = urlBuilder.constructUrl(data, "id=7&color=blue", null, UnaryOperator.identity());
+
+        Assertions.assertThat(url).isEqualTo("http://localhost:8080/api/items/7?color=blue");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"hello", "\"hello\"", "null", "true", "7", "[7]"})
+    void shouldUseReferenceDataWhenPayloadHasNoNamedParameters(String payload) {
+        ReflectionTestUtils.setField(filesArguments, "refData", Map.of("/items/{id}", Map.of("id", "47")));
+        ServiceData data = ServiceData.builder().relativePath("/items/{id}").httpMethod(HttpMethod.GET).build();
+
+        String url = urlBuilder.constructUrl(data, payload, null, UnaryOperator.identity());
+
+        Assertions.assertThat(url).isEqualTo("http://localhost:8080/api/items/47");
+    }
+
+    @Test
+    void shouldDistinguishAValidJsonScalarFromBareTextForUnresolvedParameters() {
+        ServiceData data = ServiceData.builder().relativePath("/items/{id}").httpMethod(HttpMethod.GET).build();
+
+        Assertions.assertThat(urlBuilder.constructUrl(data, "\"hello\"", null, UnaryOperator.identity()))
+                .isEqualTo("http://localhost:8080/api/items/NOT_SET");
+        Assertions.assertThat(urlBuilder.constructUrl(data, "hello", null, UnaryOperator.identity()))
+                .isEqualTo("http://localhost:8080/api/items/");
+    }
+
+    @Test
+    void shouldDecodeExplicitFormParametersEvenWhenTheyAreMarkedNonJson() {
+        ServiceData data = ServiceData.builder().relativePath("/items/{id}").httpMethod(HttpMethod.GET)
+                .contentType("application/x-www-form-urlencoded; charset=UTF-8").validJson(false).build();
+
+        String url = urlBuilder.constructUrl(data, "id=7%2F8&color=blue+green&color=%2B", null, UnaryOperator.identity());
+
+        Assertions.assertThat(url).isEqualTo("http://localhost:8080/api/items/7%2F8?color=blue%20green&color=%2B");
+    }
+
+    @Test
+    void shouldKeepAnExplicitFormBodyMutationOutOfTheUrlParameters() {
+        ReflectionTestUtils.setField(filesArguments, "refData", Map.of("/items/{id}", Map.of("id", "47")));
+        ServiceData data = ServiceData.builder().relativePath("/items/{id}").httpMethod(HttpMethod.GET)
+                .contentType("application/x-www-form-urlencoded").validJson(false)
+                .mutationTargets(Set.of(RequestTarget.requestBody())).build();
+
+        String url = urlBuilder.constructUrl(data, "id=7&color=blue", null, UnaryOperator.identity());
+
+        Assertions.assertThat(url).isEqualTo("http://localhost:8080/api/items/47");
+    }
+
+    @Test
+    void shouldFallBackToReferenceDataWhenTheExplicitFormEncodingIsMalformed() {
+        ReflectionTestUtils.setField(filesArguments, "refData", Map.of("/items/{id}", Map.of("id", "47")));
+        ServiceData data = ServiceData.builder().relativePath("/items/{id}").httpMethod(HttpMethod.GET)
+                .contentType("application/x-www-form-urlencoded").validJson(false).build();
+
+        String url = urlBuilder.constructUrl(data, "id=%ZZ&color=blue", null, UnaryOperator.identity());
+
+        Assertions.assertThat(url).isEqualTo("http://localhost:8080/api/items/47");
     }
 }

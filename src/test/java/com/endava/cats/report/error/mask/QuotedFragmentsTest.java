@@ -29,6 +29,8 @@ class QuotedFragmentsTest {
     @CsvSource(quoteCharacter = '~', value = {
             "'id'), true",
             "\"String.length()\", true",
+            "'java.lang.Double', true",
+            "\"java.util.Map.get(Object)\", true",
             "'Name', true",
             "'<INPUT>', false",
             "'NUM', false",
@@ -36,7 +38,20 @@ class QuotedFragmentsTest {
             "reading, false",
             "'a', false"
     })
-    void shouldPinOnlyQuotedCodeIdentifiers(String token, boolean pinned) {
+    void shouldPinQuotedCodeIdentifiersOnly(String token, boolean pinned) {
         Assertions.assertThat(QuotedFragments.isPinned(token)).isEqualTo(pinned);
+    }
+
+    @ParameterizedTest
+    @CsvSource(quoteCharacter = '~', value = {
+            "'id'), false",
+            "'Name', false",
+            "\"String.length()\", true",
+            "'java.lang.Double', true",
+            "\"java.util.Map.get(Object)\", true",
+            "reading, false"
+    })
+    void shouldIdentifyQuotedCodeExpressions(String token, boolean codeExpression) {
+        Assertions.assertThat(QuotedFragments.isCodeExpression(token)).isEqualTo(codeExpression);
     }
 }

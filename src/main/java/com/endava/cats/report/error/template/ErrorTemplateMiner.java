@@ -5,10 +5,12 @@ import com.endava.cats.report.error.mask.QuotedFragments;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.IntStream;
 
 /**
@@ -66,18 +68,16 @@ public final class ErrorTemplateMiner {
     }
 
     private static TemplateCluster mostSpecificMatch(ErrorSample sample, TemplateCluster learned) {
-        List<String> tokens = sample.signature().tokens();
         return learned.leaf().stream()
-                .filter(cluster -> cluster.matches(tokens))
+                .filter(cluster -> cluster.matches(sample))
                 .min(Comparator.comparingLong(TemplateCluster::wildcardCount).thenComparingInt(TemplateCluster::id))
                 .orElse(learned);
     }
 
     private TemplateCluster learn(ErrorSample sample) {
-        List<String> tokens = sample.signature().tokens();
         return searchLeaf(sample)
-                .flatMap(leaf -> bestMatch(leaf, tokens))
-                .map(cluster -> cluster.absorb(tokens))
+                .flatMap(leaf -> bestMatch(leaf, sample))
+                .map(cluster -> cluster.absorb(sample))
                 .orElseGet(() -> createCluster(sample));
     }
 
@@ -87,14 +87,18 @@ public final class ErrorTemplateMiner {
             return Optional.empty();
         }
         String prefix = firstToken(sample);
+        if (sample.signature().unpinnedPositions().contains(0)) {
+            return Optional.ofNullable(lengthNode.get(WILDCARD));
+        }
         return Optional.ofNullable(lengthNode.get(lengthNode.containsKey(prefix) ? prefix : WILDCARD));
     }
 
-    private Optional<TemplateCluster> bestMatch(List<TemplateCluster> leaf, List<String> tokens) {
+    private Optional<TemplateCluster> bestMatch(List<TemplateCluster> leaf, ErrorSample sample) {
+        List<String> tokens = sample.signature().tokens();
         long allowedDifferences = allowedDifferences(tokens.size());
         return leaf.stream()
-                .filter(cluster -> cluster.differences(tokens) <= allowedDifferences)
-                .min(Comparator.<TemplateCluster>comparingLong(cluster -> cluster.differences(tokens))
+                .filter(cluster -> cluster.differences(sample) <= allowedDifferences)
+                .min(Comparator.<TemplateCluster>comparingLong(cluster -> cluster.differences(sample))
                         .thenComparing(Comparator.comparingLong(TemplateCluster::wildcardCount).reversed())
                         .thenComparingInt(TemplateCluster::id));
     }
@@ -106,12 +110,15 @@ public final class ErrorTemplateMiner {
     private TemplateCluster createCluster(ErrorSample sample) {
         Map<String, List<TemplateCluster>> lengthNode = tree.computeIfAbsent(LengthNodeKey.of(sample), _ -> new LinkedHashMap<>());
         List<TemplateCluster> leaf = lengthNode.computeIfAbsent(insertionPrefix(lengthNode, sample), _ -> new ArrayList<>());
-        TemplateCluster cluster = new TemplateCluster(nextClusterId++, leaf, sample.signature().tokens());
+        TemplateCluster cluster = new TemplateCluster(nextClusterId++, leaf, sample.signature().tokens(), sample.signature().unpinnedPositions());
         leaf.add(cluster);
         return cluster;
     }
 
     private static String insertionPrefix(Map<String, List<TemplateCluster>> lengthNode, ErrorSample sample) {
+        if (sample.signature().unpinnedPositions().contains(0)) {
+            return WILDCARD;
+        }
         String first = firstToken(sample);
         if (first.isEmpty() || lengthNode.containsKey(first)) {
             return first;
@@ -143,11 +150,13 @@ public final class ErrorTemplateMiner {
         private final int id;
         private final List<TemplateCluster> leaf;
         private List<String> tokens;
+        private final Set<Integer> unpinnedPositions;
 
-        private TemplateCluster(int id, List<TemplateCluster> leaf, List<String> tokens) {
+        private TemplateCluster(int id, List<TemplateCluster> leaf, List<String> tokens, Set<Integer> unpinnedPositions) {
             this.id = id;
             this.leaf = leaf;
             this.tokens = tokens;
+            this.unpinnedPositions = new HashSet<>(unpinnedPositions);
         }
 
         int id() {
@@ -162,8 +171,10 @@ public final class ErrorTemplateMiner {
             return tokens;
         }
 
-        TemplateCluster absorb(List<String> sampleTokens) {
+        TemplateCluster absorb(ErrorSample sample) {
+            List<String> sampleTokens = sample.signature().tokens();
             tokens = IntStream.range(0, tokens.size()).mapToObj(index -> mergedToken(index, sampleTokens)).toList();
+            unpinnedPositions.retainAll(sample.signature().unpinnedPositions());
             return this;
         }
 
@@ -173,20 +184,45 @@ public final class ErrorTemplateMiner {
 
         /**
          * Counts the positions that differ, or returns {@link Long#MAX_VALUE} when a pinned token (a quoted code
-         * identifier, see {@link QuotedFragments#isPinned(String)}) differs: such samples never share a template.
+         * identifier that is not a mutated request field, see {@link QuotedFragments#isPinned(String)}) differs:
+         * such samples never share a template.
          */
-        long differences(List<String> sampleTokens) {
-            List<Integer> differing = IntStream.range(0, tokens.size())
+        long differences(ErrorSample sample) {
+            List<String> sampleTokens = sample.signature().tokens();
+            Set<Integer> sampleUnpinned = sample.signature().unpinnedPositions();
+            boolean pinConflict = IntStream.range(0, tokens.size())
+                    .anyMatch(index -> hasPinConflict(sampleTokens, sampleUnpinned, index));
+            if (pinConflict) {
+                return Long.MAX_VALUE;
+            }
+            return IntStream.range(0, tokens.size())
                     .filter(index -> isWildcard(index) || !tokens.get(index).equals(sampleTokens.get(index)))
-                    .boxed().toList();
-            boolean pinnedDiffers = differing.stream()
-                    .anyMatch(index -> QuotedFragments.isPinned(tokens.get(index)) || QuotedFragments.isPinned(sampleTokens.get(index)));
-            return pinnedDiffers ? Long.MAX_VALUE : differing.size();
+                    .count();
         }
 
-        boolean matches(List<String> sampleTokens) {
+        private boolean hasPinConflict(List<String> sampleTokens, Set<Integer> sampleUnpinned, int index) {
+            boolean clusterPinned = isPinnedInCluster(index);
+            boolean samplePinned = isPinnedInSample(sampleTokens, sampleUnpinned, index);
+            if (isWildcard(index) || !tokens.get(index).equals(sampleTokens.get(index))) {
+                return clusterPinned || samplePinned;
+            }
+            return clusterPinned != samplePinned;
+        }
+
+        private boolean isPinnedInCluster(int index) {
+            return !unpinnedPositions.contains(index) && QuotedFragments.isPinned(tokens.get(index));
+        }
+
+        private static boolean isPinnedInSample(List<String> sampleTokens, Set<Integer> sampleUnpinned, int index) {
+            return !sampleUnpinned.contains(index) && QuotedFragments.isPinned(sampleTokens.get(index));
+        }
+
+        boolean matches(ErrorSample sample) {
+            List<String> sampleTokens = sample.signature().tokens();
+            Set<Integer> sampleUnpinned = sample.signature().unpinnedPositions();
             return IntStream.range(0, tokens.size())
-                    .allMatch(index -> isWildcard(index) || tokens.get(index).equals(sampleTokens.get(index)));
+                    .allMatch(index -> !hasPinConflict(sampleTokens, sampleUnpinned, index)
+                            && (isWildcard(index) || tokens.get(index).equals(sampleTokens.get(index))));
         }
 
         long wildcardCount() {

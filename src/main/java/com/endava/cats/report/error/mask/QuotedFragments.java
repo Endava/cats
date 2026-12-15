@@ -60,11 +60,38 @@ public final class QuotedFragments {
      * placeholders such as {@code '<INPUT>'} or {@code 'NUM'} are not pinned.
      *
      * @param token a masked message token
-     * @return {@code true} if the template miner must never generalize the token
+     * @return {@code true} if the template miner must never generalize the token unless explicitly unpinned as a
+     * mutated request field
      */
     public static boolean isPinned(String token) {
         Matcher matcher = QUOTED_TOKEN.matcher(token);
         return matcher.matches() && isCodeIdentifier(matcher.group(2)) && !isPlaceholder(matcher.group(2));
+    }
+
+    /**
+     * Tells whether a token holds a quoted code expression — a qualified name ({@code 'java.lang.Double'}) or a call
+     * ({@code "String.length()"}). Code expressions stay pinned even if a request field shares a substring.
+     *
+     * @param token a message token
+     * @return {@code true} if the token is a quoted qualified name or method call
+     */
+    public static boolean isCodeExpression(String token) {
+        Matcher matcher = QUOTED_TOKEN.matcher(token);
+        if (!matcher.matches()) {
+            return false;
+        }
+        String quoted = matcher.group(2);
+        return quoted.indexOf('.') >= 0 || quoted.indexOf('(') >= 0;
+    }
+
+    /**
+     * Tells whether a token wraps its core in single or double quotes, e.g. {@code 'name'}, {@code "id"}, {@code 'key'),}.
+     *
+     * @param token a message token
+     * @return {@code true} if the token contains a quoted segment
+     */
+    public static boolean isQuoted(String token) {
+        return QUOTED_TOKEN.matcher(token).matches();
     }
 
     private static boolean isCodeIdentifier(String quoted) {

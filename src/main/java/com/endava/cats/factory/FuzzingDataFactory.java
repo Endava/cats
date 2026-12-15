@@ -57,6 +57,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -96,6 +97,20 @@ public class FuzzingDataFactory {
         this.globalContext = catsGlobalContext;
         this.validDataFormat = validDataFormat;
         this.filterArguments = filterArguments;
+    }
+
+    /**
+     * Checks whether a path has a declared operation selected by the method, tag, operation ID and deprecation filters.
+     * This check does not generate payloads or consume the run's random seed.
+     */
+    public boolean hasSelectedOperation(PathItem item, Predicate<HttpMethod> operationInScope) {
+        PathItem resolved = item.get$ref() == null ? item : globalContext.getPathItemFromReference(item.get$ref());
+        return resolved != null && HttpMethod.OPERATIONS.keySet().stream()
+                .filter(filterArguments::isHttpMethodSupplied)
+                .filter(operationInScope)
+                .map(method -> HttpMethod.getOperation(method, resolved))
+                .filter(Objects::nonNull)
+                .anyMatch(operation -> !isDeprecated(operation) && !isNotIncludedTag(operation) && !isNotIncludedOperationId(operation));
     }
 
     /**

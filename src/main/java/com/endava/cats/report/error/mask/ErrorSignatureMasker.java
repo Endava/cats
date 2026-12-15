@@ -6,6 +6,7 @@ import com.endava.cats.report.error.contract.ErrorResponseContract;
 import com.endava.cats.report.error.extract.EmptyBody;
 import com.endava.cats.report.error.extract.ErrorBodyExtraction;
 import com.endava.cats.report.error.extract.ErrorCause;
+import com.endava.cats.util.WordUtils;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.Comparator;
@@ -15,6 +16,7 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 /**
  * Turns an error response into an {@link ErrorSignature}: extracts the root cause ({@link ErrorBodyExtraction}),
@@ -50,6 +52,8 @@ public final class ErrorSignatureMasker {
     private static final Pattern BRACKETED = Pattern.compile("\\[[^\\[\\]]{1,200}]");
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
     private static final Pattern TOKEN_CORE = Pattern.compile("(\\W*)([\\w.]+?)(\\W*)");
+    private static final Pattern QUOTED_REQUEST_FIELD_PREFIX = Pattern.compile(
+            "(?:^| )(?:duplicate key|field validation for)$", Pattern.CASE_INSENSITIVE);
     private static final Comparator<String> LONGEST_FIRST = Comparator.comparingInt(String::length).reversed()
             .thenComparing(Comparator.naturalOrder());
 
@@ -80,11 +84,16 @@ public final class ErrorSignatureMasker {
      */
     public static ErrorSignature signatureOf(String responseBody, String fallbackDetails, RequestVocabulary vocabulary,
                                       ErrorResponseContract contract) {
+        RequestVocabulary safeVocabulary = vocabulary == null ? RequestVocabulary.EMPTY : vocabulary;
         if (EmptyBody.isEmpty(responseBody)) {
-            return new ErrorSignature(EMPTY_TYPE, tokens(StringUtils.defaultString(fallbackDetails), vocabulary), "");
+            List<String> fallbackTokens = tokens(StringUtils.defaultString(fallbackDetails), safeVocabulary);
+            return new ErrorSignature(EMPTY_TYPE, fallbackTokens, "",
+                    unpinnedMutatedFieldPositions(fallbackTokens, safeVocabulary.mutatedFieldNames()));
         }
         ErrorCause cause = ErrorBodyExtraction.extract(responseBody, contract);
-        return new ErrorSignature(maskErrorType(cause, vocabulary), messageTokens(cause.messages(), vocabulary), cause.stackFrame());
+        List<String> tokens = messageTokens(cause.messages(), safeVocabulary);
+        return new ErrorSignature(maskErrorType(cause, safeVocabulary), tokens, cause.stackFrame(),
+                unpinnedMutatedFieldPositions(tokens, safeVocabulary.mutatedFieldNames()));
     }
 
     /**
@@ -151,11 +160,86 @@ public final class ErrorSignatureMasker {
     }
 
     static List<String> tokens(String text, RequestVocabulary vocabulary) {
-        return WHITESPACE.splitAsStream(maskText(text, vocabulary).strip())
+        List<String> rawTokens = WHITESPACE.splitAsStream(maskText(text, vocabulary).strip())
                 .filter(StringUtils::isNotEmpty)
-                .map(token -> maskFieldName(token, vocabulary.fieldNames()))
                 .limit(MAX_TOKENS)
                 .toList();
+        Set<String> activeFields = resolveActiveFieldNames(rawTokens, vocabulary);
+        Set<String> normalizedActive = normalizeFieldNames(activeFields);
+        boolean hasQuotedField = rawTokens.stream()
+                .anyMatch(token -> QuotedFragments.isQuoted(token) && matchesField(token, activeFields, normalizedActive));
+        return rawTokens.stream()
+                .map(token -> maskFieldName(token, activeFields, hasQuotedField))
+                .toList();
+    }
+
+    private static Set<String> resolveActiveFieldNames(List<String> rawTokens, RequestVocabulary vocabulary) {
+        Set<String> mutated = vocabulary.mutatedFieldNames();
+        if (!mutated.isEmpty()) {
+            Set<String> normalizedMutated = normalizeFieldNames(mutated);
+            if (rawTokens.stream().anyMatch(token -> matchesField(token, mutated, normalizedMutated))) {
+                return mutated;
+            }
+        }
+        return vocabulary.fieldNames();
+    }
+
+    private static boolean matchesField(String token, Set<String> fieldNames, Set<String> normalizedFieldNames) {
+        if (fieldNames.isEmpty() || QuotedFragments.isCodeExpression(token)) {
+            return false;
+        }
+        Matcher matcher = TOKEN_CORE.matcher(token);
+        if (!matcher.matches()) {
+            return false;
+        }
+        String core = matcher.group(2);
+        return QuotedFragments.isQuoted(token)
+                ? isQuotedFieldName(core, fieldNames, normalizedFieldNames)
+                : isFieldName(core, fieldNames);
+    }
+
+    private static Set<Integer> unpinnedMutatedFieldPositions(List<String> tokens, Set<String> mutatedFieldNames) {
+        if (mutatedFieldNames.isEmpty() || tokens.isEmpty()) {
+            return Set.of();
+        }
+        Set<String> normalizedMutated = normalizeFieldNames(mutatedFieldNames);
+        return IntStream.range(0, tokens.size())
+                .filter(index -> hasRequestFieldContext(tokens, index))
+                .filter(index -> isQuotedMutatedField(tokens.get(index), mutatedFieldNames, normalizedMutated))
+                .boxed()
+                .collect(Collectors.toUnmodifiableSet());
+    }
+
+    private static boolean hasRequestFieldContext(List<String> tokens, int index) {
+        if (index == 0) {
+            return tokens.size() > 1 && "must".equalsIgnoreCase(tokens.get(1));
+        }
+        String prefix = String.join(" ", tokens.subList(Math.max(0, index - 3), index));
+        return QUOTED_REQUEST_FIELD_PREFIX.matcher(prefix).find();
+    }
+
+    private static boolean isQuotedMutatedField(String token, Set<String> mutatedFieldNames, Set<String> normalizedMutated) {
+        if (!QuotedFragments.isPinned(token) || QuotedFragments.isCodeExpression(token)) {
+            return false;
+        }
+        Matcher matcher = TOKEN_CORE.matcher(token);
+        return matcher.matches() && isQuotedFieldName(matcher.group(2), mutatedFieldNames, normalizedMutated);
+    }
+
+    private static boolean isQuotedFieldName(String core, Set<String> fieldNames, Set<String> normalizedFieldNames) {
+        if (core.length() < MIN_FIELD_NAME_LENGTH) {
+            return false;
+        }
+        return fieldNames.contains(core)
+                || fieldNames.contains(StringUtils.substringAfterLast(core, "."))
+                || (!normalizedFieldNames.isEmpty() && normalizedFieldNames.contains(WordUtils.normalizeAlphaNumeric(core)));
+    }
+
+    private static Set<String> normalizeFieldNames(Set<String> fieldNames) {
+        return fieldNames.stream()
+                .map(WordUtils::normalizeAlphaNumeric)
+                .filter(StringUtils::isNotEmpty)
+                .collect(Collectors.toSet());
     }
 
     /**
@@ -189,12 +273,16 @@ public final class ErrorSignatureMasker {
     }
 
     /**
-     * Quoted code identifiers are kept even when they equal a sent field name: in {@code (reading 'email')} the
-     * identifier names the crash site, see {@link QuotedFragments}.
+     * Masks unquoted request field names while leaving quoted tokens intact for Drain to generalize when they vary
+     * across samples. When the message already names a field in quotes (e.g. {@code duplicate key 'key' in object}),
+     * unquoted prose words are left untouched so incidental field-name collisions do not corrupt the server template.
      */
-    private static String maskFieldName(String token, Set<String> fieldNames) {
+    private static String maskFieldName(String token, Set<String> fieldNames, boolean hasQuotedField) {
+        if (hasQuotedField || QuotedFragments.isQuoted(token) || fieldNames.isEmpty()) {
+            return token;
+        }
         Matcher matcher = TOKEN_CORE.matcher(token);
-        if (fieldNames.isEmpty() || QuotedFragments.isPinned(token) || !matcher.matches() || !isFieldName(matcher.group(2), fieldNames)) {
+        if (!matcher.matches() || !isFieldName(matcher.group(2), fieldNames)) {
             return token;
         }
         return matcher.group(1) + FIELD + matcher.group(3);

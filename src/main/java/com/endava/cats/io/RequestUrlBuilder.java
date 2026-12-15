@@ -7,6 +7,7 @@ import com.endava.cats.args.ReportingArguments;
 import com.endava.cats.dsl.DynamicValueResolver;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
+import com.endava.cats.model.PayloadFormat;
 import com.endava.cats.model.QueryParameterSerialization;
 import com.endava.cats.model.RequestTarget;
 import com.endava.cats.util.CatsDSLWords;
@@ -15,13 +16,17 @@ import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.KeyValuePair;
 import com.endava.cats.util.OpenApiUtils;
 import com.endava.cats.util.SensitiveDataPolicy;
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import okhttp3.HttpUrl;
 import org.apache.commons.lang3.StringUtils;
 
 import java.net.URI;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -31,8 +36,16 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.UnaryOperator;
+import java.util.regex.Pattern;
 
 final class RequestUrlBuilder {
+    private static final Pattern FORM_PARAMETER_PREFIX = Pattern.compile("^[\\w.\\[\\]%-]+=");
+
+    private record UrlParameters(JsonObject values, boolean malformed) {
+        private static final UrlParameters EMPTY = new UrlParameters(null, false);
+        private static final UrlParameters MALFORMED = new UrlParameters(null, true);
+    }
+
     private final PrettyLogger logger = PrettyLoggerFactory.getLogger(RequestUrlBuilder.class);
     private final ApiArguments apiArguments;
     private final AuthArguments authArguments;
@@ -53,18 +66,24 @@ final class RequestUrlBuilder {
         String decodedUrl = CatsUtil.unescapeCurlyBrackets(baseUrl);
         logger.debug("Decoded URL: {}", SensitiveDataPolicy.maskUrlForDisplay(decodedUrl, reportingArguments));
         if (!data.isReplaceUrlParams()) {
-            String actualUrl = replacePathParams(decodedUrl, processedPayload, data);
-            return authQueryApplier.apply(replaceRemovedParams(actualUrl));
+            return authQueryApplier.apply(resolveExplicitPath(decodedUrl, processedPayload, pathParamsPayload, data));
         }
         String url = resolveEntityOrNonEntityUrl(data, processedPayload, pathParamsPayload, baseUrl);
-        url = addPathParamsIfNotReplaced(url, pathParamsPayload);
         if (data.hasRequestBody()) {
+            url = addPathParamsIfNotReplaced(url, pathParamsPayload);
             url = addQueryParamsFromPathParamsPayload(url, data, pathParamsPayload);
         }
         url = addAdditionalQueryParams(url, data);
         url = authQueryApplier.apply(url);
         logger.debug("Replaced URL: {}", SensitiveDataPolicy.maskUrlForDisplay(url, reportingArguments));
         return url;
+    }
+
+    private String resolveExplicitPath(String url, String payload, String pathParamsPayload, ServiceData data) {
+        boolean bodyMutation = data.getAllMutationTargets().contains(RequestTarget.requestBody());
+        UrlParameters parameters = readProcessedParameters(payload, data, bodyMutation);
+        String path = replacePathParams(url, parameters.values(), data);
+        return resolveMissingPathParams(path, pathParamsPayload, data, parameters.malformed());
     }
 
     String resolveRawRequestTarget(ServiceData data, String processedPayload,
@@ -132,10 +151,27 @@ final class RequestUrlBuilder {
             return getPathWithRefDataReplacedForHttpEntityRequests(data, baseUrl);
         }
         boolean mutatedBodyOnNonBodyMethod = data.getAllMutationTargets().contains(RequestTarget.requestBody());
-        String pathSourcePayload = mutatedBodyOnNonBodyMethod && StringUtils.isNotEmpty(pathParamsPayload)
-                ? pathParamsPayload : processedPayload;
-        String url = getPathWithRefDataReplacedForNonHttpEntityRequests(data, pathSourcePayload, baseUrl);
-        return mutatedBodyOnNonBodyMethod ? url : addUriParams(processedPayload, data, url);
+        UrlParameters primaryParams = readPrimaryParameters(processedPayload, pathParamsPayload, data, mutatedBodyOnNonBodyMethod);
+        String path = filesArguments.replacePathWithUrlParams(baseUrl);
+        String url = primaryParams.values() == null
+                ? replacePathWithRefData(data, path) : replacePathParams(path, primaryParams.values(), data);
+        url = resolveMissingPathParams(url, pathParamsPayload, data, primaryParams.malformed());
+        return mutatedBodyOnNonBodyMethod ? url : addUriParams(primaryParams.values(), data, url);
+    }
+
+    private static UrlParameters readPrimaryParameters(String payload, String pathParamsPayload, ServiceData data, boolean bodyMutation) {
+        if (bodyMutation && StringUtils.isNotEmpty(pathParamsPayload)) {
+            return readUrlParameters(pathParamsPayload, true);
+        }
+        return readProcessedParameters(payload, data, bodyMutation);
+    }
+
+    private static UrlParameters readProcessedParameters(String payload, ServiceData data, boolean bodyMutation) {
+        if (!data.hasRequestBody() && !bodyMutation && data.getPayloadFormat() == PayloadFormat.FORM
+                && hasFormParameterPrefix(payload)) {
+            return readFormParameters(payload);
+        }
+        return readUrlParameters(payload, data.isValidJson());
     }
 
     private void appendQueryParamFromJson(HttpUrl.Builder httpUrl, String queryParam,
@@ -151,23 +187,14 @@ final class RequestUrlBuilder {
         }
     }
 
-    private String addUriParams(String processedPayload, ServiceData data, String currentUrl) {
-        if (StringUtils.isEmpty(processedPayload) || "null".equalsIgnoreCase(processedPayload)) {
+    private String addUriParams(JsonObject parameters, ServiceData data, String currentUrl) {
+        if (parameters == null) {
             return currentUrl;
         }
         HttpUrl.Builder httpUrl = HttpUrl.get(currentUrl).newBuilder();
-        buildQueryParameters(processedPayload, data)
+        buildQueryParameters(parameters, data)
                 .forEach(param -> httpUrl.addQueryParameter(param.getKey(), param.getValue()));
         return httpUrl.build().toString();
-    }
-
-    private String getPathWithRefDataReplacedForNonHttpEntityRequests(ServiceData data, String processedPayload, String startingUrl) {
-        String actualUrl = filesArguments.replacePathWithUrlParams(startingUrl);
-        if (StringUtils.isNotEmpty(processedPayload)) {
-            actualUrl = replacePathParams(actualUrl, processedPayload, data);
-            return replaceRemovedParams(actualUrl);
-        }
-        return replacePathWithRefData(data, actualUrl);
     }
 
     private String getPathWithRefDataReplacedForHttpEntityRequests(ServiceData data, String startingUrl) {
@@ -191,23 +218,33 @@ final class RequestUrlBuilder {
         return updatedUrl;
     }
 
-    private String replacePathParams(String path, String processedPayload, ServiceData data) {
-        if (path == null) {
-            return null;
+    private String replacePathParams(String path, JsonObject parameters, ServiceData data) {
+        if (path == null || parameters == null) {
+            return path;
         }
         Set<String> pathVariables = OpenApiUtils.getPathVariables(path);
         if (pathVariables.isEmpty()) {
             return path;
         }
-        String payloadAsJson = JsonUtils.parseOrConvertToJsonElement(processedPayload).toString();
+        String payloadAsJson = parameters.toString();
         String currentPath = path;
         for (String pathVariable : pathVariables) {
             Object pathElementValue = JsonUtils.getVariableFromJson(payloadAsJson, pathVariable);
             data.getPathParams().add(pathVariable);
-            currentPath = currentPath.replace("{" + pathVariable + "}",
-                    CatsUtil.urlEncodePathSegment(formatPathVariableValue(pathElementValue)));
+            if (!JsonUtils.NOT_SET.equals(pathElementValue) || data.isFuzzedField(pathVariable, RequestTarget.Location.PATH)) {
+                currentPath = currentPath.replace("{" + pathVariable + "}",
+                        CatsUtil.urlEncodePathSegment(formatPathVariableValue(pathElementValue)));
+            }
         }
         return currentPath;
+    }
+
+    private String resolveMissingPathParams(String url, String pathParamsPayload, ServiceData data, boolean malformedPayload) {
+        if (!url.contains("{")) {
+            return url;
+        }
+        String resolved = replacePathParams(url, readUrlParameters(pathParamsPayload, true).values(), data);
+        return malformedPayload ? replaceRemovedParams(resolved) : addPathParamsIfNotReplaced(resolved, null);
     }
 
     private String resolveRemainingPathPlaceholders(String rawTarget, ServiceData data,
@@ -218,11 +255,13 @@ final class RequestUrlBuilder {
         String resolved = data.isReplaceUrlParams()
                 ? replacePathWithRefData(data, filesArguments.replacePathWithUrlParams(rawTarget))
                 : rawTarget;
-        if (!data.hasRequestBody() && StringUtils.isNotEmpty(processedPayload)) {
-            resolved = replacePathParams(resolved, processedPayload, data);
+        if (data.hasRequestBody()) {
+            return replaceRemovedParams(addPathParamsIfNotReplaced(resolved, pathParamsPayload));
         }
-        resolved = addPathParamsIfNotReplaced(resolved, pathParamsPayload);
-        return replaceRemovedParams(resolved);
+        boolean bodyMutation = data.getAllMutationTargets().contains(RequestTarget.requestBody());
+        UrlParameters parameters = readPrimaryParameters(processedPayload, pathParamsPayload, data, bodyMutation);
+        resolved = replacePathParams(resolved, parameters.values(), data);
+        return resolveMissingPathParams(resolved, pathParamsPayload, data, false);
     }
 
     static String extractServerBasePath(String server) {
@@ -262,18 +301,72 @@ final class RequestUrlBuilder {
         return String.valueOf(value);
     }
 
-    private List<KeyValuePair<String, String>> buildQueryParameters(String payload, ServiceData data) {
-        JsonElement jsonElement = JsonUtils.parseOrConvertToJsonElement(payload);
-        if (!jsonElement.isJsonObject()) {
-            return List.of();
-        }
+    private List<KeyValuePair<String, String>> buildQueryParameters(JsonObject parameters, ServiceData data) {
         Map<String, QueryParameterSerialization> serializations = Optional.ofNullable(data.getQueryParameterSerializations())
                 .orElseGet(Collections::emptyMap);
         List<KeyValuePair<String, String>> queryParams = new ArrayList<>();
-        for (Map.Entry<String, JsonElement> child : ((JsonObject) jsonElement).entrySet()) {
+        for (Map.Entry<String, JsonElement> child : parameters.entrySet()) {
             appendChildQueryParameters(child, serializations, data, queryParams);
         }
         return queryParams;
+    }
+
+    private static UrlParameters readUrlParameters(String payload, boolean declaredValid) {
+        if (StringUtils.isBlank(payload)) {
+            return UrlParameters.EMPTY;
+        }
+        if (!declaredValid && !JsonUtils.isSyntacticallyValidJson(payload)) {
+            return UrlParameters.MALFORMED;
+        }
+        try {
+            JsonElement parsed = hasFormParameterPrefix(payload)
+                    ? JsonUtils.parseOrConvertToJsonElement(payload) : JsonUtils.parseAsJsonElement(payload);
+            if (parsed instanceof JsonObject object) {
+                return new UrlParameters(object, false);
+            }
+            return !declaredValid || JsonUtils.isSyntacticallyValidJson(payload)
+                    ? UrlParameters.EMPTY : UrlParameters.MALFORMED;
+        } catch (JsonParseException _) {
+            return UrlParameters.MALFORMED;
+        }
+    }
+
+    private static boolean hasFormParameterPrefix(String payload) {
+        return payload != null && FORM_PARAMETER_PREFIX.matcher(payload).find();
+    }
+
+    private static UrlParameters readFormParameters(String payload) {
+        JsonObject parameters = new JsonObject();
+        try {
+            for (String pair : payload.split("&")) {
+                String[] parts = pair.split("=", 2);
+                if (parts.length != 2 || parts[0].isEmpty()) {
+                    return UrlParameters.MALFORMED;
+                }
+                String name = URLDecoder.decode(parts[0], StandardCharsets.UTF_8);
+                String value = URLDecoder.decode(parts[1], StandardCharsets.UTF_8);
+                appendFormParameter(parameters, name, value);
+            }
+            return new UrlParameters(parameters, false);
+        } catch (IllegalArgumentException _) {
+            return UrlParameters.MALFORMED;
+        }
+    }
+
+    private static void appendFormParameter(JsonObject parameters, String name, String value) {
+        JsonElement existing = parameters.get(name);
+        if (existing == null) {
+            parameters.addProperty(name, value);
+            return;
+        }
+        if (existing instanceof JsonArray values) {
+            values.add(value);
+            return;
+        }
+        JsonArray values = new JsonArray();
+        values.add(existing);
+        values.add(value);
+        parameters.add(name, values);
     }
 
     private void appendChildQueryParameters(Map.Entry<String, JsonElement> child,
@@ -285,7 +378,7 @@ final class RequestUrlBuilder {
                 || serializations.containsKey(key)
                 || CatsDSLWords.isExtraField(key);
         if (value.isJsonObject() && !namedQueryParameter && !data.getPathParams().contains(key)) {
-            queryParams.addAll(buildQueryParameters(value.toString(), data));
+            queryParams.addAll(buildQueryParameters(value.getAsJsonObject(), data));
             return;
         }
         if (data.getPathParams().contains(key) && !data.getQueryParams().contains(key) && !CatsDSLWords.isExtraField(key)) {

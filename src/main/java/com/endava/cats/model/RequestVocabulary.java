@@ -8,6 +8,7 @@ import org.apache.commons.lang3.StringUtils;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Pattern;
@@ -19,18 +20,25 @@ import java.util.stream.Stream;
  * The field names and free-text values sent in a request. Error template mining uses it to mask request data
  * echoed back in error responses, which generic log parsers can only guess at.
  *
- * @param fieldNames JSON keys (at any depth), query parameter and form field names
- * @param values     primitive JSON, query parameter, form field and path parameter values that are long enough to
- *                   identify reflected input
+ * @param fieldNames        JSON keys (at any depth), query parameter and form field names
+ * @param values            primitive JSON, query parameter, form field and path parameter values that are long enough to
+ *                          identify reflected input
+ * @param mutatedFieldNames field/parameter names explicitly targeted by the fuzzer, used to prioritize masking over
+ *                          incidental payload keys
  */
-public record RequestVocabulary(Set<String> fieldNames, Set<String> values) {
-    public static final RequestVocabulary EMPTY = new RequestVocabulary(Set.of(), Set.of());
+public record RequestVocabulary(Set<String> fieldNames, Set<String> values, Set<String> mutatedFieldNames) {
+    public static final RequestVocabulary EMPTY = new RequestVocabulary(Set.of(), Set.of(), Set.of());
     private static final int MAX_ENTRIES = 64;
     private static final int MAX_DEPTH = 16;
     private static final int MIN_VALUE_LENGTH = 3;
     private static final int MAX_VALUE_LENGTH = 200;
     private static final Set<String> NON_IDENTIFYING_VALUES = Set.of("true", "false", "null");
     private static final Pattern FORM_BODY = Pattern.compile("[\\w.\\[\\]%-]+=[^&\\s]*(?:&[\\w.\\[\\]%-]+=[^&\\s]*)*+");
+    private static final Pattern MUTATED_TARGET_PREFIX = Pattern.compile("^(?:body|query|path|header)\\.");
+
+    public RequestVocabulary(Set<String> fieldNames, Set<String> values) {
+        this(fieldNames, values, Set.of());
+    }
 
     /**
      * Builds the vocabulary of a request from its JSON or form payload, its query string and its path parameter values.
@@ -42,18 +50,53 @@ public record RequestVocabulary(Set<String> fieldNames, Set<String> values) {
      * @return the request vocabulary
      */
     public static RequestVocabulary from(String payload, String url, String contractPath) {
-        return fromPayload(payload, url, contractPath, parseJson(payload));
+        return from(payload, url, contractPath, Set.of());
     }
 
-    private static RequestVocabulary fromPayload(String payload, String url, String contractPath, JsonElement root) {
+    /**
+     * Builds the vocabulary of a request including the field/parameter labels mutated by the fuzzer.
+     *
+     * @param payload       the request payload; payloads that are neither JSON nor form-urlencoded contribute nothing
+     * @param url           the request URL
+     * @param contractPath  the contract path (e.g. {@code /pets/{id}}), or {@code null} to ignore path parameters
+     * @param mutatedFields compact target labels such as {@code body.name} or {@code query.status}
+     * @return the request vocabulary
+     */
+    public static RequestVocabulary from(String payload, String url, String contractPath, Collection<String> mutatedFields) {
+        return fromPayload(payload, url, contractPath, parseJson(payload), extractMutatedFieldNames(mutatedFields));
+    }
+
+    private static RequestVocabulary fromPayload(String payload, String url, String contractPath,
+                                                 JsonElement root, Set<String> mutatedNames) {
         String form = formPayload(payload, root);
-        Set<String> names = Stream.of(names(root, 0), queryParts(url, 0), formParts(form, 0)).flatMap(Function.identity())
+        Set<String> names = Stream.of(names(root, 0), queryParts(url, 0), formParts(form, 0), mutatedNames.stream())
+                .flatMap(Function.identity())
                 .filter(StringUtils::isNotBlank).limit(MAX_ENTRIES).collect(Collectors.toUnmodifiableSet());
         Set<String> values = Stream.of(values(root, 0), queryParts(url, 1), formParts(form, 1), pathParameterValues(url, contractPath))
                 .flatMap(Function.identity())
                 .filter(RequestVocabulary::isIdentifyingValue)
                 .limit(MAX_ENTRIES).collect(Collectors.toUnmodifiableSet());
-        return new RequestVocabulary(names, values);
+        return new RequestVocabulary(names, values, mutatedNames);
+    }
+
+    private static Set<String> extractMutatedFieldNames(Collection<String> mutatedFields) {
+        if (mutatedFields == null || mutatedFields.isEmpty()) {
+            return Set.of();
+        }
+        return mutatedFields.stream()
+                .filter(StringUtils::isNotBlank)
+                .filter(label -> MUTATED_TARGET_PREFIX.matcher(label).find())
+                .map(label -> MUTATED_TARGET_PREFIX.matcher(label).replaceFirst(""))
+                .flatMap(RequestVocabulary::fieldAndLeaf)
+                .filter(StringUtils::isNotBlank)
+                .limit(MAX_ENTRIES)
+                .collect(Collectors.toUnmodifiableSet());
+    }
+
+    private static Stream<String> fieldAndLeaf(String field) {
+        String normalized = field.replace('#', '.');
+        String leaf = StringUtils.substringAfterLast(normalized, ".");
+        return StringUtils.isBlank(leaf) ? Stream.of(normalized) : Stream.of(normalized, leaf);
     }
 
     /**

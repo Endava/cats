@@ -28,7 +28,7 @@ Use this skill after any `cats run`, `cats random`, or `cats template` execution
   - `ACCEPTED_REQUEST`: a `2XX`/`3XX` where the fuzzer expected a rejection, keyed by verdict, status family and fuzzer. The body is evidence (`evidence.details`, `evidence.confidence` of the most confident test), never identity.
   - `NO_RESPONSE`: I/O errors, `9XX` pseudo statuses and contract linter results.
 - `errorTemplate`/`errorTemplateId` is the **server message**, and only exists for `SERVER_ERROR` and `ERROR_MESSAGE` problems (and as `STATUS_CODE` variants). A `2XX`/`3XX` test never has one. The text is stored once per problem; tests keep only `errorTemplateId`.
-- Readers must check `problemKeyVersion` (currently `2`; v2 reclassified `3xx` outcomes from `ACCEPTED_REQUEST` to `STATUS_CODE`); triage rejects other versions with exit code `2`.
+- Readers must check `problemKeyVersion` (currently `1`); triage rejects other versions with exit code `2`.
 
 ---
 
@@ -224,7 +224,7 @@ cats compare --baseline cats-report-baseline --target cats-report --markdown
 cats compare --baseline cats-report-baseline --target cats-report -j --markdownOut pr-comment.md
 ```
 - `--baseline` and `--target` accept a report folder or a `cats-summary-report.json` file.
-- Both summaries must have `problemKeyVersion: 2` and persisted `problems`. Missing or other versions exit `2` with: `<file> was written by a CATS version without problems (problemKeyVersion N, expected 2); re-run it with this CATS version`. No recomputation, count mode, `--compareBy` or `--compareScope`.
+- Both summaries must have `problemKeyVersion: 1` and persisted `problems`. Regenerate both reports when comparing development builds that used different grouping rules. Missing or other versions exit `2` with: `<file> has incompatible or missing persisted problems (problemKeyVersion N, expected 1); re-run it with this CATS version`. No recomputation, count mode, `--compareBy` or `--compareScope`.
 - Identity is `(problemId, operation)`; `ACCEPTED_REQUEST` also includes each mutated field (empty string when there are no fields).
 - States: `NEW` (target only), `FIXED` (baseline only), `UNCHANGED` (matched by `ID` or `PATTERN`), `NOT_COMPARABLE` (all occurrence fuzzers absent from the other run's `testCases[].fuzzer`, including successful tests).
 - Unmatched `SERVER_ERROR` and `ERROR_MESSAGE` occurrences can match a server-message pattern: equal whitespace-token counts, with each token equal or `<*>` on either side. Matching is one-to-one, within the same kind, operation and statuses; `ERROR_MESSAGE` also requires the same verdict family.

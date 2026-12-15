@@ -100,4 +100,83 @@ class ExecutionStopControllerTest {
 
         Assertions.assertThatCode(controller::checkAfterTest).doesNotThrowAnyException();
     }
+
+    @Test
+    void shouldTriggerCircuitBreakerAfterConsecutiveUnavailableResponsesAcrossDistinctPaths() {
+        ReflectionTestUtils.setField(stopArguments, "stopAfterConsecutiveUnavailable", 4L);
+        controller.startSession();
+        controller.setPathsInScope(5);
+
+        controller.recordResponse("/a", 503);
+        controller.checkAfterTest();
+        controller.recordResponse("/b", 502);
+        controller.checkAfterTest();
+        controller.recordResponse("/c", 504);
+        controller.checkAfterTest();
+        controller.recordResponse("/c", 953);
+
+        Assertions.assertThatThrownBy(controller::checkAfterTest)
+                .isInstanceOf(CatsExecutionLimitReachedException.class)
+                .matches(e -> ((CatsExecutionLimitReachedException) e).isServerUnavailable())
+                .hasMessageContaining("4 consecutive requests across 3 paths")
+                .hasMessageContaining("--stopAfterConsecutiveUnavailable=0");
+    }
+
+    @Test
+    void shouldNotTriggerCircuitBreakerWhenOnlyOnePathIsUnavailableInMultiPathRun() {
+        ReflectionTestUtils.setField(stopArguments, "stopAfterConsecutiveUnavailable", 3L);
+        controller.startSession();
+        controller.setPathsInScope(5);
+
+        for (int i = 0; i < 6; i++) {
+            controller.recordResponse("/broken-endpoint", 503);
+            controller.checkAfterTest();
+        }
+    }
+
+    @Test
+    void shouldResetUnavailableStreakOnHealthyOr500ResponseAndIgnoreSynthetic999() {
+        ReflectionTestUtils.setField(stopArguments, "stopAfterConsecutiveUnavailable", 3L);
+        controller.startSession();
+        controller.setPathsInScope(1);
+
+        controller.recordResponse("/a", 503);
+        controller.recordResponse("/a", 999);
+        controller.recordResponse("/a", 500);
+        controller.checkAfterTest();
+
+        controller.recordResponse("/a", 956);
+        controller.recordResponse("/a", 958);
+        controller.checkAfterTest();
+
+        controller.recordResponse("/a", 503);
+        Assertions.assertThatThrownBy(controller::checkAfterTest)
+                .isInstanceOf(CatsExecutionLimitReachedException.class)
+                .hasMessageContaining("3 consecutive requests across 1 path");
+    }
+
+    @Test
+    void shouldPrioritizeTargetUnavailabilityWhenTheTestLimitAlsoTrips() {
+        ReflectionTestUtils.setField(stopArguments, "stopAfterConsecutiveUnavailable", 1L);
+        ReflectionTestUtils.setField(stopArguments, "stopAfterMutations", 1L);
+        controller.startSession();
+        controller.recordResponse("/items", 503);
+        executionStatisticsListener.increaseProcessedTests();
+
+        Assertions.assertThatThrownBy(controller::checkAfterTest)
+                .isInstanceOfSatisfying(CatsExecutionLimitReachedException.class,
+                        stopped -> Assertions.assertThat(stopped.isServerUnavailable()).isTrue());
+    }
+
+    @Test
+    void shouldNotTriggerCircuitBreakerWhenDisabledWithZero() {
+        ReflectionTestUtils.setField(stopArguments, "stopAfterConsecutiveUnavailable", 0L);
+        controller.startSession();
+        controller.setPathsInScope(3);
+
+        for (int i = 0; i < 10; i++) {
+            controller.recordResponse("/p" + i, 503);
+            controller.checkAfterTest();
+        }
+    }
 }

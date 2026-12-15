@@ -180,15 +180,15 @@ class BaselineComparisonEngineTest {
     }
 
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(ints = {0, -1, 1, 3})
+    @org.junit.jupiter.params.provider.ValueSource(ints = {0, -1, 2, 3})
     void shouldRejectOtherVersionsOnEitherSide(int version) {
         var old = CatsTestReport.builder().problemKeyVersion(version).problems(List.of()).testCases(List.of()).build();
         Assertions.assertThatThrownBy(() -> compare(old, report(), false))
                 .isInstanceOf(com.endava.cats.exception.UnsupportedReportException.class)
-                .hasMessageContaining("baseline was written by a CATS version without problems")
+                .hasMessageContaining("baseline has incompatible or missing persisted problems")
                 .hasMessageContaining("re-run it with this CATS version");
         Assertions.assertThatThrownBy(() -> compare(report(), old, false))
-                .isInstanceOf(com.endava.cats.exception.UnsupportedReportException.class).hasMessageContaining("target was written");
+                .isInstanceOf(com.endava.cats.exception.UnsupportedReportException.class).hasMessageContaining("target has incompatible or missing persisted problems");
     }
 
     @Test

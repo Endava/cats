@@ -232,6 +232,7 @@ final class FuzzerWaveExecutor {
             paths = OperationDependencyOrder.order(openAPI, paths);
         }
         producersByConsumer = reuseResources ? OperationDependencyOrder.producersByConsumer(openAPI, paths) : Map.of();
+        configureAvailabilityScope(paths, suppliedPaths);
         preseedCollectionGets(paths, suppliedPaths, openAPI);
 
         List<PreparedPath> preparedPaths = preparePathsForExecution(paths, suppliedPaths, openAPI);
@@ -265,15 +266,30 @@ final class FuzzerWaveExecutor {
             deferredDisruptiveRan = true;
             runContinuousRandomUntilTimeLimit(preparedPaths);
         } catch (CatsExecutionLimitReachedException e) {
-            boolean binaryAlreadyRan = unparameterizedBinaryRan;
-            boolean disruptiveAlreadyRan = deferredDisruptiveRan;
-            runWithinCleanupGrace(() -> runLimitReachedCleanup(preparedPaths, binaryAlreadyRan, disruptiveAlreadyRan));
+            if (!e.isServerUnavailable()) {
+                boolean binaryAlreadyRan = unparameterizedBinaryRan;
+                boolean disruptiveAlreadyRan = deferredDisruptiveRan;
+                runWithinCleanupGrace(() -> runLimitReachedCleanup(preparedPaths, binaryAlreadyRan, disruptiveAlreadyRan));
+            }
             throw e;
         } finally {
             if (command.randomFuzzer != null) {
                 command.randomFuzzer.setMultipleOperationsInScope(false);
             }
         }
+    }
+
+    private void configureAvailabilityScope(List<Map.Entry<String, PathItem>> paths, List<String> suppliedPaths) {
+        if (command.executionStopController == null || !command.stopArguments.isStopAfterConsecutiveUnavailableEnabled()) {
+            return;
+        }
+        Set<String> selectedPaths = Set.copyOf(suppliedPaths);
+        long pathsInScope = paths.stream()
+                .filter(path -> selectedPaths.contains(path.getKey()))
+                .filter(path -> command.fuzzingDataFactory.hasSelectedOperation(path.getValue(),
+                        method -> specDiffScope == null || specDiffScope.shouldIncludeOperation(method, path.getKey())))
+                .count();
+        command.executionStopController.setPathsInScope((int) pathsInScope);
     }
 
     private void runSinglePass(List<PreparedPath> preparedPaths, OpenAPI openAPI, List<String> suppliedPaths) {

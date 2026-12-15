@@ -1,5 +1,7 @@
 package com.endava.cats.report;
 
+import com.endava.cats.model.CatsRequest;
+import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.CatsTestCase;
 import com.endava.cats.model.CatsTestCaseSummary;
 import com.endava.cats.report.problem.ProblemCatalog;
@@ -11,6 +13,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 import java.util.List;
+import java.util.stream.IntStream;
 
 @QuarkusTest
 class ProblemPageTest {
@@ -69,6 +72,47 @@ class ProblemPageTest {
         Assertions.assertThat(longTitle.filterLabel()).hasSizeLessThanOrEqualTo(55);
     }
 
+    @Test
+    void shouldCapBaselineTestsLinksWithOverflowLabel() {
+        List<CatsTestCase> tests = IntStream.rangeClosed(1, 12)
+                .mapToObj(i -> {
+                    CatsTestCase baseline = serverErrorTest(i, "/items/" + i, "HappyPath", "error", "Unexpected server error");
+                    baseline.setSameErrorAsBaselineTest("Test " + i);
+                    return baseline;
+                }).toList();
+
+        ProblemCard card = cards(tests).getFirst();
+
+        Assertions.assertThat(card.baselineTests()).hasSize(ProblemCards.MAX_BASELINE_LINKS);
+        Assertions.assertThat(card.hasMoreBaselineTests()).isTrue();
+        Assertions.assertThat(card.baselineTestsOverflowLabel()).isEqualTo("+2 more");
+    }
+
+    @Test
+    void shouldMarkMixedErrorAndWarningProblemCardAsHavingWarnings() {
+        CatsTestCase errorTest = serverErrorTest(1, "/items", "HappyPath", "error", "Unexpected server error");
+        CatsTestCase warnTest = serverErrorTest(2, "/items", "DummyContentTypeHeaders", "warn", "Unexpected response code");
+
+        ProblemCard card = cards(List.of(errorTest, warnTest)).getFirst();
+
+        Assertions.assertThat(card.level()).isEqualTo("error");
+        Assertions.assertThat(card.hasWarnings()).isTrue();
+    }
+
+    private static CatsTestCase serverErrorTest(int number, String path, String fuzzer, String result, String reason) {
+        CatsTestCase testCase = new CatsTestCase();
+        testCase.setTestId("Test " + number);
+        testCase.setScenario("Scenario");
+        testCase.setResult(result);
+        testCase.setResultReason(reason);
+        testCase.setResultDetails("Service unavailable");
+        testCase.setFuzzer(fuzzer);
+        testCase.setContractPath(path);
+        testCase.setRequest(CatsRequest.builder().httpMethod("POST").url("http://localhost:8080" + path).payload("{}").build());
+        testCase.setResponse(CatsResponse.builder().responseCode(503).responseTimeInMs(5).body("{\"errors\":[\"Service unavailable\"]}").build());
+        return testCase;
+    }
+
     private static List<ProblemCard> cards(List<CatsTestCase> tests) {
         List<CatsTestCaseSummary> summaries = ProblemReportFixtures.summaries(tests);
         ClusterCompute.assignErrorTemplates(summaries, ProblemReportFixtures.RISK_CONTRACT);
@@ -77,9 +121,9 @@ class ProblemPageTest {
     }
 
     private static ProblemCard card(String title, String serverMessage) {
-        return new ProblemCard(1, "1a2b3c4d", "problem-1a2b3c4d", "ERROR_MESSAGE", "Rejected", "error", title, "", serverMessage,
+        return new ProblemCard(1, "1a2b3c4d", "problem-1a2b3c4d", "ERROR_MESSAGE", "Rejected", "error", false, title, "", serverMessage,
                 serverMessage == null ? null : new ProblemMessage("Expected HTTP 405; received HTTP 422.", List.of(),
                         new ProblemCard.TestLink("Test7", "Test 7"), serverMessage),
-                null, null, List.of(), "", List.of(), null, List.of(), List.of(), null, 1);
+                null, null, List.of(), 0, "", List.of(), null, List.of(), List.of(), null, 1);
     }
 }

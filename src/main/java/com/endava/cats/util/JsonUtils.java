@@ -533,7 +533,17 @@ public abstract class JsonUtils {
      * @return true if the input is a payload, false otherwise
      */
     public static boolean isValidJson(String text) {
-        if (text == null) {
+        return isSyntacticallyValidJson(text) && (text.contains("{") || text.contains("]"));
+    }
+
+    /**
+     * Checks JSON syntax for any root value, including strings, numbers, booleans and literal null.
+     *
+     * @param text JSON text
+     * @return true if the complete input contains one JSON value
+     */
+    public static boolean isSyntacticallyValidJson(String text) {
+        if (StringUtils.isBlank(text)) {
             return false;
         }
         try {
@@ -541,13 +551,10 @@ public abstract class JsonUtils {
             reader.setStrictness(Strictness.LEGACY_STRICT);
             reader.setNestingLimit(JSON_NESTING_LIMIT);
             var _ = JSON_STRICT_PARSER.fromJson(reader, Object.class);
-            if (reader.peek() != JsonToken.END_DOCUMENT) {
-                return false;
-            }
+            return reader.peek() == JsonToken.END_DOCUMENT;
         } catch (Exception _) {
             return false;
         }
-        return text.contains("{") || text.contains("]");
     }
 
     private static boolean testForPrimitiveOrThrow(String payload, String property) {

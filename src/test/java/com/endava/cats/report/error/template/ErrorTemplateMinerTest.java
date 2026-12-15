@@ -99,6 +99,62 @@ class ErrorTemplateMinerTest {
     }
 
     @Test
+    void shouldCollapseQuotedMutatedFieldNamesWhileKeepingNonMutatedCrashSitesSeparate() {
+        List<ErrorTemplate> quotedFields = ErrorTemplateMiner.mine(List.of(
+                sampleWithMutation(400, "failed to parse JSON input: duplicate key 'MaxVersions' in object", "{\"max_versions\":1}", "body.max_versions"),
+                sampleWithMutation(400, "failed to parse JSON input: duplicate key 'key' in object", "{\"key\":\"v\"}", "body.key"),
+                sampleWithMutation(400, "failed to parse JSON input: duplicate key 'nonce' in object", "{\"key\":\"v\",\"nonce\":\"n\"}", "body.nonce")));
+
+        Assertions.assertThat(quotedFields).extracting(ErrorTemplate::text)
+                .containsOnly("failed to parse JSON input: duplicate key <*> in object");
+
+        List<ErrorTemplate> leadingMutatedFields = ErrorTemplateMiner.mine(List.of(
+                sampleWithMutation(400, "'name' must not be blank", "{\"name\":\"\"}", "body.name"),
+                sampleWithMutation(400, "'email' must not be blank", "{\"email\":\"\"}", "body.email")));
+        Assertions.assertThat(leadingMutatedFields).extracting(ErrorTemplate::text)
+                .containsOnly("<*> must not be blank");
+
+        List<ErrorTemplate> nonMutatedCrashSites = mine(500,
+                "Cannot read properties of undefined (reading 'id')",
+                "Cannot read properties of undefined (reading 'name')");
+        Assertions.assertThat(nonMutatedCrashSites).extracting(ErrorTemplate::id).doesNotHaveDuplicates();
+
+        List<ErrorTemplate> codeTypes = mine(400,
+                "Failed to convert value to required type 'java.lang.Integer'",
+                "Failed to convert value to required type 'java.lang.Double'");
+        Assertions.assertThat(codeTypes).extracting(ErrorTemplate::id).doesNotHaveDuplicates();
+    }
+
+    @Test
+    void shouldKeepCrashSitesSeparateWhenTheirIdentifiersMatchMutatedFields() {
+        List<ErrorTemplate> templates = ErrorTemplateMiner.mine(List.of(
+                sampleWithMutation(500, "Cannot read property 'width' on configuration", "{\"width\":1}", "body.width"),
+                sampleWithMutation(500, "Cannot read property 'height' on configuration", "{\"height\":1}", "body.height")));
+
+        Assertions.assertThat(templates).extracting(ErrorTemplate::text).containsExactly(
+                "Cannot read property 'width' on configuration", "Cannot read property 'height' on configuration");
+        Assertions.assertThat(templates).extracting(ErrorTemplate::id).doesNotHaveDuplicates();
+    }
+
+    @Test
+    void shouldKeepPinnedNonMutatedSampleSeparateFromGeneralizedMutatedFieldsRegardlessOfOrder() {
+        ErrorSample mutatedName = sampleWithMutation(500, "duplicate key 'name' in object", "{\"name\":\"a\"}", "body.name");
+        ErrorSample mutatedNonce = sampleWithMutation(500, "duplicate key 'nonce' in object", "{\"nonce\":\"b\"}", "body.nonce");
+        ErrorSample pinnedInternal = sample("", 500, "duplicate key 'name' in object");
+
+        List<ErrorTemplate> order1 = ErrorTemplateMiner.mine(List.of(mutatedName, pinnedInternal, mutatedNonce));
+        List<ErrorTemplate> order2 = ErrorTemplateMiner.mine(List.of(mutatedName, mutatedNonce, pinnedInternal));
+        List<ErrorTemplate> order3 = ErrorTemplateMiner.mine(List.of(pinnedInternal, mutatedName, mutatedNonce));
+
+        Assertions.assertThat(order1).extracting(ErrorTemplate::text)
+                .containsExactly("duplicate key <*> in object", "duplicate key 'name' in object", "duplicate key <*> in object");
+        Assertions.assertThat(order2).extracting(ErrorTemplate::text)
+                .containsExactly("duplicate key <*> in object", "duplicate key <*> in object", "duplicate key 'name' in object");
+        Assertions.assertThat(order3).extracting(ErrorTemplate::text)
+                .containsExactly("duplicate key 'name' in object", "duplicate key <*> in object", "duplicate key <*> in object");
+    }
+
+    @Test
     void shouldRetainFallbackDetailsForAnEmptyResponseBody() {
         var signature = ErrorSignatureMasker.signatureOf("", "Response timed out", RequestVocabulary.EMPTY);
 
@@ -123,5 +179,10 @@ class ErrorTemplateMinerTest {
 
     private static ErrorSample sample(String scope, int status, String body) {
         return new ErrorSample(scope, status, ErrorSignatureMasker.signatureOf(body, null, RequestVocabulary.EMPTY));
+    }
+
+    private static ErrorSample sampleWithMutation(int status, String body, String payload, String mutatedField) {
+        RequestVocabulary vocabulary = RequestVocabulary.from(payload, "/items", "/items", List.of(mutatedField));
+        return new ErrorSample("", status, ErrorSignatureMasker.signatureOf(body, null, vocabulary));
     }
 }

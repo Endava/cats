@@ -123,7 +123,7 @@ class CompareCommandTest {
 
     @Test
     void shouldExitTwoForMissingInvalidOrIncompatibleReports() throws Exception {
-        for (String invalid : List.of("", "not json", "null", "{\"testCases\":[]}", "{\"problemKeyVersion\":1,\"problems\":[]}")) {
+        for (String invalid : List.of("", "not json", "null", "{\"testCases\":[]}", "{\"problemKeyVersion\":2,\"problems\":[]}")) {
             CompareCommand command = command(report(), report());
             Files.writeString(command.target.toPath(), invalid);
             command.run();

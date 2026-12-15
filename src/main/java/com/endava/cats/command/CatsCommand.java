@@ -867,7 +867,8 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
                                 ? "auth=" + authArguments.getWfcAuthFile() : null,
                         lastSpecDiffSummary != null
                                 ? "changedSince=" + lastSpecDiffSummary.base() : null,
-                        stopArguments != null && stopArguments.isAnyStopConditionProvided()
+                        stopArguments != null && (stopArguments.isAnyStopConditionProvided()
+                                || stopArguments.isStopAfterConsecutiveUnavailableCustomized())
                                 ? formatStopModifier() : null,
                         ignoreArguments != null && ignoreArguments.isBlackbox()
                                 ? "blackbox" : null,
@@ -878,10 +879,17 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
     }
 
     private String formatStopModifier() {
+        String unavailableModifier = null;
+        if (stopArguments.isStopAfterConsecutiveUnavailableCustomized()) {
+            unavailableModifier = stopArguments.getStopAfterConsecutiveUnavailable() <= 0
+                    ? "unavailable=off"
+                    : stopArguments.getStopAfterConsecutiveUnavailable() + " unavailable";
+        }
         List<String> limits = Stream.of(
                         stopArguments.getStopAfterTimeInSec() > 0 ? stopArguments.getStopAfterTimeInSec() + "s" : null,
                         stopArguments.getStopAfterErrors() > 0 ? stopArguments.getStopAfterErrors() + " errors" : null,
-                        stopArguments.getStopAfterMutations() > 0 ? stopArguments.getStopAfterMutations() + " tests" : null)
+                        stopArguments.getStopAfterMutations() > 0 ? stopArguments.getStopAfterMutations() + " tests" : null,
+                        unavailableModifier)
                 .filter(Objects::nonNull)
                 .toList();
         return "stop=" + String.join(", ", limits);
@@ -932,6 +940,10 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
                     AnsiUtils.blue(stopArguments.isFillTimeBudget()),
                     AnsiUtils.blue(stopArguments.getStopAfterErrors()),
                     AnsiUtils.blue(stopArguments.getStopAfterMutations()));
+        }
+        if (stopArguments != null && stopArguments.isStopAfterConsecutiveUnavailableCustomized()) {
+            logger.config("Target-unavailable circuit breaker: maxConsecutiveUnavailable={}",
+                    AnsiUtils.blue(stopArguments.getStopAfterConsecutiveUnavailable()));
         }
         printBlackboxConfiguration();
         if (ignoreArguments != null && (!ignoreArguments.getIgnoreResponseCodes().isEmpty() ||

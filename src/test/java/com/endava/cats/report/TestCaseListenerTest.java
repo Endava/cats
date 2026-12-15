@@ -45,6 +45,7 @@ import com.endava.cats.util.KeyValuePair;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonSyntaxException;
 import com.endava.cats.logging.PrettyLogger;
 import io.quarkus.test.junit.QuarkusTest;
 import io.swagger.v3.core.util.Json31;
@@ -1081,6 +1082,18 @@ class TestCaseListenerTest {
         CatsTestCaseSummary testCase = testCaseListener.testCaseSummaryDetails.getFirst();
         Assertions.assertThat(testCase.getResult()).isEqualTo(Level.ERROR.toString().toLowerCase(Locale.ROOT));
         Assertions.assertThat(testCase.getResultDetails()).isEqualTo("Error 1 happened");
+    }
+
+    @Test
+    void shouldNotCountJsonParseExceptionWrappingIoExceptionAsIoError() {
+        Mockito.when(ignoreArguments.isNotIgnoredResponse(Mockito.any())).thenReturn(true);
+
+        testCaseListener.createAndExecuteTest(logger, fuzzer, () -> {
+            throw new JsonSyntaxException(new IOException("End of input"));
+        }, FuzzingData.builder().build());
+
+        Mockito.verify(executionStatisticsListener).increaseErrors(Mockito.any());
+        Mockito.verify(executionStatisticsListener, Mockito.never()).increaseIoErrors();
     }
 
     @Test

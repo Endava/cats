@@ -153,6 +153,20 @@ class TestReportsGeneratorTest {
         Assertions.assertThat(emptyCtx.isHasResponseCodes()).isFalse();
         Assertions.assertThat(emptyCtx.isHasFailingPaths()).isFalse();
         Assertions.assertThat(emptyCtx.getSuccessPercentage()).isZero();
+
+        CatsTestReport defaultUnavailable = CatsTestReport.builder()
+                .runStatus("COMPLETED").stopAfterConsecutiveUnavailable(50L).processingErrors(List.of()).testCases(List.of()).build();
+        CatsTestReport customUnavailable = CatsTestReport.builder()
+                .runStatus("COMPLETED").stopAfterConsecutiveUnavailable(15L).processingErrors(List.of()).testCases(List.of()).build();
+        CatsTestReport disabledUnavailable = CatsTestReport.builder()
+                .runStatus("COMPLETED").stopAfterConsecutiveUnavailable(0L).processingErrors(List.of()).testCases(List.of()).build();
+
+        Assertions.assertThat(SummaryReportContext.create(defaultUnavailable, emptySummary, null, false, "Linux", 0.0).getStopLimits())
+                .isEmpty();
+        Assertions.assertThat(SummaryReportContext.create(customUnavailable, emptySummary, null, false, "Linux", 0.0).getStopLimits())
+                .containsExactly(new SummaryReportContext.StopLimit("Unavailable", 15L, " consecutive"));
+        Assertions.assertThat(SummaryReportContext.create(disabledUnavailable, emptySummary, null, false, "Linux", 0.0).getStopLimits())
+                .containsExactly(new SummaryReportContext.StopLimit("Unavailable", 0L, " (disabled)"));
     }
 
     private static void assertPopulatedSummaryReportContext(SummaryReportContext ctx) {

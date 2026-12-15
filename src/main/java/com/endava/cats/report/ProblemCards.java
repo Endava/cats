@@ -22,6 +22,7 @@ import java.util.stream.Stream;
  */
 final class ProblemCards {
     static final int MAX_LINKS_PER_OPERATION = 20;
+    static final int MAX_BASELINE_LINKS = 10;
     private static final int MAX_LISTED_FUZZERS = 3;
     private static final int MAX_LISTED_REASONS = 3;
 
@@ -59,11 +60,16 @@ final class ProblemCards {
         ProblemCard card(int index) {
             Problem problem = problems.get(index);
             boolean message = problem.kind().isIdentifiedByServerMessage();
+            List<ProblemCard.TestLink> allBaselineTests = baselineTests(problem);
+            List<ProblemCard.TestLink> visibleBaselineTests = allBaselineTests.size() > MAX_BASELINE_LINKS
+                    ? allBaselineTests.subList(0, MAX_BASELINE_LINKS) : allBaselineTests;
+            int hiddenBaselineTests = Math.max(0, allBaselineTests.size() - MAX_BASELINE_LINKS);
+            boolean hasWarnings = "warn".equals(problem.level()) || tests(problem).anyMatch(CatsTestCaseSummary::getWarning);
             return new ProblemCard(index + 1, problem.id(), anchors.get(index), problem.kind().name(), kindLabel(problem.kind()),
-                    problem.level(), problem.title(), meta(problem), message ? problem.errorTemplate() : null,
+                    problem.level(), hasWarnings, problem.title(), meta(problem), message ? problem.errorTemplate() : null,
                     message ? ProblemMessage.of(problem, tests(problem).toList()) : null, evidence(problem),
-                    baselineNote(problem), baselineTests(problem), groupedBy(problem), rows(problem), variantsLabel(problem), variantRows(problem),
-                    links(problem), message ? sampleResponse(problem) : null, problem.testCount());
+                    baselineNote(problem), visibleBaselineTests, hiddenBaselineTests, groupedBy(problem), rows(problem),
+                    variantsLabel(problem), variantRows(problem), links(problem), message ? sampleResponse(problem) : null, problem.testCount());
         }
 
         private List<ProblemCard.TestLink> baselineTests(Problem problem) {

@@ -53,7 +53,7 @@ public final class BaselineComparisonEngine {
 
     private static void requireProblems(CatsTestReport report, String file) {
         if (report.getProblemKeyVersion() != Problem.KEY_VERSION || report.getProblems() == null) {
-            throw new UnsupportedReportException("%s was written by a CATS version without problems (problemKeyVersion %d, expected %d); re-run it with this CATS version"
+            throw new UnsupportedReportException("%s has incompatible or missing persisted problems (problemKeyVersion %d, expected %d); re-run it with this CATS version"
                     .formatted(file, report.getProblemKeyVersion(), Problem.KEY_VERSION));
         }
     }

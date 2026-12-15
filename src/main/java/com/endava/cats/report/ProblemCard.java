@@ -10,24 +10,27 @@ import java.util.List;
  * @param anchor         the unique HTML anchor of the card
  * @param kind           the problem kind
  * @param kindLabel      the problem kind in words
- * @param level          {@code error} or {@code warn}
- * @param title          the kind-specific title
- * @param meta           reasons, tests, operations and fuzzers in one line
- * @param serverMessage  the server message, only for problems identified by it
- * @param message        recorded response expectations and grouping explanations, or {@code null}
- * @param evidence       the evidence of the most confident test, or {@code null}
- * @param baselineNote   how many tests also fail on the unmodified request, or {@code null}
- * @param baselineTests  distinct unmodified tests available in this report
- * @param groupedBy      why the tests were grouped
- * @param rows           the operations × mutated fields table
- * @param variantsLabel  e.g. {@code Server messages (12)}, or {@code null} without variants
- * @param variants       the distinct server messages or violations
- * @param related        related problems
- * @param sampleResponse a sample response body, only for problems identified by the server message
- * @param testCount      the number of tests
+ * @param level               {@code error} or {@code warn}
+ * @param hasWarnings         {@code true} when at least one test in this problem is a warning
+ * @param title               the kind-specific title
+ * @param meta                reasons, tests, operations and fuzzers in one line
+ * @param serverMessage       the server message, only for problems identified by it
+ * @param message             recorded response expectations and grouping explanations, or {@code null}
+ * @param evidence            the evidence of the most confident test, or {@code null}
+ * @param baselineNote        how many tests also fail on the unmodified request, or {@code null}
+ * @param baselineTests       at most {@link ProblemCards#MAX_BASELINE_LINKS} distinct unmodified tests available in this report
+ * @param hiddenBaselineTests number of additional distinct unmodified tests omitted from {@code baselineTests}
+ * @param groupedBy           why the tests were grouped
+ * @param rows                the operations × mutated fields table
+ * @param variantsLabel       e.g. {@code Server messages (12)}, or {@code null} without variants
+ * @param variants            the distinct server messages or violations
+ * @param related             related problems
+ * @param sampleResponse      a sample response body, only for problems identified by the server message
+ * @param testCount           the number of tests
  */
-public record ProblemCard(int rank, String id, String anchor, String kind, String kindLabel, String level, String title,
-                          String meta, String serverMessage, ProblemMessage message, String evidence, String baselineNote, List<TestLink> baselineTests, String groupedBy,
+public record ProblemCard(int rank, String id, String anchor, String kind, String kindLabel, String level, boolean hasWarnings, String title,
+                          String meta, String serverMessage, ProblemMessage message, String evidence, String baselineNote,
+                          List<TestLink> baselineTests, int hiddenBaselineTests, String groupedBy,
                           List<OperationRow> rows, String variantsLabel, List<VariantRow> variants, List<CrossLink> related,
                           String sampleResponse, int testCount) {
 
@@ -77,8 +80,16 @@ public record ProblemCard(int rank, String id, String anchor, String kind, Strin
         return !baselineTests.isEmpty();
     }
 
+    public boolean hasMoreBaselineTests() {
+        return hiddenBaselineTests > 0;
+    }
+
+    public String baselineTestsOverflowLabel() {
+        return "+%d more".formatted(hiddenBaselineTests);
+    }
+
     public String baselineTestsLabel() {
-        return baselineTests.size() == 1 ? "Unmodified request" : "Unmodified requests";
+        return baselineTests.size() + hiddenBaselineTests == 1 ? "Unmodified request" : "Unmodified requests";
     }
 
     public String filterLabel() {

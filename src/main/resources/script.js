@@ -579,6 +579,7 @@ function filterProblems() {
         const level = card.getAttribute('data-level');
         const matchesFilter = activeProblemFilter === 'all'
             || (activeProblemFilter === '5xx' && card.getAttribute('data-is5xx') === 'true')
+            || (activeProblemFilter === 'warn' && (level === 'warn' || card.getAttribute('data-has-warn') === 'true'))
             || activeProblemFilter === level;
         const matchesQuery = !query || card.textContent.toLowerCase().includes(query);
         card.style.display = matchesFilter && matchesQuery ? '' : 'none';

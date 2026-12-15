@@ -8,6 +8,7 @@ import com.endava.cats.args.ReportingArguments;
 import com.endava.cats.args.StopArguments;
 import com.endava.cats.args.util.ProfileLoader;
 import com.endava.cats.exception.CatsExecutionLimitReachedException;
+import com.endava.cats.execution.ExecutionStopController;
 import com.endava.cats.factory.FuzzingDataFactory;
 import com.endava.cats.fuzzer.api.Fuzzer;
 import com.endava.cats.fuzzer.fields.OnlyRequiredFieldsFuzzer;
@@ -21,6 +22,7 @@ import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.pool.RuntimeResourcePool;
 import com.endava.cats.report.TestCaseListener;
+import com.endava.cats.report.ExecutionStatisticsListener;
 import com.endava.cats.tui.event.CatsExecutionEvent;
 import com.endava.cats.tui.event.CatsExecutionEventPublisher;
 import io.quarkus.test.junit.QuarkusTest;
@@ -372,5 +374,100 @@ class FuzzerWaveExecutorTest {
                         Assertions.tuple(2, 2, "Full"));
         Assertions.assertThat(published).anyMatch(CatsExecutionEvent.PathStarted.class::isInstance)
                 .anyMatch(CatsExecutionEvent.PathCompleted.class::isInstance);
+    }
+
+    @Test
+    void shouldCountOnlyPathsWithSelectedOperationsForTheCircuitBreaker() {
+        try (CatsCommand command = new CatsCommand()) {
+            StopArguments limits = new StopArguments();
+            ReflectionTestUtils.setField(limits, "stopAfterConsecutiveUnavailable", 1L);
+            ExecutionStopController controller = new ExecutionStopController(limits, new ExecutionStatisticsListener());
+            configureAvailabilityTestCommand(command, limits, controller);
+            FuzzerWaveExecutor executor = new FuzzerWaveExecutor(command, PrettyLoggerFactory.getLogger(FuzzerWaveExecutorTest.class));
+            SpecDiffScope diff = Mockito.mock(SpecDiffScope.class);
+            Mockito.when(diff.shouldIncludeOperation(Mockito.any(), Mockito.anyString())).thenAnswer(call -> !"/unchanged".equals(call.getArgument(1)));
+            ReflectionTestUtils.setField(executor, "specDiffScope", diff);
+            controller.startSession();
+            Paths paths = new Paths().addPathItem("/items", new PathItem().get(new Operation().operationId("selected")))
+                    .addPathItem("/unchanged", new PathItem().get(new Operation().operationId("selected")))
+                    .addPathItem("/other-method", new PathItem().post(new Operation().operationId("selected")))
+                    .addPathItem("/other-id", new PathItem().get(new Operation().operationId("other")));
+            ReflectionTestUtils.invokeMethod(executor, "configureAvailabilityScope", new ArrayList<>(paths.entrySet()), List.copyOf(paths.keySet()));
+            controller.recordResponse("/items", 503);
+            Assertions.assertThatThrownBy(controller::checkAfterTest).hasMessageContaining("across 1 path");
+        }
+    }
+
+    private static void configureAvailabilityTestCommand(CatsCommand command, StopArguments limits, ExecutionStopController controller) {
+        FilterArguments filters = Mockito.mock(FilterArguments.class);
+        Mockito.when(filters.isHttpMethodSupplied(HttpMethod.GET)).thenReturn(true);
+        Mockito.when(filters.getOperationIds()).thenReturn(List.of("selected"));
+        ReflectionTestUtils.setField(command, "stopArguments", limits);
+        ReflectionTestUtils.setField(command, "executionStopController", controller);
+        ReflectionTestUtils.setField(command, "fuzzingDataFactory", new FuzzingDataFactory(null, null, null, null, filters));
+    }
+
+    @Test
+    void shouldSkipPostLimitCleanupWhenStoppedByServerUnavailableCircuitBreaker() {
+        List<String> events = new ArrayList<>();
+        HappyPathFuzzer happyPath = Mockito.mock(HappyPathFuzzer.class);
+        Mockito.when(happyPath.skipForHttpMethods()).thenReturn(List.of());
+        Mockito.when(happyPath.isApplicableTo(Mockito.any())).thenReturn(true);
+        Mockito.doAnswer(inv -> {
+            FuzzingData data = inv.getArgument(0);
+            events.add("HAPPY:" + data.getMethod() + " " + data.getPath());
+            if ("/items".equals(data.getPath())) {
+                throw new CatsExecutionLimitReachedException("target unavailable", true);
+            }
+            return null;
+        }).when(happyPath).fuzz(Mockito.any());
+
+        CatsCommand cmd = new CatsCommand();
+        FilterArguments filterArguments = Mockito.mock(FilterArguments.class);
+        ProcessingArguments processingArguments = Mockito.mock(ProcessingArguments.class);
+        FilesArguments filesArguments = Mockito.mock(FilesArguments.class);
+        ReportingArguments reportingArguments = Mockito.mock(ReportingArguments.class);
+        StopArguments stopArguments = Mockito.mock(StopArguments.class);
+        FuzzingDataFactory fuzzingDataFactory = Mockito.mock(FuzzingDataFactory.class);
+        TestCaseListener testCaseListener = Mockito.mock(TestCaseListener.class);
+        CatsExecutionEventPublisher eventPublisher = Mockito.mock(CatsExecutionEventPublisher.class);
+        ReflectionTestUtils.setField(cmd, "filterArguments", filterArguments);
+        ReflectionTestUtils.setField(cmd, "processingArguments", processingArguments);
+        ReflectionTestUtils.setField(cmd, "filesArguments", filesArguments);
+        ReflectionTestUtils.setField(cmd, "reportingArguments", reportingArguments);
+        ReflectionTestUtils.setField(cmd, "stopArguments", stopArguments);
+        ReflectionTestUtils.setField(cmd, "fuzzingDataFactory", fuzzingDataFactory);
+        ReflectionTestUtils.setField(cmd, "testCaseListener", testCaseListener);
+        ReflectionTestUtils.setField(cmd, "executionEventPublisher", eventPublisher);
+
+        Mockito.when(filterArguments.getPathsToRun(Mockito.any())).thenReturn(List.of("/items", "/sys/seal"));
+        Mockito.when(filterArguments.isHttpMethodSupplied(Mockito.any())).thenReturn(true);
+        Mockito.when(filterArguments.isDryRun()).thenReturn(false);
+        Mockito.when(filterArguments.filterOutFuzzersNotMatchingHttpMethodsAndPath(Mockito.anySet(), Mockito.anyString()))
+                .thenReturn(List.of(happyPath));
+        Mockito.when(processingArguments.isReuseSuccessfulResources()).thenReturn(true);
+        Mockito.when(processingArguments.isPreseedCollectionGets()).thenReturn(false);
+        Mockito.when(processingArguments.matchesXxxSelection(Mockito.any())).thenReturn(true);
+        Mockito.when(filesArguments.getPathsOrder()).thenReturn(List.of());
+
+        FuzzingData postItems = FuzzingData.builder().path("/items").contractPath("/items")
+                .method(HttpMethod.POST).payload("{}").build();
+        FuzzingData postSeal = FuzzingData.builder().path("/sys/seal").contractPath("/sys/seal")
+                .method(HttpMethod.POST).payload("{}").build();
+
+        OpenAPI openAPI = new OpenAPI().paths(new Paths()
+                .addPathItem("/items", new PathItem().post(new Operation()))
+                .addPathItem("/sys/seal", new PathItem().post(new Operation())));
+        Mockito.when(fuzzingDataFactory.fromPathItem(Mockito.eq("/items"), Mockito.any(), Mockito.any()))
+                .thenReturn(List.of(postItems));
+        Mockito.when(fuzzingDataFactory.fromPathItem(Mockito.eq("/sys/seal"), Mockito.any(), Mockito.any()))
+                .thenReturn(List.of(postSeal));
+
+        FuzzerWaveExecutor executor = new FuzzerWaveExecutor(cmd, PrettyLoggerFactory.getLogger(FuzzerWaveExecutorTest.class));
+        Assertions.assertThatThrownBy(() -> executor.startFuzzing(openAPI))
+                .isInstanceOf(CatsExecutionLimitReachedException.class)
+                .matches(e -> ((CatsExecutionLimitReachedException) e).isServerUnavailable());
+
+        Assertions.assertThat(events).containsExactly("HAPPY:POST /items");
     }
 }

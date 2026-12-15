@@ -97,7 +97,7 @@ public class CatsTestCaseSummary implements Comparable<CatsTestCaseSummary> {
             return;
         }
         CatsRequest request = testCase.getRequest();
-        requestVocabulary = RequestVocabulary.from(request.getPayload(), request.getUrl(), testCase.getContractPath());
+        requestVocabulary = RequestVocabulary.from(request.getPayload(), request.getUrl(), testCase.getContractPath(), mutatedFields);
     }
 
     private void captureExpectedResponse(CatsTestCase testCase) {

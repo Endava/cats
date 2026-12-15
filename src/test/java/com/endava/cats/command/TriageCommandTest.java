@@ -5,6 +5,7 @@ import com.endava.cats.command.triage.TriageReportFixtures;
 import com.endava.cats.command.triage.SynthesizedCorrelationRule;
 import com.endava.cats.command.triage.TriageReport;
 import com.endava.cats.fuzzer.special.FunctionalFlowParser;
+import com.endava.cats.model.Problem;
 import com.sun.net.httpserver.HttpServer;
 import io.quarkus.test.junit.QuarkusTest;
 import org.assertj.core.api.Assertions;
@@ -24,8 +25,8 @@ class TriageCommandTest {
     @Test
     void shouldRejectAnIncompleteReportBeforeWritingExports(@TempDir Path folder) throws Exception {
         Files.writeString(folder.resolve("cats-summary-report.json"), """
-                {"problemKeyVersion":2,"problems":[],"testCases":[{"id":"Test 1","result":"error"}]}
-                """);
+                {"problemKeyVersion":%d,"problems":[],"testCases":[{"id":"Test 1","result":"error"}]}
+                """.formatted(Problem.KEY_VERSION));
         Path export = folder.resolve("reproducers.sh");
         TriageCommand command = new TriageCommand();
 

@@ -12,6 +12,8 @@ import java.util.Optional;
 @Singleton
 @Getter
 public class StopArguments {
+    public static final long DEFAULT_STOP_AFTER_CONSECUTIVE_UNAVAILABLE = 50;
+
     @CommandLine.Option(names = {"--stopAfterTimeInSec", "--st"},
             description = "Amount of time in seconds for how long fuzzing will run before stopping")
     private long stopAfterTimeInSec;
@@ -23,6 +25,10 @@ public class StopArguments {
     @CommandLine.Option(names = {"--stopAfterTests", "--stopAfterMutations", "--sm"},
             description = "Number of executed test cases after which fuzzing will stop (excludes pre-execution fuzzer skips)")
     private long stopAfterMutations;
+
+    @CommandLine.Option(names = {"--stopAfterConsecutiveUnavailable"}, defaultValue = "50",
+            description = "Stop fuzzing after this many consecutive target-unavailable responses (HTTP 502, 503, 504 or connection failures) across multiple paths. Set to 0 to disable. Default: @|bold,underline ${DEFAULT-VALUE}|@")
+    private long stopAfterConsecutiveUnavailable = DEFAULT_STOP_AFTER_CONSECUTIVE_UNAVAILABLE;
 
     @CommandLine.Option(names = {"--fillTimeBudget", "--withRandom"},
             description = "When used with --stopAfterTimeInSec, continues fuzzing with RandomFuzzer after the deterministic fuzzers finish until the time budget expires")
@@ -44,6 +50,24 @@ public class StopArguments {
      */
     public boolean isAnyStopConditionProvided() {
         return stopAfterMutations > 0 || stopAfterErrors > 0 || stopAfterTimeInSec > 0;
+    }
+
+    /**
+     * Checks if the consecutive target-unavailable circuit breaker is enabled.
+     *
+     * @return {@code true} when {@code --stopAfterConsecutiveUnavailable} is positive
+     */
+    public boolean isStopAfterConsecutiveUnavailableEnabled() {
+        return stopAfterConsecutiveUnavailable > 0;
+    }
+
+    /**
+     * Checks if the user changed {@code --stopAfterConsecutiveUnavailable} from its default value.
+     *
+     * @return {@code true} when customized (including disabled via {@code 0})
+     */
+    public boolean isStopAfterConsecutiveUnavailableCustomized() {
+        return stopAfterConsecutiveUnavailable != DEFAULT_STOP_AFTER_CONSECUTIVE_UNAVAILABLE;
     }
 
 

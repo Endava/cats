@@ -27,7 +27,7 @@
     {{/javascript}}
     <div id="pivot-problem" class="problem-pivot active">
         {{#cards}}
-        <article id="{{anchor}}" class="problem-card problem-card-{{level}}" data-problem="{{id}}" data-level="{{level}}" data-kind="{{kind}}" data-is5xx="{{is5xx}}">
+        <article id="{{anchor}}" class="problem-card problem-card-{{level}}" data-problem="{{id}}" data-level="{{level}}" data-kind="{{kind}}" data-is5xx="{{is5xx}}" data-has-warn="{{hasWarnings}}">
             <div class="problem-head">
                 <span class="problem-rank">{{rank}}</span>
                 <h3 class="problem-title">{{heading}}</h3>
@@ -45,7 +45,7 @@
             {{/hasEvidence}}
             {{#hasBaselineNote}}
             <div class="problem-line problem-baseline">&#9873; {{baselineNote}}
-                {{#hasBaselineTests}}<span class="problem-baseline-tests">{{baselineTestsLabel}}: {{#baselineTests}}<a class="problem-test-pill" href="{{key}}.html" target="_blank">{{id}}</a> {{/baselineTests}}</span>{{/hasBaselineTests}}
+                {{#hasBaselineTests}}<span class="problem-baseline-tests">{{baselineTestsLabel}}: {{#baselineTests}}<a class="problem-test-pill" href="{{key}}.html" target="_blank">{{id}}</a> {{/baselineTests}}{{#hasMoreBaselineTests}}<span class="problem-count">{{baselineTestsOverflowLabel}}</span>{{/hasMoreBaselineTests}}</span>{{/hasBaselineTests}}
             </div>
             {{/hasBaselineNote}}
             <div class="problem-operations-scroll">

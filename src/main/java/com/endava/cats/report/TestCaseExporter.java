@@ -569,6 +569,7 @@ public abstract class TestCaseExporter {
                 .stopAfterTests(stopArguments.getStopAfterMutations())
                 .stopAfterErrors(stopArguments.getStopAfterErrors())
                 .stopAfterTimeInSec(stopArguments.getStopAfterTimeInSec())
+                .stopAfterConsecutiveUnavailable(stopArguments.getStopAfterConsecutiveUnavailable())
                 .throttledRequests(executionSummary.throttledRequests())
                 .throttledRequestsRetried(executionSummary.throttledRequestsRetried())
                 .throttledOperations(executionSummary.throttledOperations())

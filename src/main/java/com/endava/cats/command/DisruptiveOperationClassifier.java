@@ -17,6 +17,7 @@ import java.util.regex.Pattern;
  */
 final class DisruptiveOperationClassifier {
     private static final Splitter PATH_SEGMENT_SPLITTER = Splitter.on('/').omitEmptyStrings();
+    private static final Splitter SUB_TOKEN_SPLITTER = Splitter.on(Pattern.compile("[-_]+")).omitEmptyStrings();
     private static final Splitter FIELD_SEGMENT_SPLITTER = Splitter.on(Pattern.compile("[.#\\[\\]]+")).omitEmptyStrings();
 
     private static final Set<String> ANYWHERE_DISRUPTIVE_WRITE_SEGMENTS = Set.of(
@@ -27,7 +28,8 @@ final class DisruptiveOperationClassifier {
     private static final Set<String> TERMINAL_DISRUPTIVE_WRITE_SEGMENTS = Set.of(
             "invalidate", "deactivate",
             "closeaccount", "deleteaccount", "unregister", "unsubscribe",
-            "reset", "purge", "wipe", "truncate", "flush", "kill", "stop");
+            "reset", "purge", "wipe", "truncate", "flush", "kill", "stop",
+            "seal", "stepdown", "lock", "freeze", "suspend", "drain");
 
     private static final Set<String> SELF_OR_SESSION_DELETE_SEGMENTS = Set.of(
             "me", "self", "current", "whoami", "profile",
@@ -55,28 +57,37 @@ final class DisruptiveOperationClassifier {
     }
 
     private static boolean isDisruptivePath(String path, HttpMethod method) {
-        List<String> staticSegments = staticNormalizedSegments(path);
-        if (staticSegments.isEmpty()) {
+        List<String> rawStaticSegments = rawStaticSegments(path);
+        if (rawStaticSegments.isEmpty()) {
             return false;
         }
-        if (staticSegments.stream().anyMatch(ANYWHERE_DISRUPTIVE_WRITE_SEGMENTS::contains)) {
+        if (rawStaticSegments.stream().anyMatch(DisruptiveOperationClassifier::matchesAnywhereDisruptiveSegment)) {
             return true;
         }
-        String lastSegment = staticSegments.getLast();
+        String lastSegment = WordUtils.normalizeAlphaNumeric(rawStaticSegments.getLast());
         if (TERMINAL_DISRUPTIVE_WRITE_SEGMENTS.contains(lastSegment)) {
             return true;
         }
         return method == HttpMethod.DELETE && SELF_OR_SESSION_DELETE_SEGMENTS.contains(lastSegment);
     }
 
-    private static List<String> staticNormalizedSegments(String path) {
+    private static boolean matchesAnywhereDisruptiveSegment(String rawSegment) {
+        String normalized = WordUtils.normalizeAlphaNumeric(rawSegment);
+        if (ANYWHERE_DISRUPTIVE_WRITE_SEGMENTS.contains(normalized)) {
+            return true;
+        }
+        return SUB_TOKEN_SPLITTER.splitToStream(rawSegment)
+                .map(WordUtils::normalizeAlphaNumeric)
+                .anyMatch(ANYWHERE_DISRUPTIVE_WRITE_SEGMENTS::contains);
+    }
+
+    private static List<String> rawStaticSegments(String path) {
         if (StringUtils.isBlank(path)) {
             return List.of();
         }
         return PATH_SEGMENT_SPLITTER.splitToStream(path)
                 .filter(segment -> !segment.startsWith("{") || !segment.endsWith("}"))
-                .map(WordUtils::normalizeAlphaNumeric)
-                .filter(StringUtils::isNotBlank)
+                .filter(segment -> StringUtils.isNotBlank(WordUtils.normalizeAlphaNumeric(segment)))
                 .toList();
     }
 

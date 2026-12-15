@@ -128,8 +128,8 @@ cats -c <spec> -s <url> -f RemoveFields --fieldsFuzzingStrategy PAIRWISE
 # Skip fuzzers everywhere, per path, per HTTP method, or per method + path (`;` separates fuzzers within one scope)
 cats -c <spec> -s <url> --skipFuzzers "RandomResources,/health*=Jumbo,GET=ControlChars,DELETE /orders/*=ControlChars;Emojis"
 
-# Bound execution time or error count
-cats -c <spec> -s <url> --stopAfterTimeInSec 120 --stopAfterErrors 50
+# Bound execution time or error count (target-unavailable circuit breaker defaults to 50 consecutive 502/503/504/connection failures across paths; set 0 to disable)
+cats -c <spec> -s <url> --stopAfterTimeInSec 120 --stopAfterErrors 50 --stopAfterConsecutiveUnavailable 50
 
 # Rate-limited APIs (staging gateways, SaaS sandboxes):
 # CATS automatically retries HTTP 429 (and 503 with Retry-After) up to --maxRateLimitRetries (default 3),

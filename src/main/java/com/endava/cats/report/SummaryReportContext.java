@@ -1,6 +1,7 @@
 package com.endava.cats.report;
 
 import com.endava.cats.http.ResponseCodeFamily;
+import com.endava.cats.args.StopArguments;
 import com.endava.cats.model.CatsConfiguration;
 import com.endava.cats.model.CatsTestCaseSummary;
 import com.endava.cats.model.CatsTestReport;
@@ -251,12 +252,24 @@ public final class SummaryReportContext {
     }
 
     private static List<StopLimit> stopLimits(CatsTestReport report) {
+        StopLimit unavailableLimit = customizedUnavailableLimit(report.getStopAfterConsecutiveUnavailable());
         return Stream.of(
                         new StopLimit("Tests", report.getStopAfterTests(), ""),
                         new StopLimit("Errors", report.getStopAfterErrors(), ""),
-                        new StopLimit("Time", report.getStopAfterTimeInSec(), " seconds"))
-                .filter(limit -> limit.value() > 0)
+                        new StopLimit("Time", report.getStopAfterTimeInSec(), " seconds"),
+                        unavailableLimit)
+                .filter(Objects::nonNull)
+                .filter(limit -> limit.value() > 0 || "Unavailable".equals(limit.name()))
                 .toList();
+    }
+
+    private static StopLimit customizedUnavailableLimit(Long value) {
+        if (value == null || value == StopArguments.DEFAULT_STOP_AFTER_CONSECUTIVE_UNAVAILABLE) {
+            return null;
+        }
+        return value <= 0
+                ? new StopLimit("Unavailable", 0, " (disabled)")
+                : new StopLimit("Unavailable", value, " consecutive");
     }
 
     private static ProcessingErrorEntry processingError(ProcessingError error) {

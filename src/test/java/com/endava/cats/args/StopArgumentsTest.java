@@ -76,4 +76,25 @@ class StopArgumentsTest {
 
         Assertions.assertThat(stopArguments.describe(condition)).isEqualTo(expected);
     }
+
+    @Test
+    void shouldDefaultConsecutiveUnavailableToFiftyWithoutCountingAsExplicitBudget() {
+        Assertions.assertThat(stopArguments.getStopAfterConsecutiveUnavailable())
+                .isEqualTo(StopArguments.DEFAULT_STOP_AFTER_CONSECUTIVE_UNAVAILABLE);
+        Assertions.assertThat(stopArguments.isStopAfterConsecutiveUnavailableEnabled()).isTrue();
+        Assertions.assertThat(stopArguments.isStopAfterConsecutiveUnavailableCustomized()).isFalse();
+        Assertions.assertThat(stopArguments.isAnyStopConditionProvided()).isFalse();
+    }
+
+    @Test
+    void shouldAllowDisablingAndCustomizingConsecutiveUnavailable() {
+        new CommandLine(stopArguments).parseArgs("--stopAfterConsecutiveUnavailable=0");
+        Assertions.assertThat(stopArguments.isStopAfterConsecutiveUnavailableEnabled()).isFalse();
+        Assertions.assertThat(stopArguments.isStopAfterConsecutiveUnavailableCustomized()).isTrue();
+
+        new CommandLine(stopArguments).parseArgs("--stopAfterConsecutiveUnavailable=15");
+        Assertions.assertThat(stopArguments.getStopAfterConsecutiveUnavailable()).isEqualTo(15);
+        Assertions.assertThat(stopArguments.isStopAfterConsecutiveUnavailableEnabled()).isTrue();
+        Assertions.assertThat(stopArguments.isStopAfterConsecutiveUnavailableCustomized()).isTrue();
+    }
 }

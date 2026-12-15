@@ -10,6 +10,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
 
@@ -119,8 +120,58 @@ class ErrorSignatureMaskerTest {
     @Test
     void shouldUseFallbackDetailsOnlyForEmptyBodies() {
         Assertions.assertThat(ErrorSignatureMasker.signatureOf("", null, RequestVocabulary.EMPTY))
-                .isEqualTo(new ErrorSignature(ErrorSignatureMasker.EMPTY_TYPE, java.util.List.of(), ""));
+                .isEqualTo(new ErrorSignature(ErrorSignatureMasker.EMPTY_TYPE, List.of(), ""));
         Assertions.assertThat(ErrorSignatureMasker.signatureOf("[Empty response body]", "Unexpected code 500", RequestVocabulary.EMPTY).tokens())
                 .containsExactly("Unexpected", "code", "NUM");
+    }
+
+    @Test
+    void shouldPreserveUnquotedProseWordWhenMessageQuotesARequestField() {
+        RequestVocabulary withKeyAndNonce = RequestVocabulary.from(
+                "{\"key\":\"abc\",\"nonce\":\"xyz\"}", "/sys/unseal", "/sys/unseal", List.of("body.nonce"));
+        RequestVocabulary withKeyMutated = RequestVocabulary.from(
+                "{\"key\":\"abc\",\"migrate\":false}", "/sys/unseal", "/sys/unseal", List.of("body.key"));
+        RequestVocabulary withoutMutatedFields = RequestVocabulary.from(
+                "{\"key\":\"abc\",\"nonce\":\"xyz\"}", "/sys/unseal", "/sys/unseal");
+
+        ErrorSignature nonceDup = ErrorSignatureMasker.signatureOf("{\"errors\":[\"failed to parse JSON input: duplicate key 'nonce' in object\"]}", null, withKeyAndNonce);
+        ErrorSignature keyDup = ErrorSignatureMasker.signatureOf("{\"errors\":[\"failed to parse JSON input: duplicate key 'key' in object\"]}", null, withKeyMutated);
+        ErrorSignature baselineDup = ErrorSignatureMasker.signatureOf("{\"errors\":[\"failed to parse JSON input: duplicate key 'nonce' in object\"]}", null, withoutMutatedFields);
+
+        Assertions.assertThat(String.join(" ", nonceDup.tokens())).isEqualTo("failed to parse JSON input: duplicate key 'nonce' in object");
+        Assertions.assertThat(nonceDup.unpinnedPositions()).containsExactly(7);
+        Assertions.assertThat(String.join(" ", keyDup.tokens())).isEqualTo("failed to parse JSON input: duplicate key 'key' in object");
+        Assertions.assertThat(keyDup.unpinnedPositions()).containsExactly(7);
+        Assertions.assertThat(String.join(" ", baselineDup.tokens())).isEqualTo("failed to parse JSON input: duplicate key 'nonce' in object");
+        Assertions.assertThat(baselineDup.unpinnedPositions()).isEmpty();
+    }
+
+    @Test
+    void shouldUnpinRenamedAndCommonWordQuotedMutatedFieldNames() {
+        RequestVocabulary renamed = RequestVocabulary.from(
+                "{\"max_versions\":10}", "/secret/config", "/secret/config", List.of("body.max_versions"));
+        RequestVocabulary commonWord = RequestVocabulary.from(
+                "{\"type\":\"kv\"}", "/sys/mounts", "/sys/mounts", List.of("body.type"));
+
+        ErrorSignature renamedSig = ErrorSignatureMasker.signatureOf(
+                "{\"errors\":[\"Field validation for 'MaxVersions' failed\"]}", null, renamed);
+        ErrorSignature commonSig = ErrorSignatureMasker.signatureOf(
+                "{\"errors\":[\"duplicate key 'type' in object\"]}", null, commonWord);
+
+        Assertions.assertThat(String.join(" ", renamedSig.tokens())).isEqualTo("Field validation for 'MaxVersions' failed");
+        Assertions.assertThat(renamedSig.unpinnedPositions()).containsExactly(3);
+        Assertions.assertThat(String.join(" ", commonSig.tokens())).isEqualTo("duplicate key 'type' in object");
+        Assertions.assertThat(commonSig.unpinnedPositions()).containsExactly(2);
+    }
+
+    @Test
+    void shouldPrioritizeMutatedFieldsOverIncidentalPayloadKeys() {
+        RequestVocabulary vocabulary = RequestVocabulary.from(
+                "{\"input\":\"abc\",\"limit\":10}", "/items", "/items", List.of("body.limit"));
+
+        ErrorSignature signature = ErrorSignatureMasker.signatureOf(
+                "{\"message\":\"invalid input: limit must be positive\"}", null, vocabulary);
+
+        Assertions.assertThat(String.join(" ", signature.tokens())).isEqualTo("invalid input: <FIELD> must be positive");
     }
 }

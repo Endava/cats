@@ -76,6 +76,10 @@ public class CheckSecurityHeadersFuzzer implements Fuzzer {
     }
 
     private void checkResponse(CatsResponse response, FuzzingData data) {
+        if (response.getResponseCode() >= 500) {
+            testCaseListener.reportResult(log, data, response, ResponseCodeFamilyPredefined.TWOXX);
+            return;
+        }
         List<KeyValuePair<String, String>> missingSecurityHeaders = this.getMissingSecurityHeaders(response);
         if (!missingSecurityHeaders.isEmpty()) {
             testCaseListener.reportResultError(log, data, CatsResultFactory.Reason.MISSING_SECURITY_HEADERS.value(),
