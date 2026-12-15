@@ -116,4 +116,44 @@ class PortfolioContractDiscoveryTest {
         Assertions.assertThat(emptyCtx.parseFailures()).isEmpty();
         Assertions.assertThat(emptyCtx.contractCount()).isZero();
     }
+
+    @Test
+    void shouldHandleEdgeGlobsTrailingSlashesQuestionMarksAndInvalidInputs() throws IOException {
+        Path svc1 = Files.createDirectories(tempDir.resolve("svc1"));
+        Path svc2 = Files.createDirectories(tempDir.resolve("svc2"));
+        Path ignoredFixtures = Files.createDirectories(tempDir.resolve("fixtures"));
+        Path spec1 = svc1.resolve("api.yaml");
+        Path spec2 = svc2.resolve("api.yaml");
+        Path ignoredSpec = ignoredFixtures.resolve("api.yaml");
+        Files.writeString(spec1, "openapi: 3.0.3\npaths: {}\n", StandardCharsets.UTF_8);
+        Files.writeString(spec2, "openapi: 3.0.3\npaths: {}\n", StandardCharsets.UTF_8);
+        Files.writeString(ignoredSpec, "openapi: 3.0.3\npaths: {}\n", StandardCharsets.UTF_8);
+
+        List<Path> singleCharGlob = PortfolioContractDiscovery.discover(
+                List.of(tempDir.resolve("svc?").toString()), List.of("svc2"));
+        Assertions.assertThat(singleCharGlob).containsExactly(spec1.toAbsolutePath().normalize());
+
+        List<Path> braceGlob = PortfolioContractDiscovery.discover(
+                List.of(tempDir.resolve("{svc1,fixtures}/api.yaml").toString()), List.of());
+        Assertions.assertThat(braceGlob).containsExactly(spec1.toAbsolutePath().normalize());
+
+        Path invalidUtf8 = tempDir.resolve("broken.yaml");
+        Files.write(invalidUtf8, new byte[]{(byte) 0xFF, (byte) 0xFE});
+        Assertions.assertThat(PortfolioContractDiscovery.isRootOpenApiFile(invalidUtf8)).isFalse();
+
+        Path jsonWithOverlayProp = svc1.resolve("maps.json");
+        Files.writeString(jsonWithOverlayProp,
+                "{\"openapi\":\"3.0.3\",\"paths\":{},\"components\":{\"schemas\":{\"Layer\":{\"properties\":{\"overlay\":{\"type\":\"boolean\"}}}}}}",
+                StandardCharsets.UTF_8);
+        Path jsonOverlayDoc = svc1.resolve("patch.overlay.json");
+        Files.writeString(jsonOverlayDoc,
+                "{\"overlay\":\"1.0.0\",\"actions\":[{\"target\":\"$.info\",\"update\":{\"openapi\":\"3.0.3\"}}]}",
+                StandardCharsets.UTF_8);
+        Assertions.assertThat(PortfolioContractDiscovery.isRootOpenApiFile(jsonWithOverlayProp)).isTrue();
+        Assertions.assertThat(PortfolioContractDiscovery.isRootOpenApiFile(jsonOverlayDoc)).isFalse();
+
+        Assertions.assertThat(PortfolioContractDiscovery.discover(List.of("bad\0path"), List.of())).isEmpty();
+        Assertions.assertThat(PortfolioContractDiscovery.discover(List.of("nonexistent-pattern-*.yaml"), List.of())).isEmpty();
+        Assertions.assertThat(PortfolioContractDiscovery.contractDisplayName(Path.of("/"), false)).isEqualTo("/");
+    }
 }

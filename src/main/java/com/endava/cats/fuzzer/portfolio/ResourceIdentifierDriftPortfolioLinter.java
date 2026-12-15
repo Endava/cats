@@ -25,12 +25,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
-import java.util.regex.Pattern;
 
 @PortfolioLinter
 @Singleton
 public class ResourceIdentifierDriftPortfolioLinter extends BasePortfolioLinter {
-    private static final Pattern VERSION_SEGMENT = Pattern.compile("^v\\d+(?:\\.\\d+)*$", Pattern.CASE_INSENSITIVE);
     private static final Set<String> NON_RESOURCE_SEGMENTS = Set.of("api", "rest", "public", "private", "internal", "external");
     private static final DriftReportSpec SPEC = new DriftReportSpec(
             "Check that shared resource path segments use consistent identifier variable names and types across contracts",
@@ -166,7 +164,23 @@ public class ResourceIdentifierDriftPortfolioLinter extends BasePortfolioLinter 
             return false;
         }
         String lower = segment.toLowerCase(Locale.ROOT);
-        return !VERSION_SEGMENT.matcher(lower).matches() && !NON_RESOURCE_SEGMENTS.contains(lower);
+        return !isVersionSegment(lower) && !NON_RESOURCE_SEGMENTS.contains(lower);
+    }
+
+    private static boolean isVersionSegment(String lower) {
+        if (lower.length() < 2 || lower.charAt(0) != 'v') {
+            return false;
+        }
+        for (String part : StringUtils.splitPreserveAllTokens(lower.substring(1), '.')) {
+            if (part.isEmpty() || !isAsciiDigits(part)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isAsciiDigits(String value) {
+        return value.chars().allMatch(c -> c >= '0' && c <= '9');
     }
 
     private static boolean isTemplate(String segment) {

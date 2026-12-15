@@ -1,6 +1,8 @@
 package com.endava.cats.fuzzer.rules;
 
 import com.endava.cats.exception.CatsUsageException;
+import com.endava.cats.fuzzer.rules.LintRuleDocument.LintRule;
+import com.endava.cats.fuzzer.rules.LintRuleDocument.RuleExpectation;
 import com.endava.cats.fuzzer.rules.LintRuleDocument.RuleSeverity;
 import com.endava.cats.fuzzer.rules.LintRuleDocument.RuleTarget;
 import io.quarkus.test.junit.QuarkusTest;
@@ -8,6 +10,7 @@ import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -96,7 +99,8 @@ class LintRuleParserTest {
         Files.writeString(a, "imports:\n  - b.yml\nrules: []\n", StandardCharsets.UTF_8);
         Files.writeString(b, "imports:\n  - a.yml\nrules: []\n", StandardCharsets.UTF_8);
 
-        Assertions.assertThatThrownBy(() -> LintRuleParser.parseFiles(List.of(a.toFile())))
+        List<File> cyclicFiles = List.of(a.toFile());
+        Assertions.assertThatThrownBy(() -> LintRuleParser.parseFiles(cyclicFiles))
                 .isInstanceOf(CatsUsageException.class)
                 .hasMessageContaining("Cyclic import");
     }
@@ -136,7 +140,8 @@ class LintRuleParserTest {
         Assertions.assertThat(LintRuleParser.parseFiles(null).rules()).isEmpty();
         Assertions.assertThat(LintRuleParser.parseFiles(List.of()).rules()).isEmpty();
 
-        Assertions.assertThatThrownBy(() -> LintRuleParser.parseFiles(List.of(tempDir.resolve("missing.yml").toFile())))
+        List<File> missingFiles = List.of(tempDir.resolve("missing.yml").toFile());
+        Assertions.assertThatThrownBy(() -> LintRuleParser.parseFiles(missingFiles))
                 .isInstanceOf(CatsUsageException.class).hasMessageContaining("does not exist");
         Assertions.assertThatThrownBy(() -> LintRuleParser.parseContent("   "))
                 .isInstanceOf(CatsUsageException.class).hasMessageContaining("empty");
@@ -154,6 +159,12 @@ class LintRuleParserTest {
                 .isInstanceOf(CatsUsageException.class).hasMessageContaining("missing required 'expect'");
         Assertions.assertThatThrownBy(() -> LintRuleParser.parseContent("imports:\n  - nonexistent-import.yml"))
                 .isInstanceOf(CatsUsageException.class).hasMessageContaining("Imported lint rules file does not exist");
+        Assertions.assertThatThrownBy(() -> LintRuleParser.parseContent("imports: 123\nrules: []\n"))
+                .isInstanceOf(CatsUsageException.class).hasMessageContaining("Invalid 'imports'");
+        Assertions.assertThatThrownBy(() -> LintRuleParser.parseContent("rules:\n  - name: badWhenRegex\n    on: server\n    when: \"url matches '[unclosed'\"\n    expect:\n      forbid: true"))
+                .isInstanceOf(CatsUsageException.class).hasMessageContaining("invalid regex");
+        Assertions.assertThatThrownBy(() -> LintRuleParser.parseContent("rules:\n  - name: badThatRegex\n    on: server\n    expect:\n      that:\n        - \"url not matches '(unclosed'\""))
+                .isInstanceOf(CatsUsageException.class).hasMessageContaining("invalid regex");
 
         // Diamond import deduplication + scalar tags/that + target/severity aliases
         Path shared = tempDir.resolve("shared.yml");
@@ -195,5 +206,67 @@ class LintRuleParserTest {
         Assertions.assertThat(RuleTarget.fromString("params")).contains(RuleTarget.PARAMETER);
         Assertions.assertThat(RuleTarget.fromString("responses")).contains(RuleTarget.RESPONSE);
         Assertions.assertThat(RuleTarget.fromString("schemas")).contains(RuleTarget.SCHEMA);
+    }
+
+    @Test
+    void shouldCoverLintRuleDocumentDefaultsAndCrossContractCombinations() {
+        LintRuleDocument emptyDoc = new LintRuleDocument(null, null, null, null);
+        Assertions.assertThat(emptyDoc.variables()).isEmpty();
+        Assertions.assertThat(emptyDoc.ruleTags()).isEmpty();
+        Assertions.assertThat(emptyDoc.skipRuleTags()).isEmpty();
+        Assertions.assertThat(emptyDoc.activeRules()).isEmpty();
+
+        RuleExpectation emptyExp = new RuleExpectation(null, "  ", "  ", false, false);
+        RuleExpectation uniqueOnly = new RuleExpectation(List.of(), "", "${id}", false, false);
+        RuleExpectation consistentAndThat = new RuleExpectation(List.of("a == 'b'"), "${id}", null, false, false);
+        RuleExpectation forbidOnly = new RuleExpectation(List.of(), null, null, true, false);
+        RuleExpectation requireOnly = new RuleExpectation(List.of(), null, null, false, true);
+
+        LintRule fallbackDescRule = new LintRule("r1", "  ", null, null, RuleTarget.SCHEMA, null, uniqueOnly);
+        LintRule explicitDescRule = new LintRule("r2", "Explicit", List.of("a"), RuleSeverity.ERROR, RuleTarget.SERVER, null, consistentAndThat);
+
+        Assertions.assertThat(emptyExp.isEmpty()).isTrue();
+        Assertions.assertThat(uniqueOnly.isEmpty()).isFalse();
+        Assertions.assertThat(forbidOnly.hasPerContractChecks()).isTrue();
+        Assertions.assertThat(requireOnly.hasPerContractChecks()).isTrue();
+        Assertions.assertThat(fallbackDescRule.severity()).isEqualTo(RuleSeverity.WARN);
+        Assertions.assertThat(fallbackDescRule.isCrossContractOnly()).isTrue();
+        Assertions.assertThat(fallbackDescRule.effectiveDescription()).contains("r1").contains("schema");
+        Assertions.assertThat(explicitDescRule.isCrossContractOnly()).isFalse();
+        Assertions.assertThat(explicitDescRule.effectiveDescription()).isEqualTo("Explicit");
+        Assertions.assertThat(RuleSeverity.fromString("   ")).contains(RuleSeverity.WARN);
+        Assertions.assertThat(RuleSeverity.fromString("fail")).contains(RuleSeverity.ERROR);
+        Assertions.assertThat(RuleTarget.fromString("   ")).isEmpty();
+    }
+
+    @Test
+    void shouldHandleBooleanStringsNullExpectationsAndParseErrors() {
+        LintRuleDocument doc = LintRuleParser.parseContent("""
+                variables:
+                  key: 123
+                  emptyVal:
+                rules:
+                  - name: "stringBoolForbid"
+                    on: operation
+                    expect:
+                      forbid: "true"
+                      unique: "${operationId}"
+                  - name: "boolFalseRequire"
+                    on: operation
+                    expect:
+                      require: "false"
+                      that:
+                        - "path == '/ok'"
+                """);
+        Assertions.assertThat(doc.activeRules()).hasSize(2);
+        Assertions.assertThat(doc.activeRules().getFirst().expect().forbid()).isTrue();
+        Assertions.assertThat(doc.activeRules().get(1).expect().require()).isFalse();
+
+        Path dir = tempDir.resolve("as-dir");
+        dir.toFile().mkdirs();
+        List<File> dirFiles = List.of(dir.toFile());
+        Assertions.assertThatThrownBy(() -> LintRuleParser.parseFiles(dirFiles))
+                .isInstanceOf(CatsUsageException.class)
+                .hasMessageContaining("does not exist");
     }
 }

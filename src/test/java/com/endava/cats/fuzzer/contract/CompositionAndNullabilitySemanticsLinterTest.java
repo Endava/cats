@@ -253,6 +253,54 @@ class CompositionAndNullabilitySemanticsLinterTest {
     }
 
     @Test
+    void shouldHandleNumberIntegerNarrowingNullableBreakCycleAndRawExampleSkip() {
+        String rawWithExample = """
+                openapi: 3.0.3
+                components:
+                  schemas:
+                    InlineAllOf:
+                      allOf:
+                        - type: object
+                          properties:
+                            a:
+                              type: string
+                    SampleHolder:
+                      type: object
+                      example:
+                        oneOf:
+                          - x: 1
+                """;
+        globalContext.setRawOpenApiDocument(RawOpenApiLoader.loadFromContent(rawWithExample).orElseThrow());
+
+        Schema<?> nullableBreak = new Schema<>().type("object")
+                .required(List.of("self"))
+                .properties(Map.of("self", new Schema<>().$ref("#/components/schemas/NullableBreak").nullable(true)));
+        Schema<?> narrowed = new Schema<>().allOf(List.of(
+                new Schema<>().type("object").properties(Map.of(
+                        "qty", new Schema<>().type("number").minimum(BigDecimal.ONE),
+                        "tag", new Schema<>().minLength(2))),
+                new Schema<>().type("object").properties(Map.of(
+                        "qty", new Schema<>().type("integer").maximum(BigDecimal.TEN),
+                        "tag", new Schema<>().type("string").maxLength(10)))
+        ));
+        Schema<?> refAllOfA = new Schema<>().allOf(List.of(new Schema<>().$ref("#/components/schemas/RefAllOfB")));
+        Schema<?> refAllOfB = new Schema<>().allOf(List.of(new Schema<>().$ref("#/components/schemas/RefAllOfA")));
+
+        OpenAPI openAPI = new OpenAPI().components(new Components()
+                .addSchemas("NullableBreak", nullableBreak)
+                .addSchemas("Narrowed", narrowed)
+                .addSchemas("RefAllOfA", refAllOfA)
+                .addSchemas("RefAllOfB", refAllOfB));
+        FuzzingData data = FuzzingData.builder().openApi(openAPI).build();
+        linter.fuzz(data);
+
+        Mockito.verify(testCaseListener).reportResultError(
+                Mockito.any(), Mockito.eq(data),
+                Mockito.eq("Unsatisfiable schema composition or invalid nullability found"),
+                Mockito.contains("RefAllOfA"));
+    }
+
+    @Test
     void shouldReturnDescriptionAndClassName() {
         Assertions.assertThat(linter).hasToString("CompositionAndNullabilitySemanticsLinter");
         Assertions.assertThat(linter.description()).contains("allOf").contains("nullable");

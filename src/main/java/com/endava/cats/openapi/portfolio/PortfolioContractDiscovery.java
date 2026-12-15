@@ -38,7 +38,7 @@ public final class PortfolioContractDiscovery {
     private static final Pattern YAML_OPENAPI_ROOT = Pattern.compile("^(?:openapi|swagger)\\s*:");
     private static final Pattern YAML_OVERLAY_ROOT = Pattern.compile("^overlay\\s*:");
     private static final Pattern JSON_OPENAPI_ROOT = Pattern.compile("\"(?:openapi|swagger)\"\\s*:");
-    private static final Pattern JSON_OVERLAY_ROOT = Pattern.compile("\"overlay\"\\s*:");
+    private static final Pattern JSON_OVERLAY_ROOT = Pattern.compile("\"overlay\"\\s*:\\s*\"\\d+\\.");
 
     private PortfolioContractDiscovery() {
     }

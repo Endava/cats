@@ -80,10 +80,9 @@ public class ProfileLoader {
         } catch (IOException e) {
             throw new IllegalArgumentException(
                     "Failed to read custom profiles from '%s': %s".formatted(customProfileFile, e.getMessage()), e);
+        } catch (IllegalArgumentException e) {
+            throw e;
         } catch (RuntimeException e) {
-            if (e instanceof IllegalArgumentException) {
-                throw e;
-            }
             throw new IllegalArgumentException(
                     "Failed to parse custom profiles from '%s': %s".formatted(customProfileFile, e.getMessage()), e);
         }

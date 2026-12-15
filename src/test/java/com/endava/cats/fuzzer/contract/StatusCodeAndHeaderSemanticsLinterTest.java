@@ -156,6 +156,41 @@ class StatusCodeAndHeaderSemanticsLinterTest {
     }
 
     @Test
+    void shouldHandleNullResponsesNonJsonMediaNonArrayObjectsAndNonPaginationQueryParams() {
+        Operation sparseGet = new Operation()
+                .addParametersItem(new Parameter().name("sort").in("query"))
+                .addParametersItem(new Parameter().name("X-Trace").in("header"))
+                .responses(new ApiResponses()
+                        .addApiResponse("200", new ApiResponse().content(new Content()
+                                .addMediaType("text/plain", new MediaType().schema(new Schema<>().type("string")))
+                                .addMediaType("application/json", new MediaType().schema(new Schema<>().type("object")))))
+                        .addApiResponse("202", new ApiResponse().description("Accepted"))
+                        .addApiResponse("204", new ApiResponse().content(new Content()))
+                        .addApiResponse("500", new ApiResponse().description("Error"))
+                        .addApiResponse("502", null));
+        FuzzingData getData = FuzzingData.builder()
+                .path("/catalog").method(HttpMethod.GET)
+                .pathItem(new PathItem().get(sparseGet))
+                .openApi(new OpenAPI())
+                .build();
+
+        Operation emptyRespOp = new Operation();
+        FuzzingData emptyRespData = FuzzingData.builder()
+                .path("/empty").method(HttpMethod.GET)
+                .pathItem(new PathItem().get(emptyRespOp))
+                .openApi(new OpenAPI())
+                .build();
+
+        linter.fuzz(getData);
+        linter.fuzz(emptyRespData);
+
+        Mockito.verify(testCaseListener).reportResultInfo(Mockito.any(), Mockito.eq(getData),
+                Mockito.eq("HTTP status codes, headers, and method semantics are consistent"));
+        Mockito.verify(testCaseListener).reportResultInfo(Mockito.any(), Mockito.eq(emptyRespData),
+                Mockito.eq("HTTP status codes, headers, and method semantics are consistent"));
+    }
+
+    @Test
     void shouldReturnDescriptionAndClassName() {
         Assertions.assertThat(linter).hasToString("StatusCodeAndHeaderSemanticsLinter");
         Assertions.assertThat(linter.description()).contains("RFC 9110").contains("Location").contains("Retry-After");

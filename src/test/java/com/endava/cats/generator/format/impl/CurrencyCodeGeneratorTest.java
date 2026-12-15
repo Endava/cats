@@ -43,5 +43,7 @@ class CurrencyCodeGeneratorTest {
     @Test
     void shouldGenerateTotallyWrongValue() {
         Assertions.assertThat(currencyCodeGenerator.getTotallyWrongValue()).isEqualTo("XXX");
+        Assertions.assertThat(currencyCodeGenerator.matchingFormats())
+                .containsExactly("iso4217", "currencyCode", "currency-code", "currency_code");
     }
 }

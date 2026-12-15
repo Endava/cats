@@ -287,89 +287,90 @@ class ExampleValueValidatorTest {
         Assertions.assertThat(validator.validate(numFive, null, Direction.REQUEST, true)).isEmpty();
     }
 
+    private static final String FULL_VALIDATOR_SPEC = """
+            openapi: 3.1.0
+            info: { title: Full Validator API, version: "1.0" }
+            paths: {}
+            components:
+              schemas:
+                CardPay:
+                  type: object
+                  required: [kind, last4]
+                  properties:
+                    kind: { type: string, const: card }
+                    last4: { type: string, minLength: 4, maxLength: 4, pattern: '^[0-9]{4}$' }
+                BankPay:
+                  type: object
+                  required: [kind, iban]
+                  properties:
+                    kind: { type: string, enum: [bank] }
+                    iban: { type: string }
+                MappedUnion:
+                  oneOf:
+                    - $ref: '#/components/schemas/CardPay'
+                    - $ref: '#/components/schemas/BankPay'
+                    - type: "null"
+                  discriminator:
+                    propertyName: kind
+                    mapping:
+                      card: '#/components/schemas/CardPay'
+                      bank: '#/components/schemas/BankPay'
+                ConstUnion:
+                  oneOf:
+                    - $ref: '#/components/schemas/CardPay'
+                    - $ref: '#/components/schemas/BankPay'
+                  discriminator:
+                    propertyName: kind
+                AmbiguousOneOf:
+                  oneOf:
+                    - type: integer
+                      minimum: 0
+                    - type: number
+                      maximum: 100
+                BoundedTypes:
+                  type: object
+                  minProperties: 2
+                  properties:
+                    n:
+                      type: number
+                      exclusiveMinimum: 10
+                      exclusiveMaximum: 20
+                      multipleOf: 2.5
+                    i:
+                      type: integer
+                      minimum: 0
+                      exclusiveMinimum: true
+                      maximum: 10
+                      exclusiveMaximum: true
+                    tags:
+                      type: array
+                      minItems: 2
+                      maxItems: 3
+                      uniqueItems: true
+                      items: { type: string }
+                    email:
+                      type: string
+                      format: email
+                    secret:
+                      type: string
+                      writeOnly: true
+                    id:
+                      type: string
+                      readOnly: true
+                  required: [id, secret]
+                NullableByEnum:
+                  type: string
+                  enum: [A, null]
+                NullableByOneOf:
+                  oneOf:
+                    - type: string
+                    - type: "null"
+            """;
+
     @Test
     @SuppressWarnings("rawtypes")
-    void shouldValidateExplicitDiscriminatorMappingConstPropertyNumericArrayStringAndNullability() throws Exception {
-        String spec = """
-                openapi: 3.1.0
-                info: { title: Full Validator API, version: "1.0" }
-                paths: {}
-                components:
-                  schemas:
-                    CardPay:
-                      type: object
-                      required: [kind, last4]
-                      properties:
-                        kind: { type: string, const: card }
-                        last4: { type: string, minLength: 4, maxLength: 4, pattern: '^[0-9]{4}$' }
-                    BankPay:
-                      type: object
-                      required: [kind, iban]
-                      properties:
-                        kind: { type: string, enum: [bank] }
-                        iban: { type: string }
-                    MappedUnion:
-                      oneOf:
-                        - $ref: '#/components/schemas/CardPay'
-                        - $ref: '#/components/schemas/BankPay'
-                        - type: "null"
-                      discriminator:
-                        propertyName: kind
-                        mapping:
-                          card: '#/components/schemas/CardPay'
-                          bank: '#/components/schemas/BankPay'
-                    ConstUnion:
-                      oneOf:
-                        - $ref: '#/components/schemas/CardPay'
-                        - $ref: '#/components/schemas/BankPay'
-                      discriminator:
-                        propertyName: kind
-                    AmbiguousOneOf:
-                      oneOf:
-                        - type: integer
-                          minimum: 0
-                        - type: number
-                          maximum: 100
-                    BoundedTypes:
-                      type: object
-                      minProperties: 2
-                      properties:
-                        n:
-                          type: number
-                          exclusiveMinimum: 10
-                          exclusiveMaximum: 20
-                          multipleOf: 2.5
-                        i:
-                          type: integer
-                          minimum: 0
-                          exclusiveMinimum: true
-                          maximum: 10
-                          exclusiveMaximum: true
-                        tags:
-                          type: array
-                          minItems: 2
-                          maxItems: 3
-                          uniqueItems: true
-                          items: { type: string }
-                        email:
-                          type: string
-                          format: email
-                        secret:
-                          type: string
-                          writeOnly: true
-                        id:
-                          type: string
-                          readOnly: true
-                      required: [id, secret]
-                    NullableByEnum:
-                      type: string
-                      enum: [A, null]
-                    NullableByOneOf:
-                      oneOf:
-                        - type: string
-                        - type: "null"
-                """;
-        OpenAPI openAPI = new OpenAPIParser().readContents(spec, null, null).getOpenAPI();
+    void shouldValidateExplicitDiscriminatorMappingConstUnionAndAmbiguousOneOf() throws Exception {
+        OpenAPI openAPI = new OpenAPIParser().readContents(FULL_VALIDATOR_SPEC, null, null).getOpenAPI();
         Map<String, Schema> schemas = OpenApiUtils.getComponentSchemas(openAPI);
         ExampleValueValidator validator = new ExampleValueValidator(schemas);
 
@@ -392,6 +393,14 @@ class ExampleValueValidatorTest {
         Assertions.assertThat(validator.validate(Json.mapper().readTree("\"not-a-number\""),
                 schemas.get("AmbiguousOneOf"), Direction.REQUEST, true))
                 .anySatisfy(p -> Assertions.assertThat(p).contains("does not match any oneOf variant"));
+    }
+
+    @Test
+    @SuppressWarnings("rawtypes")
+    void shouldValidateNumericArrayObjectBoundsAndNullability() throws Exception {
+        OpenAPI openAPI = new OpenAPIParser().readContents(FULL_VALIDATOR_SPEC, null, null).getOpenAPI();
+        Map<String, Schema> schemas = OpenApiUtils.getComponentSchemas(openAPI);
+        ExampleValueValidator validator = new ExampleValueValidator(schemas);
 
         JsonNode badBounded = Json.mapper().readTree(
                 "{\"n\":10,\"tags\":[\"a\",\"a\",\"b\",\"c\"]}");

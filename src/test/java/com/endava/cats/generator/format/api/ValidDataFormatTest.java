@@ -8,8 +8,12 @@ import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.mockito.Mockito;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
 
 @QuarkusTest
 class ValidDataFormatTest {
@@ -196,5 +200,83 @@ class ValidDataFormatTest {
                 .isPresent().get().asString().matches("\\d{15,16}");
         Assertions.assertThat(validDataFormat.generateByFormatName("IBAN"))
                 .isPresent().get().asString().matches("[A-Z]{2}[0-9A-Z]{10,}");
+    }
+
+    @Test
+    void shouldHandleInvalidRegexBlankPatternAndNoNameOrFormatInExactLength() {
+        Schema<String> invalidRegexSchema = new Schema<>();
+        invalidRegexSchema.setPattern("[unclosed");
+        Assertions.assertThat(validDataFormat.generate(invalidRegexSchema, "password")).isNotNull();
+
+        Schema<String> unnamedNoFormat = new Schema<>();
+        Assertions.assertThat(validDataFormat.generateExactLength(unnamedNoFormat, "  ", 3)).isEmpty();
+        Assertions.assertThat(validDataFormat.generateExactLength(unnamedNoFormat, "currency", 0)).isEmpty();
+
+        Schema<String> extNullName = new Schema<>();
+        extNullName.setExtensions(Map.of("other-ext", "val"));
+        Assertions.assertThat(validDataFormat.generateExactLength(extNullName, null, 3)).isEmpty();
+
+        Schema<String> noPatternCurrency = new Schema<>();
+        Assertions.assertThat(validDataFormat.generateExactLength(noPatternCurrency, "currency", 3))
+                .isPresent().get().asString().hasSize(3);
+
+        Schema<String> unanchoredPatternCurrency = new Schema<>();
+        unanchoredPatternCurrency.setPattern("[A-Z]");
+        Assertions.assertThat(validDataFormat.generateExactLength(unanchoredPatternCurrency, "currency", 3))
+                .isPresent().get().asString().hasSize(3).matches("^[A-Z]{3}$");
+
+        Schema<String> brokenPatternCurrency = new Schema<>();
+        brokenPatternCurrency.setPattern("[unclosed");
+        Assertions.assertThat(validDataFormat.generateExactLength(brokenPatternCurrency, "currency", 3))
+                .isPresent().get().asString().hasSize(3);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldHandleNullGeneratorsByteArraysAndNullGeneratedValues() {
+        ValidDataFormat emptyFormat = new ValidDataFormat(null);
+        Assertions.assertThat(emptyFormat.getRegisteredShorthandFormats()).isEmpty();
+        Assertions.assertThat(emptyFormat.generateByFormatName("iban")).isEmpty();
+
+        ValidDataFormatGenerator bytesGen = new ValidDataFormatGenerator() {
+            @Override
+            public Object generate(Schema<?> schema) {
+                return "raw".getBytes(StandardCharsets.UTF_8);
+            }
+
+            @Override
+            public boolean appliesTo(String format, String propertyName) {
+                return "rawbytes".equals(format);
+            }
+
+            @Override
+            public List<String> shorthandAliases() {
+                return List.of("rawbytes", "   ", "---");
+            }
+        };
+        ValidDataFormatGenerator nullGen = new ValidDataFormatGenerator() {
+            @Override
+            public Object generate(Schema<?> schema) {
+                return null;
+            }
+
+            @Override
+            public boolean appliesTo(String format, String propertyName) {
+                return "alwaysnull".equals(format);
+            }
+
+            @Override
+            public List<String> shorthandAliases() {
+                return List.of("alwaysnull");
+            }
+        };
+
+        Instance<ValidDataFormatGenerator> mockInstance = Mockito.mock(Instance.class);
+        Mockito.when(mockInstance.stream()).thenAnswer(_ -> Stream.of(bytesGen, nullGen));
+        ValidDataFormat customFormat = new ValidDataFormat(mockInstance);
+
+        Assertions.assertThat(customFormat.generateByFormatName("rawbytes")).contains("cmF3");
+        Assertions.assertThat(customFormat.generateByFormatName("alwaysnull")).isEmpty();
+        Assertions.assertThat(customFormat.getRegisteredShorthandFormats()).contains("rawbytes", "alwaysnull");
     }
 }

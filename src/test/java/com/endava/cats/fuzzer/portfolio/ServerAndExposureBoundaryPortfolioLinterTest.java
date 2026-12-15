@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 
 @QuarkusTest
@@ -126,6 +127,59 @@ class ServerAndExposureBoundaryPortfolioLinterTest {
                 Mockito.argThat((String msg) -> msg.contains("Server gateway host")
                         && msg.contains("majority [api.acme.com] (2/3 contracts)")
                         && msg.contains("[payments.acme.com] in [svc-c]")));
+    }
+
+    @Test
+    void shouldHandleRelativeUnparseablePlainHttpMissingServersAndVariableEdgeCases() {
+        List<Server> mixedServers = new ArrayList<>();
+        mixedServers.add(null);
+        mixedServers.add(new Server().url("   "));
+        mixedServers.add(new Server().url("/relative/v1"));
+        mixedServers.add(new Server().url("http://plain.example.com"));
+        mixedServers.add(new Server().url("https://[bad host"));
+        mixedServers.add(new Server().url("{broken-var-no-scheme").variables(new ServerVariables()));
+        mixedServers.add(new Server().url("{missing}://api.example.com").variables(new ServerVariables()));
+        mixedServers.add(new Server().url("{proto}://api.example.com")
+                .variables(new ServerVariables().addServerVariable("proto",
+                        new ServerVariable()._default("https")._enum(List.of("https", "http")))));
+
+        OpenAPI svcMixed = new OpenAPI().servers(mixedServers)
+                .paths(new Paths()
+                        .addPathItem("   ", new PathItem().get(new Operation()))
+                        .addPathItem("/internal/status?full=true", new PathItem().get(new Operation())));
+        OpenAPI svcNoServers = new OpenAPI();
+        OpenAPI svcBlankOnly = new OpenAPI().addServersItem(new Server().url("  ")).paths(new Paths());
+        OpenAPI svcHttps = apiWithServer("https://api.example.com", "/orders");
+
+        PortfolioContext ctx = new PortfolioContext(List.of(
+                new LoadedContract("svc-mixed", Path.of("m.yaml"), svcMixed, "3.0.3"),
+                new LoadedContract("svc-none", Path.of("n.yaml"), svcNoServers, "3.0.3"),
+                new LoadedContract("svc-blank", Path.of("b.yaml"), svcBlankOnly, "3.0.3"),
+                new LoadedContract("svc-https", Path.of("h.yaml"), svcHttps, "3.0.3")), List.of());
+
+        linter.lint(ctx);
+
+        Mockito.verify(testCaseListener).reportResultWarn(Mockito.any(), Mockito.any(),
+                Mockito.eq("Server topology or exposure boundary drift detected across portfolio"),
+                Mockito.argThat((String msg) -> msg.contains("insecure http")
+                        && msg.contains("http protocol variable")));
+    }
+
+    @Test
+    void shouldClassifyHttpsOnlyProtocolVariableAsHttpsWithoutFalsePositiveDrift() {
+        Server httpsVarServer = new Server().url("{proto}://api.example.com")
+                .variables(new ServerVariables().addServerVariable("proto",
+                        new ServerVariable()._default("https")._enum(List.of("https"))));
+        OpenAPI svcA = new OpenAPI().addServersItem(httpsVarServer)
+                .paths(new Paths().addPathItem("/orders", new PathItem().get(new Operation())));
+        OpenAPI svcB = apiWithServer("https://api.example.com", "/payments");
+
+        linter.lint(new PortfolioContext(List.of(
+                new LoadedContract("svc-a", Path.of("a.yaml"), svcA, "3.0.3"),
+                new LoadedContract("svc-b", Path.of("b.yaml"), svcB, "3.0.3")), List.of()));
+
+        Mockito.verify(testCaseListener).reportResultInfo(Mockito.any(), Mockito.any(),
+                Mockito.eq("Server URLs, gateway hosts, and route exposure boundaries are consistent across the portfolio"));
     }
 
     private static OpenAPI apiWithServer(String url, String path) {

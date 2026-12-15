@@ -23,10 +23,13 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
 
 public final class LintRuleParser {
     private static final ObjectMapper YAML_MAPPER = new ObjectMapper(new YAMLFactory());
     private static final Pattern VAR_PLACEHOLDER = Pattern.compile("\\$\\{([^}]+)}");
+    private static final Pattern REGEX_LITERAL_PREDICATE =
+            Pattern.compile("(?i)\\b(?:not\\s+)?matches\\s+(?:'([^']*)'|\"([^\"]*)\")");
 
     private LintRuleParser() {
     }
@@ -94,6 +97,9 @@ public final class LintRuleParser {
         if (importsNode == null || importsNode.isNull()) {
             return;
         }
+        if (!importsNode.isTextual() && !importsNode.isArray()) {
+            throw new CatsUsageException("Invalid 'imports' in custom lint rules YAML: expected a file path or list of file paths");
+        }
         List<String> importPaths = readStringList(importsNode);
         for (String importPath : importPaths) {
             Path resolved = baseDir != null ? baseDir.resolve(importPath) : Path.of(importPath);
@@ -150,8 +156,30 @@ public final class LintRuleParser {
         RuleSeverity severity = parseSeverity(name, textField(node, "severity"));
         RuleTarget target = parseTarget(name, firstNonBlank(textField(node, "on"), textField(node, "target")));
         String when = substituteKnownVars(firstNonBlank(textField(node, "when"), textField(node, "if")), variables);
+        validateRegexLiterals(name, when);
         RuleExpectation expect = parseExpectation(name, node.get("expect"), variables);
         return new LintRule(name.trim(), description, tags, severity, target, when, expect);
+    }
+
+    private static void validateRegexLiterals(String ruleName, String expression) {
+        if (StringUtils.isBlank(expression)) {
+            return;
+        }
+        Matcher matcher = REGEX_LITERAL_PREDICATE.matcher(expression);
+        while (matcher.find()) {
+            String regex = matcher.group(1) != null ? matcher.group(1) : matcher.group(2);
+            if (regex != null && !regex.contains("${")) {
+                compileOrThrow(ruleName, regex);
+            }
+        }
+    }
+
+    private static void compileOrThrow(String ruleName, String regex) {
+        try {
+            Pattern.compile(regex);
+        } catch (PatternSyntaxException e) {
+            throw new CatsUsageException("Rule '%s' has invalid regex '%s': %s".formatted(ruleName, regex, e.getDescription()));
+        }
     }
 
     private static RuleSeverity parseSeverity(String ruleName, String raw) {
@@ -172,6 +200,7 @@ public final class LintRuleParser {
         List<String> that = readStringList(expectNode.get("that")).stream()
                 .map(expr -> substituteKnownVars(expr, variables))
                 .toList();
+        that.forEach(expr -> validateRegexLiterals(ruleName, expr));
         String consistent = substituteKnownVars(textField(expectNode, "consistent"), variables);
         String unique = substituteKnownVars(textField(expectNode, "unique"), variables);
         boolean forbid = expectNode.path("forbid").asBoolean(false);

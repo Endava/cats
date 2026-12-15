@@ -279,7 +279,7 @@ public final class FunctionalFlowParser {
             return List.of(importsNode.asText().trim());
         }
         if (!importsNode.isArray()) {
-            return List.of();
+            throw new CatsException("Invalid 'imports' value in functional flow: expected a file path or list of file paths");
         }
         List<String> paths = new ArrayList<>();
         for (JsonNode item : importsNode) {

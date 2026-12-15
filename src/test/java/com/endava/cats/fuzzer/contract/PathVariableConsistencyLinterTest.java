@@ -84,4 +84,27 @@ class PathVariableConsistencyLinterTest {
         Assertions.assertThat(linter.description())
                 .isEqualTo("verifies that path variables use consistent names per resource segment and consistent schema types/formats across all operations");
     }
+
+    @Test
+    void shouldSkipWhenOpenApiOrPathsMissingAndIgnoreNullItemsQueryOrUntypedParams() {
+        linter.fuzz(FuzzingData.builder().build());
+        Mockito.verify(testCaseListener).skipTest(Mockito.any(), Mockito.eq("No paths found in OpenAPI contract"));
+
+        Parameter queryParam = new Parameter().name("q").in("query").schema(new Schema<>().type("string"));
+        Parameter blankName = new Parameter().name("   ").in("path").schema(new Schema<>().type("string"));
+        Parameter nullSchema = new Parameter().name("id").in("path");
+        Parameter untyped = new Parameter().name("id").in("path").schema(new Schema<>());
+        Parameter plainString = new Parameter().name("code").in("path").schema(new Schema<>().type("string"));
+
+        OpenAPI openAPI = new OpenAPI().paths(new Paths()
+                .addPathItem("/nullItem", null)
+                .addPathItem("/{rootVar}/{nestedVar}", new PathItem().get(new Operation()
+                        .parameters(List.of(queryParam, blankName, nullSchema, untyped))))
+                .addPathItem("/codes/{code}", new PathItem().get(new Operation().parameters(List.of(plainString)))));
+
+        FuzzingData data = FuzzingData.builder().openApi(openAPI).build();
+        linter.fuzz(data);
+        Mockito.verify(testCaseListener).reportResultInfo(Mockito.any(), Mockito.eq(data),
+                Mockito.eq("All path variables use consistent names and schema types/formats across the contract"));
+    }
 }

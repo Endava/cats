@@ -12,6 +12,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -571,15 +572,77 @@ class ProfileLoaderTest {
         @Test
         @DisplayName("Should normalize map key name and reject blank extends entries in loadProfiles")
         void shouldNormalizeKeyNameAndRejectBlankExtendsInLoadProfiles() {
-            Assertions.assertThatThrownBy(() -> profileLoader.loadProfiles(Map.of(
-                    "cyclic-key", new ProfileLoader.Profile("different-name", "", List.of(), List.of("cyclic-key")))))
+            Map<String, ProfileLoader.Profile> cyclicProfiles = Map.of(
+                    "cyclic-key", new ProfileLoader.Profile("different-name", "", List.of(), List.of("cyclic-key")));
+            Assertions.assertThatThrownBy(() -> profileLoader.loadProfiles(cyclicProfiles))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("Cyclic profile inheritance detected");
 
-            Assertions.assertThatThrownBy(() -> profileLoader.loadProfiles(Map.of(
-                    "blank-parent", new ProfileLoader.Profile("blank-parent", "", List.of(), List.of("   ")))))
+            Map<String, ProfileLoader.Profile> blankParentProfiles = Map.of(
+                    "blank-parent", new ProfileLoader.Profile("blank-parent", "", List.of(), List.of("   ")));
+            Assertions.assertThatThrownBy(() -> profileLoader.loadProfiles(blankParentProfiles))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("must not be blank");
+        }
+
+        @Test
+        @DisplayName("Should ignore null/empty inline maps and null profile entries")
+        void shouldIgnoreNullEmptyAndNullEntriesInLoadProfiles() {
+            int beforeCount = profileLoader.getAvailableProfilesDetails().size();
+            profileLoader.loadProfiles(null);
+            profileLoader.loadProfiles(Map.of());
+            Map<String, ProfileLoader.Profile> mapWithNull = new HashMap<>();
+            mapWithNull.put("ignored", null);
+            mapWithNull.put(null, new ProfileLoader.Profile("x", null, null, null));
+            profileLoader.loadProfiles(mapWithNull);
+
+            Assertions.assertThat(profileLoader.getAvailableProfilesDetails()).hasSize(beforeCount);
+        }
+
+        @Test
+        @DisplayName("Should report readable errors for missing file, malformed YAML, and invalid YAML field types")
+        void shouldRejectMissingFileMalformedYamlAndInvalidFieldTypes() throws IOException {
+            Path missing = Path.of("/non-existent-cats-profiles-" + System.nanoTime() + ".yml");
+            Assertions.assertThatThrownBy(() -> profileLoader.loadCustomProfiles(missing))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("Failed to read custom profiles");
+
+            List<String> invalidYamls = List.of(
+                    "profiles: [:::\n",
+                    "profiles:\n  bad-entry: just-a-string\n",
+                    "profiles:\n  bad-desc:\n    description: 42\n",
+                    "profiles:\n  bad-fuzzers:\n    fuzzers: not-a-list\n",
+                    "profiles:\n  blank-fuzzer:\n    fuzzers:\n      - \"   \"\n",
+                    "profiles:\n  numeric-fuzzer:\n    fuzzers:\n      - 123\n",
+                    "profiles:\n  numeric-extends:\n    extends:\n      - 99\n"
+            );
+            for (String yaml : invalidYamls) {
+                Path tempFile = Files.createTempFile("invalid-profile-types-", ".yml");
+                try {
+                    Files.writeString(tempFile, yaml);
+                    Assertions.assertThatThrownBy(() -> profileLoader.loadCustomProfiles(tempFile))
+                            .isInstanceOf(IllegalArgumentException.class);
+                } finally {
+                    Files.deleteIfExists(tempFile);
+                }
+            }
+        }
+
+        @Test
+        @DisplayName("Should handle empty profiles map in YAML file and Profile record defaults")
+        void shouldHandleEmptyProfilesYamlAndRecordDefaults() throws IOException {
+            Path tempFile = Files.createTempFile("empty-profiles-", ".yml");
+            try {
+                Files.writeString(tempFile, "profiles: {}\n");
+                profileLoader.loadCustomProfiles(tempFile);
+            } finally {
+                Files.deleteIfExists(tempFile);
+            }
+            ProfileLoader.Profile defaults = new ProfileLoader.Profile("p", null, null, null);
+            Assertions.assertThat(defaults.description()).isEmpty();
+            Assertions.assertThat(defaults.fuzzers()).isEmpty();
+            Assertions.assertThat(defaults.extendsProfiles()).isEmpty();
+            Assertions.assertThat(defaults.displayDescription()).isEmpty();
         }
     }
 }

@@ -11,6 +11,8 @@ import io.swagger.v3.oas.models.Paths;
 import io.swagger.v3.oas.models.info.Info;
 import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.parameters.Parameter;
+import io.swagger.v3.oas.models.responses.ApiResponse;
+import io.swagger.v3.oas.models.responses.ApiResponses;
 import io.swagger.v3.oas.models.security.OAuthFlow;
 import io.swagger.v3.oas.models.security.OAuthFlows;
 import io.swagger.v3.oas.models.security.Scopes;
@@ -196,5 +198,49 @@ class SecurityTransportAndAuthHygieneLinterTest {
                         && msg.contains("http://auth.example.com/token")
                         && msg.contains("http://auth.example.com/refresh")
                         && msg.contains("Tag 'orders' description")));
+    }
+
+    @Test
+    void shouldHandleNullFieldsTemplatedServerEdgesInheritedGlobalSecurityAndResponseMarkdown() {
+        SecurityScheme oauthNoFlows = new SecurityScheme().type(SecurityScheme.Type.OAUTH2);
+        SecurityScheme nullTypeScheme = new SecurityScheme();
+        SecurityScheme oauthWithScopes = new SecurityScheme().type(SecurityScheme.Type.OAUTH2)
+                .flows(new OAuthFlows().clientCredentials(new OAuthFlow()
+                        .tokenUrl("https://auth.example.com/token")
+                        .scopes(new Scopes().addString("items:read", "Read"))));
+
+        Operation writeInheritingGlobal = new Operation()
+                .summary("Safe summary")
+                .responses(new ApiResponses()
+                        .addApiResponse("200", new ApiResponse()
+                                .description("Bad <script>evil()</script> response")));
+
+        Server noCloseBrace = new Server().url("{scheme://api.example.com").variables(new ServerVariables());
+        Server unknownVar = new Server().url("{missing}://api.example.com").variables(new ServerVariables());
+        Server defaultHttp = new Server().url("{proto}://api.example.com")
+                .variables(new ServerVariables().addServerVariable("proto", new ServerVariable()._default("http")));
+
+        OpenAPI openAPI = new OpenAPI()
+                .servers(List.of(noCloseBrace, unknownVar, defaultHttp))
+                .security(List.of(
+                        new SecurityRequirement().addList("oauth", List.of("items:missing")),
+                        new SecurityRequirement()))
+                .components(new Components()
+                        .addSecuritySchemes("oauthNoFlows", oauthNoFlows)
+                        .addSecuritySchemes("nullType", nullTypeScheme)
+                        .addSecuritySchemes("oauth", oauthWithScopes))
+                .paths(new Paths().addPathItem("/items", new PathItem().delete(writeInheritingGlobal)));
+
+        FuzzingData data = FuzzingData.builder().openApi(openAPI).build();
+        linter.fuzz(data);
+
+        Mockito.verify(testCaseListener).reportResultWarn(
+                Mockito.any(), Mockito.eq(data),
+                Mockito.eq("Security transport or authentication hygiene issues detected"),
+                Mockito.argThat((String msg) -> msg.contains("{proto}://api.example.com")
+                        && msg.contains("Global security references undefined OAuth2 scope 'items:missing'")
+                        && msg.contains("Write operation DELETE /items allows an anonymous security fallback")
+                        && msg.contains("Response 200 of DELETE /items")));
+        Assertions.assertThat(SecurityTransportAndAuthHygieneLinter.isInsecureHttpUrl("   ")).isFalse();
     }
 }

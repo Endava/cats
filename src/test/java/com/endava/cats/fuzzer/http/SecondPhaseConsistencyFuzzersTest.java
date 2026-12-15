@@ -202,9 +202,18 @@ class SecondPhaseConsistencyFuzzersTest {
                 Mockito.eq("Compared {} fields from a successful update with a later read"), Mockito.eq(3));
 
         // Leading-zero loss on a StringSchema field ("00123" vs "123") must still be flagged as inconsistent
-        captor.getValue().getResponseProcessor().accept(CatsResponse.builder().responseCode(200)
-                .body("{\"name\":\"123\",\"price\":10.00,\"scheduledAt\":\"2026-01-01T00:00:00+00:00\"}").build(),
-                data.toBuilder().payload("{\"name\":\"00123\",\"price\":10,\"scheduledAt\":\"2026-01-01T00:00:00Z\"}").build());
+        Mockito.reset(executor, listener);
+        Mockito.when(pool.successfulExchanges(data.getPath(), HttpMethod.PUT)).thenReturn(List.of(
+                new RuntimeResourcePool.SuccessfulExchange("/items/{id}", HttpMethod.PUT,
+                        "https://api.example.com/items/1",
+                        "{\"name\":\"00123\",\"price\":10,\"scheduledAt\":\"2026-01-01T00:00:00Z\"}", 200, "{}", null, null)));
+        new UpdateReadConsistencyFuzzer(pool, arguments, filters, executor, listener).fuzz(data);
+        ArgumentCaptor<SimpleExecutorContext> leadingZeroCaptor = ArgumentCaptor.forClass(SimpleExecutorContext.class);
+        Mockito.verify(executor).execute(leadingZeroCaptor.capture());
+        leadingZeroCaptor.getValue().getResponseProcessor().accept(CatsResponse.builder().responseCode(200)
+                .body("{\"name\":\"123\",\"price\":10.00,\"scheduledAt\":\"2026-01-01T00:00:00+00:00\"}").build(), data);
+        Mockito.verify(listener).reportResultWarn(Mockito.any(), Mockito.eq(data),
+                Mockito.eq(Reason.UPDATE_READ_INCONSISTENCY.value()), Mockito.anyString(), Mockito.eq(List.of("name")));
     }
 
     @Test
@@ -337,6 +346,12 @@ class SecondPhaseConsistencyFuzzersTest {
         getCaptor.getValue().getResponseProcessor().accept(CatsResponse.builder().responseCode(200)
                 .headers(List.of(new KeyValuePair<>("ETag", "\"v2\""))).build(), getData);
         getCaptor.getValue().getResponseProcessor().accept(CatsResponse.builder().responseCode(400).build(), getData);
+        Mockito.verify(listener).reportResultInfo(Mockito.any(), Mockito.eq(getData),
+                Mockito.eq("If-None-Match returned 304 for an unchanged ETag"));
+        Mockito.verify(listener).reportResultError(Mockito.any(), Mockito.eq(getData),
+                Mockito.eq(Reason.CONDITIONAL_GET_SERVER_ERROR.value()), Mockito.anyString(), Mockito.eq("500"));
+        Mockito.verify(listener, Mockito.times(2)).reportResultInfo(Mockito.any(), Mockito.eq(getData),
+                Mockito.eq("Conditional GET inconclusive (status {})"), Mockito.any());
 
         FuzzingData patchWithoutGet = FuzzingData.builder().method(HttpMethod.PATCH).path("/items/{id}")
                 .headers(Set.of(CatsHeader.from("If-Match", "\"v1\"", false, null))).build();
@@ -371,6 +386,14 @@ class SecondPhaseConsistencyFuzzersTest {
         staleCtx.getResponseProcessor().accept(CatsResponse.builder().responseCode(200).build(), patchData);
         staleCtx.getResponseProcessor().accept(CatsResponse.builder().responseCode(500).build(), patchData);
         staleCtx.getResponseProcessor().accept(CatsResponse.builder().responseCode(400).build(), patchData);
+        Mockito.verify(listener).reportResultInfo(Mockito.any(), Mockito.eq(patchData),
+                Mockito.eq("Stale If-Match was rejected (status {})"), Mockito.eq(409));
+        Mockito.verify(listener).reportResultWarn(Mockito.any(), Mockito.eq(patchData),
+                Mockito.eq(Reason.STALE_IF_MATCH_ACCEPTED.value()), Mockito.anyString());
+        Mockito.verify(listener).reportResultError(Mockito.any(), Mockito.eq(patchData),
+                Mockito.eq(Reason.STALE_IF_MATCH_SERVER_ERROR.value()), Mockito.anyString(), Mockito.eq(500));
+        Mockito.verify(listener).reportResultInfo(Mockito.any(), Mockito.eq(patchData),
+                Mockito.eq("Stale If-Match check inconclusive (status {})"), Mockito.eq(400));
     }
 
     @Test
@@ -398,6 +421,10 @@ class SecondPhaseConsistencyFuzzersTest {
             return null;
         }).when(executor).execute(Mockito.any());
         putFuzzer.fuzz(data);
+        Mockito.verify(listener).reportResultError(Mockito.any(), Mockito.eq(data),
+                Mockito.eq(Reason.PUT_RETRY_SERVER_ERROR.value()), Mockito.anyString(), Mockito.eq("500"));
+        Mockito.verify(listener).reportResultWarn(Mockito.any(), Mockito.eq(data),
+                Mockito.eq(Reason.PUT_RETRY_REJECTED.value()), Mockito.anyString(), Mockito.eq("400"));
 
         Mockito.doAnswer(call -> {
             SimpleExecutorContext step = call.getArgument(0);
@@ -411,6 +438,12 @@ class SecondPhaseConsistencyFuzzersTest {
             return null;
         }).when(executor).execute(Mockito.any());
         putFuzzer.fuzz(data);
+        Mockito.verify(listener).reportResultError(Mockito.any(), Mockito.eq(data),
+                Mockito.eq(Reason.PUT_RETRY_BROKE_READ.value()), Mockito.anyString(), Mockito.eq("500"));
+        Mockito.verify(listener).reportResultInfo(Mockito.any(), Mockito.eq(data),
+                Mockito.eq("Cannot compare PUT state (GET returned {})"), Mockito.eq("404"));
+        Mockito.verify(listener).reportResultInfo(Mockito.any(), Mockito.eq(data),
+                Mockito.eq("PUT state comparison requires an object response"));
 
         int[] putAttempt = {0};
         Mockito.doAnswer(call -> {
@@ -425,6 +458,8 @@ class SecondPhaseConsistencyFuzzersTest {
             return null;
         }).when(executor).execute(Mockito.any());
         putFuzzer.fuzz(data);
+        Mockito.verify(listener).reportResultInfo(Mockito.any(), Mockito.eq(data),
+                Mockito.eq("Captured resource state after the first repeated PUT"));
 
         UpdateReadConsistencyFuzzer updateFuzzer = new UpdateReadConsistencyFuzzer(pool, arguments, filters, executor, listener);
         Assertions.assertThat(updateFuzzer.description()).isNotBlank();
@@ -458,6 +493,17 @@ class SecondPhaseConsistencyFuzzersTest {
             return null;
         }).when(executor).execute(Mockito.any());
         updateFuzzer.fuzz(patchData);
+        Mockito.verify(listener).reportResultInfo(Mockito.any(), Mockito.eq(patchData),
+                Mockito.eq("Updated resource no longer available for read (status {})"), Mockito.eq("404"));
+        Mockito.verify(listener).reportResultInfo(Mockito.any(), Mockito.eq(patchData),
+                Mockito.eq("Updated resource no longer available for read (status {})"), Mockito.eq("410"));
+        Mockito.verify(listener).reportResult(Mockito.any(), Mockito.eq(patchData), Mockito.any(), Mockito.any(), Mockito.eq(false));
+        Mockito.verify(listener).reportResultInfo(Mockito.any(), Mockito.eq(patchData),
+                Mockito.eq("Update/read comparison not possible for a non-object response"));
+        Mockito.verify(listener).reportResultInfo(Mockito.any(), Mockito.eq(patchData),
+                Mockito.eq("No comparable writable fields were present in the read response"));
+        Mockito.verify(listener).reportResultWarn(Mockito.any(), Mockito.eq(patchData),
+                Mockito.eq(Reason.UPDATE_READ_INCONSISTENCY.value()), Mockito.anyString(), Mockito.eq(List.of("count", "extra")));
     }
 
     @Test

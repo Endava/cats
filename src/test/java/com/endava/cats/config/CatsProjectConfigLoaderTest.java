@@ -468,6 +468,57 @@ class CatsProjectConfigLoaderTest {
         Assertions.assertThat(withProps.fuzzersConfig().getProperty("Fuzzer.expectedResponseCode")).isEqualTo("403");
     }
 
+    @Test
+    void shouldHandleTypedValuesAbsolutePathsUrlsAndUnknownMultiMapGuidance() throws IOException {
+        Path absContract = tempDir.resolve("abs-openapi.yml").toAbsolutePath().normalize();
+        Path configPath = tempDir.resolve("typed-cats.yml");
+        Files.writeString(configPath, """
+                contract: "%s"
+                server: http://localhost:8080
+                options:
+                  data: "@http://example.com/payload.json"
+                  output: ""
+                refData:
+                  all:
+                    empty: null
+                    ratio: 1.5
+                urlParams:
+                  flag: true
+                  count: 7
+                lint: {}
+                profiles:
+                  minimal:
+                    fuzzers:
+                      - HappyPath
+                """.formatted(absContract.toString().replace("\\", "\\\\")));
+
+        CatsProjectConfig config = CatsProjectConfigLoader.load(configPath, true);
+
+        Assertions.assertThat(config.rootOptionDefaults())
+                .containsEntry("contract", absContract.toString())
+                .containsEntry("data", "@http://example.com/payload.json")
+                .containsEntry("output", "");
+        Assertions.assertThat(config.subcommandOptionDefaults()).doesNotContainKey("lint");
+        Assertions.assertThat(config.refData().get("all"))
+                .containsEntry("empty", null)
+                .containsKey("ratio");
+        Assertions.assertThat(config.urlParams())
+                .containsEntry("flag", true)
+                .containsEntry("count", 7L);
+        Assertions.assertThat(config.customProfiles().get("minimal").description()).isEmpty();
+
+        Path unknownMultiMap = tempDir.resolve("unknown-multi-map.yml");
+        Files.writeString(unknownMultiMap, """
+                options:
+                  customMap:
+                    a: "1"
+                    b: "2"
+                """);
+        Assertions.assertThatThrownBy(() -> CatsProjectConfigLoader.load(unknownMultiMap, true))
+                .isInstanceOf(CatsConfigValidationException.class)
+                .hasMessageContaining("pass repeated CLI flags instead");
+    }
+
     private String resolved(String relativePath) {
         return tempDir.resolve(relativePath).toAbsolutePath().normalize().toString();
     }

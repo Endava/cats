@@ -333,6 +333,68 @@ class SchemaValueConformanceLinterTest {
                         && !msg.contains("tags")));
     }
 
+    @Test
+    void shouldSkipBinaryNonJsonUnresolvedRefsAndNullStructuresGracefully() {
+        String openApiYaml = """
+                openapi: 3.0.3
+                info: { title: Edge Cases API, version: "1.0" }
+                paths:
+                  /files:
+                    post:
+                      parameters:
+                        - name: noSchemaParam
+                          in: query
+                        - name: arrayNamedEx
+                          in: query
+                          schema:
+                            type: array
+                            items: { type: string }
+                          examples:
+                            csvForm:
+                              value: "a,b"
+                            missingRef:
+                              $ref: '#/components/examples/DoesNotExist'
+                      requestBody:
+                        content:
+                          application/octet-stream:
+                            schema:
+                              type: string
+                              format: binary
+                            example: "rawbytes"
+                          text/plain:
+                            schema:
+                              type: integer
+                            example: "not-string-schema"
+                      responses:
+                        '200':
+                          description: ok
+                          headers:
+                            X-Missing:
+                              $ref: '#/components/headers/NoSuchHeader'
+                            X-NoSchema:
+                              description: no schema
+                            X-ArrayHeader:
+                              schema:
+                                type: array
+                                items: { type: string }
+                              example: "x,y"
+                              examples:
+                                csv:
+                                  value: "p,q"
+                components:
+                  headers: {}
+                  examples: {}
+                """;
+        OpenAPI openAPI = new OpenAPIParser().readContents(openApiYaml, null, null).getOpenAPI();
+        FuzzingData data = FuzzingData.builder().openApi(openAPI).build();
+
+        linter.fuzz(data);
+
+        Mockito.verify(testCaseListener).reportResultInfo(
+                Mockito.any(), Mockito.eq(data),
+                Mockito.eq("All default and example values conform to their schemas"));
+    }
+
     private static OpenAPI parse(String contract) throws Exception {
         return new OpenAPIParser().readContents(Files.readString(Path.of(contract)), null, null).getOpenAPI();
     }

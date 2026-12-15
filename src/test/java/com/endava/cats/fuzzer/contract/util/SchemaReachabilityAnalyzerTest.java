@@ -80,4 +80,34 @@ class SchemaReachabilityAnalyzerTest {
         Assertions.assertThat(map.isResponseOnly(shared)).isFalse();
         Assertions.assertThat(map.isResponseReachable(errorSchema)).isFalse();
     }
+
+    @Test
+    void shouldHandleNullPathItemsCyclicRefsAndSparseMediaTypes() {
+        Schema<?> cyclic = new Schema<>().type("object");
+        cyclic.addProperty("self", new Schema<>().$ref("#/components/schemas/Cyclic"));
+        cyclic.addProperty("missing", new Schema<>().$ref("#/components/schemas/Missing"));
+
+        Operation sparseOp = new Operation()
+                .addParametersItem(new Parameter().name("empty").in("query"))
+                .requestBody(new RequestBody().content(new Content()
+                        .addMediaType("application/json", null)
+                        .addMediaType("text/plain", new MediaType())))
+                .responses(new ApiResponses()
+                        .addApiResponse("200", new ApiResponse())
+                        .addApiResponse("204", null)
+                        .addApiResponse("201", new ApiResponse().content(new Content()
+                                .addMediaType("application/json", new MediaType().schema(new Schema<>().$ref("#/components/schemas/Cyclic"))))));
+
+        OpenAPI openAPI = new OpenAPI()
+                .components(new Components().addSchemas("Cyclic", cyclic))
+                .paths(new Paths()
+                        .addPathItem("/nullPath", null)
+                        .addPathItem("/noResp", new PathItem().get(new Operation()))
+                        .addPathItem("/sparse", new PathItem().post(sparseOp)));
+
+        SchemaDirectionMap map = SchemaReachabilityAnalyzer.analyze(openAPI);
+        Assertions.assertThat(map.isResponseReachable(null)).isFalse();
+        Assertions.assertThat(map.isResponseOnly(cyclic)).isTrue();
+        Assertions.assertThat(map.isRequestOnly(cyclic)).isFalse();
+    }
 }

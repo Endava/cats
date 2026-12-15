@@ -36,6 +36,7 @@ class AnonymousAccessWhereDeniedFuzzerTest {
     private TestCaseListener testCaseListener;
     private AccessOutcomeLedger ledger;
     private WfcAuthProvider wfcAuthProvider;
+    private SessionHealthMonitor sessionHealthMonitor;
     private AnonymousAccessWhereDeniedFuzzer fuzzer;
 
     @BeforeEach
@@ -49,7 +50,7 @@ class AnonymousAccessWhereDeniedFuzzerTest {
         ServiceCaller serviceCaller = Mockito.mock(ServiceCaller.class);
         Mockito.when(serviceCaller.getAuthenticationHeaderNames()).thenReturn(Set.of("Authorization"));
         Mockito.when(serviceCaller.getAuthenticationQueryParamNames()).thenReturn(Set.of());
-        SessionHealthMonitor sessionHealthMonitor = new SessionHealthMonitor(wfcAuthProvider);
+        sessionHealthMonitor = Mockito.spy(new SessionHealthMonitor(wfcAuthProvider));
         ApiArguments apiArguments = new ApiArguments();
         ReflectionTestUtils.setField(apiArguments, "server", "http://localhost:8080");
         AccessPolicySupport support = new AccessPolicySupport(
@@ -148,6 +149,41 @@ class AnonymousAccessWhereDeniedFuzzerTest {
     void shouldExposeMetadata() {
         Assertions.assertThat(fuzzer.description()).contains("2xx");
         Assertions.assertThat(fuzzer).hasToString("AnonymousAccessWhereDeniedFuzzer");
+        Assertions.assertThat(fuzzer.skipForHttpMethods()).containsExactly(HttpMethod.OPTIONS, HttpMethod.TRACE);
+    }
+
+    @Test
+    void shouldDeduplicateOperationsAndHandleThrottledLostSessionAndPriorAnonNote() {
+        seedProvenDenied("alice", "/secret", HttpMethod.GET, 401, "");
+        ledger.recordObservation(obs("/secret", HttpMethod.GET, Identity.anonymous(), 200, "http://localhost:8080/secret", "{}"));
+        FuzzingData data = fuzzingData("/secret", HttpMethod.GET);
+
+        fuzzer.fuzz(data);
+        fuzzer.fuzz(data); // deduplicated!
+        ArgumentCaptor<SimpleExecutorContext> ctxCaptor = ArgumentCaptor.forClass(SimpleExecutorContext.class);
+        Mockito.verify(simpleExecutor, Mockito.times(1)).execute(ctxCaptor.capture());
+
+        // Throttled 429 anonymous replay -> inconclusive
+        ctxCaptor.getValue().getResponseProcessor().accept(CatsResponse.builder().responseCode(429).body("").build(), data);
+        Mockito.verify(testCaseListener).reportResultInfo(Mockito.any(), Mockito.eq(data), Mockito.contains("throttled or empty"));
+
+        // Proof replay returns null -> inconclusive
+        Mockito.when(simpleExecutor.replay(Mockito.any())).thenReturn(null);
+        ctxCaptor.getValue().getResponseProcessor().accept(CatsResponse.builder().responseCode(200).body("{}").build(), data);
+        Mockito.verify(testCaseListener).reportResultInfo(Mockito.any(), Mockito.eq(data),
+                Mockito.contains("could not be confirmed valid"), Mockito.any(), Mockito.any(), Mockito.eq("null"));
+
+        // Valid proof with prior anonymous success note -> confirmed security finding
+        Mockito.when(simpleExecutor.replay(Mockito.any())).thenReturn(CatsResponse.builder().responseCode(200).body("{}").build());
+        ctxCaptor.getValue().getResponseProcessor().accept(CatsResponse.builder().responseCode(200).body("{}").build(), data);
+        Mockito.verify(testCaseListener).reportSecurityFinding(Mockito.any(), Mockito.eq(data), Mockito.any(),
+                Mockito.argThat(finding -> finding.message().contains("also observed 2xx anonymously")));
+
+        // Session lost mid-probe -> inconclusive
+        Mockito.doReturn(true).when(sessionHealthMonitor).isSessionLost("alice");
+        ctxCaptor.getValue().getResponseProcessor().accept(CatsResponse.builder().responseCode(200).body("{}").build(), data);
+        Mockito.verify(testCaseListener).reportResultInfo(Mockito.any(), Mockito.eq(data),
+                Mockito.contains("was reported lost"), Mockito.eq("alice"));
     }
 
     private void seedProvenDenied(String user, String path, HttpMethod method, int status, String body) {

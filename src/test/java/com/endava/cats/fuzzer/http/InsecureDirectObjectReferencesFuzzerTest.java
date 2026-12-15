@@ -14,9 +14,14 @@ import com.endava.cats.report.TestReportsGenerator;
 import com.endava.cats.util.CatsRandom;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.mockito.InjectSpy;
+import io.swagger.v3.oas.models.Components;
+import io.swagger.v3.oas.models.OpenAPI;
+import io.swagger.v3.oas.models.Operation;
+import io.swagger.v3.oas.models.PathItem;
 import io.swagger.v3.oas.models.media.IntegerSchema;
 import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.media.StringSchema;
+import io.swagger.v3.oas.models.parameters.Parameter;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -643,5 +648,55 @@ class InsecureDirectObjectReferencesFuzzerTest {
                 .noneMatch(p -> p.contains("owner_abc_other"))
                 .noneMatch(p -> p.contains("other_owner_abc"))
                 .noneMatch(p -> p.contains("test_user_id"));
+    }
+
+    @Test
+    void shouldResolveRefPathParamSchemaAndHandlePoolPreviewAndExceptionFallback() {
+        RuntimeResourcePool pool = Mockito.mock(RuntimeResourcePool.class);
+        Mockito.when(pool.previewEnrichedPathParamsPayload(Mockito.any()))
+                .thenReturn("{\"orderId\":\"999\"}");
+
+        Parameter refParam = new Parameter().$ref("#/components/parameters/OrderIdParam");
+        Parameter resolvedParam = new Parameter().name("orderId").in("path")
+                .schema(new Schema<>().$ref("#/components/schemas/OrderId"));
+        OpenAPI api = new OpenAPI().components(new Components()
+                .addParameters("OrderIdParam", resolvedParam)
+                .addSchemas("OrderId", new Schema<>().type("integer").format("int64")));
+        PathItem pathItem = new PathItem().put(new Operation().parameters(List.of(refParam)));
+
+        InsecureDirectObjectReferencesFuzzer poolFuzzer =
+                new InsecureDirectObjectReferencesFuzzer(simpleExecutor, testCaseListener, null, pool);
+
+        FuzzingData data = FuzzingData.builder()
+                .path("/orders/{orderId}")
+                .contractPath("/orders/{orderId}")
+                .pathParamsPayload("{\"orderId\":\"100\"}")
+                .pathItem(pathItem)
+                .openApi(api)
+                .reqSchema(new StringSchema())
+                .requestPropertyTypes(Map.of("name", new StringSchema()))
+                .requestContentTypes(List.of("application/json"))
+                .responseCodes(Set.of("200"))
+                .method(HttpMethod.PUT)
+                .build();
+        ReflectionTestUtils.setField(data, "processedPayload", "{\"name\":\"order\"}");
+        Mockito.when(serviceCaller.call(Mockito.any()))
+                .thenReturn(CatsResponse.builder().responseCode(403).body("{}").build());
+
+        poolFuzzer.fuzz(data);
+
+        ArgumentCaptor<ServiceData> captor = ArgumentCaptor.forClass(ServiceData.class);
+        Mockito.verify(serviceCaller, Mockito.atLeastOnce()).call(captor.capture());
+        Assertions.assertThat(captor.getAllValues())
+                .anyMatch(sd -> sd.getPathParamsPayload().contains("\"orderId\":1000"));
+
+        // Pool throws exception -> gracefully falls back to original pathParamsPayload
+        Mockito.reset(serviceCaller);
+        Mockito.when(pool.previewEnrichedPathParamsPayload(Mockito.any()))
+                .thenThrow(new IllegalStateException("pool failure"));
+        Mockito.when(serviceCaller.call(Mockito.any()))
+                .thenReturn(CatsResponse.builder().responseCode(403).body("{}").build());
+        poolFuzzer.fuzz(data);
+        Mockito.verify(serviceCaller, Mockito.atLeastOnce()).call(Mockito.any());
     }
 }

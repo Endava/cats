@@ -261,6 +261,37 @@ class LintRuleEngineTest {
                 Mockito.argThat((Object msg) -> String.valueOf(msg).contains("No response matched")));
     }
 
+    @Test
+    void shouldHandleEmptyRulesSingleContractErrorSeverityAndUnmatchedWhenClause() {
+        LoadedContract svc = contract("svc-err", "public", "id-1", "https://api.acme.com", "X-Tenant", false, false);
+        engine.executeForSingleContract(svc.name(), svc.openApi(), null);
+        engine.executeForSingleContract(svc.name(), svc.openApi(), new LintRuleDocument(null, null, null, null));
+
+        LintRuleDocument doc = LintRuleParser.parseContent("""
+                rules:
+                  - name: "errorSeverityForbid"
+                    severity: error
+                    on: server
+                    expect:
+                      forbid: true
+                  - name: "unmatchedServerRule"
+                    on: server
+                    when: "url matches '^http://.*'"
+                    expect:
+                      forbid: true
+                  - name: "consistentSkippedOnSingle"
+                    on: server
+                    expect:
+                      consistent: "${host}"
+                """);
+        engine.executeForSingleContract(svc.name(), svc.openApi(), doc);
+
+        Mockito.verify(testCaseListener).reportResultError(Mockito.any(), Mockito.any(),
+                Mockito.contains("errorSeverityForbid"), Mockito.anyString(), Mockito.any());
+        Mockito.verify(testCaseListener).reportResultInfo(Mockito.any(), Mockito.any(),
+                Mockito.eq("Custom rule '{}' passed"), Mockito.eq("unmatchedServerRule"));
+    }
+
     private static LoadedContract contract(String name, String audience, String apiId, String serverUrl,
                                            String tenantHeader, boolean headerRequired, boolean has429) {
         Info info = new Info().title(name).version("1.0");

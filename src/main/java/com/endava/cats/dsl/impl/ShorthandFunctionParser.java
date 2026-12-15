@@ -20,6 +20,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
@@ -56,7 +57,8 @@ public class ShorthandFunctionParser implements Parser {
     private static final Set<String> SUBSTRING_FUNCTIONS = Set.of("substring", "substr");
     private static final String REPLACE_FUNCTION = "replace";
     private static final ContextExpressionParser CONTEXT_PARSER = new ContextExpressionParser();
-    private static volatile Function<String, Optional<String>> formatResolver = _ -> Optional.empty();
+    private static final AtomicReference<Function<String, Optional<String>>> FORMAT_RESOLVER =
+            new AtomicReference<>(_ -> Optional.empty());
 
     /**
      * Registers a fallback resolver for OpenAPI format-generator shorthands (e.g. {@code #(iban)}, {@code #(cardnumber)}).
@@ -65,7 +67,7 @@ public class ShorthandFunctionParser implements Parser {
      * @param resolver function mapping a shorthand name to a generated value, or empty if unknown
      */
     public static void registerFormatResolver(Function<String, Optional<String>> resolver) {
-        formatResolver = resolver != null ? resolver : _ -> Optional.empty();
+        FORMAT_RESOLVER.set(resolver != null ? resolver : _ -> Optional.empty());
     }
 
     private static final Map<String, Function<int[], String>> PARAMETERIZED_FUNCTIONS = Map.ofEntries(
@@ -219,7 +221,7 @@ public class ShorthandFunctionParser implements Parser {
         if (inner.indexOf('(') >= 0) {
             return null;
         }
-        return formatResolver.apply(inner).orElse(null);
+        return FORMAT_RESOLVER.get().apply(inner).orElse(null);
     }
 
     private static String generateUlid() {

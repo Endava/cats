@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 
 @QuarkusTest
@@ -120,6 +121,42 @@ class RouteAndOperationCollisionPortfolioLinterTest {
                 new LoadedContract("svc-null", Path.of("null.yaml"), null, "3.0.3")), List.of());
 
         linter.lint(ctx);
+
+        Mockito.verify(testCaseListener).reportResultInfo(Mockito.any(), Mockito.any(),
+                Mockito.eq("No route, path template, or operationId collisions detected across the portfolio"));
+    }
+
+    @Test
+    void shouldCoverAmbiguityEdgeCasesServerUrlFallbacksAndQueryFragmentStripping() {
+        Assertions.assertThat(RouteAndOperationCollisionPortfolioLinter.areMutuallyAmbiguous(List.of(), List.of())).isFalse();
+        Assertions.assertThat(RouteAndOperationCollisionPortfolioLinter.areMutuallyAmbiguous(List.of("a"), List.of("a", "b"))).isFalse();
+        Assertions.assertThat(RouteAndOperationCollisionPortfolioLinter.areMutuallyAmbiguous(List.of("a", "{}"), List.of("b", "{}"))).isFalse();
+        Assertions.assertThat(RouteAndOperationCollisionPortfolioLinter.areMutuallyAmbiguous(List.of("a", "{}"), List.of("a", "b"))).isFalse();
+
+        List<Server> fallbackServers = new ArrayList<>();
+        fallbackServers.add(null);
+        fallbackServers.add(new Server().url("   "));
+        fallbackServers.add(new Server().url("http://127.0.0.1:9000/api?k=v#frag"));
+        Assertions.assertThat(RouteAndOperationCollisionPortfolioLinter.resolvePrimaryServer(null).basePath()).isEmpty();
+        Assertions.assertThat(RouteAndOperationCollisionPortfolioLinter.resolvePrimaryServer(List.of()).basePath()).isEmpty();
+        Assertions.assertThat(RouteAndOperationCollisionPortfolioLinter.resolvePrimaryServer(List.of(new Server().url("   "))).basePath()).isEmpty();
+        Assertions.assertThat(RouteAndOperationCollisionPortfolioLinter.resolvePrimaryServer(fallbackServers).basePath()).isEqualTo("/api");
+        Assertions.assertThat(RouteAndOperationCollisionPortfolioLinter.resolvePrimaryServer(List.of(new Server().url("https://[bad"))).basePath()).isEmpty();
+        Assertions.assertThat(RouteAndOperationCollisionPortfolioLinter.resolvePrimaryServer(List.of(new Server().url("https://api.acme.com"))).host())
+                .isEqualTo("api.acme.com");
+
+        OpenAPI svcA = new OpenAPI()
+                .addServersItem(new Server().url("https://api.acme.com"))
+                .paths(new Paths()
+                        .addPathItem("   ", new PathItem().get(new Operation()))
+                        .addPathItem("/null", null)
+                        .addPathItem("/items?a=1#top", new PathItem().get(new Operation().operationId("listItems"))));
+        OpenAPI svcB = new OpenAPI().paths(new Paths()
+                .addPathItem("/items", new PathItem().get(new Operation())));
+
+        linter.lint(new PortfolioContext(List.of(
+                new LoadedContract("svc-a", Path.of("a.yaml"), svcA, "3.0.3"),
+                new LoadedContract("svc-b", Path.of("b.yaml"), svcB, "3.0.3")), List.of()));
 
         Mockito.verify(testCaseListener).reportResultInfo(Mockito.any(), Mockito.any(),
                 Mockito.eq("No route, path template, or operationId collisions detected across the portfolio"));

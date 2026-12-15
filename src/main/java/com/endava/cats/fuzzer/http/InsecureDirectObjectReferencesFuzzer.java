@@ -221,7 +221,7 @@ public class InsecureDirectObjectReferencesFuzzer implements Fuzzer {
         return Stream.concat(opParams, pathParams)
                 .map(param -> resolveParameter(data, param))
                 .filter(param -> param != null && paramName.equals(param.getName()))
-                .map(Parameter::getSchema)
+                .map(param -> CatsModelUtils.resolveSchema(param.getSchema(), OpenApiUtils.getComponentSchemas(data.getOpenApi())))
                 .filter(Objects::nonNull)
                 .findFirst()
                 .orElse(null);

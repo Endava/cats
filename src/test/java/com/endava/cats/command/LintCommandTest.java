@@ -2,6 +2,7 @@ package com.endava.cats.command;
 
 import com.endava.cats.args.FilterArguments;
 import com.endava.cats.args.ReportingArguments;
+import com.endava.cats.fuzzer.portfolio.PortfolioLintRunner;
 import com.endava.cats.report.ExecutionStatisticsListener;
 import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.report.TestReportsGenerator;
@@ -158,6 +159,62 @@ class LintCommandTest {
         } finally {
             ReflectionTestUtils.setField(lintCommand, "rules", null);
             ReflectionTestUtils.setField(lintCommand, "rulesOnly", false);
+        }
+    }
+
+    @Test
+    void shouldEmitJsonUsageErrorAndRejectEmptyRulesListWithRulesOnly() {
+        ReflectionTestUtils.setField(reportingArguments, "jsonOutput", true);
+        ReflectionTestUtils.setField(lintCommand, "rulesOnly", true);
+        ReflectionTestUtils.setField(lintCommand, "rules", List.of());
+        try {
+            lintCommand.run();
+            Assertions.assertThat(lintCommand.getExitCode()).isEqualTo(CatsExitCode.USAGE);
+        } finally {
+            ReflectionTestUtils.setField(reportingArguments, "jsonOutput", false);
+            ReflectionTestUtils.setField(lintCommand, "rulesOnly", false);
+            ReflectionTestUtils.setField(lintCommand, "rules", null);
+        }
+    }
+
+    @Test
+    void shouldRunPortfolioLintWithExcludesAndSuppliedLinters(@TempDir Path tempDir) {
+        PortfolioLintRunner mockRunner = Mockito.mock(PortfolioLintRunner.class);
+        Mockito.when(mockRunner.run(Mockito.any())).thenReturn(CatsExitCode.OK);
+        Object originalRunner = ReflectionTestUtils.getField(lintCommand, "portfolioLintRunner");
+
+        ReflectionTestUtils.setField(lintCommand, "portfolioLintRunner", mockRunner);
+        ReflectionTestUtils.setField(lintCommand, "contract", "   ");
+        ReflectionTestUtils.setField(lintCommand, "portfolio", List.of(tempDir.toString()));
+        ReflectionTestUtils.setField(lintCommand, "excludes", List.of("**/ignore.yml"));
+        ReflectionTestUtils.setField(lintCommand, "linters", List.of("ServerAndExposureBoundaryPortfolioLinter"));
+        try {
+            lintCommand.run();
+            Assertions.assertThat(lintCommand.getExitCode()).isEqualTo(CatsExitCode.OK);
+            Mockito.verify(mockRunner).run(Mockito.argThat(req ->
+                    req.inputs().equals(List.of(tempDir.toString()))
+                            && req.excludes().equals(List.of("**/ignore.yml"))
+                            && req.linterFilter().includeLinters().equals(List.of("ServerAndExposureBoundaryPortfolioLinter"))));
+        } finally {
+            ReflectionTestUtils.setField(lintCommand, "portfolioLintRunner", originalRunner);
+            ReflectionTestUtils.setField(lintCommand, "portfolio", null);
+            ReflectionTestUtils.setField(lintCommand, "excludes", null);
+            ReflectionTestUtils.setField(lintCommand, "linters", null);
+        }
+    }
+
+    @Test
+    void shouldPassSuppliedLintersToSingleContractContext() {
+        ReflectionTestUtils.setField(lintCommand, "contract", "src/test/resources/petstore-empty.yml");
+        ReflectionTestUtils.setField(lintCommand, "linters", List.of("TopLevelElementsLinter"));
+        ReflectionTestUtils.setField(lintCommand, "portfolio", List.of());
+        try {
+            lintCommand.run();
+            Assertions.assertThat(filterArguments.getFirstPhaseFuzzersForPath())
+                    .containsExactly("TopLevelElementsLinter");
+        } finally {
+            ReflectionTestUtils.setField(lintCommand, "linters", null);
+            ReflectionTestUtils.setField(lintCommand, "portfolio", null);
         }
     }
 }

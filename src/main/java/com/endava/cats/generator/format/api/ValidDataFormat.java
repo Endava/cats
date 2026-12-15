@@ -101,10 +101,7 @@ public class ValidDataFormat extends DataFormat<ValidDataFormatGenerator> {
             return Optional.empty();
         }
         String candidate = String.valueOf(generated);
-        if (candidate.length() != exactLength || !matchesFullPattern(candidate, schema.getPattern())) {
-            return Optional.empty();
-        }
-        return Optional.of(candidate);
+        return candidate.length() == exactLength ? Optional.of(candidate) : Optional.empty();
     }
 
     /**
@@ -212,17 +209,6 @@ public class ValidDataFormat extends DataFormat<ValidDataFormatGenerator> {
         copy.setMaxLength(exactLength);
         copy.setExtensions(schema.getExtensions());
         return copy;
-    }
-
-    private boolean matchesFullPattern(String candidate, String pattern) {
-        if (StringUtils.isBlank(pattern)) {
-            return true;
-        }
-        try {
-            return compilePattern(pattern).matcher(candidate).matches();
-        } catch (RuntimeException _) {
-            return false;
-        }
     }
 
     private Pattern compilePattern(String regex) {

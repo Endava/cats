@@ -341,6 +341,53 @@ class InferredPathWaveExecutorTest {
                 });
     }
 
+    @Test
+    void shouldHandleOptionsFallback400Rejected405NoDistinctMethodsAndInvalidResponses() {
+        OpenAPI openAPI = parse(ROUTES_SPEC);
+        // 1. OPTIONS fallback advertises POST while GET returns 404
+        MalformedJsonFuzzer malformedJson = Mockito.mock(MalformedJsonFuzzer.class);
+        Mockito.when(filterArguments.filterOutFuzzersNotMatchingHttpMethodsAndPath(Mockito.any(), Mockito.eq("/routes")))
+                .thenReturn(List.of(malformedJson));
+
+        stubServiceCaller(data -> {
+            if ("/routes".equals(data.getRelativePath()) && data.getHttpMethod() == HttpMethod.OPTIONS) {
+                return CatsResponse.builder().responseCode(200).httpMethod("OPTIONS")
+                        .headers(List.of(new KeyValuePair<>("Allow", "POST, GET"))).body("").build();
+            }
+            if ("/routes/{routeOwner}/rules".equals(data.getRelativePath()) && data.getHttpMethod() == HttpMethod.GET) {
+                return CatsResponse.builder().responseCode(400).httpMethod("GET").body("{\"err\":\"bad param\"}").build();
+            }
+            if ("/routes/{routeOwner}".equals(data.getRelativePath()) && data.getHttpMethod() == HttpMethod.GET) {
+                return CatsResponse.builder().responseCode(999).httpMethod("GET").body("").build();
+            }
+            return CatsResponse.builder().responseCode(404).httpMethod(data.getHttpMethod().name()).body("").build();
+        });
+
+        executor.runWave(openAPI, List.of("/routes/{routeOwner}/rules/{ruleId}"), 5);
+
+        Assertions.assertThat(summaries())
+                .anySatisfy(s -> {
+                    Assertions.assertThat(s.getPath()).isEqualTo("/routes");
+                    Assertions.assertThat(s.getConfidence()).isEqualTo(FindingConfidence.FIRM);
+                });
+        Mockito.verify(malformedJson).fuzz(Mockito.argThat(d -> d.getMethod() == HttpMethod.POST && d.isInferredPath()));
+
+        // 2. 405 without distinct Allow methods (GET only) -> skipped, no finding
+        summaries().clear();
+        stubServiceCaller(data -> {
+            if ("/routes".equals(data.getRelativePath()) && data.getHttpMethod() == HttpMethod.GET) {
+                return CatsResponse.builder().responseCode(405).httpMethod("GET")
+                        .headers(List.of(new KeyValuePair<>("Allow", "GET"))).body("").build();
+            }
+            if ("/routes/{routeOwner}".equals(data.getRelativePath()) && data.getHttpMethod() == HttpMethod.GET) {
+                return CatsResponse.builder().responseCode(400).httpMethod("GET").body("").build();
+            }
+            return CatsResponse.builder().responseCode(404).httpMethod(data.getHttpMethod().name()).body("").build();
+        });
+        executor.runWave(openAPI, List.of("/routes/{routeOwner}/rules/{ruleId}"), 5);
+        Assertions.assertThat(summaries()).isEmpty();
+    }
+
     @SuppressWarnings("unchecked")
     private List<CatsTestCaseSummary> summaries() {
         return (List<CatsTestCaseSummary>) ReflectionTestUtils.getField(testCaseListener, "testCaseSummaryDetails");

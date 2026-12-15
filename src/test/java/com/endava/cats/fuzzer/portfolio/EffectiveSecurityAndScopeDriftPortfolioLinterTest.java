@@ -139,6 +139,42 @@ class EffectiveSecurityAndScopeDriftPortfolioLinterTest {
                 Mockito.argThat((String msg) -> msg.contains("weak-auth(apiKey:query)")));
     }
 
+    @Test
+    void shouldHandlePartiallySecuredReadOnlySparseContractsAndAllScopeStyleEdgeCases() {
+        OpenAPI partial = new OpenAPI()
+                .components(new Components()
+                        .addSecuritySchemes("bearer", new SecurityScheme().type(SecurityScheme.Type.HTTP).scheme("bearer"))
+                        .addSecuritySchemes("headerKey", new SecurityScheme().type(SecurityScheme.Type.APIKEY).in(SecurityScheme.In.HEADER).name("X-Key"))
+                        .addSecuritySchemes("oauthNoFlows", new SecurityScheme().type(SecurityScheme.Type.OAUTH2))
+                        .addSecuritySchemes("nullType", new SecurityScheme()))
+                .paths(new Paths()
+                        .addPathItem("/nullItem", null)
+                        .addPathItem("   ", new PathItem().post(new Operation()))
+                        .addPathItem("/secured", new PathItem().post(new Operation()
+                                .addSecurityItem(new SecurityRequirement().addList("bearer"))))
+                        .addPathItem("/open", new PathItem().delete(new Operation())));
+        OpenAPI readOnly = new OpenAPI().paths(new Paths().addPathItem("/items", new PathItem().get(new Operation())));
+        OpenAPI noPaths = new OpenAPI();
+
+        linter.lint(new PortfolioContext(List.of(
+                new LoadedContract("svc-partial", Path.of("p.yaml"), partial, "3.0.3"),
+                new LoadedContract("svc-ro", Path.of("r.yaml"), readOnly, "3.0.3"),
+                new LoadedContract("svc-empty", Path.of("e.yaml"), noPaths, "3.0.3")), List.of()));
+
+        Mockito.verify(testCaseListener).reportResultWarn(Mockito.any(), Mockito.any(),
+                Mockito.eq("Effective security posture or OAuth2 scope convention drift detected across portfolio"),
+                Mockito.argThat((String msg) -> msg.contains("svc-partial") && msg.contains("DELETE /open")));
+
+        Assertions.assertThat(EffectiveSecurityAndScopeDriftPortfolioLinter.classifyScopeStyle(null)).isNull();
+        Assertions.assertThat(EffectiveSecurityAndScopeDriftPortfolioLinter.classifyScopeStyle("   ")).isNull();
+        Assertions.assertThat(EffectiveSecurityAndScopeDriftPortfolioLinter.classifyScopeStyle("http://acme.com/scope")).isEqualTo("uri-scoped");
+        Assertions.assertThat(EffectiveSecurityAndScopeDriftPortfolioLinter.classifyScopeStyle("urn:acme:orders")).isEqualTo("uri-scoped");
+        Assertions.assertThat(EffectiveSecurityAndScopeDriftPortfolioLinter.classifyScopeStyle("a:b:c")).isEqualTo("colon-delimited");
+        Assertions.assertThat(EffectiveSecurityAndScopeDriftPortfolioLinter.classifyScopeStyle("read:write")).isEqualTo("colon-delimited");
+        Assertions.assertThat(EffectiveSecurityAndScopeDriftPortfolioLinter.classifyScopeStyle("alpha:beta")).isEqualTo("colon-delimited");
+        Assertions.assertThat(EffectiveSecurityAndScopeDriftPortfolioLinter.classifyScopeStyle("plain")).isNull();
+    }
+
     private static OpenAPI oauthContract(String scope, String path, boolean applyRootSecurity) {
         OpenAPI api = new OpenAPI()
                 .components(new Components().addSecuritySchemes("oauth", new SecurityScheme()

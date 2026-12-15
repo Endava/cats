@@ -376,7 +376,7 @@ final class FuzzerWaveExecutor {
             runCrashWave(preparedPaths, coverageWaveFuzzers, crashWaveFuzzers, ++waveIndex, totalWaves);
         }
         if (hasRemaining) {
-            runRemainingWaveAndSecondPhase(preparedPaths, remainingFilter, ++waveIndex, totalWaves);
+            runRemainingWaveAndSecondPhase(preparedPaths, remainingFilter, waveIndex + 1, totalWaves);
         }
         publishPathsCompleted(preparedPaths);
         return totalWaves;

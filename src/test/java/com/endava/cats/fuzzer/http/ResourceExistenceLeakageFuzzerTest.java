@@ -196,6 +196,64 @@ class ResourceExistenceLeakageFuzzerTest {
                 .contains("/users/10");
         Assertions.assertThat(fuzzer.description()).contains("403");
         Assertions.assertThat(fuzzer).hasToString("ResourceExistenceLeakageFuzzer");
+        Assertions.assertThat(fuzzer.skipForHttpMethods()).contains(HttpMethod.POST, HttpMethod.DELETE);
+        Assertions.assertThat(ResourceExistenceLeakageFuzzer.topAncestorItemPath("", "/orders/42")).isEmpty();
+        Assertions.assertThat(ResourceExistenceLeakageFuzzer.topAncestorItemPath("/users/{uid}/orders/{id}", "/orders/42")).isEmpty();
+        Assertions.assertThat(ResourceExistenceLeakageFuzzer.topAncestorItemPath("/users/{uid}/orders/{id}", "/users/10/orders/42?expand=true"))
+                .contains("/users/10");
+        Assertions.assertThat(ResourceExistenceLeakageFuzzer.isItemEndpoint("")).isFalse();
+        Assertions.assertThat(ResourceExistenceLeakageFuzzer.isItemEndpoint("/{id}")).isFalse();
+    }
+
+    @Test
+    void shouldHandle404ProbeEdgeCasesThrottled5xxConsistentAndCrossUserFallback() {
+        ledger.recordObservation(obs("/users/{uid}/orders/{id}", Identity.identified("alice"), 403,
+                "http://localhost:8080/users/10/orders/42?a=1", Map.of("uid", "10", "id", "42")));
+        ledger.recordObservation(obs("/users/{uid}/orders/{id}", Identity.identified("bob"), 404,
+                "http://localhost:8080/users/10/orders/99", Map.of("uid", "10", "id", "99")));
+
+        FuzzingData data = fuzzingData("/users/{uid}/orders/{id}", HttpMethod.GET);
+        fuzzer.fuzz(data);
+        ArgumentCaptor<SimpleExecutorContext> captor = ArgumentCaptor.forClass(SimpleExecutorContext.class);
+        Mockito.verify(simpleExecutor).execute(captor.capture());
+
+        // 1. 404 replay throttled (429) -> inconclusive info
+        Mockito.when(simpleExecutor.replay(Mockito.any()))
+                .thenReturn(CatsResponse.builder().responseCode(429).body("").build());
+        captor.getValue().getResponseProcessor().accept(CatsResponse.builder().responseCode(403).body("{}").build(), data);
+        Mockito.verify(testCaseListener).reportResultInfo(Mockito.any(), Mockito.eq(data),
+                Mockito.contains("throttled or empty"));
+
+        // 2. 404 replay returns 500 -> server error
+        Mockito.when(simpleExecutor.replay(Mockito.any()))
+                .thenReturn(CatsResponse.builder().responseCode(500).body("").build());
+        captor.getValue().getResponseProcessor().accept(CatsResponse.builder().responseCode(403).body("{}").build(), data);
+        Mockito.verify(testCaseListener).reportResultError(Mockito.any(), Mockito.eq(data),
+                Mockito.eq(Reason.SERVER_ERROR.value()), Mockito.contains("404 probe returned server error"), Mockito.eq(500));
+
+        // 3. 404 replay returns 403 -> consistent, no divergence
+        Mockito.when(simpleExecutor.replay(Mockito.any()))
+                .thenReturn(CatsResponse.builder().responseCode(403).body("").build());
+        captor.getValue().getResponseProcessor().accept(CatsResponse.builder().responseCode(403).body("{}").build(), data);
+        Mockito.verify(testCaseListener).reportResultInfo(Mockito.any(), Mockito.eq(data),
+                Mockito.contains("without 403/404 divergence"), Mockito.eq("403"), Mockito.any());
+
+        // 4. 404 replay returns 404, ancestor returns 429 -> inconclusive
+        Mockito.when(simpleExecutor.replay(Mockito.any()))
+                .thenReturn(CatsResponse.builder().responseCode(404).body("").build())
+                .thenReturn(CatsResponse.builder().responseCode(429).body("").build());
+        captor.getValue().getResponseProcessor().accept(CatsResponse.builder().responseCode(403).body("{}").build(), data);
+        Mockito.verify(testCaseListener).reportResultInfo(Mockito.any(), Mockito.eq(data),
+                Mockito.contains("ancestor check"), Mockito.eq("/users/10"));
+
+        // 5. 404 replay returns 404, ancestor returns 403 (not excused) -> warn!
+        Mockito.when(simpleExecutor.replay(Mockito.any()))
+                .thenReturn(CatsResponse.builder().responseCode(404).body("").build())
+                .thenReturn(CatsResponse.builder().responseCode(403).body("").build());
+        captor.getValue().getResponseProcessor().accept(CatsResponse.builder().responseCode(403).body("{}").build(), data);
+        Mockito.verify(testCaseListener).reportResultWarn(Mockito.any(), Mockito.eq(data),
+                Mockito.eq(Reason.RESOURCE_EXISTENCE_LEAKED.value()), Mockito.anyString(),
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
     }
 
     private static Observation obs(String path, Identity identity, int status, String url, Map<String, String> params) {

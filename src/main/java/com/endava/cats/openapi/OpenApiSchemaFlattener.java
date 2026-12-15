@@ -68,7 +68,7 @@ public final class OpenApiSchemaFlattener {
         if (schema.getProperties() != null) {
             schema.getProperties().forEach((nameObj, propSchema) -> {
                 if (propSchema != null) {
-                    acc.properties.put(String.valueOf(nameObj), (Schema<?>) propSchema);
+                    acc.properties.put(String.valueOf(nameObj), propSchema);
                 }
             });
         }

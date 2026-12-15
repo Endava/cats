@@ -167,7 +167,7 @@ public class IdempotencyAndPatchSemanticsLinter extends BaseLinter {
 
     private static boolean isNonCreatingPathOrOperation(String path, String operationId) {
         if (StringUtils.isNotBlank(path)) {
-            String lowerPath = path.toLowerCase(Locale.ROOT);
+            String lowerPath = StringUtils.stripEnd(path.toLowerCase(Locale.ROOT), "/");
             String lastSegment = lowerPath.substring(lowerPath.lastIndexOf('/') + 1);
             if (NON_CREATING_SEGMENTS.contains(lastSegment) || lowerPath.contains("webhook")) {
                 return true;
@@ -237,7 +237,7 @@ public class IdempotencyAndPatchSemanticsLinter extends BaseLinter {
         if (schema == null || !visited.add(schema)) {
             return;
         }
-        if (schema.getMinProperties() != null) {
+        if (schema.getMinProperties() != null && schema.getMinProperties() >= 1) {
             hasMinProps[0] = true;
         }
         if (schema.getProperties() != null) {

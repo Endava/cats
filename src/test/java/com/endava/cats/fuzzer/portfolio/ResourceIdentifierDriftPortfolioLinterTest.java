@@ -107,6 +107,38 @@ class ResourceIdentifierDriftPortfolioLinterTest {
         Assertions.assertThat(ResourceIdentifierDriftPortfolioLinter.isIdParameterName("id")).isTrue();
     }
 
+    @Test
+    void shouldHandleVersionSegmentsPathLevelParamsUntypedSchemasAndIdNameEdgeCases() {
+        PathItem pathLevelOnly = new PathItem().addParametersItem(pathParam("orderId", "string", null));
+        Operation opWithUntyped = new Operation()
+                .addParametersItem(new Parameter().name("tenantId").in("path"))
+                .addParametersItem(new Parameter().name("badId").in("path").schema(new Schema<>()))
+                .addParametersItem(new Parameter().name("q").in("query").schema(new Schema<>().type("string")));
+
+        OpenAPI svcA = new OpenAPI().paths(new Paths()
+                .addPathItem("   ", new PathItem())
+                .addPathItem("/nullItem", null)
+                .addPathItem("/v1.2/{topId}/api/{apiId}/orders/{orderId}", pathLevelOnly)
+                .addPathItem("/v1./{badVerId}/vx/{vxId}/v/{vId}/tenants/{tenantId}/{nestedId}/bad/{badId}",
+                        new PathItem().get(opWithUntyped)));
+        OpenAPI svcB = new OpenAPI();
+
+        PortfolioContext ctx = new PortfolioContext(List.of(
+                new LoadedContract("svc-a", Path.of("a.yaml"), svcA, "3.0.3"),
+                new LoadedContract("svc-b", Path.of("b.yaml"), svcB, "3.0.3")), List.of());
+
+        linter.lint(ctx);
+
+        Mockito.verify(testCaseListener).reportResultInfo(Mockito.any(), Mockito.any(),
+                Mockito.eq("Resource path identifier names and types are consistent across the portfolio"));
+        Assertions.assertThat(ResourceIdentifierDriftPortfolioLinter.isIdParameterName(null)).isFalse();
+        Assertions.assertThat(ResourceIdentifierDriftPortfolioLinter.isIdParameterName("   ")).isFalse();
+        Assertions.assertThat(ResourceIdentifierDriftPortfolioLinter.isIdParameterName("order-id")).isTrue();
+        Assertions.assertThat(ResourceIdentifierDriftPortfolioLinter.isIdParameterName("VALID")).isFalse();
+        Assertions.assertThat(ResourceIdentifierDriftPortfolioLinter.isIdParameterName("VOID")).isFalse();
+        Assertions.assertThat(ResourceIdentifierDriftPortfolioLinter.isIdParameterName("Id")).isTrue();
+    }
+
     private static OpenAPI contractWithPath(String path, Parameter... params) {
         Operation get = new Operation();
         for (Parameter p : params) {

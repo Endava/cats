@@ -10,6 +10,7 @@ import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.Operation;
 import io.swagger.v3.oas.models.PathItem;
+import io.swagger.v3.oas.models.Paths;
 import io.swagger.v3.oas.models.media.Content;
 import io.swagger.v3.oas.models.media.MediaType;
 import io.swagger.v3.oas.models.media.Schema;
@@ -239,6 +240,100 @@ class IdempotencyAndPatchSemanticsLinterTest {
                 Mockito.eq("Operation satisfies idempotency and PATCH semantics"));
         Mockito.verify(testCaseListener).reportResultInfo(Mockito.any(), Mockito.eq(validJsonPatchData),
                 Mockito.eq("Operation satisfies idempotency and PATCH semantics"));
+    }
+
+    @Test
+    void shouldCoverMonitoringNonCreatingOpIdsCyclicAllOfAndCustomIdempotencyHeaderMatch() {
+        ReflectionTestUtils.setField(namingArguments, "idempotencyHeader", "X-Idem-Key");
+        Operation postWithConfiguredHeader = new Operation()
+                .operationId("registerOrder")
+                .addParametersItem(new Parameter().name(" ").in("header"))
+                .addParametersItem(new Parameter().name("X-Other").in("header"))
+                .addParametersItem(new Parameter().name("X-Idem-Key").in("header").schema(new Schema<>().type("string")))
+                .responses(new ApiResponses()
+                        .addApiResponse("200", new ApiResponse().description("OK"))
+                        .addApiResponse("422", new ApiResponse().description("Conflict")));
+        FuzzingData configuredHeaderData = FuzzingData.builder()
+                .path("/orders").method(HttpMethod.POST)
+                .pathItem(new PathItem().post(postWithConfiguredHeader))
+                .openApi(new OpenAPI())
+                .build();
+        linter.fuzz(configuredHeaderData);
+        Mockito.verify(testCaseListener).reportResultInfo(Mockito.any(), Mockito.eq(configuredHeaderData),
+                Mockito.eq("Operation satisfies idempotency and PATCH semantics"));
+
+        Operation healthPost = new Operation().operationId("createCheck")
+                .responses(new ApiResponses().addApiResponse("201", new ApiResponse().description("Created")));
+        OpenAPI apiWithHealth = new OpenAPI().paths(new Paths()
+                .addPathItem("/health", new PathItem().post(healthPost)));
+        FuzzingData healthData = FuzzingData.builder()
+                .path("/health").method(HttpMethod.POST)
+                .pathItem(apiWithHealth.getPaths().get("/health"))
+                .openApi(apiWithHealth)
+                .build();
+        linter.fuzz(healthData);
+        Mockito.verify(testCaseListener).reportResultInfo(Mockito.any(), Mockito.eq(healthData),
+                Mockito.eq("Operation satisfies idempotency and PATCH semantics"));
+
+        Operation nonCreatingPost = new Operation().operationId("verifyToken")
+                .responses(new ApiResponses().addApiResponse("200", new ApiResponse().description("OK")));
+        FuzzingData verifyData = FuzzingData.builder()
+                .path("/tokens/action").method(HttpMethod.POST)
+                .pathItem(new PathItem().post(nonCreatingPost))
+                .headers(Set.of(CatsHeader.from("X-Other", "1", false, null)))
+                .openApi(new OpenAPI())
+                .build();
+        linter.fuzz(verifyData);
+        Mockito.verify(testCaseListener).reportResultInfo(Mockito.any(), Mockito.eq(verifyData),
+                Mockito.eq("Operation satisfies idempotency and PATCH semantics"));
+
+        Operation plainNoOpIdPost = new Operation()
+                .responses(new ApiResponses().addApiResponse("200", new ApiResponse().description("OK")));
+        FuzzingData plainData = FuzzingData.builder()
+                .path("/jobs/run").method(HttpMethod.POST)
+                .pathItem(new PathItem().post(plainNoOpIdPost))
+                .openApi(new OpenAPI())
+                .build();
+        linter.fuzz(plainData);
+        Mockito.verify(testCaseListener).reportResultInfo(Mockito.any(), Mockito.eq(plainData),
+                Mockito.eq("Operation satisfies idempotency and PATCH semantics"));
+
+        Schema<?> cyclicA = new Schema<>().type("object").addProperty("a", new Schema<>().type("string"));
+        cyclicA.addAllOfItem(new Schema<>().$ref("#/components/schemas/CyclicA"));
+        cyclicA.addAllOfItem(new Schema<>().$ref("#/components/schemas/Missing"));
+        OpenAPI cyclicApi = new OpenAPI().components(new Components().addSchemas("CyclicA", cyclicA));
+        FuzzingData cyclicPatch = FuzzingData.builder()
+                .path("/cyclic/{id}").method(HttpMethod.PATCH)
+                .pathItem(new PathItem().patch(patchOp("application/json", "#/components/schemas/CyclicA")))
+                .openApi(cyclicApi)
+                .build();
+        linter.fuzz(cyclicPatch);
+        Mockito.verify(testCaseListener).reportResultInfo(Mockito.any(), Mockito.eq(cyclicPatch),
+                Mockito.eq("Operation satisfies idempotency and PATCH semantics"));
+
+        Operation trailingSlashSearch = new Operation()
+                .responses(new ApiResponses().addApiResponse("201", new ApiResponse().description("Created")));
+        FuzzingData trailingSlashData = FuzzingData.builder()
+                .path("/orders/search/").method(HttpMethod.POST)
+                .pathItem(new PathItem().post(trailingSlashSearch))
+                .openApi(new OpenAPI())
+                .build();
+        linter.fuzz(trailingSlashData);
+        Mockito.verify(testCaseListener).reportResultInfo(Mockito.any(), Mockito.eq(trailingSlashData),
+                Mockito.eq("Operation satisfies idempotency and PATCH semantics"));
+
+        Schema<?> zeroMinProps = new Schema<>().type("object").minProperties(0)
+                .addProperty("name", new Schema<>().type("string"))
+                .addProperty("status", new Schema<>().type("string"));
+        FuzzingData zeroMinPropsPatch = FuzzingData.builder()
+                .path("/orders/{id}").method(HttpMethod.PATCH)
+                .pathItem(new PathItem().patch(patchOp("application/json", "#/components/schemas/ZeroMin")))
+                .openApi(new OpenAPI().components(new Components().addSchemas("ZeroMin", zeroMinProps)))
+                .build();
+        linter.fuzz(zeroMinPropsPatch);
+        Mockito.verify(testCaseListener).reportResultWarn(Mockito.any(), Mockito.eq(zeroMinPropsPatch),
+                Mockito.eq("Idempotency or PATCH semantic issues detected"),
+                Mockito.contains("minProperties: 1"));
     }
 
     @Test

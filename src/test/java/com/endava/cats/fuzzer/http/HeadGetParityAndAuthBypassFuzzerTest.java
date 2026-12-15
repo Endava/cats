@@ -148,6 +148,42 @@ class HeadGetParityAndAuthBypassFuzzerTest {
                 Mockito.any(), Mockito.eq(data), Mockito.anyString(), Mockito.any());
     }
 
+    @Test
+    void shouldHandleNon2xxGetBaselineUnknownContentTypeBodyFallbackAndUnauthHeadErrors() {
+        FuzzingData data1 = getData("/fallback-baseline", Set.of(CatsHeader.from("Authorization", "Bearer tok", true, null)));
+        Mockito.when(serviceCaller.call(Mockito.any())).thenAnswer(inv -> {
+            ServiceData sd = inv.getArgument(0);
+            boolean unauth = sd.getSkippedHeaders().contains("Authorization");
+            if (sd.getHttpMethod() == HttpMethod.HEAD && unauth) {
+                return CatsResponse.builder().responseCode(500).body("").build();
+            }
+            if (sd.getHttpMethod() == HttpMethod.HEAD) {
+                return CatsResponse.builder().responseCode(200).body("").responseContentType(CatsResponse.unknownContentType()).build();
+            }
+            return CatsResponse.builder().responseCode(404).body("").build();
+        });
+        fuzzer.fuzz(data1);
+        Mockito.verify(testCaseListener).reportResultInfo(Mockito.any(), Mockito.eq(data1),
+                Mockito.contains("with empty body"), Mockito.any());
+        Mockito.verify(testCaseListener).reportResultError(Mockito.any(), Mockito.eq(data1),
+                Mockito.eq(Reason.SERVER_ERROR.value()), Mockito.contains("Unauthenticated HEAD"), Mockito.any());
+
+        FuzzingData data2 = getData("/unauth-rejected", Set.of(CatsHeader.from("Authorization", "Bearer tok", true, null)));
+        Mockito.doAnswer(inv -> {
+            ServiceData sd = inv.getArgument(0);
+            boolean unauth = sd.getSkippedHeaders().contains("Authorization");
+            if (sd.getHttpMethod() == HttpMethod.HEAD && unauth) {
+                return CatsResponse.builder().responseCode(401).body("").build();
+            }
+            return CatsResponse.builder().responseCode(200).body("non-empty").capturedBodyBytes(0).build();
+        }).when(serviceCaller).call(Mockito.any());
+        fuzzer.fuzz(data2);
+        Mockito.verify(testCaseListener).reportResultError(Mockito.any(), Mockito.eq(data2),
+                Mockito.eq(Reason.HEAD_RESPONSE_WITH_BODY.value()), Mockito.anyString(), Mockito.any());
+        Mockito.verify(testCaseListener).reportResultInfo(Mockito.any(), Mockito.eq(data2),
+                Mockito.contains("properly rejected"), Mockito.any());
+    }
+
     private static FuzzingData getData(String path, Set<CatsHeader> headers) {
         return FuzzingData.builder()
                 .path(path)

@@ -296,21 +296,21 @@ class RawOpenApiLoaderTest {
         assertThat(fallbackDoc.openApiVersion()).isEqualTo("3.1.0");
     }
 
+    private static final String POINTER_TEST_JSON = """
+            {
+              "items": [{"name": "first"}],
+              "a~b": {"c/d": "escaped"},
+              "scalar": 42
+            }
+            """;
+
     @Test
-    void shouldResolvePointersDisplayPathsSampleValuesAndNodeLocations() {
-        RawOpenApiDocument memDoc = RawOpenApiLoader.loadFromContent("""
-                {
-                  "items": [{"name": "first"}],
-                  "a~b": {"c/d": "escaped"},
-                  "scalar": 42
-                }
-                """).orElseThrow();
+    void shouldResolvePointersAndDecodeUriParts() {
+        RawOpenApiDocument memDoc = RawOpenApiLoader.loadFromContent(POINTER_TEST_JSON).orElseThrow();
 
         assertThat(memDoc.isOpenApi30()).isFalse();
         assertThat(memDoc.isOpenApi31OrHigher()).isFalse();
         assertThat(memDoc.isSwagger20()).isFalse();
-        assertThat(memDoc.displayPath(null)).isEmpty();
-        assertThat(memDoc.displayPath(Path.of("other.yaml"))).isEmpty();
         assertThat(memDoc.resolveRef(null, "#/items/0/name").targetNode().asText()).isEqualTo("first");
         assertThat(memDoc.resolveRef(null, "#/items/99").status()).isEqualTo(RefResolution.Status.MISSING_POINTER);
         assertThat(memDoc.resolveRef(null, "#/items/abc").status()).isEqualTo(RefResolution.Status.MISSING_POINTER);
@@ -323,7 +323,14 @@ class RawOpenApiLoaderTest {
         assertThat(RawOpenApiDocument.resolvePointer(memDoc.root(), "/")).isSameAs(memDoc.root());
         assertThat(RawOpenApiDocument.decodeUriPart(null)).isNull();
         assertThat(RawOpenApiDocument.decodeUriPart("%ZZbad")).isEqualTo("%ZZbad");
+    }
 
+    @Test
+    void shouldFormatDisplayPathsSampleValuesAndNodeLocations() {
+        RawOpenApiDocument memDoc = RawOpenApiLoader.loadFromContent(POINTER_TEST_JSON).orElseThrow();
+
+        assertThat(memDoc.displayPath(null)).isEmpty();
+        assertThat(memDoc.displayPath(Path.of("other.yaml"))).isEmpty();
         assertThat(RawOpenApiDocument.isInsideSampleValue(null)).isFalse();
         assertThat(RawOpenApiDocument.isInsideSampleValue("")).isFalse();
         assertThat(RawOpenApiDocument.isInsideSampleValue("/components/schemas/Pet/example")).isTrue();

@@ -14,7 +14,6 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.Operation;
-import io.swagger.v3.oas.models.PathItem;
 import io.swagger.v3.oas.models.info.Contact;
 import io.swagger.v3.oas.models.info.Info;
 import io.swagger.v3.oas.models.info.License;
@@ -32,6 +31,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
@@ -258,7 +258,7 @@ public final class OpenApiNodeProjector {
         obj.add("enum", toJsonArray(extractEnumStrings(schema)));
         obj.addProperty("hasExample", param.getExample() != null
                 || (param.getExamples() != null && !param.getExamples().isEmpty())
-                || (schema != null && schema.getExample() != null));
+                || (schema != null && (schema.getExample() != null || CatsUtil.isNotEmpty(schema.getExamples()))));
         copyExtensions(param.getExtensions(), obj);
         obj.add("contract", ctx.contractMeta().deepCopy());
         return ProjectedNode.of(ctx.contract().name(),
@@ -356,7 +356,7 @@ public final class OpenApiNodeProjector {
                     return;
                 }
                 String propName = String.valueOf(propNameObj);
-                Schema<?> resolved = CatsModelUtils.resolveSchema((Schema<?>) rawProp, components);
+                Schema<?> resolved = CatsModelUtils.resolveSchema(rawProp, components);
                 if (resolved != null) {
                     nodes.add(buildPropertyNode(ctx, new PropertyRef(loc, propName, req.contains(propName)), resolved));
                 }
@@ -366,6 +366,7 @@ public final class OpenApiNodeProjector {
     }
 
     private static ProjectedNode buildPropertyNode(ProjectionCtx ctx, PropertyRef ref, Schema<?> resolved) {
+        Objects.requireNonNull(resolved, "resolved schema");
         JsonObject obj = new JsonObject();
         obj.addProperty("name", ref.name());
         obj.addProperty("schemaName", ref.loc().fqn());

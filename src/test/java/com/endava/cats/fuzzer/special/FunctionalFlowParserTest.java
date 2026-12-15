@@ -548,4 +548,84 @@ class FunctionalFlowParserTest {
                 .isInstanceOf(CatsException.class)
                 .hasMessageContaining("Invalid 'headers' value");
     }
+
+    @Test
+    void shouldParsePathKeyedCorrelationsNestedRulesAndIgnoreScalarCorrelate() {
+        String yaml = """
+                correlate:
+                  all:
+                    - if: "currency == 'JPY'"
+                      then:
+                        set:
+                          minorUnits: 0
+                  /orders:
+                    rules:
+                      - when: "type == 'EXPRESS'"
+                        omit: [warehouseNote]
+                  /ignored: "scalar-ignored"
+                steps:
+                  - POST: /orders
+                    correlate: "scalar-ignored"
+                """;
+        FunctionalFlowDocument doc = FunctionalFlowParser.parseContent(yaml);
+        Assertions.assertThat(doc.correlate()).hasSize(2);
+        Assertions.assertThat(doc.correlate().getFirst().paths()).containsExactly("*");
+        Assertions.assertThat(doc.correlate().get(1).paths()).containsExactly("/orders");
+        Assertions.assertThat(doc.correlate().get(1).omit()).containsExactly("warehouseNote");
+        Assertions.assertThat(doc.steps().getFirst().correlate()).isEmpty();
+        Assertions.assertThat(FunctionalFlowParser.parseCorrelationsNode(null)).isEmpty();
+    }
+
+    @Test
+    void shouldHandleInvalidYamlNullHeadersBlankImportsAndCorrelationFiles(@TempDir Path tempDir) throws Exception {
+        Assertions.assertThat(FunctionalFlowParser.isFunctionalFlowYaml("---\n")).isFalse();
+        Assertions.assertThat(FunctionalFlowParser.isFunctionalFlowYaml(":\n  - [unclosed")).isFalse();
+        Assertions.assertThatThrownBy(() -> FunctionalFlowParser.parseContent(":\n  - [unclosed"))
+                .isInstanceOf(CatsException.class)
+                .hasMessageContaining("Unable to parse functional flow YAML");
+
+        File invalidUtf8 = tempDir.resolve("bad-utf8.yml").toFile();
+        Files.write(invalidUtf8.toPath(), new byte[]{(byte) 0xFF, (byte) 0xFE, (byte) 0xFD});
+        Assertions.assertThat(FunctionalFlowParser.isFunctionalFlowFile(invalidUtf8)).isFalse();
+
+        File badSecurity = tempDir.resolve("bad-security.yml").toFile();
+        Files.writeString(badSecurity.toPath(), "steps:\n  - POST: /x\n    headers: [1, 2]\n");
+        Assertions.assertThat(FunctionalFlowParser.isSecurityFlowFile(badSecurity)).isFalse();
+
+        File baseWithHeaderRef = tempDir.resolve("base-ref.yml").toFile();
+        Files.writeString(baseWithHeaderRef.toPath(), "headers: \"${sharedHeaders}\"\nsteps:\n  - GET: /ok\n");
+        File clearHeadersChild = tempDir.resolve("clear-headers.yml").toFile();
+        Files.writeString(clearHeadersChild.toPath(), "imports: [\"base-ref.yml\"]\nheaders: null\n");
+        FunctionalFlowDocument cleared = FunctionalFlowParser.parse(clearHeadersChild);
+        Assertions.assertThat(cleared.headers()).isEmpty();
+        Assertions.assertThat(cleared.headersRef()).isNull();
+
+        File numericImports = tempDir.resolve("numeric-imports.yml").toFile();
+        Files.writeString(numericImports.toPath(), "imports: 123\nsteps:\n  - GET: /ok\n");
+        Assertions.assertThatThrownBy(() -> FunctionalFlowParser.parse(numericImports))
+                .isInstanceOf(CatsException.class)
+                .hasMessageContaining("Invalid 'imports' value");
+
+        File blankImport = tempDir.resolve("blank-import.yml").toFile();
+        Files.writeString(blankImport.toPath(), "imports: [\"   \"]\n");
+        Assertions.assertThatThrownBy(() -> FunctionalFlowParser.parse(blankImport))
+                .isInstanceOf(CatsException.class)
+                .hasMessageContaining("Blank import path");
+
+        File nullCorr = tempDir.resolve("null-corr.yml").toFile();
+        Files.writeString(nullCorr.toPath(), "---\n");
+        Assertions.assertThat(FunctionalFlowParser.parseCorrelationFile(nullCorr)).isEmpty();
+
+        File scalarCorr = tempDir.resolve("scalar-corr.yml").toFile();
+        Files.writeString(scalarCorr.toPath(), "\"just-text\"\n");
+        Assertions.assertThat(FunctionalFlowParser.parseCorrelationFile(scalarCorr)).isEmpty();
+
+        File wrappedCorr = tempDir.resolve("wrapped-corr.yml").toFile();
+        Files.writeString(wrappedCorr.toPath(), "correlations:\n  - paths: [\"/a\"]\n    when: \"x == 1\"\n    set: { y: 2 }\n");
+        Assertions.assertThat(FunctionalFlowParser.parseCorrelationFile(wrappedCorr)).hasSize(1);
+
+        File pathKeyedCorr = tempDir.resolve("path-corr.yml").toFile();
+        Files.writeString(pathKeyedCorr.toPath(), "/b:\n  - when: \"x == 2\"\n    set: { y: 3 }\n");
+        Assertions.assertThat(FunctionalFlowParser.parseCorrelationFile(pathKeyedCorr)).hasSize(1);
+    }
 }

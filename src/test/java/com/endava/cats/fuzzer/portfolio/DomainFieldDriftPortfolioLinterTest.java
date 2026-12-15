@@ -62,6 +62,29 @@ class DomainFieldDriftPortfolioLinterTest {
         Assertions.assertThat(linter.description()).contains("domain property names");
     }
 
+    @Test
+    void shouldIgnoreNullContractUnresolvedRefsNonScalarsAndSingleContractFields() {
+        Schema<?> model = new Schema<>().type("object")
+                .addProperty("missingRef", new Schema<>().$ref("#/components/schemas/Missing"))
+                .addProperty("nestedObj", new Schema<>().type("object"))
+                .addProperty("itemsArr", new Schema<>().type("array").items(new Schema<>().type("string")))
+                .addProperty("untyped", new Schema<>())
+                .addProperty("---", new Schema<>().type("string"))
+                .addProperty("plainCode", new Schema<>().type("string"))
+                .addProperty("onlyInA", new Schema<>().type("string"));
+        OpenAPI apiA = new OpenAPI().components(new Components().addSchemas("Model", model));
+
+        PortfolioContext ctx = new PortfolioContext(List.of(
+                new LoadedContract("svc-a", Path.of("a.yaml"), apiA, "3.0.3"),
+                contract("svc-b", Map.of("plainCode", new Schema<>().type("string"))),
+                new LoadedContract("svc-null", Path.of("null.yaml"), null, "3.0.3")), List.of());
+
+        linter.lint(ctx);
+
+        Mockito.verify(testCaseListener).reportResultInfo(Mockito.any(), Mockito.any(),
+                Mockito.eq("All shared domain fields across contracts use consistent types and formats"));
+    }
+
     private static LoadedContract contract(String name, Map<String, Schema<?>> props) {
         Schema<?> model = new Schema<>().type("object");
         props.forEach(model::addProperty);

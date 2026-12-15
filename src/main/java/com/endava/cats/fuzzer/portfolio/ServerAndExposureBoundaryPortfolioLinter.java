@@ -129,7 +129,7 @@ public class ServerAndExposureBoundaryPortfolioLinter extends BasePortfolioLinte
         if (hasInsecureProtocolVariable(server)) {
             return new ClassifiedServer(raw, "http", null, "http protocol variable");
         }
-        String sanitized = TEMPLATE_VAR.matcher(raw).replaceAll("placeholder");
+        String sanitized = sanitizeServerUrl(server, raw);
         try {
             URI uri = URI.create(sanitized);
             String scheme = uri.getScheme() == null ? "relative" : uri.getScheme().toLowerCase(Locale.ROOT);
@@ -140,6 +140,26 @@ public class ServerAndExposureBoundaryPortfolioLinter extends BasePortfolioLinte
         } catch (IllegalArgumentException _) {
             return new ClassifiedServer(raw, "unparseable", null, null);
         }
+    }
+
+    private static String sanitizeServerUrl(Server server, String raw) {
+        String resolved = resolveProtocolVariableDefault(server, raw);
+        return TEMPLATE_VAR.matcher(resolved).replaceAll("placeholder");
+    }
+
+    private static String resolveProtocolVariableDefault(Server server, String raw) {
+        if (!raw.startsWith("{") || server.getVariables() == null) {
+            return raw;
+        }
+        int close = raw.indexOf('}');
+        if (close <= 1 || !raw.startsWith("://", close + 1)) {
+            return raw;
+        }
+        ServerVariable variable = server.getVariables().get(raw.substring(1, close));
+        if (variable == null || StringUtils.isBlank(variable.getDefault())) {
+            return raw;
+        }
+        return variable.getDefault().trim() + raw.substring(close + 1);
     }
 
     private static boolean hostHasTemplate(String originalUrl) {
@@ -239,10 +259,6 @@ public class ServerAndExposureBoundaryPortfolioLinter extends BasePortfolioLinte
         });
     }
 
-    private static void record(Map<String, List<String>> map, String key, String contractName) {
-        map.computeIfAbsent(key, _ -> new ArrayList<>()).add(contractName);
-    }
-
     private static final class ExposureScanState {
         private final Map<String, List<String>> transportVariants = new LinkedHashMap<>();
         private final Map<String, List<String>> hostVariants = new LinkedHashMap<>();
@@ -255,19 +271,23 @@ public class ServerAndExposureBoundaryPortfolioLinter extends BasePortfolioLinte
             ServerSummary srv = exp.server();
             RouteExposure routes = exp.routes();
             hasPublicHttpsContract |= srv.hasPublicHttps();
-            record(transportVariants, srv.transport(), contractName);
+            addVariant(transportVariants, srv.transport(), contractName);
             if (srv.publicHost() != null) {
-                record(hostVariants, srv.publicHost(), contractName);
+                addVariant(hostVariants, srv.publicHost(), contractName);
             }
             if (!srv.leakedUrls().isEmpty()) {
                 leakedServerUrlsByContract.put(contractName, srv.leakedUrls());
             }
             if (routes.exposure() != null) {
-                record(exposureVariants, routes.exposure(), contractName);
+                addVariant(exposureVariants, routes.exposure(), contractName);
             }
             if (!routes.internalRoutes().isEmpty()) {
                 internalRoutesByContract.put(contractName, routes.internalRoutes());
             }
+        }
+
+        private static void addVariant(Map<String, List<String>> map, String key, String contractName) {
+            map.computeIfAbsent(key, _ -> new ArrayList<>()).add(contractName);
         }
     }
 

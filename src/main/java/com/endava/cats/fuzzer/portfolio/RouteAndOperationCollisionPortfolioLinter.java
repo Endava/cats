@@ -14,6 +14,7 @@ import io.swagger.v3.oas.models.PathItem;
 import io.swagger.v3.oas.models.servers.Server;
 import jakarta.inject.Singleton;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 
 import java.net.URI;
 import java.util.ArrayList;
@@ -244,10 +245,7 @@ public class RouteAndOperationCollisionPortfolioLinter extends BasePortfolioLint
     }
 
     private static String joinBaseAndPath(String basePath, String rawPath) {
-        String cleanPath = stripQueryAndFragment(rawPath.trim());
-        if (!cleanPath.startsWith("/")) {
-            cleanPath = "/" + cleanPath;
-        }
+        String cleanPath = Strings.CS.prependIfMissing(stripQueryAndFragment(rawPath.trim()), "/");
         if (StringUtils.isBlank(basePath)) {
             return cleanPath;
         }
@@ -307,7 +305,7 @@ public class RouteAndOperationCollisionPortfolioLinter extends BasePortfolioLint
                 return cmp;
             }
             cmp = this.normalizedPath.compareTo(other.normalizedPath);
-            return cmp != 0 ? cmp : this.method.compareTo(other.method);
+            return cmp == 0 ? this.method.compareTo(other.method) : cmp;
         }
     }
 

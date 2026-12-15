@@ -100,6 +100,33 @@ class ErrorEnvelopeDriftPortfolioLinterTest {
                 Mockito.eq("All contracts use a consistent error response envelope"));
     }
 
+    @Test
+    void shouldSafelyIgnoreNullItemsMissingResponsesUnresolvedRefsAndEmptyErrorSchemas() {
+        Schema<?> composedMissingRef = new Schema<>().allOf(List.of(
+                new Schema<>().$ref("#/components/schemas/DoesNotExist"),
+                new Schema<>().type("object")));
+        Operation opSparse = new Operation().responses(new ApiResponses()
+                .addApiResponse("400", new ApiResponse())
+                .addApiResponse("404", new ApiResponse().content(new Content()
+                        .addMediaType("application/json", null)))
+                .addApiResponse("422", new ApiResponse().content(new Content()
+                        .addMediaType("application/json", new MediaType().schema(new Schema<>().$ref("#/components/schemas/Missing")))))
+                .addApiResponse("503", new ApiResponse().content(new Content()
+                        .addMediaType("application/json", new MediaType().schema(composedMissingRef)))));
+
+        OpenAPI apiSparse = new OpenAPI().paths(new Paths()
+                .addPathItem("/nullPath", null)
+                .addPathItem("/noResp", new PathItem().get(new Operation()))
+                .addPathItem("/sparse", new PathItem().get(opSparse)));
+
+        linter.lint(new PortfolioContext(List.of(
+                new LoadedContract("svc-sparse", Path.of("s.yaml"), apiSparse, "3.0.3"),
+                contract("svc-ok", Map.of("code", "string"))), List.of()));
+
+        Mockito.verify(testCaseListener).reportResultInfo(Mockito.any(), Mockito.any(),
+                Mockito.eq("All contracts use a consistent error response envelope"));
+    }
+
     private static LoadedContract contract(String name, Map<String, String> errorProps) {
         return contract(name, "400", errorProps);
     }

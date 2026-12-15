@@ -190,18 +190,22 @@ public class RegexSemanticsAndPortabilityLinter extends BaseLinter {
                     return true;
                 }
                 i += 2;
-            } else {
-                if (c == '[') {
-                    inCharClass = true;
-                } else if (c == ']' && inCharClass) {
-                    inCharClass = false;
-                } else if (!inCharClass && (isInlineFlagOrAtomicGroup(pattern, i) || isPossessiveQuantifier(pattern, i))) {
-                    return true;
-                }
-                i++;
+                continue;
             }
+            if (c == '[') {
+                inCharClass = true;
+            } else if (c == ']') {
+                inCharClass = false;
+            } else if (!inCharClass && isNonEcmaAtom(pattern, i)) {
+                return true;
+            }
+            i++;
         }
         return false;
+    }
+
+    private static boolean isNonEcmaAtom(String pattern, int idx) {
+        return isInlineFlagOrAtomicGroup(pattern, idx) || isPossessiveQuantifier(pattern, idx);
     }
 
     private static boolean isNonEcmaEscape(String pattern, int slashIdx) {
