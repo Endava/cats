@@ -44,7 +44,7 @@ final class ComparisonEvidence {
     private final Set<String> operationFuzzers;
     private final Set<String> unscopedFuzzers;
     private final Set<String> authBlockedOperations;
-    private final Map<CatsTestCaseSummary, Integer> testOrder;
+    private final IdentityHashMap<CatsTestCaseSummary, Integer> testOrder;
     private final Map<String, Integer> lastNonAuthOrderByOperation;
 
     /** What the other run must show for a difference to count. */

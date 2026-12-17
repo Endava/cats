@@ -8,6 +8,7 @@ import org.cornutum.regexpgen.random.RandomBoundsGen;
 
 import java.util.Locale;
 import java.util.Random;
+import java.util.SplittableRandom;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -49,6 +50,25 @@ public abstract class CatsRandom {
             initRandom(0);
         }
         return regexpRandomGen;
+    }
+
+    /**
+     * Returns a fresh {@link Random} initialized from the current stored seed for isolated deterministic shuffles.
+     *
+     * @return a new seeded random generator
+     */
+    public static Random seeded() {
+        return new Random(storedSeed);
+    }
+
+    /**
+     * Returns an isolated deterministic {@link Random} backed by a fixed seed without advancing the shared RNG stream.
+     *
+     * @param seed the fixed seed for the isolated generator
+     * @return an isolated deterministic random generator
+     */
+    public static Random isolated(long seed) {
+        return Random.from(new SplittableRandom(seed));
     }
 
     /**

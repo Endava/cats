@@ -24,7 +24,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Random;
 import java.util.Set;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
@@ -362,7 +361,7 @@ public class FuzzingData {
                     .filter(field -> !excluded.contains(field))
                     .collect(Collectors.toList());
             if (limitNumberOfFields > 0 && limitNumberOfFields < eligible.size()) {
-                Collections.shuffle(eligible, new Random(CatsRandom.getStoredSeed()));
+                Collections.shuffle(eligible, CatsRandom.seeded());
                 eligible = eligible.subList(0, limitNumberOfFields);
             }
             allFieldsByHttpMethod = new LinkedHashSet<>(eligible);
@@ -374,7 +373,7 @@ public class FuzzingData {
         if (allFields == null) {
             List<String> list = this.getAllFieldsAsCatsFields().stream().map(CatsField::getName).collect(Collectors.toList());
             if (limitNumberOfFields > 0 && limitNumberOfFields < list.size()) {
-                Collections.shuffle(list, new Random(CatsRandom.getStoredSeed()));
+                Collections.shuffle(list, CatsRandom.seeded());
             }
             allFields = new LinkedHashSet<>(list);
         }

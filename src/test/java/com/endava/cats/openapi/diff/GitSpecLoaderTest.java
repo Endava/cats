@@ -10,6 +10,8 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.net.Inet6Address;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -123,7 +125,8 @@ class GitSpecLoaderTest {
                     get:
                       responses: { '200': { description: OK } }
                 """.getBytes(StandardCharsets.UTF_8);
-        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        InetAddress loopback = InetAddress.getLoopbackAddress();
+        HttpServer server = HttpServer.create(new InetSocketAddress(loopback, 0), 0);
         server.createContext("/openapi.yml", exchange -> {
             try (exchange) {
                 exchange.getResponseHeaders().set("Content-Type", "application/yaml");
@@ -133,7 +136,8 @@ class GitSpecLoaderTest {
         });
         server.start();
         try {
-            String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/openapi.yml";
+            String host = loopback instanceof Inet6Address ? "[" + loopback.getHostAddress() + "]" : loopback.getHostAddress();
+            String url = "http://" + host + ":" + server.getAddress().getPort() + "/openapi.yml";
             Assertions.assertThat(GitSpecLoader.load(url).getPaths()).containsOnlyKeys("/ping");
         } finally {
             server.stop(0);

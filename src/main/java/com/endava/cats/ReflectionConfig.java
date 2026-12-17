@@ -24,6 +24,7 @@ import com.endava.cats.config.CatsConfigDiscovery;
 import com.endava.cats.config.CatsProjectConfig;
 import com.endava.cats.config.FingerprintingConfig;
 import com.endava.cats.fuzzer.rules.LintRuleDocument;
+import com.endava.cats.fuzzer.special.FunctionalFlowDocument;
 import com.endava.cats.fuzzer.special.mutators.api.CustomMutatorConfig;
 import com.endava.cats.model.CatsRequest;
 import com.endava.cats.model.CatsResponse;
@@ -303,6 +304,7 @@ import java.util.UUID;
         LintRuleDocument.RuleSeverity.class, LintRuleDocument.RuleTarget.class,
         InitCommand.InitResult.class, InitCommand.AgentPlatform.class,
         CatsProjectConfig.class, CatsConfigDiscovery.DiscoveredConfig.class,
+        FunctionalFlowDocument.FieldCorrelationRule.class,
         FingerprintingConfig.class, FingerprintingConfig.MaskRule.class,
         ComparisonResult.class, ComparisonPolicy.class, OccurrenceKey.class, OccurrenceDelta.class, OccurrenceDelta.State.class, OccurrenceDelta.MatchedBy.class, OccurrenceDelta.NotComparableReason.class,
         TestCaseExporter.ProblemBannerEntry.class,

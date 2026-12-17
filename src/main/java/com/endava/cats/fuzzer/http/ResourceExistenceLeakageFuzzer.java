@@ -27,6 +27,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BiConsumer;
 
 /**
  * Verifies WFC 304 ({@code SECURITY_EXISTENCE_LEAKAGE}): a {@code GET} item endpoint must not reveal whether a
@@ -39,7 +41,7 @@ import java.util.Set;
 public class ResourceExistenceLeakageFuzzer implements Fuzzer {
     private final PrettyLogger logger = PrettyLoggerFactory.getLogger(getClass());
     private final Set<String> processedPaths = new HashSet<>();
-    private long lastLedgerGeneration = -1;
+    private final AtomicLong lastLedgerGeneration = new AtomicLong(-1);
 
     private final SimpleExecutor simpleExecutor;
     private final TestCaseListener testCaseListener;
@@ -208,7 +210,7 @@ public class ResourceExistenceLeakageFuzzer implements Fuzzer {
 
     private SimpleExecutorContext buildGetContext(FuzzingData data, String relativePath, String wfcIdentity,
                                                   ResponseCodeFamily expectedCode, String scenario,
-                                                  java.util.function.BiConsumer<CatsResponse, FuzzingData> processor) {
+                                                  BiConsumer<CatsResponse, FuzzingData> processor) {
         return SimpleExecutorContext.builder()
                 .fuzzer(this)
                 .logger(logger)
@@ -258,9 +260,8 @@ public class ResourceExistenceLeakageFuzzer implements Fuzzer {
 
     private boolean markUnprocessed(FuzzingData data) {
         long generation = support.ledger().generation();
-        if (generation != lastLedgerGeneration) {
+        if (lastLedgerGeneration.getAndSet(generation) != generation) {
             processedPaths.clear();
-            lastLedgerGeneration = generation;
         }
         return processedPaths.add(data.getPath());
     }

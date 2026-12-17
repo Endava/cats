@@ -1,6 +1,7 @@
 package com.endava.cats.openapi.diff;
 
 import com.endava.cats.openapi.diff.SpecDiffModels.BreakingChange;
+import com.endava.cats.util.CatsRandom;
 import com.github.curiousoddman.rgxgen.RgxGen;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.media.Content;
@@ -18,7 +19,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
 import java.util.Set;
-import java.util.SplittableRandom;
 import java.util.regex.Pattern;
 
 /**
@@ -241,7 +241,7 @@ final class BreakingChangeDetector {
                 return rejectsAnyUnconstrainedString(targetRegex);
             }
             Pattern baseRegex = Pattern.compile(basePattern);
-            Random isolatedRng = Random.from(new SplittableRandom(PATTERN_WITNESS_SEED));
+            Random isolatedRng = CatsRandom.isolated(PATTERN_WITNESS_SEED);
             RgxGen generator = RgxGen.parse(basePattern);
             for (int i = 0; i < PATTERN_WITNESS_SAMPLES; i++) {
                 String sample = generator.generate(isolatedRng);

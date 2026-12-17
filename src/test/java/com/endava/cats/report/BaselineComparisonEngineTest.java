@@ -1,6 +1,7 @@
 package com.endava.cats.report;
 
 import com.endava.cats.command.model.ComparisonResult;
+import com.endava.cats.exception.UnsupportedReportException;
 import com.endava.cats.model.CatsTestCaseSummary;
 import com.endava.cats.model.CatsTestReport;
 import com.endava.cats.model.Problem;
@@ -8,9 +9,15 @@ import com.endava.cats.model.ProblemKind;
 import com.endava.cats.report.problem.OccurrenceDelta;
 import com.endava.cats.report.problem.OccurrenceDelta.MatchedBy;
 import com.endava.cats.util.JsonUtils;
+import io.quarkus.test.junit.QuarkusTest;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 
 import static com.endava.cats.report.ComparisonFixtures.occurrence;
@@ -18,7 +25,7 @@ import static com.endava.cats.report.ComparisonFixtures.problem;
 import static com.endava.cats.report.ComparisonFixtures.report;
 import static com.endava.cats.report.ComparisonFixtures.typed;
 
-@io.quarkus.test.junit.QuarkusTest
+@QuarkusTest
 class BaselineComparisonEngineTest {
     @Test
     void shouldShowCountChangesWithoutRegressing() {
@@ -243,12 +250,12 @@ class BaselineComparisonEngineTest {
     @Test
     void shouldRequireSameOperationCoverageBeforeMarkingScopedPrFindingFixed() {
         Problem baselineProblem = problem("a", ProblemKind.SERVER_ERROR, 1);
-        var differentOpTest = com.endava.cats.util.JsonUtils.GSON.fromJson(
+        var differentOpTest = JsonUtils.GSON.fromJson(
                 "{\"fuzzer\":\"RemoveFields\",\"httpMethod\":\"put\",\"path\":\"/users/{id}\",\"result\":\"success\"}",
-                com.endava.cats.model.CatsTestCaseSummary.class);
-        var sameOpTest = com.endava.cats.util.JsonUtils.GSON.fromJson(
+                CatsTestCaseSummary.class);
+        var sameOpTest = JsonUtils.GSON.fromJson(
                 "{\"fuzzer\":\"RemoveFields\",\"httpMethod\":\"post\",\"path\":\"/orders\",\"result\":\"success\"}",
-                com.endava.cats.model.CatsTestCaseSummary.class);
+                CatsTestCaseSummary.class);
 
         CatsTestReport scopedOtherOp = CatsTestReport.builder()
                 .problemKeyVersion(Problem.KEY_VERSION).problems(List.of()).testCases(List.of(differentOpTest)).build();
@@ -264,9 +271,9 @@ class BaselineComparisonEngineTest {
         Assertions.assertThat(sameOpResult.notComparable()).isEmpty();
 
         // A SEED_ONLY diagnostic result must NOT clear a baseline failure as FIXED
-        var seedOnlyDiagnostic = com.endava.cats.util.JsonUtils.GSON.fromJson(
+        var seedOnlyDiagnostic = JsonUtils.GSON.fromJson(
                 "{\"fuzzer\":\"RemoveFields\",\"httpMethod\":\"post\",\"path\":\"/orders\",\"result\":\"success\",\"diagnosticOnly\":true,\"resultDetails\":\"[SEED_ONLY producer diagnostic] failed\"}",
-                com.endava.cats.model.CatsTestCaseSummary.class);
+                CatsTestCaseSummary.class);
         CatsTestReport seedOnlyTarget = CatsTestReport.builder()
                 .problemKeyVersion(Problem.KEY_VERSION).problems(List.of()).testCases(List.of(seedOnlyDiagnostic)).build();
         ComparisonResult seedOnlyResult = compare(report(baselineProblem), seedOnlyTarget, false);
@@ -282,9 +289,9 @@ class BaselineComparisonEngineTest {
         CatsTestReport prWithAddedOpCrash = CatsTestReport.builder()
                 .problemKeyVersion(Problem.KEY_VERSION).problems(List.of(addedOpCrash))
                 .addedOperations(List.of("POST /payments"))
-                .testCases(List.of(com.endava.cats.util.JsonUtils.GSON.fromJson(
+                .testCases(List.of(JsonUtils.GSON.fromJson(
                         "{\"fuzzer\":\"RemoveFields\",\"httpMethod\":\"post\",\"path\":\"/payments\",\"result\":\"error\"}",
-                        com.endava.cats.model.CatsTestCaseSummary.class)))
+                        CatsTestCaseSummary.class)))
                 .build();
         ComparisonResult addedOpResult = compare(baseWithoutPayments, prWithAddedOpCrash, false);
         Assertions.assertThat(addedOpResult.regression()).isTrue();
@@ -312,27 +319,27 @@ class BaselineComparisonEngineTest {
         Assertions.assertThat(compare(report(), target, true).regression()).isTrue();
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(ints = {0, -1, 2, 3})
+    @ParameterizedTest
+    @ValueSource(ints = {0, -1, 2, 3})
     void shouldRejectOtherVersionsOnEitherSide(int version) {
         var old = CatsTestReport.builder().problemKeyVersion(version).problems(List.of()).testCases(List.of()).build();
         Assertions.assertThatThrownBy(() -> compare(old, report(), false))
-                .isInstanceOf(com.endava.cats.exception.UnsupportedReportException.class)
+                .isInstanceOf(UnsupportedReportException.class)
                 .hasMessageContaining("baseline has incompatible or missing persisted problems")
                 .hasMessageContaining("re-run it with this CATS version");
         Assertions.assertThatThrownBy(() -> compare(report(), old, false))
-                .isInstanceOf(com.endava.cats.exception.UnsupportedReportException.class).hasMessageContaining("target has incompatible or missing persisted problems");
+                .isInstanceOf(UnsupportedReportException.class).hasMessageContaining("target has incompatible or missing persisted problems");
     }
 
     @Test
-    void shouldRejectMissingVersionWithoutRecomputing(@org.junit.jupiter.api.io.TempDir java.nio.file.Path directory) throws Exception {
+    void shouldRejectMissingVersionWithoutRecomputing(@TempDir Path directory) throws Exception {
         var file = directory.resolve("old.json");
-        java.nio.file.Files.writeString(file, "{\"testCases\":[],\"problems\":[]}");
+        Files.writeString(file, "{\"testCases\":[],\"problems\":[]}");
         Assertions.assertThatThrownBy(() -> BaselineComparisonEngine.loadReport(file))
-                .isInstanceOf(com.endava.cats.exception.UnsupportedReportException.class)
+                .isInstanceOf(UnsupportedReportException.class)
                 .hasMessageContaining("problemKeyVersion 0, expected " + Problem.KEY_VERSION);
 
-        java.nio.file.Files.writeString(file, """
+        Files.writeString(file, """
                 {"problemKeyVersion":1,"testCases":[],"problems":[
                   {"id":"p1","kind":"STATUS_CODE","title":"t","level":"error","reasons":["r"],"testCount":1,
                    "occurrences":[{"operation":"GET /x","fields":null,"testIds":["Test 1",null],"statuses":[500,null],"fuzzers":["HappyPath",null],"messageVariants":[]}]}

@@ -209,13 +209,14 @@ class RequestUrlBuilderTest {
         Assertions.assertThat(url).isEqualTo("http://localhost:8080/api/items/47");
     }
 
-    @Test
-    void shouldFallBackToReferenceDataWhenTheExplicitFormEncodingIsMalformed() {
+    @ParameterizedTest
+    @ValueSource(strings = {"id=%ZZ&color=blue", "id=7&"})
+    void shouldFallBackToReferenceDataWhenTheExplicitFormEncodingIsMalformed(String payload) {
         ReflectionTestUtils.setField(filesArguments, "refData", Map.of("/items/{id}", Map.of("id", "47")));
         ServiceData data = ServiceData.builder().relativePath("/items/{id}").httpMethod(HttpMethod.GET)
                 .contentType("application/x-www-form-urlencoded").validJson(false).build();
 
-        String url = urlBuilder.constructUrl(data, "id=%ZZ&color=blue", null, UnaryOperator.identity());
+        String url = urlBuilder.constructUrl(data, payload, null, UnaryOperator.identity());
 
         Assertions.assertThat(url).isEqualTo("http://localhost:8080/api/items/47");
     }

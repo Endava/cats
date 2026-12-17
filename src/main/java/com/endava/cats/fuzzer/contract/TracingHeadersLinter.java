@@ -15,6 +15,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Checks if OpenAPI contract defines tracing information.
@@ -27,8 +28,10 @@ public class TracingHeadersLinter extends BaseLinter {
             "traceparent", "tracestate", "b3", "spanid", "amzntraceid", "cloudtracecontext"
     );
     private final PrettyLogger log = PrettyLoggerFactory.getLogger(this.getClass());
-    private int cachedMonitoringOpenApiIdentity;
-    private Set<String> cachedMonitoringEndpoints = Set.of();
+    private final AtomicReference<MonitoringCache> monitoringCache = new AtomicReference<>();
+
+    private record MonitoringCache(int openApiIdentity, Set<String> endpoints) {
+    }
 
     /**
      * Creates a new TracingHeadersLinter instance.
@@ -68,11 +71,13 @@ public class TracingHeadersLinter extends BaseLinter {
 
     private Set<String> monitoringEndpointsFor(OpenAPI openAPI) {
         int identity = System.identityHashCode(openAPI);
-        if (identity != cachedMonitoringOpenApiIdentity) {
-            cachedMonitoringEndpoints = OpenApiUtils.getMonitoringEndpoints(openAPI);
-            cachedMonitoringOpenApiIdentity = identity;
+        MonitoringCache current = monitoringCache.get();
+        if (current != null && current.openApiIdentity() == identity) {
+            return current.endpoints();
         }
-        return cachedMonitoringEndpoints;
+        Set<String> computed = OpenApiUtils.getMonitoringEndpoints(openAPI);
+        monitoringCache.set(new MonitoringCache(identity, computed));
+        return computed;
     }
 
     private String replaceSpecialChars(String header) {

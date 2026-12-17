@@ -28,6 +28,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Verifies WFC 307 ({@code SECURITY_IGNORE_ANONYMOUS}): removing credentials must never grant {@code 2xx} access
@@ -39,7 +40,7 @@ import java.util.Set;
 public class AnonymousAccessWhereDeniedFuzzer implements Fuzzer {
     private final PrettyLogger logger = PrettyLoggerFactory.getLogger(getClass());
     private final Set<String> processedOperations = new HashSet<>();
-    private long lastLedgerGeneration = -1;
+    private final AtomicLong lastLedgerGeneration = new AtomicLong(-1);
 
     private final SimpleExecutor simpleExecutor;
     private final TestCaseListener testCaseListener;
@@ -180,9 +181,8 @@ public class AnonymousAccessWhereDeniedFuzzer implements Fuzzer {
 
     private boolean markUnprocessed(FuzzingData data) {
         long generation = support.ledger().generation();
-        if (generation != lastLedgerGeneration) {
+        if (lastLedgerGeneration.getAndSet(generation) != generation) {
             processedOperations.clear();
-            lastLedgerGeneration = generation;
         }
         return processedOperations.add(data.getMethod() + " " + data.getPath());
     }

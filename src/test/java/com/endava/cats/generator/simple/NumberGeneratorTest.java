@@ -1,5 +1,6 @@
 package com.endava.cats.generator.simple;
 
+import com.endava.cats.util.CatsRandom;
 import io.quarkus.test.junit.QuarkusTest;
 import io.swagger.v3.oas.models.media.IntegerSchema;
 import io.swagger.v3.oas.models.media.NumberSchema;
@@ -218,7 +219,20 @@ class NumberGeneratorTest {
 
         BigDecimal generated = new BigDecimal(NumberGenerator.generateDecimalValue(schema).toString());
 
-        Assertions.assertThat(generated.doubleValue() > minimum.doubleValue() && generated.doubleValue() < minimum.doubleValue() + 1).isTrue();
+        Assertions.assertThat(generated.doubleValue() >= minimum.doubleValue() && generated.doubleValue() < minimum.doubleValue() + 1).isTrue();
+    }
+
+    @Test
+    void shouldGenerateDeterministicDecimalValueForSameSeed() {
+        Schema<?> schema = new NumberSchema();
+        schema.setMinimum(BigDecimal.TEN);
+
+        CatsRandom.initRandom(42L);
+        Number first = NumberGenerator.generateDecimalValue(schema);
+        CatsRandom.initRandom(42L);
+        Number second = NumberGenerator.generateDecimalValue(schema);
+
+        Assertions.assertThat(first).isEqualTo(second);
     }
 
     @Test

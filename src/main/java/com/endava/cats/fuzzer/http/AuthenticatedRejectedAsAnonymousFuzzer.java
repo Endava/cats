@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Verifies WFC 305 ({@code SECURITY_NOT_RECOGNIZED_AUTHENTICATED}): a request carrying proven-valid credentials
@@ -38,7 +39,7 @@ import java.util.Set;
 public class AuthenticatedRejectedAsAnonymousFuzzer implements Fuzzer {
     private final PrettyLogger logger = PrettyLoggerFactory.getLogger(getClass());
     private final Set<String> processedOperations = new HashSet<>();
-    private long lastLedgerGeneration = -1;
+    private final AtomicLong lastLedgerGeneration = new AtomicLong(-1);
 
     private final SimpleExecutor simpleExecutor;
     private final TestCaseListener testCaseListener;
@@ -158,9 +159,8 @@ public class AuthenticatedRejectedAsAnonymousFuzzer implements Fuzzer {
 
     private boolean markUnprocessed(FuzzingData data) {
         long generation = support.ledger().generation();
-        if (generation != lastLedgerGeneration) {
+        if (lastLedgerGeneration.getAndSet(generation) != generation) {
             processedOperations.clear();
-            lastLedgerGeneration = generation;
         }
         return processedOperations.add(data.getMethod() + " " + data.getPath());
     }

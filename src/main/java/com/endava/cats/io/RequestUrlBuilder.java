@@ -16,6 +16,7 @@ import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.KeyValuePair;
 import com.endava.cats.util.OpenApiUtils;
 import com.endava.cats.util.SensitiveDataPolicy;
+import com.google.common.base.Splitter;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -338,7 +339,7 @@ final class RequestUrlBuilder {
     private static UrlParameters readFormParameters(String payload) {
         JsonObject parameters = new JsonObject();
         try {
-            for (String pair : payload.split("&")) {
+            for (String pair : Splitter.on('&').split(payload)) {
                 String[] parts = pair.split("=", 2);
                 if (parts.length != 2 || parts[0].isEmpty()) {
                     return UrlParameters.MALFORMED;

@@ -225,7 +225,7 @@ class DiscriminatorValueInferenceTest {
 
     private static Schema<?> stringEnum(String... values) {
         Schema<Object> schema = new Schema<>().type("string");
-        schema.setEnum(List.of(values));
+        schema.setEnum(List.of((Object[]) values));
         return schema;
     }
 }

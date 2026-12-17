@@ -1,5 +1,6 @@
 package com.endava.cats.fuzzer.http;
 
+import com.google.common.base.Splitter;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.ArrayList;
@@ -156,7 +157,7 @@ final class ErrorResponseHintExtractor {
             return List.of();
         }
         List<String> result = new ArrayList<>();
-        for (String raw : matcher.group(1).split(",")) {
+        for (String raw : Splitter.on(',').split(matcher.group(1))) {
             String cleaned = raw.trim().replaceAll("(^['\"])|(['\"]$)", "");
             if (SAFE_LITERAL.matcher(cleaned).matches() && !result.contains(cleaned)) {
                 result.add(cleaned);

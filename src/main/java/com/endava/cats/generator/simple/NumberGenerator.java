@@ -217,7 +217,7 @@ public class NumberGenerator {
             minimum = schema.getMinimum();
         }
 
-        BigDecimal randomBigDecimal = minimum.add(BigDecimal.valueOf(Math.random()));
+        BigDecimal randomBigDecimal = minimum.add(BigDecimal.valueOf(CatsRandom.instance().nextDouble()));
         return randomBigDecimal.doubleValue();
     }
 
