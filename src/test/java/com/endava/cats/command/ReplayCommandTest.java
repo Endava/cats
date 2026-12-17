@@ -38,6 +38,7 @@ import picocli.CommandLine;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.HashMap;
@@ -241,16 +242,33 @@ class ReplayCommandTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"true", "false"})
-    void shouldExecuteIfTestCasesSupplied(boolean debug) throws Exception {
+    @CsvSource({"0", "1", "2"})
+    void shouldExecuteIfTestCasesSupplied(int verbosity) throws Exception {
         replayCommand.tests = new String[]{"src/test/resources/Test12.json"};
-        ReflectionTestUtils.setField(replayCommand, "debug", debug);
+        boolean[] flags = new boolean[verbosity];
+        Arrays.fill(flags, true);
+        ReflectionTestUtils.setField(replayCommand, "verbose", flags);
         CatsResponse response = Mockito.mock(CatsResponse.class);
         Mockito.when(response.getBody()).thenReturn("");
         Mockito.when(serviceCaller.callService(Mockito.any(), Mockito.anySet())).thenReturn(response);
         replayCommand.run();
         Mockito.verify(serviceCaller, Mockito.times(1)).callService(Mockito.any(), Mockito.eq(Collections.emptySet()));
         Mockito.verifyNoInteractions(testCaseListener);
+    }
+
+    @Test
+    void shouldParseRepeatableVerboseFlagsAndRejectLegacyDebugFlag() throws Exception {
+        CommandLine commandLine = new CommandLine(replayCommand);
+        Assertions.assertThat(commandLine.getCommandSpec().findOption("--debug")).isNull();
+        Assertions.assertThat(commandLine.getCommandSpec().findOption("-D")).isNull();
+        CatsResponse response = Mockito.mock(CatsResponse.class);
+        Mockito.when(response.getBody()).thenReturn("{}");
+        Mockito.when(serviceCaller.callService(Mockito.any(), Mockito.anySet())).thenReturn(response);
+
+        int exitCode = commandLine.execute("src/test/resources/Test12.json", "-vv");
+
+        Assertions.assertThat(exitCode).isZero();
+        Assertions.assertThat((boolean[]) ReflectionTestUtils.getField(replayCommand, "verbose")).hasSize(2);
     }
 
     @Test
@@ -558,7 +576,7 @@ class ReplayCommandTest {
         // 2. Live --stateful replay substitutes fresh ID from live POST response into PUT URL & payload
         replayCommand.exportFlowFile = null;
         replayCommand.stateful = true;
-        ReflectionTestUtils.setField(replayCommand, "verbose", true);
+        ReflectionTestUtils.setField(replayCommand, "verbose", new boolean[]{true});
         replayCommand.tests = new String[]{reportDir.resolve("Test2.json").toString()};
 
         Mockito.when(serviceCaller.callService(Mockito.any(), Mockito.anySet())).thenAnswer(inv -> {

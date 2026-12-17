@@ -47,7 +47,7 @@ class GenerateCommandTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"--pretty", "--httpMethod", "--limit", "--debug"})
+    @CsvSource({"--pretty", "--httpMethod", "--limit", "--verbose"})
     void shouldCheckNotRequiredArguments(String option) {
         CommandLine commandLine = new CommandLine(generateCommand);
         Assertions.assertThat(commandLine.getCommandSpec().findOption(option).required()).isFalse();
@@ -103,8 +103,18 @@ class GenerateCommandTest {
     @CsvSource({"not_existent", "src/test/resources/empty.yml", "src/test/resources/no-paths.yml", "src/test/resources/empty-paths.yml"})
     void shouldThrowExceptionWhenContractIssues(String contract) {
         CommandLine commandLine = new CommandLine(generateCommand);
-        commandLine.execute("--contract", contract, "--path", "/pet", "--debug");
+        commandLine.execute("--contract", contract, "--path", "/pet", "-vv");
         Assertions.assertThat(generateCommand.getExitCode()).isEqualTo(CatsExitCode.RUNTIME_ERROR);
+    }
+
+    @Test
+    void shouldSupportRepeatableVerboseFlagsAndRejectLegacyDebugFlag() {
+        CommandLine commandLine = new CommandLine(generateCommand);
+        Assertions.assertThat(commandLine.getCommandSpec().findOption("--debug")).isNull();
+        Assertions.assertThat(commandLine.getCommandSpec().findOption("-D")).isNull();
+        int exitCode = commandLine.execute("-c", "src/test/resources/allof-string-patterns.yml",
+                "-p", "/inline-string", "-X", "POST", "--seed", "42", "-v");
+        Assertions.assertThat(exitCode).isZero();
     }
 
     @Test

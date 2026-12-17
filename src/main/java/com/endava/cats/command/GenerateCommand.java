@@ -8,6 +8,7 @@ import com.endava.cats.factory.FuzzingDataFactory;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.util.CatsRandom;
+import com.endava.cats.util.CatsUtil;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.OpenApiUtils;
 import com.endava.cats.util.VersionProvider;
@@ -79,9 +80,9 @@ public class GenerateCommand implements Runnable, CommandLine.IExitCodeGenerator
             description = "Max number of payloads to return. This might be useful when request body uses oneOf/anyOf combinations")
     private int limit;
 
-    @CommandLine.Option(names = {"-D", "--debug"},
-            description = "Sets CATS log level to ALL. Useful for diagnosis when raising bugs")
-    private boolean debug;
+    @CommandLine.Option(names = {"-v", "--verbose"},
+            description = "Increase console output verbosity. Repeat for more detail: @|bold -v|@ diagnostic info, @|bold -vv|@ / @|bold -vvv|@ full debug trace (all internal logs and stacktraces)")
+    private boolean[] verbose = new boolean[0];
 
     @CommandLine.Option(names = {"--pretty"},
             description = "Pretty print output")
@@ -126,11 +127,7 @@ public class GenerateCommand implements Runnable, CommandLine.IExitCodeGenerator
             processingArguments.setUseExamples(this.useExamples);
             CatsRandom.initRandom(seed);
 
-            if (!debug) {
-                PrettyLogger.enableLevels(PrettyLevel.CONFIG, PrettyLevel.FATAL);
-            } else {
-                PrettyLogger.enableLevels(PrettyLevel.values());
-            }
+            applyVerbosity();
 
             OpenAPI openAPI = OpenApiUtils.readOpenApi(contract, Optional.ofNullable(overlays).orElse(Collections.emptyList()), strictOverlay);
             this.checkOpenAPI(openAPI);
@@ -170,6 +167,18 @@ public class GenerateCommand implements Runnable, CommandLine.IExitCodeGenerator
         Object toPrint = toPrintList.size() == 1 ? toPrintList.getFirst() : toPrintList;
 
         logger.noFormat(toPrint.toString());
+    }
+
+    private void applyVerbosity() {
+        int level = verbose == null ? 0 : verbose.length;
+        CatsUtil.setCatsLogLevel(level >= 2 ? "ALL" : "INFO");
+        if (level >= 2) {
+            PrettyLogger.enableLevels(PrettyLevel.values());
+        } else if (level == 1) {
+            PrettyLogger.enableLevels(PrettyLevel.CONFIG, PrettyLevel.INFO, PrettyLevel.WARNING, PrettyLevel.ERROR, PrettyLevel.FATAL);
+        } else {
+            PrettyLogger.enableLevels(PrettyLevel.CONFIG, PrettyLevel.FATAL);
+        }
     }
 
     private void checkOpenAPI(OpenAPI openAPI) {

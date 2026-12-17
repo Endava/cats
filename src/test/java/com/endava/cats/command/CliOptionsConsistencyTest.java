@@ -100,6 +100,17 @@ class CliOptionsConsistencyTest {
         Assertions.assertThat(duplicateCasing).isEmpty();
     }
 
+    @Test
+    void shouldNotExposeLegacyDebugFlagOnAnyCommand() {
+        List<String> legacyDebug = allCatsCommands().stream()
+                .filter(command -> command.getCommandSpec().findOption("--debug") != null
+                        || command.getCommandSpec().findOption("-D") != null)
+                .map(CommandLine::getCommandName)
+                .toList();
+
+        Assertions.assertThat(legacyDebug).isEmpty();
+    }
+
     private List<CommandLine> allCatsCommands() {
         CommandLine root = new CommandLine(catsCommand, factory);
         List<CommandLine> commands = new ArrayList<>();

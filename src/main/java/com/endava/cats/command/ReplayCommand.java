@@ -28,6 +28,7 @@ import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.KeyValuePair;
 import com.endava.cats.util.SensitiveDataPolicy;
 import com.endava.cats.util.VersionProvider;
+import com.endava.cats.logging.PrettyLevel;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
 import io.quarkus.arc.Unremovable;
@@ -115,13 +116,9 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
     @Inject
     ReportingArguments reportingArguments;
 
-    @CommandLine.Option(names = {"-D", "--debug"},
-            description = "Set CATS log level to ALL. Useful for diagnosing when raising bugs")
-    private boolean debug;
-
     @CommandLine.Option(names = {"-v", "--verbose"},
-            description = "More verbose output")
-    private boolean verbose;
+            description = "Increase console output verbosity. Repeat for more detail: @|bold -v|@ response bodies and loaded test content, @|bold -vv|@ / @|bold -vvv|@ full debug trace (all internal logs and stacktraces)")
+    private boolean[] verbose = new boolean[0];
 
     @CommandLine.Option(names = {"-H", "--header"},
             description = "Specifies the headers to be passed with all the re-played tests. It will override values from the replay files for the same header name")
@@ -311,7 +308,7 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
                 testCase.getRequest().effectiveUrl());
 
         CatsResponse response = invokeWithRecordedRedirectPolicy(testCase);
-        if (verbose) {
+        if (isVerbose()) {
             logger.noFormat("  {}  {}", AnsiUtils.dim("Response"), response.getBody());
         }
         this.showResponseCodesDifferences(testCase, response);
@@ -648,7 +645,7 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
         logRedirectSummary("Old", catsTestCase.getResponse());
         logRedirectSummary("New", response);
 
-        if (verbose) {
+        if (isVerbose()) {
             logger.noFormat("  {}  {}", AnsiUtils.dim("Old body"),
                     catsTestCase.getResponse() != null ? catsTestCase.getResponse().getJsonBody() : "");
             logger.noFormat("  {}  {}", AnsiUtils.dim("New body"), response != null ? response.getJsonBody() : "");
@@ -781,7 +778,7 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
 
     private CatsTestCase loadTestCaseFile(String testCaseFileName) throws IOException {
         String testCaseFile = Files.readString(Paths.get(testCaseFileName));
-        if (verbose) {
+        if (isVerbose()) {
             logger.config("Loaded content: \n" + testCaseFile);
         }
         CatsTestCase testCase = JsonUtils.GSON.fromJson(testCaseFile, CatsTestCase.class);
@@ -830,8 +827,9 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
     }
 
     private void configureRuntimeEnvironment() {
-        if (debug) {
-            CatsUtil.setCatsLogLevel("ALL");
+        CatsUtil.setCatsLogLevel(isDebugVerbose() ? "ALL" : "INFO");
+        if (isDebugVerbose()) {
+            PrettyLogger.enableLevels(PrettyLevel.values());
             logger.debug("Setting CATS log level to ALL!");
         }
         apiArguments.setCallTimeout(callTimeout);
@@ -841,6 +839,18 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
         apiArguments.validateResponseLimits(spec);
         authArguments.getEnvironmentVariables();
         logger.debug("Environment file: {}", authArguments.getEnvironmentFileStatus());
+    }
+
+    private int verbosityLevel() {
+        return verbose == null ? 0 : verbose.length;
+    }
+
+    private boolean isVerbose() {
+        return verbosityLevel() >= 1;
+    }
+
+    private boolean isDebugVerbose() {
+        return verbosityLevel() >= 2;
     }
 
     private boolean hasNoReplaySelection() {
