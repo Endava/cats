@@ -58,7 +58,7 @@ public class InfoCommand implements Runnable {
         String osName = System.getProperty("os.name");
         String osVersion = System.getProperty("os.version");
         String osArch = System.getProperty("os.arch");
-        String terminalWidth = String.valueOf(ConsoleUtils.getTerminalWidth());
+        int terminalWidth = ConsoleUtils.getTerminalWidth();
         String terminalType = ConsoleUtils.getTerminalType();
         String shell = ConsoleUtils.getShell();
 
@@ -108,6 +108,6 @@ public class InfoCommand implements Runnable {
      * @param shell         the shell used by Cats
      */
     public record CatsInfo(String osName, String osVersion, String osArch, String version, String imageType,
-                           String buildTime, String terminalWidth, String terminalType, String shell) {
+                           String buildTime, int terminalWidth, String terminalType, String shell) {
     }
 }

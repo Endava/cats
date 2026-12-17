@@ -116,8 +116,8 @@ public class StatsCommand implements Runnable, CommandLine.IExitCodeGenerator {
     public void run() {
         try {
             OpenAPI openAPI = OpenApiUtils.readOpenApi(this.contract);
-            String pathSize = String.valueOf(openAPI.getPaths().size());
-            String operationsSize = String.valueOf(OpenApiUtils.getNumberOfOperations(openAPI));
+            int pathSize = openAPI.getPaths() != null ? openAPI.getPaths().size() : 0;
+            int operationsSize = OpenApiUtils.getNumberOfOperations(openAPI);
             Set<String> servers = OpenApiUtils.getServers(openAPI);
             Set<String> requestBodies = OpenApiUtils.getRequestBodies(openAPI);
             Set<String> schemas = OpenApiUtils.getSchemas(openAPI);
@@ -215,25 +215,12 @@ public class StatsCommand implements Runnable, CommandLine.IExitCodeGenerator {
     private void renderScopeLine(Stats stats, String sep) {
         boolean showPaths = !skip.contains(Details.PATHS);
         boolean showOps = !skip.contains(Details.OPERATIONS);
-        long pathCount = parseLongOrZero(stats.pathSize);
-        long opCount = parseLongOrZero(stats.operationSize);
         if (showPaths && showOps) {
-            logger.noFormat("{}{}{}", ConsoleUtils.pluralize(pathCount, "path"), sep, ConsoleUtils.pluralize(opCount, "operation"));
+            logger.noFormat("{}{}{}", ConsoleUtils.pluralize(stats.pathSize, "path"), sep, ConsoleUtils.pluralize(stats.operationSize, "operation"));
         } else if (showPaths) {
-            logger.noFormat(ConsoleUtils.pluralize(pathCount, "path"));
+            logger.noFormat(ConsoleUtils.pluralize(stats.pathSize, "path"));
         } else if (showOps) {
-            logger.noFormat(ConsoleUtils.pluralize(opCount, "operation"));
-        }
-    }
-
-    private static long parseLongOrZero(String value) {
-        if (value == null || value.isBlank()) {
-            return 0L;
-        }
-        try {
-            return Long.parseLong(value.strip());
-        } catch (NumberFormatException _) {
-            return 0L;
+            logger.noFormat(ConsoleUtils.pluralize(stats.operationSize, "operation"));
         }
     }
 
@@ -286,8 +273,8 @@ public class StatsCommand implements Runnable, CommandLine.IExitCodeGenerator {
     @Builder
     @ToString
     public static class Stats {
-        String pathSize;
-        String operationSize;
+        int pathSize;
+        int operationSize;
         Set<String> examples;
         Set<String> servers;
         Set<String> requestBodies;

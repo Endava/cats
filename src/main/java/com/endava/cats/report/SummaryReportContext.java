@@ -18,6 +18,8 @@ import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -171,7 +173,7 @@ public final class SummaryReportContext {
                 .authErrors(formatLargeNumber(report.getAuthErrors()))
                 .ioErrors(formatLargeNumber(report.getIoErrors()))
                 .timestamp(report.getTimestamp())
-                .timestampIso(OffsetDateTime.now(ZoneId.systemDefault()).format(DateTimeFormatter.ISO_DATE_TIME))
+                .timestampIso(resolveIsoTimestamp(report.getTimestamp()))
                 .testCases(report.getTestCases())
                 .testSuites(report.getTestSuites())
                 .execution(Duration.ofSeconds(report.getExecutionTime()).toString().toLowerCase(Locale.ROOT).substring(2))
@@ -244,6 +246,20 @@ public final class SummaryReportContext {
             case CANCELLED -> "warn";
             case FAILED -> "error";
         };
+    }
+
+    private static String resolveIsoTimestamp(String reportTimestamp) {
+        if (StringUtils.isNotBlank(reportTimestamp)) {
+            try {
+                OffsetDateTime.parse(reportTimestamp.trim(), DateTimeFormatter.ISO_OFFSET_DATE_TIME);
+                return reportTimestamp.trim();
+            } catch (DateTimeParseException _) {
+                // Fall back to current ISO-8601 timestamp for synthetic or legacy report timestamps
+            }
+        }
+        return OffsetDateTime.now(ZoneId.systemDefault())
+                .truncatedTo(ChronoUnit.SECONDS)
+                .format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
     }
 
     private static String qualityGateStatus(CatsTestReport report, ExecutionSummary executionSummary) {

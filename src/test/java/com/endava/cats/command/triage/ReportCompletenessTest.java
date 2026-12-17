@@ -39,7 +39,7 @@ class ReportCompletenessTest {
         writeReport(folder);
         var summary = JsonUtils.parseAsJsonElement(Files.readString(folder.resolve(TriageEngine.SUMMARY_FILE))).getAsJsonObject();
         summary.addProperty("skippedFromReporting", 500);
-        summary.addProperty("totalRequests", 501);
+        summary.addProperty("requestsAttempted", 501);
         Files.writeString(folder.resolve(TriageEngine.SUMMARY_FILE), summary.toString());
 
         TriageReport report = engine().triage(folder, null);

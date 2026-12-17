@@ -50,6 +50,7 @@ import java.text.NumberFormat;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -576,7 +577,7 @@ public abstract class TestCaseExporter {
                 .skippedFromReporting(executionSummary.skippedFromReporting())
                 .authErrors(executionSummary.authenticationErrors())
                 .ioErrors(executionSummary.ioErrors())
-                .warnings(executionSummary.warnings()).timestamp(OffsetDateTime.now(ZoneId.systemDefault()).format(DateTimeFormatter.RFC_1123_DATE_TIME))
+                .warnings(executionSummary.warnings()).timestamp(currentIsoTimestamp())
                 .executionTime(((System.currentTimeMillis() - t0) / 1000))
                 .catsVersion(appVersion)
                 .profile(resolveProfile())
@@ -736,7 +737,7 @@ public abstract class TestCaseExporter {
         context.put("TEST_CASE", testCase);
         context.put("REQUEST_HEADERS", testCaseRenderer.headersJson(testCase));
         context.put("REQUEST_CURL", testCaseRenderer.curl(testCase));
-        context.put("TIMESTAMP", OffsetDateTime.now(ZoneId.systemDefault()).format(DateTimeFormatter.RFC_1123_DATE_TIME));
+        context.put("TIMESTAMP", currentIsoTimestamp());
         context.put("VERSION", appVersion);
         context.put("JS", this.isJavascript());
         Writer writer = TEST_CASE_MUSTACHE.execute(stringWriter, context);
@@ -753,6 +754,12 @@ public abstract class TestCaseExporter {
     protected CatsReportException reportFailure(String operation, Exception cause) {
         return new CatsReportException("%s in %s: %s".formatted(
                 operation, reportingPath.toAbsolutePath(), cause.getMessage()), cause);
+    }
+
+    private static String currentIsoTimestamp() {
+        return OffsetDateTime.now(ZoneId.systemDefault())
+                .truncatedTo(ChronoUnit.SECONDS)
+                .format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
     }
 
 

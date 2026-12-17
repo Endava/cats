@@ -540,12 +540,12 @@ public final class HarArchiveBuilder {
         }
         String trimmed = timestamp.trim();
         try {
-            return DateTimeFormatter.ISO_INSTANT.format(OffsetDateTime.parse(trimmed, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant());
+            return DateTimeFormatter.ISO_INSTANT.format(OffsetDateTime.parse(trimmed, DateTimeFormatter.ISO_OFFSET_DATE_TIME).toInstant());
         } catch (DateTimeParseException _) {
-            // Try ISO-8601 fallback
+            // Try legacy RFC-1123 fallback
         }
         try {
-            return DateTimeFormatter.ISO_INSTANT.format(OffsetDateTime.parse(trimmed, DateTimeFormatter.ISO_OFFSET_DATE_TIME).toInstant());
+            return DateTimeFormatter.ISO_INSTANT.format(OffsetDateTime.parse(trimmed, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant());
         } catch (DateTimeParseException _) {
             return DateTimeFormatter.ISO_INSTANT.format(Instant.now());
         }

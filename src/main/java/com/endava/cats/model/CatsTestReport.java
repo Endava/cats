@@ -1,5 +1,7 @@
 package com.endava.cats.model;
 
+import com.endava.cats.util.LongTypeSerializer;
+import com.google.gson.annotations.JsonAdapter;
 import com.google.gson.annotations.SerializedName;
 import lombok.Builder;
 import lombok.Getter;
@@ -22,13 +24,11 @@ import java.util.stream.Collectors;
 @Builder
 public class CatsTestReport {
     private final List<CatsTestCaseSummary> testCases;
-    /** Number of results included in the report. Kept as {@code totalTests} in JSON for consumer compatibility. */
-    @SerializedName("totalTests")
+    @SerializedName(value = "reportedResults", alternate = "totalTests")
     private final long reportedResults;
     /** Total number of tests executed, including those omitted from the report due to reporting options. */
     private final long totalTestsExecuted;
-    /** Kept as {@code totalRequests} in JSON for report-consumer compatibility. */
-    @SerializedName("totalRequests")
+    @SerializedName(value = "requestsAttempted", alternate = "totalRequests")
     private final long requestsAttempted;
     private final long skippedFromReporting;
     private final int authErrors;
@@ -44,6 +44,7 @@ public class CatsTestReport {
     private final String runStatusDetails;
     private final boolean qualityGatePassed;
     private final String qualityGateDescription;
+    @JsonAdapter(LongTypeSerializer.class)
     private final long randomSeed;
     private final boolean successfulResourceReuseEnabled;
     private final long stopAfterTests;

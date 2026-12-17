@@ -288,7 +288,6 @@ public abstract class JsonUtils {
             .setPrettyPrinting()
             .disableHtmlEscaping()
             .setExclusionStrategies(new ExcludeTestCaseStrategy())
-            .registerTypeAdapter(Long.class, new LongTypeSerializer())
             .registerTypeAdapter(OffsetDateTime.class, new OffsetDatetimeTypeAdapter())
             .registerTypeAdapter(BigDecimal.class, PLAIN_BIG_DECIMAL_ADAPTER)
             .registerTypeAdapter(Double.class, PLAIN_DOUBLE_ADAPTER)

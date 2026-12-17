@@ -7,7 +7,6 @@ import com.endava.cats.model.ann.ExcludeTestCaseStrategy;
 import com.endava.cats.util.HeaderPresentation;
 import com.endava.cats.util.KeyValuePair;
 import com.endava.cats.util.KeyValueSerializer;
-import com.endava.cats.util.LongTypeSerializer;
 import com.endava.cats.util.SyntheticAuthHeaderPolicy;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -50,7 +49,6 @@ public final class TestCaseReportRenderer {
     private static Gson maskingSerializer(ReportingArguments arguments) {
         return new GsonBuilder().setStrictness(Strictness.LENIENT).setPrettyPrinting().disableHtmlEscaping()
                 .setExclusionStrategies(new ExcludeTestCaseStrategy())
-                .registerTypeAdapter(Long.class, new LongTypeSerializer())
                 .registerTypeAdapter(KeyValuePair.class, new KeyValueSerializer(arguments)).serializeNulls().create();
     }
 }

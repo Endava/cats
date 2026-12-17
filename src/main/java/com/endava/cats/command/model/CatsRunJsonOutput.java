@@ -4,9 +4,6 @@ import com.endava.cats.model.ExecutionSummary;
 import com.endava.cats.model.Problem;
 import com.endava.cats.openapi.diff.SpecDiffModels.SpecDiffSummary;
 import com.endava.cats.util.JsonUtils;
-import com.google.gson.Gson;
-import com.google.gson.JsonPrimitive;
-import com.google.gson.JsonSerializer;
 
 import java.util.List;
 
@@ -31,10 +28,6 @@ public record CatsRunJsonOutput(
         SpecDiffSummary specDiff,
         ComparisonResult baselineComparison) {
 
-    private static final Gson NUMERIC_COUNTERS_GSON = JsonUtils.GSON.newBuilder()
-            .registerTypeAdapter(Long.class, (JsonSerializer<Long>) (value, _, _) -> new JsonPrimitive(value))
-            .create();
-
     /**
      * Serializes this summary to JSON, emitting every counter as a JSON number so consumers can compare
      * them numerically (for example {@code jq '.errors > 0'}).
@@ -42,7 +35,7 @@ public record CatsRunJsonOutput(
      * @return the pretty-printed JSON document
      */
     public String toJson() {
-        return NUMERIC_COUNTERS_GSON.toJson(this);
+        return JsonUtils.GSON.toJson(this);
     }
 
     public static CatsRunJsonOutput from(int exitCode, ExecutionSummary summary, String reportPath, List<Problem> problems) {

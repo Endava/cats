@@ -62,6 +62,7 @@ import com.endava.cats.report.ProblemMessage;
 import com.endava.cats.report.ProblemPage;
 import com.endava.cats.report.SummaryReportContext;
 import com.endava.cats.util.KeyValuePair;
+import com.endava.cats.util.LongTypeSerializer;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.jayway.jsonpath.internal.function.PassthruPathFunction;
 import com.jayway.jsonpath.internal.function.json.Append;
@@ -362,7 +363,7 @@ import java.util.UUID;
         GenericRef.class, RefFormat.class, RefType.class,
         FuzzerListEntry.class, FuzzerListEntry.FuzzerDetails.class, TimeExecutionDetails.class, TimeExecution.class,
         CatsTestReport.class, CatsResultFactory.class, CatsResultFactory.CatsResult.class, CatsResultFactory.Reason.class, CatsTestCase.class,
-        KeyValuePair.class, CatsResponse.class, CatsRequest.class, RedirectHop.class, RedirectStopReason.class, ResourceCorrelation.class, RequestProvenance.class,
+        KeyValuePair.class, LongTypeSerializer.class, CatsResponse.class, CatsRequest.class, RedirectHop.class, RedirectStopReason.class, ResourceCorrelation.class, RequestProvenance.class,
         RequestTarget.class, RequestTarget.Location.class, FindingConfidence.class, FindingEvidence.class, SecurityFindingType.class, ExecutionSummary.class, RunOutcome.class, RunOutcome.Status.class,
         ProcessingError.class, SummaryReportContext.class, SummaryReportContext.StopLimit.class,
         SummaryReportContext.ProcessingErrorEntry.class, SummaryReportContext.ResponseCodeEntry.class,

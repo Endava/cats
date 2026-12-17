@@ -76,6 +76,16 @@ class HarArchiveBuilderTest {
     }
 
     @Test
+    void shouldNormalizeBothIso8601AndLegacyRfc1123TimestampsToIsoUtc() {
+        Assertions.assertThat(HarArchiveBuilder.toIso8601Utc("2026-12-17T14:22:01+02:00"))
+                .isEqualTo("2026-12-17T12:22:01Z");
+        Assertions.assertThat(HarArchiveBuilder.toIso8601Utc("Thu, 17 Dec 2026 12:22:01 GMT"))
+                .isEqualTo("2026-12-17T12:22:01Z");
+        Assertions.assertThat(HarArchiveBuilder.toIso8601Utc(CatsRequest.empty().getTimestamp()))
+                .endsWith("Z");
+    }
+
+    @Test
     void shouldSkipOfflineLintersMapTransportErrorsAndSerializeCatsExtension() {
         CatsTestCase postTest = createSamplePostTest();
         CatsTestCase transportError = new CatsTestCase();

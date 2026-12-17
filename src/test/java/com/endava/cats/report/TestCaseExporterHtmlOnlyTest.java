@@ -26,6 +26,8 @@ import picocli.CommandLine;
 import com.endava.cats.report.problem.ProblemCatalog;
 import com.endava.cats.report.problem.ResponseSchemaNames;
 import com.endava.cats.util.CatsRandom;
+import com.endava.cats.util.JsonUtils;
+import com.google.gson.JsonObject;
 import io.quarkus.test.junit.QuarkusTest;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -35,6 +37,8 @@ import org.slf4j.MDC;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -219,14 +223,32 @@ class TestCaseExporterHtmlOnlyTest {
                 .doesNotContain("Execution accounting", "Skipped tests", "HTTP requests sent",
                         "Results included in report", "Omitted by reporting rules", ">422<");
         Assertions.assertThat(json).contains(
-                "\"totalRequests\": \"2\"", "\"totalTests\": \"1\"",
-                "\"totalTestsExecuted\": \"2\"",
-                "\"skippedFromReporting\": \"1\"",
+                "\"requestsAttempted\": 2", "\"reportedResults\": 1",
+                "\"totalTestsExecuted\": 2",
+                "\"skippedFromReporting\": 1",
                 "\"authErrors\": 1", "\"ioErrors\": 1", "\"runStatus\": \"LIMIT_REACHED\"",
                 "\"qualityGatePassed\": true", "\"randomSeed\": \"12345\"",
-                "\"successfulResourceReuseEnabled\": true", "\"stopAfterTests\": \"25\"",
+                "\"successfulResourceReuseEnabled\": true", "\"stopAfterTests\": 25",
                 "Could not resolve a request schema reference")
-                .doesNotContain("\"completedTests\":", "\"skipped\":");
+                .doesNotContain("\"completedTests\":", "\"skipped\":", "\"totalTests\":", "\"totalRequests\":");
+        JsonObject parsedSummary = JsonUtils.parseAsJsonElement(json).getAsJsonObject();
+        Assertions.assertThat(parsedSummary.get("requestsAttempted").getAsJsonPrimitive().isNumber()).isTrue();
+        Assertions.assertThat(parsedSummary.get("reportedResults").getAsJsonPrimitive().isNumber()).isTrue();
+        Assertions.assertThat(parsedSummary.get("executionTime").getAsJsonPrimitive().isNumber()).isTrue();
+        Assertions.assertThat(parsedSummary.get("randomSeed").getAsJsonPrimitive().isString()).isTrue();
+        Assertions.assertThatNoException().isThrownBy(() ->
+                OffsetDateTime.parse(parsedSummary.get("timestamp").getAsString(), DateTimeFormatter.ISO_OFFSET_DATE_TIME));
+        Assertions.assertThatNoException().isThrownBy(() ->
+                OffsetDateTime.parse(CatsRequest.empty().getTimestamp(), DateTimeFormatter.ISO_OFFSET_DATE_TIME));
+
+        CatsTestReport legacy = JsonUtils.GSON.fromJson(
+                "{\"totalTests\":\"3\",\"totalRequests\":\"5\",\"totalTestsExecuted\":\"4\",\"executionTime\":\"120\",\"randomSeed\":\"9223372036854775807\"}",
+                CatsTestReport.class);
+        Assertions.assertThat(legacy.getReportedResults()).isEqualTo(3L);
+        Assertions.assertThat(legacy.getRequestsAttempted()).isEqualTo(5L);
+        Assertions.assertThat(legacy.getTotalTestsExecuted()).isEqualTo(4L);
+        Assertions.assertThat(legacy.getExecutionTime()).isEqualTo(120L);
+        Assertions.assertThat(legacy.getRandomSeed()).isEqualTo(Long.MAX_VALUE);
     }
 
     @Test
@@ -549,6 +571,57 @@ class TestCaseExporterHtmlOnlyTest {
         Assertions.assertThat(lines)
                 .anyMatch(line -> line.startsWith("Failed after "))
                 .contains("⚠ Quality gate NOT EVALUATED (run failed) [Default: fail on any error]");
+    }
+
+    @Test
+    void shouldPreserveLargeFuzzedNumbersAndEmitNumericResponseMetadataInReportsAndReplay() throws Exception {
+        TestCaseExporterHtmlJs exporter = new TestCaseExporterHtmlJs(new ReportingArguments(),
+                new CatsGlobalContext(), Mockito.mock(ProcessingArguments.class), Mockito.mock(StopArguments.class));
+        exporter.appVersion = "test-version";
+        exporter.initPath(reportDirectory.toString());
+
+        String hugeInteger = "9".repeat(500);
+        String snowflakeId = "9007199254740993";
+        String requestPayload = "{\"id\":" + snowflakeId + ",\"amount\":" + hugeInteger + "}";
+        String responseBody = "{\"createdId\":" + snowflakeId + ",\"echo\":" + hugeInteger + "}";
+
+        CatsTestCase tc = new CatsTestCase();
+        tc.setTestId("Test 77");
+        tc.setScenario("Very large integer payload");
+        tc.setResult("error");
+        tc.setResultReason("Unexpected response code: 500");
+        tc.setResultDetails("Server failed");
+        tc.setFuzzer("VeryLargeIntegersInNumericFields");
+        tc.setContractPath("/orders");
+        tc.setFullRequestPath("http://localhost/orders");
+        tc.setValidJson(true);
+        tc.setRequest(CatsRequest.builder().httpMethod("POST").url("http://localhost/orders").payload(requestPayload).headers(List.of()).build());
+        tc.setResponse(CatsResponse.from(500, responseBody, "POST", 42L));
+
+        exporter.writeTestCase(tc);
+
+        Path jsonFile = reportDirectory.resolve("Test77.json");
+        String testJson = Files.readString(jsonFile);
+        String testHtml = Files.readString(reportDirectory.resolve("Test77.html"));
+
+        Assertions.assertThat(testHtml).contains(hugeInteger, snowflakeId);
+
+        JsonObject root = JsonUtils.parseAsJsonElement(testJson).getAsJsonObject();
+        JsonObject responseObj = root.getAsJsonObject("response");
+        Assertions.assertThat(responseObj.get("responseTimeInMs").getAsJsonPrimitive().isNumber()).isTrue();
+        Assertions.assertThat(responseObj.get("responseTimeInMs").getAsLong()).isEqualTo(42L);
+        Assertions.assertThat(responseObj.get("contentLengthInBytes").getAsJsonPrimitive().isNumber()).isTrue();
+        Assertions.assertThat(responseObj.get("numberOfWordsInResponse").getAsJsonPrimitive().isNumber()).isTrue();
+        Assertions.assertThat(responseObj.get("numberOfLinesInResponse").getAsJsonPrimitive().isNumber()).isTrue();
+        Assertions.assertThat(responseObj.getAsJsonObject("jsonBody").get("createdId").getAsString()).isEqualTo(snowflakeId);
+        Assertions.assertThat(responseObj.getAsJsonObject("jsonBody").get("echo").getAsString()).isEqualTo(hugeInteger);
+
+        CatsTestCase reloaded = CatsTestCase.readTestCaseFile(jsonFile).orElseThrow();
+        Assertions.assertThat(reloaded.getRequest().getPayload()).isEqualTo(requestPayload);
+        Assertions.assertThat(reloaded.getResponse().getResponseTimeInMs()).isEqualTo(42L);
+
+        CatsTestCase legacy = CatsTestCase.readTestCaseFile(Path.of("src/test/resources/Test12.json")).orElseThrow();
+        Assertions.assertThat(legacy.getResponse().getResponseTimeInMs()).isEqualTo(90L);
     }
 
     private static CatsTestCaseSummary errorSummary(String reason) {
