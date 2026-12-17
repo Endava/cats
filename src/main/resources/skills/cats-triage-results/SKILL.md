@@ -15,7 +15,7 @@ triggers:
 
 # CATS — Report Triage, Live Fix Verification, Replay & Baseline Diffing
 
-Use this skill after any `cats run`, `cats random`, or `cats template` execution to turn hundreds of `Test*.json` files into a short list of problems, ready-to-use configuration files, and verified code fixes.
+Use this skill after any `cats`, `cats run`, `cats random`, or `cats template` execution to turn hundreds of `Test*.json` files into a short list of problems, ready-to-use configuration files, and verified code fixes.
 
 **Vocabulary (the same in the HTML report, `cats-summary-report.json` and `cats triage`):**
 - A **problem** is a set of failing tests with the same problem key: what the check judged, never the response body by default. Its `problemId` (8 hex characters) is the same in the HTML card footer, the summary JSON (`problems[].id`, `testCases[].problemId`) and triage. Problems span operations.
@@ -188,7 +188,7 @@ cats triage -r cats-report --verify -s <server_url> -j
 To inspect, replay, or export a single test case (including its upstream stateful producer chain):
 Replay resolves masked `$$<Variable>` placeholders in headers, URLs, and request bodies from the environment / `--envFile` and fails fast if one is missing; `-H` overrides recorded headers and `-R` / `--refDataParam` overrides recorded request body fields.
 ```bash
-# Replay Test 42 and Test 108 with full request/response logging
+# Replay Test 42 and Test 108 with verbose response/diff output (-vv adds debug logging)
 cats replay Test42 Test108 -r cats-report -s <server_url> -H 'Authorization=Bearer eyJ...' -v
 
 # Print equivalent curl commands without executing

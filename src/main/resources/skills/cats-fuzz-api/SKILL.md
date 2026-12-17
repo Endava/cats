@@ -142,6 +142,10 @@ cats -c <spec> -s <url> --maxRequestsPerMinute 300 --maxRateLimitRetries 3 --max
 # Opt in to bounded same-origin redirect following (never follows cross-host or HTTPS->HTTP downgrades, and stops on redirect-only OpenAPI operations):
 cats -c <spec> -s <url> --followRedirects --maxRedirects 5
 
+# Proxies: CATS honors HTTP_PROXY/HTTPS_PROXY/ALL_PROXY/NO_PROXY (and JVM ProxySelector) by default when --proxyHost is unset.
+# Pass --noProxy to bypass all environment/JVM proxies (e.g. when testing localhost/internal targets in CI with global proxy vars set):
+cats -c <spec> -s <url> --noProxy
+
 # Blackbox mode: retain 5XX (except 501) and high-severity security findings; -k drops suppressed results/successes
 cats -c <spec> -s <url> -b -k
 ```
@@ -176,7 +180,7 @@ cats random -c <spec> -s <url> -p /orders -X POST --stopAfterTimeInSec 60 --seed
 
 ## Step 5: Fuzzing Without an OpenAPI Spec (`cats template`)
 
-When no OpenAPI contract exists, fuzz any HTTP endpoint directly from a request template. The full endpoint URL is a required **positional** argument (include query params for non-body requests):
+When no OpenAPI contract exists, fuzz any HTTP endpoint directly from a request template. The full endpoint URL is a required **positional** argument (include query params for non-body requests). Supports `-j`/`--json` and quality gates (`--failOn`, `--qualityGate`, `--baseline`, `--failOnNewWarnings`, `--failOnNewVariants`), returning exit code `1` when findings violate the gate:
 ```bash
 cats template \
   -X POST \
