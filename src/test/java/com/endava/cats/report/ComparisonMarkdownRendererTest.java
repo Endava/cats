@@ -1,6 +1,7 @@
 package com.endava.cats.report;
 
 import com.endava.cats.command.model.ComparisonResult;
+import com.endava.cats.model.CatsTestReport;
 import com.endava.cats.model.ProblemKind;
 import com.endava.cats.report.problem.OccurrenceDelta;
 import com.endava.cats.report.problem.OccurrenceDelta.NotComparableReason;
@@ -106,6 +107,23 @@ class ComparisonMarkdownRendererTest {
                 List.of(), List.of(), List.of(), 0, new ComparisonPolicy(true, false));
         Assertions.assertThat(ComparisonMarkdownRenderer.render(strict))
                 .doesNotContain("unless `--failOnNewWarnings` is enabled");
+    }
+
+    @Test
+    void shouldIncludeRunMetadataAndScopeMismatchInHeaderWhenReportsAreProvided() {
+        var baseline = CatsTestReport.builder().profile("quick").totalTestsExecuted(100).errors(1).warnings(0)
+                .testCases(List.of(ComparisonFixtures.ran("HappyPath"))).build();
+        var target = CatsTestReport.builder().profile("ci").totalTestsExecuted(500).errors(2).warnings(3)
+                .testCases(List.of(ComparisonFixtures.ran("HappyPath"), ComparisonFixtures.ran("XssInjectionInStringFields"))).build();
+        var reports = new BaselineComparisonEngine.Reports("base-rep", "ci-rep", baseline, target);
+        var result = new ComparisonResult("base-rep", "ci-rep", 1, false, List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), 0, null);
+
+        String md = ComparisonMarkdownRenderer.render(result, reports);
+
+        Assertions.assertThat(md)
+                .contains("- **Baseline:** `base-rep` (profile: quick · 100 tests · 1 fuzzer · 1 error · 0 warnings)")
+                .contains("- **Target:** `ci-rep` (profile: ci · 500 tests · 2 fuzzers · 2 errors · 3 warnings)")
+                .contains("- **Scope:** 1 fuzzer in common · 1 only in target · profiles quick vs ci");
     }
 
     @Test

@@ -557,6 +557,7 @@ public abstract class TestCaseExporter {
                 .warnings(executionSummary.warnings()).timestamp(OffsetDateTime.now(ZoneId.systemDefault()).format(DateTimeFormatter.RFC_1123_DATE_TIME))
                 .executionTime(((System.currentTimeMillis() - t0) / 1000))
                 .catsVersion(appVersion)
+                .profile(resolveProfile())
                 .runStatus(executionSummary.outcome().status().name())
                 .runStatusDetails(executionSummary.outcome().details())
                 .qualityGatePassed(executionSummary.qualityGatePassed())
@@ -580,6 +581,14 @@ public abstract class TestCaseExporter {
                 .addedOperations(persistedAddedOps)
                 .contractOperations(persistedContractOps.isEmpty() ? null : persistedContractOps)
                 .build();
+    }
+
+    private String resolveProfile() {
+        CatsConfiguration config = catsGlobalContext.getCatsConfiguration();
+        if (config == null || config.profile() == null || config.profile().isBlank()) {
+            return null;
+        }
+        return config.profile();
     }
 
     static List<String> contractOperations(OpenAPI openAPI) {

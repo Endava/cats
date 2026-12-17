@@ -38,8 +38,10 @@ import java.nio.file.Path;
                 "@|bold 2|@:Usage error: missing, invalid or incompatible report",
                 "@|bold 3|@:Runtime error: a report could not be read or an internal execution error occurred"},
         footerHeading = "%n@|bold,underline Examples:|@%n",
-        footer = {"  Compare a baseline report folder against a PR report folder:",
+        footer = {"  Compare a baseline report folder against a PR report folder (summary view):",
                 "    cats compare --baseline baseline-report --target pr-report",
+                "", "  Show full per-occurrence details, coverage explanations, and count changes:",
+                "    cats compare --baseline baseline-report --target pr-report -v",
                 "", "  Compare two reports and output JSON, failing on new warnings as well:",
                 "    cats compare --baseline baseline/cats-summary-report.json --target current/cats-summary-report.json --failOnNewWarnings -j"},
         synopsisHeading = "%nUsage: ",
@@ -66,6 +68,10 @@ public class CompareCommand implements Runnable, CommandLine.IExitCodeGenerator 
     @CommandLine.Option(names = {"--failOnNewVariants"}, negatable = true, defaultValue = "false", fallbackValue = "true",
             description = "Also exit with code 1 on new server messages inside occurrences the baseline already had. Default: @|bold,underline ${DEFAULT-VALUE}|@")
     boolean failOnNewVariants;
+
+    @CommandLine.Option(names = {"-v", "--verbose"},
+            description = "Show full per-occurrence details, coverage explanations, and unchanged count changes.")
+    boolean verbose;
 
     @CommandLine.Option(names = {"-j", "--json"},
             description = "Output the comparison result as JSON.")
@@ -123,7 +129,7 @@ public class CompareCommand implements Runnable, CommandLine.IExitCodeGenerator 
             } else if (markdown) {
                 logger.noFormat(renderedMarkdown);
             } else {
-                BaselineComparisonEngine.renderToConsole(logger, lastResult, reports);
+                BaselineComparisonEngine.renderToConsole(logger, lastResult, reports, verbose);
             }
         }
     }

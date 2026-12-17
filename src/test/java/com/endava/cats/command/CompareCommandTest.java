@@ -36,7 +36,7 @@ class CompareCommandTest {
     Path directory;
 
     @Test
-    void shouldPrintEveryStateAndCountChangesPerOccurrence() throws Exception {
+    void shouldPrintSummaryByDefaultAndFullDetailsWhenVerboseIsEnabled() throws Exception {
         Problem a = problem("a", ProblemKind.STATUS_CODE, 2);
         Problem b = problem("b", ProblemKind.STATUS_CODE, 1);
         Problem c = problem("c", ProblemKind.ACCEPTED_REQUEST, 1).toBuilder()
@@ -44,31 +44,50 @@ class CompareCommandTest {
         Problem d = problem("d", ProblemKind.SERVER_ERROR, 1).toBuilder().occurrences(List.of(new Problem.Occurrence(
                 "GET /orders", List.of(), List.of("Test 4"), List.of(500), List.of("Absent")))).build();
         CompareCommand command = command(report(a, b), report(problem("a", ProblemKind.STATUS_CODE, 4), c, d));
-        List<String> lines = new ArrayList<>();
-        PrettyLogger logger = new PrettyLogger() {
-            @Override
-            protected void log(PrettyLevel level, String message, Object... params) {
-                lines.add(ConsoleUtils.stripAnsi(MessageFormatter.arrayFormat(message, params).getMessage()));
-            }
-        };
-        ReflectionTestUtils.setField(command, "logger", logger);
+        List<String> summaryLines = new ArrayList<>();
+        PrettyLogger summaryLogger = capturingLogger(summaryLines);
+        ReflectionTestUtils.setField(command, "logger", summaryLogger);
         command.run();
         Assertions.assertThat(command.getExitCode()).isEqualTo(1);
-        Assertions.assertThat(lines)
+        Assertions.assertThat(summaryLines)
                 .contains("New (1)", "Fixed (1)", "Not comparable (1)",
-                        "Unchanged · test counts changed (1 total) (1)",
                         "1 new · 1 fixed · 1 unchanged · 1 not comparable",
                         "  ✖ [ERROR] POST /orders [body.note]  c",
                         "    baseline 0 tests · target 1 test",
                         "  ✔ [ERROR] POST /orders  b",
                         "    baseline 1 test · target 0 tests",
+                        "  ? [ERROR] GET /orders  d",
+                        "    baseline not observed · target 1 test · operation not run (Absent)",
+                        "Why not comparable: 1 operation not run.",
+                        "✖ New regressions detected.",
+                        "Use cats compare -v for full per-occurrence details.")
+                .doesNotContain("Unchanged · test counts changed (1 total) (1)");
+
+        List<String> verboseLines = new ArrayList<>();
+        PrettyLogger verboseLogger = capturingLogger(verboseLines);
+        ReflectionTestUtils.setField(command, "logger", verboseLogger);
+        command.verbose = true;
+        command.run();
+        Assertions.assertThat(command.getExitCode()).isEqualTo(1);
+        Assertions.assertThat(verboseLines)
+                .contains("Unchanged · test counts changed (1 total) (1)",
                         "  ✖ [ERROR] POST /orders  a",
                         "    baseline 2 tests · target 4 tests",
-                        "  ? [ERROR] GET /orders  d",
-                        "    baseline not observed · target 1 test",
-                        "    Coverage: the baseline did not test this operation.",
-                        "Why not comparable: 1 operation not run.",
-                        "✖ New regressions detected.");
+                        "    Coverage: the baseline did not test this operation.")
+                .doesNotContain("Use cats compare -v for full per-occurrence details.");
+
+        CompareCommand parsed = new CompareCommand();
+        new CommandLine(parsed).parseArgs("--baseline", "a.json", "--target", "b.json", "-v");
+        Assertions.assertThat(parsed.verbose).isTrue();
+    }
+
+    private static PrettyLogger capturingLogger(List<String> lines) {
+        return new PrettyLogger() {
+            @Override
+            protected void log(PrettyLevel level, String message, Object... params) {
+                lines.add(ConsoleUtils.stripAnsi(MessageFormatter.arrayFormat(message, params).getMessage()));
+            }
+        };
     }
 
     @Test

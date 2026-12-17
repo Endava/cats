@@ -2,6 +2,7 @@ package com.endava.cats.report;
 
 import com.endava.cats.command.model.ComparisonResult;
 import com.endava.cats.logging.PrettyLogger;
+import com.endava.cats.report.ComparisonRunSummary.ScopeOverlap;
 import com.endava.cats.report.problem.OccurrenceDelta;
 import com.endava.cats.report.problem.OccurrenceDelta.NotComparableReason;
 import com.endava.cats.report.problem.OccurrenceDelta.State;
@@ -9,34 +10,69 @@ import com.endava.cats.util.AnsiUtils;
 import com.endava.cats.util.ConsoleUtils;
 import org.fusesource.jansi.Ansi;
 
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
-/** Presents occurrence changes without confusing missing coverage with a verified fix or a clean target run. */
+/** Presents occurrence changes as a concise summary by default, or per-occurrence details when verbose. */
 final class ComparisonConsoleRenderer {
+    static final int SUMMARY_NOT_COMPARABLE_LIMIT = 10;
+    private static final int FIELD_PREVIEW_LIMIT = 2;
+
     private ComparisonConsoleRenderer() {
     }
 
     static void render(PrettyLogger logger, ComparisonResult result, BaselineComparisonEngine.Reports reports) {
-        new Context(logger, result, reports).render();
+        render(logger, result, reports, false);
     }
 
-    private record Context(PrettyLogger logger, ComparisonResult result, BaselineComparisonEngine.Reports reports) {
+    static void render(PrettyLogger logger, ComparisonResult result, BaselineComparisonEngine.Reports reports, boolean verbose) {
+        new Context(logger, result, reports, verbose).render();
+    }
+
+    private record Context(PrettyLogger logger, ComparisonResult result, BaselineComparisonEngine.Reports reports, boolean verbose) {
         void render() {
-            logger.noFormat("{}  {}", AnsiUtils.dim("Baseline"), result.baseline());
-            logger.noFormat("{}    {}", AnsiUtils.dim("Target"), result.target());
+            renderHeader();
             logger.noFormat("");
             logger.noFormat(formatOverview());
-            renderSection("New", result.newOccurrences());
-            renderSection("New variants of unchanged occurrences", result.newVariants());
-            renderSection("Escalated from warning to error", result.escalatedOccurrences());
-            renderSection("Fixed", result.fixedOccurrences());
-            renderSection("Not comparable", result.notComparable());
-            renderCountChanges();
+            renderSection("New", result.newOccurrences(), 0);
+            renderSection("New variants of unchanged occurrences", result.newVariants(), 0);
+            renderSection("Escalated from warning to error", result.escalatedOccurrences(), 0);
+            renderSection("Fixed", result.fixedOccurrences(), 0);
+            renderSection("Not comparable", result.notComparable(), verbose ? 0 : SUMMARY_NOT_COMPARABLE_LIMIT);
+            if (verbose) {
+                renderCountChanges();
+            }
             renderVerdict();
+        }
+
+        private void renderHeader() {
+            ComparisonRunSummary baselineSummary = reports == null ? ComparisonRunSummary.EMPTY : ComparisonRunSummary.from(reports.baseline());
+            ComparisonRunSummary targetSummary = reports == null ? ComparisonRunSummary.EMPTY : ComparisonRunSummary.from(reports.target());
+            logger.noFormat("{}  {}{}", AnsiUtils.dim("Baseline"), result.baseline(), formatRunSuffix(baselineSummary));
+            logger.noFormat("{}    {}{}", AnsiUtils.dim("Target"), result.target(), formatRunSuffix(targetSummary));
+            renderScopeLine(ScopeOverlap.of(baselineSummary, targetSummary));
+        }
+
+        private static String formatRunSuffix(ComparisonRunSummary summary) {
+            return summary.hasMetadata()
+                    ? "  " + AnsiUtils.dim("(" + summary.formatParts(ConsoleUtils.dotSeparator()) + ")")
+                    : "";
+        }
+
+        private void renderScopeLine(ScopeOverlap scope) {
+            if (scope.mismatch()) {
+                logger.noFormat("{}     {}", AnsiUtils.dim("Scope"),
+                        AnsiUtils.boldColor("⚠ " + scope.describe(ConsoleUtils.dotSeparator()), Ansi.Color.YELLOW));
+            } else if (verbose && scope.hasFuzzers()) {
+                logger.noFormat("{}     {}", AnsiUtils.dim("Scope"), AnsiUtils.dim(scope.describe(ConsoleUtils.dotSeparator())));
+            }
         }
 
         private String formatOverview() {
@@ -62,33 +98,79 @@ final class ComparisonConsoleRenderer {
             return count == 0 ? "" : ConsoleUtils.dotSeparator() + AnsiUtils.boldColor(count + " " + noun, color);
         }
 
-        private void renderSection(String name, List<OccurrenceDelta> deltas) {
+        private void renderSection(String name, List<OccurrenceDelta> deltas, int groupLimit) {
             if (deltas.isEmpty()) {
                 return;
             }
+            if (verbose) {
+                renderVerboseSection(name, deltas);
+                return;
+            }
+            renderSummarySection(name, deltas, groupLimit);
+        }
+
+        private void renderVerboseSection(String name, List<OccurrenceDelta> deltas) {
             logger.noFormat("");
             logger.noFormat("{} {}", AnsiUtils.bold(name), AnsiUtils.dim("(" + deltas.size() + ")"));
             deltas.forEach(this::renderOccurrence);
         }
 
-        private void renderCountChanges() {
-            List<OccurrenceDelta> changed = result.unchangedOccurrences().stream()
-                    .filter(delta -> delta.baselineTests() != delta.targetTests()).toList();
-            if (!changed.isEmpty()) {
-                renderSection("Unchanged · test counts changed (%d total)".formatted(result.unchangedOccurrences().size()), changed);
+        private void renderSummarySection(String name, List<OccurrenceDelta> deltas, int groupLimit) {
+            List<DeltaGroup> groups = groupDeltas(deltas, groupLimit > 0);
+            logger.noFormat("");
+            logger.noFormat("{} {}", AnsiUtils.bold(name), AnsiUtils.dim(formatSectionCount(deltas.size(), groups.size())));
+            int shown = groupLimit > 0 ? Math.min(groupLimit, groups.size()) : groups.size();
+            groups.subList(0, shown).forEach(this::renderGroup);
+            if (shown < groups.size()) {
+                int omittedGroups = groups.size() - shown;
+                int omittedItems = groups.subList(shown, groups.size()).stream().mapToInt(DeltaGroup::size).sum();
+                logger.noFormat("  {}", AnsiUtils.dim("... and %s (%s omitted)"
+                        .formatted(ConsoleUtils.pluralize(omittedGroups, "more group"), ConsoleUtils.pluralize(omittedItems, "occurrence"))));
             }
+        }
+
+        private static String formatSectionCount(int totalItems, int groupCount) {
+            return groupCount < totalItems
+                    ? "(%s in %s)".formatted(ConsoleUtils.pluralize(totalItems, "occurrence"), ConsoleUtils.pluralize(groupCount, "group"))
+                    : "(" + totalItems + ")";
+        }
+
+        private void renderCountChanges() {
+            List<OccurrenceDelta> changed = changedUnchanged();
+            if (!changed.isEmpty()) {
+                renderVerboseSection("Unchanged · test counts changed (%d total)".formatted(result.unchangedOccurrences().size()), changed);
+            }
+        }
+
+        private List<OccurrenceDelta> changedUnchanged() {
+            return result.unchangedOccurrences().stream()
+                    .filter(delta -> delta.baselineTests() != delta.targetTests()).toList();
+        }
+
+        private void renderGroup(DeltaGroup group) {
+            OccurrenceDelta first = group.representative();
+            String level = Optional.ofNullable(first.level()).orElse("unknown").toUpperCase(Locale.ROOT);
+            String badge = formatBadge(first.state(), level);
+            String fieldBadge = group.fieldBadge();
+            String sep = ConsoleUtils.dotSeparator();
+            logger.noFormat("  {} {}{}  {}", badge, AnsiUtils.bold(first.operation()), fieldBadge, AnsiUtils.dim(first.problemId()));
+            logger.noFormat("    {}", first.title());
+            String counts = "%s %s%s%s %s".formatted(
+                    AnsiUtils.dim("baseline"), testCount(first.state(), group.baselineTests()), sep,
+                    AnsiUtils.dim("target"), testCount(first.state(), group.targetTests()));
+            logger.noFormat("    {}{}", counts, group.summaryDetail(sep));
         }
 
         private void renderOccurrence(OccurrenceDelta delta) {
             String level = Optional.ofNullable(delta.level()).orElse("unknown").toUpperCase(Locale.ROOT);
-            String badge = formatBadge(delta, level);
+            String badge = formatBadge(delta.state(), level);
             String field = delta.field().isEmpty() ? "" : " " + AnsiUtils.dim("[" + delta.field() + "]");
             String sep = ConsoleUtils.dotSeparator();
             logger.noFormat("  {} {}{}  {}", badge, AnsiUtils.bold(delta.operation()), field, AnsiUtils.dim(delta.problemId()));
             logger.noFormat("    {}", delta.title());
             logger.noFormat("    {} {}{}{} {}",
-                    AnsiUtils.dim("baseline"), testCount(delta, true), sep,
-                    AnsiUtils.dim("target"), testCount(delta, false));
+                    AnsiUtils.dim("baseline"), testCount(delta.state(), delta.baselineTests()), sep,
+                    AnsiUtils.dim("target"), testCount(delta.state(), delta.targetTests()));
             if (delta.state() == State.NOT_COMPARABLE) {
                 logger.noFormat("    {}", AnsiUtils.dim("Coverage: " + notComparableExplanation(delta) + "."));
             }
@@ -101,11 +183,11 @@ final class ComparisonConsoleRenderer {
                     .orElse("the %s has no equivalent test of %s".formatted(side, fuzzers));
         }
 
-        private static String formatBadge(OccurrenceDelta delta, String level) {
-            if (delta.state() == State.FIXED) {
+        private static String formatBadge(State state, String level) {
+            if (state == State.FIXED) {
                 return AnsiUtils.green("✔ [" + level + "]");
             }
-            if (delta.state() == State.NOT_COMPARABLE) {
+            if (state == State.NOT_COMPARABLE) {
                 return AnsiUtils.dim("? [" + level + "]");
             }
             return "ERROR".equals(level)
@@ -123,13 +205,28 @@ final class ComparisonConsoleRenderer {
                 logger.noFormat(AnsiUtils.dim("New variants do not fail this comparison unless --failOnNewVariants is enabled."));
             }
             renderNotComparableNote();
-            if (reports != null) {
+            renderTargetFindings();
+            if (!verbose && hasOmittedDetails()) {
+                logger.noFormat(AnsiUtils.dim("Use cats compare -v for full per-occurrence details."));
+            }
+        }
+
+        private void renderTargetFindings() {
+            if (reports != null && reports.target() != null) {
                 long targetErrors = reports.target().getErrors();
                 long targetWarnings = reports.target().getWarnings();
-                String errText = targetErrors > 0 ? AnsiUtils.boldRed(count(targetErrors, "error")) : AnsiUtils.dim("0 errors");
-                String warnText = targetWarnings > 0 ? AnsiUtils.boldColor(count(targetWarnings, "warning"), Ansi.Color.YELLOW) : AnsiUtils.dim("0 warnings");
+                String errText = targetErrors > 0 ? AnsiUtils.boldRed(ConsoleUtils.pluralize(targetErrors, "error")) : AnsiUtils.dim("0 errors");
+                String warnText = targetWarnings > 0 ? AnsiUtils.boldColor(ConsoleUtils.pluralize(targetWarnings, "warning"), Ansi.Color.YELLOW) : AnsiUtils.dim("0 warnings");
                 logger.noFormat("{}  {}{}{}", AnsiUtils.dim("Target findings"), errText, ConsoleUtils.dotSeparator(), warnText);
             }
+        }
+
+        private boolean hasOmittedDetails() {
+            if (!result.notComparable().isEmpty() || !changedUnchanged().isEmpty()) {
+                return true;
+            }
+            return Stream.of(result.newOccurrences(), result.newVariants(), result.escalatedOccurrences(), result.fixedOccurrences())
+                    .anyMatch(section -> groupDeltas(section, false).size() < section.size());
         }
 
         // Occurrences that could not be assessed must never read as a clean pass.
@@ -140,7 +237,7 @@ final class ComparisonConsoleRenderer {
             int notComparable = result.notComparable().size();
             return notComparable == 0 ? AnsiUtils.boldGreen("✔ No new regressions detected.")
                     : AnsiUtils.boldColor("⚠ No new regressions among comparable occurrences; %s could not be assessed."
-                    .formatted(count(notComparable, "occurrence")), Ansi.Color.YELLOW);
+                    .formatted(ConsoleUtils.pluralize(notComparable, "occurrence")), Ansi.Color.YELLOW);
         }
 
         private void renderNotComparableNote() {
@@ -159,19 +256,97 @@ final class ComparisonConsoleRenderer {
         }
 
         private void renderFilteringNote() {
-            if (reports != null && (reports.baseline().getSkippedFromReporting() > 0 || reports.target().getSkippedFromReporting() > 0)) {
+            if (reports != null && reports.baseline() != null && reports.target() != null
+                    && (reports.baseline().getSkippedFromReporting() > 0 || reports.target().getSkippedFromReporting() > 0)) {
                 logger.noFormat(AnsiUtils.dim("Reporting filters omitted results: baseline %d, target %d. Coverage uses saved tests."
                         .formatted(reports.baseline().getSkippedFromReporting(), reports.target().getSkippedFromReporting())));
             }
         }
 
-        private static String testCount(OccurrenceDelta delta, boolean baseline) {
-            int tests = baseline ? delta.baselineTests() : delta.targetTests();
-            return delta.state() == State.NOT_COMPARABLE && tests == 0 ? "not observed" : count(tests, "test");
+        private static String testCount(State state, int tests) {
+            return state == State.NOT_COMPARABLE && tests == 0 ? "not observed" : ConsoleUtils.pluralize(tests, "test");
+        }
+    }
+
+    private static List<DeltaGroup> groupDeltas(List<OccurrenceDelta> deltas, boolean includeReasonAndRank) {
+        Map<GroupKey, List<OccurrenceDelta>> grouped = deltas.stream()
+                .collect(Collectors.groupingBy(
+                        delta -> GroupKey.of(delta, includeReasonAndRank),
+                        LinkedHashMap::new,
+                        Collectors.toList()));
+        List<DeltaGroup> result = grouped.values().stream().map(DeltaGroup::new).toList();
+        if (!includeReasonAndRank) {
+            return result;
+        }
+        return result.stream()
+                .sorted(Comparator.comparing((DeltaGroup g) -> g.representative().isError()).reversed()
+                        .thenComparing(Comparator.comparingInt(DeltaGroup::maxTests).reversed()))
+                .toList();
+    }
+
+    private record GroupKey(String operation, String problemId, String level, String title,
+                            NotComparableReason reason, List<String> fuzzers, boolean missingBaseline) {
+        static GroupKey of(OccurrenceDelta delta, boolean includeReason) {
+            return new GroupKey(delta.operation(), delta.problemId(), delta.level(), delta.title(),
+                    includeReason ? delta.reason() : null,
+                    includeReason ? delta.fuzzers() : List.of(),
+                    includeReason && delta.baselineTests() == 0);
+        }
+    }
+
+    private record DeltaGroup(List<OccurrenceDelta> items) {
+        OccurrenceDelta representative() {
+            return items.getFirst();
         }
 
-        private static String count(long value, String noun) {
-            return "%s %s%s".formatted(ConsoleUtils.formatNumber(value), noun, value == 1 ? "" : "s");
+        int size() {
+            return items.size();
+        }
+
+        int baselineTests() {
+            return items.stream().mapToInt(OccurrenceDelta::baselineTests).sum();
+        }
+
+        int targetTests() {
+            return items.stream().mapToInt(OccurrenceDelta::targetTests).sum();
+        }
+
+        int maxTests() {
+            return Math.max(baselineTests(), targetTests());
+        }
+
+        List<String> distinctFields() {
+            return items.stream().map(OccurrenceDelta::field).filter(Predicate.not(String::isEmpty)).distinct().toList();
+        }
+
+        String fieldBadge() {
+            List<String> fields = distinctFields();
+            if (fields.size() > 1) {
+                return " " + AnsiUtils.dim("[" + ConsoleUtils.pluralize(fields.size(), "field") + "]");
+            }
+            if (fields.size() == 1) {
+                return " " + AnsiUtils.dim("[" + fields.getFirst() + "]");
+            }
+            return items.size() > 1 ? " " + AnsiUtils.dim("[" + ConsoleUtils.pluralize(items.size(), "occurrence") + "]") : "";
+        }
+
+        String summaryDetail(String sep) {
+            OccurrenceDelta first = representative();
+            if (first.state() == State.NOT_COMPARABLE) {
+                return sep + AnsiUtils.dim(compactReason(first));
+            }
+            List<String> fields = distinctFields();
+            if (fields.size() <= 1) {
+                return "";
+            }
+            String preview = fields.stream().limit(FIELD_PREVIEW_LIMIT).collect(Collectors.joining(", "));
+            String tail = fields.size() > FIELD_PREVIEW_LIMIT ? ", +%d more".formatted(fields.size() - FIELD_PREVIEW_LIMIT) : "";
+            return "  " + AnsiUtils.dim("(" + preview + tail + ")");
+        }
+
+        private static String compactReason(OccurrenceDelta delta) {
+            String reason = Optional.ofNullable(delta.reason()).map(NotComparableReason::label).orElse("no equivalent test");
+            return delta.fuzzers().isEmpty() ? reason : "%s (%s)".formatted(reason, String.join(", ", delta.fuzzers()));
         }
     }
 }

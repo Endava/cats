@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.stream.IntStream;
 
 import static com.endava.cats.report.ComparisonFixtures.problem;
+import static com.endava.cats.report.ComparisonFixtures.ran;
 import static com.endava.cats.report.ComparisonFixtures.report;
 
 @QuarkusTest
@@ -42,52 +43,127 @@ class ComparisonConsoleRendererTest {
     }
 
     @Test
-    void shouldDistinguishTheChangedCountsFromTheTotalUnchangedOccurrences() {
-        CapturingLogger logger = new CapturingLogger();
+    void shouldDistinguishTheChangedCountsFromTheTotalUnchangedOccurrencesInVerboseModeOnly() {
         var unchanged = List.of(delta(State.UNCHANGED, 1, 1), delta(State.UNCHANGED, 2, 4));
+        var comparison = result(List.of(), List.of(), unchanged, List.of());
 
-        ComparisonConsoleRenderer.render(logger, result(List.of(), List.of(), unchanged, List.of()), null);
+        CapturingLogger summaryLogger = new CapturingLogger();
+        ComparisonConsoleRenderer.render(summaryLogger, comparison, null, false);
+        Assertions.assertThat(summaryLogger.plainLines())
+                .doesNotContain("Unchanged · test counts changed (2 total) (1)")
+                .contains("Use cats compare -v for full per-occurrence details.");
 
-        Assertions.assertThat(logger.plainLines())
+        CapturingLogger verboseLogger = new CapturingLogger();
+        ComparisonConsoleRenderer.render(verboseLogger, comparison, null, true);
+        Assertions.assertThat(verboseLogger.plainLines())
                 .contains("Unchanged · test counts changed (2 total) (1)")
-                .contains("    baseline 2 tests · target 4 tests");
+                .contains("    baseline 2 tests · target 4 tests")
+                .doesNotContain("Use cats compare -v for full per-occurrence details.");
     }
 
     @Test
     void shouldExplainMissingSavedCoverageAndKeepRemainingTargetFindingsVisible() {
-        CapturingLogger logger = new CapturingLogger();
         var baseline = report(problem("p", ProblemKind.STATUS_CODE, 4));
         var target = CatsTestReport.builder().problems(List.of()).errors(4).warnings(346).skippedFromReporting(19_647).build();
         var reports = new BaselineComparisonEngine.Reports("baseline", "target", baseline, target);
+        var comparison = result(List.of(), List.of(), List.of(),
+                List.of(incomparable(4, 0, NotComparableReason.DIFFERENT_REQUEST)));
 
-        ComparisonConsoleRenderer.render(logger, result(List.of(), List.of(), List.of(),
-                List.of(incomparable(4, 0, NotComparableReason.DIFFERENT_REQUEST))), reports);
-
-        Assertions.assertThat(logger.plainLines())
-                .contains("    baseline 4 tests · target not observed")
-                .contains("    Coverage: the target ran the same scenario of RemoveFields with a different request; confirming this difference needs the same request.")
+        CapturingLogger summaryLogger = new CapturingLogger();
+        ComparisonConsoleRenderer.render(summaryLogger, comparison, reports, false);
+        Assertions.assertThat(summaryLogger.plainLines())
+                .contains("    baseline 4 tests · target not observed · different request (RemoveFields)")
                 .contains("Why not comparable: 1 different request.")
                 .contains("Fixes and new transport failures need the same request in both runs; the same --seed for both runs makes that likelier.")
                 .contains("Reporting filters omitted results: baseline 0, target 19647. Coverage uses saved tests.")
                 .contains("Target findings  4 errors · 346 warnings")
                 .contains("⚠ No new regressions among comparable occurrences; 1 occurrence could not be assessed.")
+                .contains("Use cats compare -v for full per-occurrence details.")
                 .doesNotContain("✔ No new regressions detected.");
+
+        CapturingLogger verboseLogger = new CapturingLogger();
+        ComparisonConsoleRenderer.render(verboseLogger, comparison, reports, true);
+        Assertions.assertThat(verboseLogger.plainLines())
+                .contains("    baseline 4 tests · target not observed")
+                .contains("    Coverage: the target ran the same scenario of RemoveFields with a different request; confirming this difference needs the same request.")
+                .doesNotContain("Use cats compare -v for full per-occurrence details.");
     }
 
     @Test
     void shouldExplainCoverageWithoutReportMetadataForTheRuntimeBaselineGate() {
-        CapturingLogger logger = new CapturingLogger();
         var incomparable = List.of(incomparable(1, 0, NotComparableReason.SCENARIO_NOT_RUN), incomparable(0, 2, NotComparableReason.PRECONDITION_NOT_MET),
                 incomparable(0, 1, NotComparableReason.PRECONDITION_NOT_MET));
+        var comparison = result(List.of(), List.of(), List.of(), incomparable);
 
-        BaselineComparisonEngine.renderToConsole(logger, result(List.of(), List.of(), List.of(), incomparable));
-
-        Assertions.assertThat(logger.plainLines())
-                .contains("    Coverage: the target ran RemoveFields on this operation, but not the same scenario.")
-                .contains("    Coverage: the baseline ran the same scenario of RemoveFields, but it was blocked before reaching the endpoint logic (404/401/403/429/503/9xx).")
+        CapturingLogger summaryLogger = new CapturingLogger();
+        BaselineComparisonEngine.renderToConsole(summaryLogger, comparison);
+        Assertions.assertThat(summaryLogger.plainLines())
+                .contains("Not comparable (3 occurrences in 2 groups)")
+                .contains("    baseline not observed · target 3 tests · precondition not met (RemoveFields)")
+                .contains("    baseline 1 test · target not observed · scenario not run (RemoveFields)")
                 .contains("⚠ No new regressions among comparable occurrences; 3 occurrences could not be assessed.")
                 .contains("Why not comparable: 1 scenario not run · 2 precondition not met.")
                 .noneMatch(line -> line.contains("--seed"));
+
+        CapturingLogger verboseLogger = new CapturingLogger();
+        BaselineComparisonEngine.renderToConsole(verboseLogger, comparison, null, true);
+        Assertions.assertThat(verboseLogger.plainLines())
+                .contains("    Coverage: the target ran RemoveFields on this operation, but not the same scenario.")
+                .contains("    Coverage: the baseline ran the same scenario of RemoveFields, but it was blocked before reaching the endpoint logic (404/401/403/429/503/9xx).");
+    }
+
+    @Test
+    void shouldRenderRunScopeMetadataGroupMultiFieldOccurrencesAndCapNotComparableInSummaryMode() {
+        var baseline = CatsTestReport.builder()
+                .profile("quick")
+                .totalTestsExecuted(1_031)
+                .errors(3)
+                .warnings(0)
+                .problems(List.of())
+                .testCases(List.of(ran("HappyPath"), ran("RemoveFields")))
+                .build();
+        var target = CatsTestReport.builder()
+                .profile("ci")
+                .totalTestsExecuted(9_533)
+                .errors(284)
+                .warnings(263)
+                .problems(List.of())
+                .testCases(List.of(ran("HappyPath"), ran("NumericValuesInStringFields"), ran("XssInjectionInStringFields")))
+                .build();
+        var reports = new BaselineComparisonEngine.Reports("baseline", "target", baseline, target);
+
+        List<OccurrenceDelta> newFields = List.of(
+                new OccurrenceDelta(State.NEW, "n1", ProblemKind.ACCEPTED_REQUEST, "error", "Numeric accepted", "POST /tokens", "body.label", List.of(201), 0, 10, null),
+                new OccurrenceDelta(State.NEW, "n1", ProblemKind.ACCEPTED_REQUEST, "error", "Numeric accepted", "POST /tokens", "body.firstName", List.of(201), 0, 6, null),
+                new OccurrenceDelta(State.NEW, "n1", ProblemKind.ACCEPTED_REQUEST, "error", "Numeric accepted", "POST /tokens", "body.lastName", List.of(201), 0, 4, null));
+        List<OccurrenceDelta> manyNotComparable = IntStream.range(0, 12)
+                .mapToObj(i -> new OccurrenceDelta(State.NOT_COMPARABLE, "nc" + i, ProblemKind.ACCEPTED_REQUEST, "warn",
+                        "XSS accepted", "POST /ep/" + i, "body.f", List.of(201), 0, i + 1, null,
+                        List.of("XssInjectionInStringFields"), NotComparableReason.FUZZER_NOT_RUN))
+                .toList();
+        var comparison = result(newFields, List.of(), List.of(), manyNotComparable);
+
+        CapturingLogger summaryLogger = new CapturingLogger();
+        ComparisonConsoleRenderer.render(summaryLogger, comparison, reports, false);
+        Assertions.assertThat(summaryLogger.plainLines())
+                .contains("Baseline  baseline  (profile: quick · 1,031 tests · 2 fuzzers · 3 errors · 0 warnings)")
+                .contains("Target    target  (profile: ci · 9,533 tests · 3 fuzzers · 284 errors · 263 warnings)")
+                .contains("Scope     ⚠ 1 fuzzer in common · 1 only in baseline · 2 only in target · profiles quick vs ci")
+                .contains("New (3 occurrences in 1 group)")
+                .contains("  ✖ [ERROR] POST /tokens [3 fields]  n1")
+                .contains("    baseline 0 tests · target 20 tests  (body.label, body.firstName, +1 more)")
+                .contains("  ... and 2 more groups (2 occurrences omitted)")
+                .contains("Use cats compare -v for full per-occurrence details.");
+
+        CapturingLogger verboseLogger = new CapturingLogger();
+        ComparisonConsoleRenderer.render(verboseLogger, comparison, reports, true);
+        Assertions.assertThat(verboseLogger.plainLines())
+                .contains("New (3)")
+                .contains("  ✖ [ERROR] POST /tokens [body.label]  n1")
+                .contains("  ✖ [ERROR] POST /tokens [body.lastName]  n1")
+                .contains("Not comparable (12)")
+                .noneMatch(line -> line.contains("omitted"))
+                .doesNotContain("Use cats compare -v for full per-occurrence details.");
     }
 
     @Test
@@ -119,13 +195,17 @@ class ComparisonConsoleRendererTest {
 
     @Test
     void shouldExplainCoverageWithTheFuzzersOfTheComparedMessageVariant() {
-        CapturingLogger logger = new CapturingLogger();
         var variant = new OccurrenceDelta(State.NOT_COMPARABLE, "p", ProblemKind.SERVER_ERROR, "error", "backend ledger failed", "POST /orders", "",
                 List.of(500), 0, 1, null, List.of("Other"));
+        var comparison = result(List.of(), List.of(), List.of(), List.of(variant));
 
-        BaselineComparisonEngine.renderToConsole(logger, result(List.of(), List.of(), List.of(), List.of(variant)));
+        CapturingLogger summaryLogger = new CapturingLogger();
+        BaselineComparisonEngine.renderToConsole(summaryLogger, comparison);
+        Assertions.assertThat(summaryLogger.plainLines()).contains("    baseline not observed · target 1 test · no equivalent test (Other)");
 
-        Assertions.assertThat(logger.plainLines()).contains("    Coverage: the baseline has no equivalent test of Other.");
+        CapturingLogger verboseLogger = new CapturingLogger();
+        BaselineComparisonEngine.renderToConsole(verboseLogger, comparison, null, true);
+        Assertions.assertThat(verboseLogger.plainLines()).contains("    Coverage: the baseline has no equivalent test of Other.");
     }
 
     @Test

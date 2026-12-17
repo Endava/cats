@@ -16,6 +16,7 @@ import com.endava.cats.http.HttpMethod;
 import com.endava.cats.http.ResponseCodeFamily;
 import com.endava.cats.http.ResponseCodeFamilyDynamic;
 import com.endava.cats.http.ResponseCodeFamilyPredefined;
+import com.endava.cats.model.CatsConfiguration;
 import com.endava.cats.model.CatsRequest;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.CatsResultFactory;
@@ -1024,11 +1025,24 @@ public class TestCaseListener {
     private CatsTestReport currentReport(List<Problem> problems, ExecutionSummary totals) {
         List<String> contractOps = TestCaseExporter.contractOperations(globalContext.getOpenAPI());
         CatsTestReport.CatsTestReportBuilder report = CatsTestReport.builder().problemKeyVersion(Problem.KEY_VERSION)
+                .profile(resolveProfile())
                 .problems(problems).testCases(testCaseSummaryDetails).addedOperations(addedOperations)
                 .contractOperations(contractOps.isEmpty() ? null : contractOps);
         Optional.ofNullable(totals).ifPresent(summary -> report.errors(summary.errors()).warnings(summary.warnings())
+                .reportedResults(summary.reportedResults()).totalTestsExecuted(summary.totalTestsExecuted())
                 .skippedFromReporting(summary.skippedFromReporting()));
         return report.build();
+    }
+
+    private String resolveProfile() {
+        CatsConfiguration config = globalContext.getCatsConfiguration();
+        if (config != null && config.profile() != null && !config.profile().isBlank()) {
+            return config.profile();
+        }
+        if (filterArguments != null && filterArguments.getProfile() != null && !filterArguments.getProfile().isBlank()) {
+            return filterArguments.getProfile();
+        }
+        return null;
     }
 
     private void writeRecordedErrorsIfPresent() {

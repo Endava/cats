@@ -283,11 +283,15 @@ public final class BaselineComparisonEngine {
     }
 
     public static void renderToConsole(PrettyLogger logger, ComparisonResult result) {
-        ComparisonConsoleRenderer.render(logger, result, null);
+        ComparisonConsoleRenderer.render(logger, result, null, false);
     }
 
     public static void renderToConsole(PrettyLogger logger, ComparisonResult result, Reports reports) {
-        ComparisonConsoleRenderer.render(logger, result, reports);
+        ComparisonConsoleRenderer.render(logger, result, reports, false);
+    }
+
+    public static void renderToConsole(PrettyLogger logger, ComparisonResult result, Reports reports, boolean verbose) {
+        ComparisonConsoleRenderer.render(logger, result, reports, verbose);
     }
 
     public static String renderToMarkdown(ComparisonResult result, Reports reports) {

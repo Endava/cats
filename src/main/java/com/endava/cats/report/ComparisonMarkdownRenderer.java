@@ -1,6 +1,7 @@
 package com.endava.cats.report;
 
 import com.endava.cats.command.model.ComparisonResult;
+import com.endava.cats.report.ComparisonRunSummary.ScopeOverlap;
 import com.endava.cats.report.problem.OccurrenceDelta;
 import com.endava.cats.report.problem.OccurrenceDelta.NotComparableReason;
 
@@ -29,7 +30,7 @@ public final class ComparisonMarkdownRenderer {
 
     public static String render(ComparisonResult result, BaselineComparisonEngine.Reports reports) {
         StringBuilder md = new StringBuilder();
-        appendHeader(md, result);
+        appendHeader(md, result, reports);
         appendSummaryTable(md, result);
         appendProblemTable(md, "Top New Problems", "new problem", result.newOccurrences());
         if (result.newVariantsGate()) {
@@ -40,12 +41,23 @@ public final class ComparisonMarkdownRenderer {
         return enforceByteCap(md.toString());
     }
 
-    private static void appendHeader(StringBuilder md, ComparisonResult result) {
+    private static void appendHeader(StringBuilder md, ComparisonResult result, BaselineComparisonEngine.Reports reports) {
         String verdict = verdict(result);
+        ComparisonRunSummary baselineSummary = reports == null ? ComparisonRunSummary.EMPTY : ComparisonRunSummary.from(reports.baseline());
+        ComparisonRunSummary targetSummary = reports == null ? ComparisonRunSummary.EMPTY : ComparisonRunSummary.from(reports.target());
+        ScopeOverlap scope = ScopeOverlap.of(baselineSummary, targetSummary);
         md.append("## CATS Regression Comparison\n\n")
                 .append("Status: ").append(verdict).append("\n\n")
-                .append("- **Baseline:** `").append(escapeCode(result.baseline())).append("`\n")
-                .append("- **Target:** `").append(escapeCode(result.target())).append("`\n\n");
+                .append("- **Baseline:** `").append(escapeCode(result.baseline())).append("`").append(runMeta(baselineSummary)).append("\n")
+                .append("- **Target:** `").append(escapeCode(result.target())).append("`").append(runMeta(targetSummary)).append("\n");
+        if (scope.mismatch()) {
+            md.append("- **Scope:** ").append(scope.describe(" · ")).append("\n");
+        }
+        md.append("\n");
+    }
+
+    private static String runMeta(ComparisonRunSummary summary) {
+        return summary.hasMetadata() ? " (" + summary.formatParts(" · ") + ")" : "";
     }
 
     // Occurrences that could not be assessed must never read as a clean pass.

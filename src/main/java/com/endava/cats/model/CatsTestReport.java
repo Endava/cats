@@ -39,6 +39,7 @@ public class CatsTestReport {
     private final long executionTime;
     private final String timestamp;
     private final String catsVersion;
+    private final String profile;
     private final String runStatus;
     private final String runStatusDetails;
     private final boolean qualityGatePassed;

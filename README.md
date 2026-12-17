@@ -162,7 +162,9 @@ cats triage -r cats-report --verify
 Compare two report folders (or their `cats-summary-report.json` files) to gate CI pipelines on newly introduced regressions:
 
 ```shell
-cats compare --baseline baseline-report --target current-report -j
+cats compare --baseline baseline-report --target current-report      # concise summary view
+cats compare --baseline baseline-report --target current-report -v   # full per-occurrence details
+cats compare --baseline baseline-report --target current-report -j   # machine-readable JSON
 ```
 
 Comparison works on stable keys, never on the learned display groups, so the same response gets the same key in every run:
