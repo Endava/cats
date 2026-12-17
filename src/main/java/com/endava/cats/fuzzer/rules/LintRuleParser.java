@@ -167,7 +167,7 @@ public final class LintRuleParser {
         }
         Matcher matcher = REGEX_LITERAL_PREDICATE.matcher(expression);
         while (matcher.find()) {
-            String regex = matcher.group(1) != null ? matcher.group(1) : matcher.group(2);
+            String regex = matcher.group(matcher.start(1) >= 0 ? 1 : 2);
             if (regex != null && !regex.contains("${")) {
                 compileOrThrow(ruleName, regex);
             }

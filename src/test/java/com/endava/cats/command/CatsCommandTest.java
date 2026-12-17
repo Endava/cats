@@ -8,7 +8,10 @@ import com.endava.cats.args.ProcessingArguments;
 import com.endava.cats.args.QualityGateArguments;
 import com.endava.cats.args.ReportingArguments;
 import com.endava.cats.args.util.ProfileLoader;
+import com.endava.cats.auth.wfc.WfcAuthProvider;
 import com.endava.cats.command.model.ConfigOptions;
+import com.endava.cats.config.FingerprintingConfig;
+import com.endava.cats.config.FingerprintingContext;
 import com.endava.cats.context.CatsGlobalContext;
 import com.endava.cats.exception.CatsExecutionCancelledException;
 import com.endava.cats.exception.CatsExecutionLimitReachedException;
@@ -72,6 +75,7 @@ import picocli.CommandLine;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -193,6 +197,71 @@ class CatsCommandTest {
         Assertions.assertThat(command.getExitCode()).isEqualTo(CommandLine.ExitCode.USAGE);
         Mockito.verifyNoInteractions(launcher);
         Mockito.verify(tuiArguments, Mockito.never()).restoreLogDataAfterTui();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true,false", "false,true"})
+    void shouldRejectTuiWhenConsoleOutputIsSuppressed(boolean json, boolean quiet) {
+        CatsCommand command = new CatsCommand();
+        ReportingArguments options = new ReportingArguments();
+        ReflectionTestUtils.setField(options, "tui", true);
+        ReflectionTestUtils.setField(options, "jsonOutput", json);
+        ReflectionTestUtils.setField(options, "quiet", quiet);
+        CatsTuiLauncher launcher = Mockito.mock(CatsTuiLauncher.class);
+        ReflectionTestUtils.setField(command, "reportingArguments", options);
+        ReflectionTestUtils.setField(command, "filterArguments", new FilterArguments());
+        ReflectionTestUtils.setField(command, "tuiLauncher", launcher);
+
+        command.run();
+
+        Assertions.assertThat(command.getExitCode()).isEqualTo(CatsExitCode.USAGE);
+        Mockito.verifyNoInteractions(launcher);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true,true,WFC Auth identities:", "false,true,WFC Auth entries:", "false,false,WFC Auth entry:"})
+    void shouldPrintTheActiveAuthenticationModeWithOtherRunSettings(boolean multi, boolean fallback, String authLabel) {
+        WfcAuthProvider provider = Mockito.mock(WfcAuthProvider.class);
+        Mockito.when(provider.isEnabled()).thenReturn(true);
+        Mockito.when(provider.isMultiIdentityEnabled()).thenReturn(multi);
+        Mockito.when(provider.hasMultipleActiveIdentities()).thenReturn(fallback);
+        Mockito.when(provider.getActiveIdentityNames()).thenReturn(List.of("alice", "bob"));
+        Mockito.when(provider.getPrimaryIdentityName()).thenReturn("alice");
+        Mockito.when(provider.getSelectedAuthenticationName()).thenReturn("alice");
+        PrettyLogger output = Mockito.mock(PrettyLogger.class);
+        OpenAPI spec = new OpenAPI().path("/items", new PathItem().get(new Operation()));
+        ConfigOptions config = new ConfigOptions();
+        config.setResolvedConfigFile(Path.of("cats.yml"));
+        var fingerprinting = new FingerprintingConfig(List.of(), List.of("vendor"), Set.of(), Set.of());
+
+        Object previousLogger = ReflectionTestUtils.getField(catsMain, "logger");
+        Object previousConfig = ReflectionTestUtils.getField(catsMain, "configOptions");
+        WfcAuthProvider previousProvider = catsMain.wfcAuthProvider;
+        Object previousRedirects = ReflectionTestUtils.getField(apiArguments, "maxRedirects");
+        Object previousUnavailableLimit = ReflectionTestUtils.getField(catsMain.stopArguments, "stopAfterConsecutiveUnavailable");
+        try (var _ = FingerprintingContext.use(fingerprinting)) {
+            ReflectionTestUtils.setField(catsMain, "logger", output);
+            ReflectionTestUtils.setField(catsMain, "configOptions", config);
+            ReflectionTestUtils.setField(catsMain, "wfcAuthProvider", provider);
+            ReflectionTestUtils.setField(apiArguments, "maxRedirects", 4);
+            ReflectionTestUtils.setField(catsMain.stopArguments, "stopAfterConsecutiveUnavailable", 0);
+
+            catsMain.printStartupSummary(spec);
+
+            InOrder calls = Mockito.inOrder(output);
+            calls.verify(output).config(Mockito.eq("Follow redirects: {}"), Mockito.contains("same-origin (max 4 hops)"));
+            calls.verify(output).config(Mockito.eq("Config file: {}"), Mockito.contains("cats.yml"));
+            calls.verify(output).config(Mockito.eq("Fingerprinting rules: {}"), Mockito.contains("libraryFrames=1"));
+            calls.verify(output).config(Mockito.eq("WFC Auth file: {}"), Mockito.any());
+            calls.verify(output).config(Mockito.startsWith(authLabel), Mockito.any(Object[].class));
+            calls.verify(output).config(Mockito.eq("Target-unavailable circuit breaker: maxConsecutiveUnavailable={}"), Mockito.contains("0"));
+        } finally {
+            ReflectionTestUtils.setField(catsMain, "logger", previousLogger);
+            ReflectionTestUtils.setField(catsMain, "configOptions", previousConfig);
+            ReflectionTestUtils.setField(catsMain, "wfcAuthProvider", previousProvider);
+            ReflectionTestUtils.setField(apiArguments, "maxRedirects", previousRedirects);
+            ReflectionTestUtils.setField(catsMain.stopArguments, "stopAfterConsecutiveUnavailable", previousUnavailableLimit);
+        }
     }
 
     @Test

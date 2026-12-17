@@ -34,7 +34,7 @@ final class ExecutionInterruptGuard implements AutoCloseable {
     static void run(Runnable command, boolean suppressConsoleNotice) {
         ExecutionCancellation cancellation = new ExecutionCancellation();
         PrintStream notice = suppressConsoleNotice ? null : System.err;
-        try (ExecutionInterruptGuard _ = new ExecutionInterruptGuard(Signal::handle, cancellation,
+        try (var _ = new ExecutionInterruptGuard(Signal::handle, cancellation,
                 notice, () -> Runtime.getRuntime().halt(CatsExitCode.CANCELLED))) {
             cancellation.run(command);
         }

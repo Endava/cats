@@ -239,9 +239,9 @@ final class ComparisonConsoleRenderer {
         // Occurrences that could not be assessed must never read as a clean pass.
         private String verdict() {
             if (result.regression()) {
-                return result.hasConfirmedRegressions()
-                        ? AnsiUtils.boldRed("✖ New regressions detected.")
-                        : AnsiUtils.boldRed("✖ Unassessed target occurrences failed the comparison (--failOnNotComparable).");
+                return AnsiUtils.boldRed(result.hasConfirmedRegressions()
+                        ? "✖ New regressions detected."
+                        : "✖ Unassessed target occurrences failed the comparison (--failOnNotComparable).");
             }
             int notComparable = result.notComparable().size();
             return notComparable == 0 ? AnsiUtils.boldGreen("✔ No new regressions detected.")
@@ -287,25 +287,25 @@ final class ComparisonConsoleRenderer {
             }
         }
 
+        private static List<DeltaGroup> groupDeltas(List<OccurrenceDelta> deltas, boolean includeReasonAndRank) {
+            Map<GroupKey, List<OccurrenceDelta>> grouped = deltas.stream()
+                    .collect(Collectors.groupingBy(
+                            delta -> GroupKey.of(delta, includeReasonAndRank),
+                            LinkedHashMap::new,
+                            Collectors.toList()));
+            List<DeltaGroup> result = grouped.values().stream().map(DeltaGroup::new).toList();
+            if (!includeReasonAndRank) {
+                return result;
+            }
+            return result.stream()
+                    .sorted(Comparator.comparing((DeltaGroup g) -> g.representative().isError()).reversed()
+                            .thenComparing(Comparator.comparingInt(DeltaGroup::maxTests).reversed()))
+                    .toList();
+        }
+
         private static String testCount(State state, int tests) {
             return state == State.NOT_COMPARABLE && tests == 0 ? "not observed" : ConsoleUtils.pluralize(tests, "test");
         }
-    }
-
-    private static List<DeltaGroup> groupDeltas(List<OccurrenceDelta> deltas, boolean includeReasonAndRank) {
-        Map<GroupKey, List<OccurrenceDelta>> grouped = deltas.stream()
-                .collect(Collectors.groupingBy(
-                        delta -> GroupKey.of(delta, includeReasonAndRank),
-                        LinkedHashMap::new,
-                        Collectors.toList()));
-        List<DeltaGroup> result = grouped.values().stream().map(DeltaGroup::new).toList();
-        if (!includeReasonAndRank) {
-            return result;
-        }
-        return result.stream()
-                .sorted(Comparator.comparing((DeltaGroup g) -> g.representative().isError()).reversed()
-                        .thenComparing(Comparator.comparingInt(DeltaGroup::maxTests).reversed()))
-                .toList();
     }
 
     private record GroupKey(String operation, String problemId, String level, String title,

@@ -33,7 +33,7 @@ class ExecutionInterruptGuardTest {
         PrintStream notice = new PrintStream(output, true, StandardCharsets.UTF_8);
         notice.print("Progress");
 
-        try (ExecutionInterruptGuard _ = new ExecutionInterruptGuard(
+        try (var _ = new ExecutionInterruptGuard(
                 (_, handler) -> active.getAndSet(handler), cancellation,
                 notice, () -> forceExit.set(true))) {
             cancellation.run(() -> {
@@ -67,7 +67,7 @@ class ExecutionInterruptGuardTest {
             }
             return active.getAndSet(handler);
         };
-        try (ExecutionInterruptGuard _ = new ExecutionInterruptGuard(registrar, new ExecutionCancellation(),
+        try (var _ = new ExecutionInterruptGuard(registrar, new ExecutionCancellation(),
                 new PrintStream(output, true, StandardCharsets.UTF_8), () -> forceExit.set(true))) {
             Assertions.assertThat(forceExit).isFalse();
         }
@@ -82,7 +82,7 @@ class ExecutionInterruptGuardTest {
         AtomicReference<SignalHandler> active = new AtomicReference<>(SignalHandler.SIG_DFL);
         Path report = tempDir.resolve("report.json");
 
-        try (ExecutionInterruptGuard _ = new ExecutionInterruptGuard(
+        try (var _ = new ExecutionInterruptGuard(
                 (_, handler) -> active.getAndSet(handler), cancellation, null, () -> { })) {
             cancellation.run(() -> {
                 ExecutionCancellation.writeReport(() -> {
@@ -104,7 +104,7 @@ class ExecutionInterruptGuardTest {
     void shouldLeaveFinalizationUninterruptedWhenFirstSignalArrivesAfterOutcomeIsFrozen() {
         ExecutionCancellation cancellation = new ExecutionCancellation();
         AtomicReference<SignalHandler> active = new AtomicReference<>(SignalHandler.SIG_DFL);
-        try (ExecutionInterruptGuard _ = new ExecutionInterruptGuard(
+        try (var _ = new ExecutionInterruptGuard(
                 (_, handler) -> active.getAndSet(handler), cancellation, null, () -> { })) {
             cancellation.run(() -> {
                 Assertions.assertThat(ExecutionCancellation.finish()).isFalse();
@@ -117,7 +117,7 @@ class ExecutionInterruptGuardTest {
     @Test
     void shouldPreserveSigIgnForBackgroundedProcesses() {
         AtomicReference<SignalHandler> active = new AtomicReference<>(SignalHandler.SIG_IGN);
-        try (ExecutionInterruptGuard _ = new ExecutionInterruptGuard(
+        try (var _ = new ExecutionInterruptGuard(
                 (_, handler) -> active.getAndSet(handler), new ExecutionCancellation(), null, () -> { })) {
             Assertions.assertThat(active.get()).isSameAs(SignalHandler.SIG_IGN);
         }
@@ -129,7 +129,7 @@ class ExecutionInterruptGuardTest {
         ExecutionInterruptGuard.SignalRegistrar registrar = (_, _) -> {
             throw new IllegalArgumentException("Signal already used by VM");
         };
-        try (ExecutionInterruptGuard _ = new ExecutionInterruptGuard(registrar, new ExecutionCancellation(), null, () -> { })) {
+        try (var _ = new ExecutionInterruptGuard(registrar, new ExecutionCancellation(), null, () -> { })) {
             Assertions.assertThat(Thread.currentThread().isInterrupted()).isFalse();
         }
     }

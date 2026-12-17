@@ -10,6 +10,7 @@ import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -76,7 +77,19 @@ class EnvironmentProxySelectorTest {
             "'10.0.0.0/8,192.168.1.0/24', http://10.42.3.1/health, true",
             "'10.0.0.0/8,192.168.1.0/24', http://192.168.2.1/health, false",
             "'[::1]:8080', http://[::1]:8080/health, true",
-            "'[::1]:8080', http://[::1]:9090/health, false"
+            "'[::1]:8080', http://[::1]:9090/health, false",
+            "'[::1]', http://[::1]/health, true",
+            "' , *.example.com.', https://API.EXAMPLE.COM./items, true",
+            "'api.example.com:443', https://api.example.com/items, true",
+            "'api.example.com:abc', https://api.example.com/items, false",
+            "'api.example.com:65536', https://api.example.com/items, false",
+            "'.', https://api.example.com/items, false",
+            "'192.0.2.0/25', http://192.0.2.127/health, true",
+            "'192.0.2.0/25', http://192.0.2.128/health, false",
+            "'192.0.2.0/-1', http://192.0.2.127/health, false",
+            "'192.0.2.0/33', http://192.0.2.127/health, false",
+            "'192.0.2.0/25', http://[2001:db8::1]/health, false",
+            "'192.0.2.0/25', https://api.example.com/items, false"
     })
     void shouldEvaluateNoProxyRules(String noProxy, String targetUrl, boolean expectedBypass) {
         Map<String, String> env = Map.of(
@@ -115,6 +128,42 @@ class EnvironmentProxySelectorTest {
         List<Proxy> selected = selector.select(URI.create("http://api.example.com/v1"));
 
         Assertions.assertThat(selected).containsExactly(Proxy.NO_PROXY);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"http://user:pass@[", "http://proxy.internal:65536", "ftp://proxy.internal:21"})
+    void shouldIgnoreInvalidProxySettingsOnRepeatedSelection(String proxyUrl) {
+        Map<String, String> env = Map.of("HTTP_PROXY", proxyUrl);
+        EnvironmentProxySelector selector = new EnvironmentProxySelector(env::get, () -> null);
+        URI target = URI.create("http://api.example.com/items");
+
+        Assertions.assertThat(selector.select(target)).containsExactly(Proxy.NO_PROXY);
+        Assertions.assertThat(selector.select(target)).containsExactly(Proxy.NO_PROXY);
+    }
+
+    @Test
+    void shouldUseTheDefaultSocksPortAndReturnDirectWithoutAHostOrProxy() {
+        Map<String, String> env = Map.of("ALL_PROXY", "socks5://proxy.internal");
+        EnvironmentProxySelector selector = new EnvironmentProxySelector(env::get, () -> null);
+        EnvironmentProxySelector noProxy = new EnvironmentProxySelector(_ -> null, () -> null);
+
+        Assertions.assertThat(selector.select(URI.create("ftp://api.example.com/file")))
+                .containsExactly(new Proxy(Proxy.Type.SOCKS, InetSocketAddress.createUnresolved("proxy.internal", 1080)));
+        Assertions.assertThat(selector.select(URI.create("file:/tmp/report"))).containsExactly(Proxy.NO_PROXY);
+        Assertions.assertThat(selector.select(null)).containsExactly(Proxy.NO_PROXY);
+        Assertions.assertThat(noProxy.select(URI.create("https://api.example.com/items"))).containsExactly(Proxy.NO_PROXY);
+    }
+
+    @Test
+    void shouldSuppressCredentialsForBypassedTargetsAndAllowAUsernameWithoutAPassword() {
+        Map<String, String> env = Map.of("HTTPS_PROXY", "https://alice%2Btest@proxy.internal", "NO_PROXY", "localhost");
+        EnvironmentProxySelector selector = new EnvironmentProxySelector(env::get, () -> null);
+
+        Assertions.assertThat(selector.resolveProxyCredentials(URI.create("https://api.example.com/items")))
+                .contains(new EnvironmentProxySelector.ProxyCredentials("alice+test", ""));
+        Assertions.assertThat(selector.resolveProxyCredentials(URI.create("https://localhost/items"))).isEmpty();
+        Assertions.assertThat(selector.resolveProxyCredentials(URI.create("file:/tmp/report"))).isEmpty();
+        Assertions.assertThat(selector.resolveProxyCredentials(null)).isEmpty();
     }
 
     @Test

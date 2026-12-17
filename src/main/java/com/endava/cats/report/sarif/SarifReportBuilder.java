@@ -157,24 +157,6 @@ public final class SarifReportBuilder {
         return new SarifLog(SarifModels.SARIF_SCHEMA_URI, SarifModels.SARIF_VERSION, List.of(run));
     }
 
-    private static Map<String, String> indexProblemIds(List<Problem> problems) {
-        Map<String, String> byTestId = new HashMap<>();
-        Optional.ofNullable(problems).orElse(List.of()).stream()
-                .filter(problem -> problem != null && StringUtils.isNotBlank(problem.id()))
-                .forEach(problem -> indexProblem(problem, byTestId));
-        return Map.copyOf(byTestId);
-    }
-
-    private static void indexProblem(Problem problem, Map<String, String> byTestId) {
-        Optional.ofNullable(problem.occurrences()).orElse(List.of()).stream()
-                .flatMap(occurrence -> Optional.ofNullable(occurrence.testIds()).orElse(List.of()).stream())
-                .filter(StringUtils::isNotBlank)
-                .forEach(testId -> {
-                    byTestId.putIfAbsent(testId, problem.id());
-                    byTestId.putIfAbsent(testId.replace(" ", ""), problem.id());
-                });
-    }
-
     private static SarifResult toSarifResult(CatsTestCaseSummary summary, BuildState state) {
         String ruleId = normalizeRuleId(summary.getFuzzer());
         String sanitizedReason = state.sanitizer.sanitize(summary.getResultReason());
@@ -490,11 +472,29 @@ public final class SarifReportBuilder {
                     indexUnitKeys(findings.unitKeyByTestId()))).orElse(new FindingIndex(Map.of(), Map.of()));
         }
 
+        private static Map<String, String> indexProblemIds(List<Problem> problems) {
+            Map<String, String> byTestId = new HashMap<>();
+            Optional.ofNullable(problems).orElse(List.of()).stream()
+                    .filter(problem -> problem != null && StringUtils.isNotBlank(problem.id()))
+                    .forEach(problem -> indexProblem(problem, byTestId));
+            return Map.copyOf(byTestId);
+        }
+
+        private static void indexProblem(Problem problem, Map<String, String> byTestId) {
+            Optional.ofNullable(problem.occurrences()).orElse(List.of()).stream()
+                    .flatMap(occurrence -> Optional.ofNullable(occurrence.testIds()).orElse(List.of()).stream())
+                    .filter(StringUtils::isNotBlank)
+                    .forEach(testId -> {
+                        byTestId.putIfAbsent(testId, problem.id());
+                        byTestId.putIfAbsent(testId.replace(" ", ""), problem.id());
+                    });
+        }
+
         private static Map<String, OccurrenceKey> indexUnitKeys(Map<String, OccurrenceKey> keys) {
             if (keys == null || keys.isEmpty()) {
                 return Map.of();
             }
-            Map<String, OccurrenceKey> indexed = new HashMap<>(keys.size() * 2);
+            Map<String, OccurrenceKey> indexed = HashMap.newHashMap(keys.size() * 2);
             keys.forEach((testId, key) -> {
                 if (StringUtils.isNotBlank(testId) && key != null) {
                     indexed.putIfAbsent(testId, key);

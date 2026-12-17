@@ -561,9 +561,9 @@ class ServiceCallerTest {
         Thread canceller = Thread.ofVirtual().start(() -> cancelAfterBodyStarts(readingBody, cancellation));
         try {
             cancellation.run(() -> {
-                Assertions.assertThatThrownBy(() -> serviceCaller.call(ServiceData.builder()
-                        .relativePath("/pets/slow-cancel").payload("{}").headers(Set.of())
-                        .httpMethod(HttpMethod.GET).contentType("application/json").build()))
+                ServiceData request = ServiceData.builder().relativePath("/pets/slow-cancel").payload("{}").headers(Set.of())
+                        .httpMethod(HttpMethod.GET).contentType("application/json").build();
+                Assertions.assertThatThrownBy(() -> serviceCaller.call(request))
                         .isInstanceOf(CatsExecutionCancelledException.class);
                 Assertions.assertThat(ExecutionCancellation.finish()).isTrue();
             });

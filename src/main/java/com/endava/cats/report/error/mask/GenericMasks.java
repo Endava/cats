@@ -29,10 +29,10 @@ public final class GenericMasks {
     private static final Pattern HEX_POINTER = Pattern.compile("(?i)\\b0x(?!0+\\b)[0-9a-f]{10,16}\\b");
     private static final Pattern JWT = Pattern.compile("(?<!\\w)eyJ[A-Za-z0-9_-]{8,}\\.eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}(?!\\w)");
     private static final Pattern UUID = Pattern.compile("(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
-    private static final Pattern ULID = Pattern.compile("\\b[0-7](?:(?=[0-9]*[A-Z])[0-9A-HJKMNP-TV-Z]{25}|(?=[0-9]*[a-z])[0-9a-hjkmnp-tv-z]{25})\\b");
+    private static final Pattern ULID = Pattern.compile("\\b[0-7](?:(?=\\d*[A-Z])[0-9A-HJKMNP-TV-Z]{25}|(?=\\d*[a-z])[0-9a-hjkmnp-tv-z]{25})\\b");
     private static final Pattern PREFIXED_ULID = Pattern.compile("(?<![A-Za-z0-9])([a-zA-Z][a-zA-Z0-9]{0,15}[_-])[0-7]"
-            + "(?:(?=[0-9]*[A-Z])(?=[A-Z]*[0-9])[0-9A-HJKMNP-TV-Z]{25}"
-            + "|(?=[0-9]*[a-z])(?=[a-z]*[0-9])[0-9a-hjkmnp-tv-z]{25})(?![A-Za-z0-9])");
+            + "(?:(?=\\d*[A-Z])(?=[A-Z]*\\d)[0-9A-HJKMNP-TV-Z]{25}"
+            + "|(?=\\d*[a-z])(?=[a-z]*\\d)[0-9a-hjkmnp-tv-z]{25})(?![A-Za-z0-9])");
     private static final Pattern IPV6 = Pattern.compile("(?i)(?<![\\w:])(?=[0-9a-f:.]{2,39}\\d)(?:"
             + "(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}"
             + "|::ffff:(?:\\d{1,3}\\.){3}\\d{1,3}"
@@ -50,11 +50,11 @@ public final class GenericMasks {
     private static final int RANDOM_TOKEN_TRANSITIONS = 3;
     private static final Pattern MEASUREMENT = Pattern.compile("(?<![\\w.])\\d++(?:\\.\\d++)?(?=(?:ns|us|µs|ms|s|sec|secs|m|min|mins|h"
             + "|hrs|[KMGT]i?B|[kmgt]b|B|bytes)\\b)");
-    private static final Pattern OBJECT_ID_HEX = Pattern.compile("(?i)(?<![\\w'\"])(?=[0-9]*+[a-f])(?=[a-f]*+[0-9])[0-9a-f]{24}(?![\\w'\"])");
-    private static final Pattern PREFIXED_OBJECT_ID = Pattern.compile("(?<![A-Za-z0-9])([a-z]{2,12}[_-])(?=[0-9]*+[a-fA-F])(?=[a-fA-F]*+[0-9])[0-9a-fA-F]{24}(?![A-Za-z0-9])");
+    private static final Pattern OBJECT_ID_HEX = Pattern.compile("(?i)(?<![\\w'\"])(?=\\d*+[a-f])(?=[a-f]*+\\d)[0-9a-f]{24}(?![\\w'\"])");
+    private static final Pattern PREFIXED_OBJECT_ID = Pattern.compile("(?<![A-Za-z0-9])([a-z]{2,12}[_-])(?=\\d*+[a-fA-F])(?=[a-fA-F]*+\\d)[0-9a-fA-F]{24}(?![A-Za-z0-9])");
     private static final Pattern LABELLED_HEX = Pattern.compile("(?i)\\b((?:container|span|trace|object|commit|image|digest|instance|node|build)"
-            + "(?:[-_ ]?id)?[ :=#]{1,4})(?=[a-f]*+[0-9])(?:[0-9a-f]{16}|[0-9a-f]{12})(?![\\w-])");
-    private static final Pattern HASH = Pattern.compile("(?i)\\b(?=[0-9]*+[a-f])(?=[a-f]*+[0-9])[0-9a-f]{32,}+\\b");
+            + "(?:[-_ ]?id)?[ :=#]{1,4})(?=[a-f]*+\\d)(?:[0-9a-f]{16}|[0-9a-f]{12})(?![\\w-])");
+    private static final Pattern HASH = Pattern.compile("(?i)\\b(?=\\d*+[a-f])(?=[a-f]*+\\d)[0-9a-f]{32,}+\\b");
     private static final Pattern URL = Pattern.compile("(file|https?|ftp)://\\S+");
     // Test the slash first. The media type guard should run only at potential path separators.
     private static final Pattern PATH = Pattern.compile("(?i)/(?<!\\b(?:application|text|image|audio|video|multipart|message|font|model)/)[\\w/.%-]+");

@@ -12,6 +12,33 @@ import static org.assertj.core.api.Assertions.assertThat;
 @QuarkusTest
 class TruncatedJsonFieldsTest {
     @Test
+    void shouldRecoverEnvelopeFieldsAndOnlyCompleteValidationItems() {
+        String body = "{\"code\":\"OUTER\",\"error\":{\"code\":\"INNER\",\"status\":422,\"metadata\":true,\"errors\":[{\"msg\":\"complete\"},{\"msg\":\"unfinished";
+
+        var recovered = TruncatedJsonFields.validation(body, 10);
+
+        assertThat(recovered.fields().get("code").getAsString()).isEqualTo("INNER");
+        assertThat(recovered.fields().get("status").getAsString()).isEqualTo("422");
+        assertThat(recovered.fields().has("metadata")).isFalse();
+        assertThat(recovered.items()).singleElement().satisfies(item ->
+                assertThat(item.getAsJsonObject().get("msg").getAsString()).isEqualTo("complete"));
+    }
+
+    @Test
+    void shouldKeepTheEnvelopeCodeAndRespectTheValidationItemLimit() {
+        String body = "{\"error\":{\"code\":\"INNER\"},\"code\":\"OUTER\",\"detail\":[{\"msg\":\"first\"},{\"msg\":\"second\"}],\"message\":\"Recovered\"}";
+
+        var recovered = TruncatedJsonFields.validation(body, 2);
+
+        assertThat(recovered.fields().get("code").getAsString()).isEqualTo("INNER");
+        assertThat(recovered.fields().get("message").getAsString()).isEqualTo("Recovered");
+        assertThat(recovered.items()).hasSize(2);
+        assertThat(TruncatedJsonFields.validation(body, 1).items()).isEmpty();
+        assertThat(TruncatedJsonFields.validation("{\"detail\":[{\"msg\":\"first\"},{\"msg\":\"second\"}]}", 1).items())
+                .singleElement().satisfies(item -> assertThat(item.getAsJsonObject().get("msg").getAsString()).isEqualTo("first"));
+    }
+
+    @Test
     void shouldKeepFirstDuplicateAndDocumentOrderWhileIgnoringIncompleteValues() {
         String body = "{\"message\":\"first\\nline\",\"nested\":{\"message\":\"second\",\"code\":\"E1\"},\"detail\":\"cut";
 

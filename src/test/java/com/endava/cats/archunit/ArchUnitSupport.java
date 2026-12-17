@@ -205,6 +205,7 @@ final class ArchUnitSupport {
                 }
             }
             default -> {
+                // Type variables and other unmatched types have no concrete class to check.
             }
         }
     }

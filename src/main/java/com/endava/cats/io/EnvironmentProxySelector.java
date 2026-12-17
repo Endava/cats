@@ -20,8 +20,8 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 
 /**
  * {@link ProxySelector} that honors standard {@code HTTP_PROXY}, {@code HTTPS_PROXY}, {@code ALL_PROXY},
@@ -36,11 +36,11 @@ public final class EnvironmentProxySelector extends ProxySelector {
     private static final int DEFAULT_SOCKS_PORT = 1080;
     private static final int MAX_PORT = 65535;
 
-    private final Function<String, String> envLookup;
+    private final UnaryOperator<String> envLookup;
     private final Supplier<ProxySelector> fallbackSupplier;
     private final Set<String> warnedInvalidProxyUrls = ConcurrentHashMap.newKeySet();
 
-    EnvironmentProxySelector(Function<String, String> envLookup, Supplier<ProxySelector> fallbackSupplier) {
+    EnvironmentProxySelector(UnaryOperator<String> envLookup, Supplier<ProxySelector> fallbackSupplier) {
         this.envLookup = envLookup;
         this.fallbackSupplier = fallbackSupplier;
     }

@@ -29,7 +29,7 @@ public final class QuotedFragments {
     private static final Pattern SINGLE_QUOTED = Pattern.compile("(?<![\\w'])'([^'\\n]{1,120})'(?![\\w'])");
     private static final Pattern DOUBLE_QUOTED = Pattern.compile("(?<![\\w\"])\"([^\"\\n]{1,200})\"(?![\\w\"])");
     private static final Pattern QUOTED_TOKEN = Pattern.compile("[^'\"`]*(['\"`])([^'\"`]+)\\1[^'\"`]*");
-    private static final String HEX = "(?i:[a-f0-9]{16}(?:[a-f0-9]{8})?)";
+    private static final String HEX = "[a-fA-F0-9]{16}(?:[a-fA-F0-9]{8})?";
     private static final Pattern HEX_IDENTIFIER = Pattern.compile(HEX);
     private static final Pattern EMBEDDED_HEX = Pattern.compile("(\\p{L}\\h+)(['\"])(" + HEX + ")\\2(?=\\h+\\p{L})");
     private static final Pattern FINAL_HEX = Pattern.compile("(\\p{L}\\h+[\\p{L}\\p{M}]+[:=]?\\h+)(['\"])(" + HEX

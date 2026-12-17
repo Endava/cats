@@ -172,10 +172,7 @@ final class RefDataMiner {
     private static Map<String, List<String>> indexDirectItemParams(Set<String> knownPaths) {
         Map<String, List<String>> index = new LinkedHashMap<>();
         for (String candidate : knownPaths) {
-            if (candidate == null) {
-                continue;
-            }
-            int lastSlash = candidate.lastIndexOf('/');
+            int lastSlash = candidate == null ? -1 : candidate.lastIndexOf('/');
             if (lastSlash < 0) {
                 continue;
             }

@@ -353,39 +353,44 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
             filterArguments.setTotalCountType(FilterArguments.TotalCountType.FUZZERS);
         }
         if (reportingArguments.isTui()) {
-            if (filterArguments.isDryRun()) {
-                logger.fatal("--tui cannot be combined with --dryRun");
-                exitCodeDueToErrors = CatsExitCode.USAGE;
-                return;
-            }
-            if (reportingArguments.isJsonOutput() || reportingArguments.isQuiet()) {
-                logger.fatal("--tui cannot be combined with --json or --quiet");
-                exitCodeDueToErrors = CatsExitCode.USAGE;
-                return;
-            }
-            if (reportingArguments.getTuiMaxResults() < 1) {
-                logger.fatal("--tuiMaxResults must be greater than zero");
-                exitCodeDueToErrors = CatsExitCode.USAGE;
-                return;
-            }
-            reportingArguments.processLogData();
-            RuntimeException terminalFailure = null;
-            try {
-                if (tuiLauncher.run(this::executeSession, reportingArguments.getTuiMaxResults())) {
-                    exitCodeDueToErrors = CatsExitCode.CANCELLED;
-                }
-            } catch (RuntimeException e) {
-                terminalFailure = e;
-                exitCodeDueToErrors = CatsExitCode.RUNTIME_ERROR;
-            } finally {
-                reportingArguments.restoreLogDataAfterTui();
-            }
-            if (terminalFailure != null) {
-                logger.fatal("Unable to run the CATS terminal interface: {}", terminalFailure.getMessage());
-            }
+            runWithTui();
+        } else {
+            ExecutionInterruptGuard.run(this::executeSession, reportingArguments.isConsoleOutputSuppressed());
+        }
+    }
+
+    private void runWithTui() {
+        String configurationError = tuiConfigurationError();
+        if (configurationError != null) {
+            logger.fatal(configurationError);
+            exitCodeDueToErrors = CatsExitCode.USAGE;
             return;
         }
-        ExecutionInterruptGuard.run(this::executeSession, reportingArguments.isConsoleOutputSuppressed());
+        reportingArguments.processLogData();
+        RuntimeException terminalFailure = null;
+        try {
+            if (tuiLauncher.run(this::executeSession, reportingArguments.getTuiMaxResults())) {
+                exitCodeDueToErrors = CatsExitCode.CANCELLED;
+            }
+        } catch (RuntimeException e) {
+            terminalFailure = e;
+            exitCodeDueToErrors = CatsExitCode.RUNTIME_ERROR;
+        } finally {
+            reportingArguments.restoreLogDataAfterTui();
+        }
+        if (terminalFailure != null) {
+            logger.fatal("Unable to run the CATS terminal interface: {}", terminalFailure.getMessage());
+        }
+    }
+
+    private String tuiConfigurationError() {
+        if (filterArguments.isDryRun()) {
+            return "--tui cannot be combined with --dryRun";
+        }
+        if (reportingArguments.isJsonOutput() || reportingArguments.isQuiet()) {
+            return "--tui cannot be combined with --json or --quiet";
+        }
+        return reportingArguments.getTuiMaxResults() < 1 ? "--tuiMaxResults must be greater than zero" : null;
     }
 
     private void executeSession() {
@@ -400,9 +405,7 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
             this.doLogic();
             fuzzingCompleted = true;
             this.printVersion(newVersion);
-        } catch (InterruptedException _) {
-            Thread.currentThread().interrupt();
-        } catch (CatsExecutionCancelledException _) {
+        } catch (InterruptedException | CatsExecutionCancelledException _) {
             Thread.currentThread().interrupt();
         } catch (CatsExecutionLimitReachedException e) {
             executionStatisticsListener.markLimitReached(e.getMessage());
@@ -904,6 +907,25 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
     }
 
     private void printConfiguration(OpenAPI openAPI) {
+        printConnectionConfiguration();
+        printReportConfiguration();
+        printWfcAuthConfiguration();
+        printFuzzingScope(openAPI);
+        printStopConfiguration();
+        printReportingFilters();
+        printPayloadConfiguration();
+        logger.config("Seed value: {}",
+                AnsiUtils.blue(CatsRandom.getStoredSeed()));
+        logger.config("Quality gate: {}",
+                AnsiUtils.blue(qualityGateArguments.getQualityGateDescription()));
+        logger.config("Reuse successful runtime resources: {}",
+                AnsiUtils.blue(processingArguments.isReuseSuccessfulResources()));
+
+        int nofOfOperations = OpenApiUtils.getNumberOfOperations(openAPI);
+        logger.config("Total number of OpenAPI operations: {}", AnsiUtils.blue(nofOfOperations));
+    }
+
+    private void printConnectionConfiguration() {
         logger.config("OpenAPI specs: {}", AnsiUtils.blue(apiArguments.getContract()));
         logger.config("API base url: {}", AnsiUtils.blue(apiArguments.getServer()));
         logger.config("Call timeout: {} seconds", AnsiUtils.blue(apiArguments.getCallTimeout()));
@@ -914,6 +936,9 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
         logger.config("Maximum captured response body: {} bytes", AnsiUtils.blue(apiArguments.getMaxResponseBytes()));
         logger.config("Follow redirects: {}", AnsiUtils.blue(apiArguments.isFollowRedirectsEnabled()
                 ? "same-origin (max %d hops)".formatted(apiArguments.getEffectiveMaxRedirects()) : "disabled"));
+    }
+
+    private void printReportConfiguration() {
         logger.config("Reporting path: {}", AnsiUtils.blue(reportingArguments.getOutputReportFolder()));
         logger.config("--insecure: {}", AnsiUtils.blue(authArguments.isInsecure()));
         logger.config("--showSecrets: {}", AnsiUtils.blue(reportingArguments.isShowSecrets()));
@@ -925,19 +950,26 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
         if (!fingerprinting.isEmpty()) {
             logger.config("Fingerprinting rules: {}", AnsiUtils.blue(fingerprinting));
         }
-        if (wfcAuthProvider.isEnabled()) {
-            logger.config("WFC Auth file: {}", AnsiUtils.blue(authArguments.getWfcAuthFile()));
-            if (wfcAuthProvider.isMultiIdentityEnabled()) {
-                logger.config("WFC Auth identities: {} (primary: {})",
-                        AnsiUtils.blue(wfcAuthProvider.getActiveIdentityNames()),
-                        AnsiUtils.blue(wfcAuthProvider.getPrimaryIdentityName()));
-            } else if (wfcAuthProvider.hasMultipleActiveIdentities()) {
-                logger.config("WFC Auth entries: {} (fallback rotation; multi-identity oracles active)",
-                        AnsiUtils.blue(wfcAuthProvider.getActiveIdentityNames()));
-            } else {
-                logger.config("WFC Auth entry: {}", AnsiUtils.blue(wfcAuthProvider.getSelectedAuthenticationName()));
-            }
+    }
+
+    private void printWfcAuthConfiguration() {
+        if (!wfcAuthProvider.isEnabled()) {
+            return;
         }
+        logger.config("WFC Auth file: {}", AnsiUtils.blue(authArguments.getWfcAuthFile()));
+        if (wfcAuthProvider.isMultiIdentityEnabled()) {
+            logger.config("WFC Auth identities: {} (primary: {})",
+                    AnsiUtils.blue(wfcAuthProvider.getActiveIdentityNames()),
+                    AnsiUtils.blue(wfcAuthProvider.getPrimaryIdentityName()));
+        } else if (wfcAuthProvider.hasMultipleActiveIdentities()) {
+            logger.config("WFC Auth entries: {} (fallback rotation; multi-identity oracles active)",
+                    AnsiUtils.blue(wfcAuthProvider.getActiveIdentityNames()));
+        } else {
+            logger.config("WFC Auth entry: {}", AnsiUtils.blue(wfcAuthProvider.getSelectedAuthenticationName()));
+        }
+    }
+
+    private void printFuzzingScope(OpenAPI openAPI) {
         logger.config("{} configured fuzzers out of {} total fuzzers (profile: {})",
                 AnsiUtils.blue(filterArguments.getFirstPhaseFuzzersForPath().size() + filterArguments.getSecondPhaseFuzzers().size()),
                 AnsiUtils.blue(filterArguments.getTotalFuzzersOrLinters()),
@@ -946,6 +978,9 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
                 AnsiUtils.blue(filterArguments.getPathsToRun(openAPI).size()),
                 AnsiUtils.blue(openAPI.getPaths().size()));
         logger.config("HTTP methods in scope: {}", AnsiUtils.blue(filterArguments.getHttpMethods()));
+    }
+
+    private void printStopConfiguration() {
         if (stopArguments != null && stopArguments.isAnyStopConditionProvided()) {
             logger.config("Stop conditions: time={}s (fillTimeBudget={}), maxErrors={}, maxTests={}",
                     AnsiUtils.blue(stopArguments.getStopAfterTimeInSec()),
@@ -957,6 +992,9 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
             logger.config("Target-unavailable circuit breaker: maxConsecutiveUnavailable={}",
                     AnsiUtils.blue(stopArguments.getStopAfterConsecutiveUnavailable()));
         }
+    }
+
+    private void printReportingFilters() {
         printBlackboxConfiguration();
         if (ignoreArguments != null && (!ignoreArguments.getIgnoreResponseCodes().isEmpty() ||
                 ignoreArguments.isSkipReportingForIgnoredCodes() ||
@@ -968,6 +1006,9 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
                     AnsiUtils.blue(ignoreArguments.isSkipReportingForSuccess()),
                     AnsiUtils.blue(ignoreArguments.isSkipReportingForWarnings()));
         }
+    }
+
+    private void printPayloadConfiguration() {
         logger.config("Example flags: useRequestBodyExamples {}, useSchemaExamples {}, usePropertyExamples {}, useResponseBodyExamples {}, useDefaults {}",
                 AnsiUtils.blue(processingArguments.isUseRequestBodyExamples()),
                 AnsiUtils.blue(processingArguments.isUseSchemaExamples()),
@@ -984,15 +1025,6 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
         logger.config("How the service handles whitespaces and random unicodes: edgeSpacesStrategy {}, sanitizationStrategy {}",
                 AnsiUtils.blue(processingArguments.getEdgeSpacesStrategy()),
                 AnsiUtils.blue(processingArguments.getSanitizationStrategy()));
-        logger.config("Seed value: {}",
-                AnsiUtils.blue(CatsRandom.getStoredSeed()));
-        logger.config("Quality gate: {}",
-                AnsiUtils.blue(qualityGateArguments.getQualityGateDescription()));
-        logger.config("Reuse successful runtime resources: {}",
-                AnsiUtils.blue(processingArguments.isReuseSuccessfulResources()));
-
-        int nofOfOperations = OpenApiUtils.getNumberOfOperations(openAPI);
-        logger.config("Total number of OpenAPI operations: {}", AnsiUtils.blue(nofOfOperations));
     }
 
     void runFirstPhaseFuzzers(List<FuzzingData> fuzzingData, List<Fuzzer> configuredFuzzers) {

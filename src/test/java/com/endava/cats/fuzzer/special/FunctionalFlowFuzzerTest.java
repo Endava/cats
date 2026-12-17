@@ -604,6 +604,154 @@ class FunctionalFlowFuzzerTest {
     }
 
     @Test
+    void shouldApplyHeaderAndBodyTargetsIndependentlyAndPreserveUntargetedValues() {
+        TestCaseListener listener = flowListener();
+        Mockito.when(listener.shouldContinueExecution(Mockito.any(), Mockito.any())).thenReturn(true);
+        FunctionalFlowFuzzer flow = new FunctionalFlowFuzzer(filesArguments, serviceCaller, listener);
+        flow.fuzz(flowData().toBuilder().headers(Set.of(CatsHeader.builder().name("X-Mode").value("original").build())).build());
+        Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(CatsResponse.builder().responseCode(201).body("{}").build());
+
+        flow.executeDocument(FunctionalFlowParser.parseContent("""
+                steps:
+                  - POST: /billing-plans
+                    fuzz:
+                      fieldTypes: [headers, body]
+                      payloads: ['{"name":"alternate"}']
+                """), "independent-targets", flow);
+
+        ArgumentCaptor<ServiceData> calls = ArgumentCaptor.forClass(ServiceData.class);
+        Mockito.verify(serviceCaller, Mockito.times(2)).call(calls.capture());
+        ServiceData headerMutation = calls.getAllValues().getFirst();
+        ServiceData bodyMutation = calls.getAllValues().getLast();
+        Assertions.assertThat(headerMutation.getPayload()).contains("\"name\":\"Plan\"");
+        Assertions.assertThat(headerMutation.getHeaders()).anyMatch(header ->
+                header.getName().equals("X-Mode") && header.getValue().equals("{\"name\":\"alternate\"}"));
+        Assertions.assertThat(bodyMutation.getPayload()).isEqualTo("{\"name\":\"alternate\"}");
+        Assertions.assertThat(bodyMutation.getHeaders()).anyMatch(header ->
+                header.getName().equals("X-Mode") && header.getValue().equals("original"));
+    }
+
+    @Test
+    void shouldReportHeaderBodyAndTimingFailuresTogether() {
+        TestCaseListener listener = flowListener();
+        Mockito.when(listener.shouldContinueExecution(Mockito.any(), Mockito.any())).thenReturn(true);
+        FunctionalFlowFuzzer flow = new FunctionalFlowFuzzer(filesArguments, serviceCaller, listener);
+        flow.fuzz(flowData());
+        Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(CatsResponse.builder().responseCode(201)
+                .body("stale plan").headers(List.of(new KeyValuePair<>("X-State", "stale"))).responseTimeInMs(35).build());
+
+        flow.executeDocument(FunctionalFlowParser.parseContent("""
+                steps:
+                  - POST: /billing-plans
+                    expect:
+                      status: 201
+                      headers: {X-State: ready, X-Source: billing}
+                      bodyContains: [fresh]
+                      bodyNotContains: [stale]
+                      maxResponseTimeMs: 20
+                """), "assertion-failures", flow);
+
+        ArgumentCaptor<String> details = ArgumentCaptor.forClass(String.class);
+        Mockito.verify(listener).reportResultError(Mockito.any(), Mockito.any(),
+                Mockito.eq("Verify parameters not matching response"), details.capture());
+        Assertions.assertThat(details.getValue()).contains("Header [X-State] with value [stale] not matching [ready]",
+                "Header [X-Source] was not present", "does not contain expected text [fresh]",
+                "contains forbidden text [stale]", "exceeded maxResponseTimeMs [20 ms]");
+    }
+
+    @Test
+    void shouldRestoreTheGlobalVariableForTheStepAfterAParameterizedRow() {
+        TestCaseListener listener = flowListener();
+        Mockito.when(listener.shouldContinueExecution(Mockito.any(), Mockito.any())).thenReturn(true);
+        FunctionalFlowFuzzer flow = new FunctionalFlowFuzzer(filesArguments, serviceCaller, listener);
+        flow.fuzz(flowData());
+        Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(CatsResponse.builder().responseCode(201).body("{}").build());
+
+        flow.executeDocument(FunctionalFlowParser.parseContent("""
+                variables:
+                  tier: default
+                steps:
+                  - POST: /billing-plans
+                    forEach:
+                      - {tier: override}
+                    body: {name: "${tier}"}
+                  - POST: /billing-plans
+                    body: {name: "${tier}"}
+                """), "row-scope", flow);
+
+        ArgumentCaptor<ServiceData> calls = ArgumentCaptor.forClass(ServiceData.class);
+        Mockito.verify(serviceCaller, Mockito.times(2)).call(calls.capture());
+        Assertions.assertThat(calls.getAllValues()).extracting(ServiceData::getPayload)
+                .containsExactly("{\"name\":\"override\"}", "{\"name\":\"default\"}");
+        Assertions.assertThat(flow.getVariables()).containsEntry("tier", "default");
+    }
+
+    @Test
+    void shouldApplyReferenceDataToExistingBodyAndPathFieldsBeforeStepOverrides(@TempDir Path tempDir) throws Exception {
+        Path reference = tempDir.resolve("ref-data.yml");
+        Files.writeString(reference, """
+                all:
+                  id: 25
+                  tier: standard
+                  name: cats_remove_field
+                  absent: cats_remove_field
+                  unrecognized: ignored
+                  additionalPropertiesSample: ignored
+                  region: '${missing_region}'
+                """);
+        filesArguments.setRefDataFile(reference.toFile());
+        filesArguments.loadRefData();
+        TestCaseListener listener = flowListener();
+        Mockito.when(listener.shouldContinueExecution(Mockito.any(), Mockito.any())).thenReturn(true);
+        FunctionalFlowFuzzer flow = new FunctionalFlowFuzzer(filesArguments, serviceCaller, listener);
+        flow.fuzz(flowData().toBuilder().path("/billing-plans/{id}").contractPath("/billing-plans/{id}")
+                .payload("{\"name\":\"Plan\",\"tier\":\"default\",\"region\":\"eu\"}").pathParamsPayload("{\"id\":1}").build());
+        Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(CatsResponse.builder().responseCode(201).body("{}").build());
+
+        flow.executeDocument(FunctionalFlowParser.parseContent("""
+                steps:
+                  - POST: /billing-plans/{id}
+                  - POST: /billing-plans/{id}
+                    path: {id: 26}
+                    body: {tier: upgraded}
+                """), "reference-data", flow);
+
+        ArgumentCaptor<ServiceData> calls = ArgumentCaptor.forClass(ServiceData.class);
+        Mockito.verify(serviceCaller, Mockito.times(2)).call(calls.capture());
+        ServiceData seeded = calls.getAllValues().getFirst();
+        ServiceData overridden = calls.getAllValues().getLast();
+        Assertions.assertThat(JsonParser.parseString(seeded.getPayload())).isEqualTo(JsonParser.parseString("{\"tier\":\"standard\",\"region\":\"eu\"}"));
+        Assertions.assertThat(JsonParser.parseString(overridden.getPayload())).isEqualTo(JsonParser.parseString("{\"tier\":\"upgraded\",\"region\":\"eu\"}"));
+        Assertions.assertThat(seeded.getPathParamsPayload()).contains("\"id\":25");
+        Assertions.assertThat(overridden.getPathParamsPayload()).contains("\"id\":26");
+    }
+
+    @Test
+    void shouldOmitNamedFieldsFromTypedListsAndSkipMissingOptionalValues() {
+        TestCaseListener listener = flowListener();
+        Mockito.when(listener.shouldContinueExecution(Mockito.any(), Mockito.any())).thenReturn(true);
+        FunctionalFlowFuzzer flow = new FunctionalFlowFuzzer(filesArguments, serviceCaller, listener);
+        flow.fuzz(flowData().toBuilder().payload("{\"name\":\"Plan\",\"debug\":true,\"region\":\"eu\"}").build());
+        Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(CatsResponse.builder().responseCode(201).body("{}").build());
+
+        flow.executeDocument(FunctionalFlowParser.parseContent("""
+                variables:
+                  fieldsToOmit: [debug, region]
+                  oneField: name
+                steps:
+                  - POST: /billing-plans
+                    omit: ['${fieldsToOmit?}', '${notConfigured?}', ' ']
+                  - POST: /billing-plans
+                    omit: ['${oneField}']
+                """), "typed-omit", flow);
+
+        ArgumentCaptor<ServiceData> calls = ArgumentCaptor.forClass(ServiceData.class);
+        Mockito.verify(serviceCaller, Mockito.times(2)).call(calls.capture());
+        Assertions.assertThat(calls.getAllValues()).extracting(ServiceData::getPayload)
+                .containsExactly("{\"name\":\"Plan\"}", "{\"debug\":true,\"region\":\"eu\"}");
+    }
+
+    @Test
     void shouldSkipFilteredStepsAndAvoidSavingTruncatedResponseValues() {
         TestCaseListener listener = flowListener();
         Mockito.when(listener.shouldContinueExecution(Mockito.any(), Mockito.any())).thenReturn(false, true);

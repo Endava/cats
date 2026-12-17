@@ -102,11 +102,11 @@ final class XmlErrorExtractor implements ErrorBodyExtractor {
             String parent = stack.isEmpty() ? "" : stack.peek().name();
             String value = text.substring(element.start()).strip();
             if (!value.isEmpty()) {
-                record(reader, element, parent, value);
+                recordElement(reader, element, parent, value);
             }
         }
 
-        private void record(XMLStreamReader reader, Element element, String parent, String value) {
+        private void recordElement(XMLStreamReader reader, Element element, String parent, String value) {
             String name = element.name();
             if (FingerprintingContext.current().isIgnoredField(name)) {
                 return;

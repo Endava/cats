@@ -33,6 +33,17 @@ import static org.assertj.core.api.Assertions.assertThat;
 @QuarkusTest
 class WfcTestFileInspectorTest {
 
+    @Test
+    void shouldUseOneLineWithNoEvidenceWhenTheReportOrTestFileIsMissing(@TempDir Path dir) {
+        var missing = new WfcTestFileInspector.TestFileMetadata(1, null);
+        var request = new WfcTestFileInspector.InspectionRequest("Test1.json", true);
+
+        assertThat(WfcTestFileInspector.inspectAll(List.of(request), null)).containsExactly(missing);
+        assertThat(WfcTestFileInspector.inspectAll(List.of(request), dir)).containsExactly(missing);
+        assertThat(WfcTestFileInspector.inspect(null, request.relativeJsonFile(), true)).isEqualTo(missing);
+        assertThat(WfcTestFileInspector.countLines(dir.resolve(request.relativeJsonFile()))).isEqualTo(1);
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {
             "",

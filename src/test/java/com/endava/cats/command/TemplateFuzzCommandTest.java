@@ -13,12 +13,15 @@ import com.endava.cats.exception.CatsExecutionCancelledException;
 import com.endava.cats.exception.CatsExecutionLimitReachedException;
 import com.endava.cats.fuzzer.special.TemplateFuzzer;
 import com.endava.cats.http.HttpMethod;
+import com.endava.cats.logging.PrettyLogger;
+import com.endava.cats.logging.PrettyLoggerFactory;
 import com.endava.cats.model.CatsHeader;
 import com.endava.cats.model.ExecutionSummary;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.model.RunOutcome;
 import com.endava.cats.report.ExecutionStatisticsListener;
 import com.endava.cats.report.TestCaseListener;
+import com.google.gson.JsonParser;
 import io.quarkus.test.junit.QuarkusTest;
 import jakarta.inject.Inject;
 import org.assertj.core.api.Assertions;
@@ -426,5 +429,31 @@ class TemplateFuzzCommandTest {
         ReflectionTestUtils.invokeMethod(command, "completeLifecycle", "/pets", false);
 
         Assertions.assertThat(command.getExitCode()).isEqualTo(CatsExitCode.USAGE);
+    }
+
+    @Test
+    void shouldEmitTheRuntimeExitCodeInTheJsonSummaryWhenReportFinalizationFails() {
+        TemplateFuzzCommand command = new TemplateFuzzCommand();
+        TestCaseListener listener = Mockito.mock(TestCaseListener.class);
+        ExecutionSummary summary = new ExecutionSummary(
+                0, 0, 0, 0, 0, 0, 0, 0, Map.of(), Map.of(), false, "", RunOutcome.failed("report write failed"));
+        Mockito.when(listener.endSession()).thenReturn(summary);
+        ReportingArguments options = new ReportingArguments();
+        ReflectionTestUtils.setField(options, "jsonOutput", true);
+        ReflectionTestUtils.setField(command, "reportingArguments", options);
+        ReflectionTestUtils.setField(command, "testCaseListener", listener);
+
+        PrettyLogger console = Mockito.mock(PrettyLogger.class);
+        try (var factory = Mockito.mockStatic(PrettyLoggerFactory.class)) {
+            factory.when(PrettyLoggerFactory::getConsoleLogger).thenReturn(console);
+            command.completeLifecycle("/pets", false);
+        }
+
+        Assertions.assertThat(command.getExitCode()).isEqualTo(CatsExitCode.RUNTIME_ERROR);
+        ArgumentCaptor<String> output = ArgumentCaptor.forClass(String.class);
+        Mockito.verify(console).noFormat(output.capture());
+        var json = JsonParser.parseString(output.getValue()).getAsJsonObject();
+        Assertions.assertThat(json.get("exitCode").getAsInt()).isEqualTo(CatsExitCode.RUNTIME_ERROR);
+        Assertions.assertThat(json.get("status").getAsString()).isEqualTo("FAILED");
     }
 }

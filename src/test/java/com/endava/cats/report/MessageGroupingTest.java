@@ -1,7 +1,6 @@
 package com.endava.cats.report;
 
 import com.endava.cats.command.model.ComparisonResult;
-import com.endava.cats.exception.UnsupportedReportException;
 import com.endava.cats.model.CatsRequest;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.CatsTestCase;
@@ -42,7 +41,6 @@ import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
 
 @QuarkusTest

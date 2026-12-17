@@ -44,7 +44,7 @@ final class RequestUrlBuilder {
 
     private record UrlParameters(JsonObject values, boolean malformed) {
         private static final UrlParameters EMPTY = new UrlParameters(null, false);
-        private static final UrlParameters MALFORMED = new UrlParameters(null, true);
+        private static final UrlParameters MALFORMED_PAYLOAD = new UrlParameters(null, true);
     }
 
     private final PrettyLogger logger = PrettyLoggerFactory.getLogger(RequestUrlBuilder.class);
@@ -317,7 +317,7 @@ final class RequestUrlBuilder {
             return UrlParameters.EMPTY;
         }
         if (!declaredValid && !JsonUtils.isSyntacticallyValidJson(payload)) {
-            return UrlParameters.MALFORMED;
+            return UrlParameters.MALFORMED_PAYLOAD;
         }
         try {
             JsonElement parsed = hasFormParameterPrefix(payload)
@@ -326,9 +326,9 @@ final class RequestUrlBuilder {
                 return new UrlParameters(object, false);
             }
             return !declaredValid || JsonUtils.isSyntacticallyValidJson(payload)
-                    ? UrlParameters.EMPTY : UrlParameters.MALFORMED;
+                    ? UrlParameters.EMPTY : UrlParameters.MALFORMED_PAYLOAD;
         } catch (JsonParseException _) {
-            return UrlParameters.MALFORMED;
+            return UrlParameters.MALFORMED_PAYLOAD;
         }
     }
 
@@ -342,7 +342,7 @@ final class RequestUrlBuilder {
             for (String pair : Splitter.on('&').split(payload)) {
                 String[] parts = pair.split("=", 2);
                 if (parts.length != 2 || parts[0].isEmpty()) {
-                    return UrlParameters.MALFORMED;
+                    return UrlParameters.MALFORMED_PAYLOAD;
                 }
                 String name = URLDecoder.decode(parts[0], StandardCharsets.UTF_8);
                 String value = URLDecoder.decode(parts[1], StandardCharsets.UTF_8);
@@ -350,7 +350,7 @@ final class RequestUrlBuilder {
             }
             return new UrlParameters(parameters, false);
         } catch (IllegalArgumentException _) {
-            return UrlParameters.MALFORMED;
+            return UrlParameters.MALFORMED_PAYLOAD;
         }
     }
 

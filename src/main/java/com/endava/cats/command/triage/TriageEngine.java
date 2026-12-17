@@ -92,7 +92,9 @@ public final class TriageEngine {
         if (!allowSelective || openAPI != null || summaries.isEmpty()) {
             return loadAllEvidence(summary, diskFiles);
         }
-        return trySelectiveLoad(summary, summaries, diskFiles).orElseGet(() -> loadAllEvidence(summary, diskFiles));
+        return indexSummariesByNumber(summaries)
+                .map(byNumber -> loadSelectiveEvidence(summary, diskFiles, byNumber))
+                .orElseGet(() -> loadAllEvidence(summary, diskFiles));
     }
 
     private static LoadedReport loadAllEvidence(CatsTestReport summary, Map<Integer, Path> diskFiles) {
@@ -101,12 +103,8 @@ public final class TriageEngine {
         return new LoadedReport(tests, Map.of(), diskFiles);
     }
 
-    private static Optional<LoadedReport> trySelectiveLoad(CatsTestReport summary, List<CatsTestCaseSummary> summaries,
-                                                           Map<Integer, Path> diskFiles) {
-        Map<Integer, CatsTestCaseSummary> byNumber = indexSummariesByNumber(summaries);
-        if (byNumber == null) {
-            return Optional.empty();
-        }
+    private static LoadedReport loadSelectiveEvidence(CatsTestReport summary, Map<Integer, Path> diskFiles,
+                                                       Map<Integer, CatsTestCaseSummary> byNumber) {
         Set<String> problemTestIds = problemReferencedIds(summary);
         List<Path> toLoad = new ArrayList<>();
         Map<Integer, CatsTestCaseSummary> skippedPassing = new TreeMap<>();
@@ -126,21 +124,21 @@ public final class TriageEngine {
 
         List<TriageTestCase> loaded = TestEvidenceLoader.loadFiles(toLoad);
         ReportCompleteness.validate(summary, loaded, verifiedPassingIds);
-        return Optional.of(new LoadedReport(loaded, skippedPassing, diskFiles));
+        return new LoadedReport(loaded, skippedPassing, diskFiles);
     }
 
-    private static Map<Integer, CatsTestCaseSummary> indexSummariesByNumber(List<CatsTestCaseSummary> summaries) {
+    private static Optional<Map<Integer, CatsTestCaseSummary>> indexSummariesByNumber(List<CatsTestCaseSummary> summaries) {
         Map<Integer, CatsTestCaseSummary> byNumber = new LinkedHashMap<>();
         for (CatsTestCaseSummary entry : summaries) {
             if (entry == null) {
-                return null;
+                return Optional.empty();
             }
             Optional<Integer> number = TestEvidenceLoader.parseTestIdNumber(entry.getId());
             if (number.isEmpty() || byNumber.putIfAbsent(number.get(), entry) != null) {
-                return null;
+                return Optional.empty();
             }
         }
-        return byNumber;
+        return Optional.of(byNumber);
     }
 
     private static Set<String> problemReferencedIds(CatsTestReport summary) {

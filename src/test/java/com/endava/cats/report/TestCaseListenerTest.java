@@ -452,7 +452,7 @@ class TestCaseListenerTest {
     }
 
     @Test
-    void shouldFlushPartialSummaryReportWithoutClosedByInterruptExceptionWhenThreadIsInterrupted(@TempDir Path tempDir) throws Exception {
+    void shouldFlushPartialSummaryReportWithoutClosedByInterruptExceptionWhenThreadIsInterrupted(@TempDir Path tempDir) {
         ReflectionTestUtils.setField(testCaseListener, "reportingInitialized", true);
         Mockito.doAnswer(_ -> {
             Files.writeString(tempDir.resolve("cats-summary-report.json"), "{\"outcome\":\"CANCELLED\"}");

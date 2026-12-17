@@ -376,7 +376,7 @@ public abstract class CatsUtil {
         int fieldLength = fieldValue.length();
         int maxRepetitions = Math.max(2, (maxBytes + 1) / (fieldLength + 1));
 
-        return (int) Math.min((long) maxSizeFromSchema + 10L, maxRepetitions);
+        return (int) Math.min(maxSizeFromSchema + 10L, maxRepetitions);
     }
 
 

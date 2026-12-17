@@ -1,6 +1,7 @@
 package com.endava.cats.model;
 
 import com.endava.cats.util.JsonUtils;
+import com.endava.cats.util.KeyValuePair;
 import com.endava.cats.util.XmlUtils;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParseException;
@@ -105,7 +106,7 @@ public record RequestVocabulary(Set<String> fieldNames, Set<String> values, Set<
         }
         Stream<String> headers = request.getHeaders().stream().filter(Objects::nonNull)
                 .filter(header -> header.getKey() != null && names.contains(header.getKey().toLowerCase(Locale.ROOT)))
-                .map(header -> header.getValue()).filter(Objects::nonNull).map(Object::toString)
+                .map(KeyValuePair::getValue).filter(Objects::nonNull).map(Object::toString)
                 .filter(RequestVocabulary::isIdentifyingValue);
         var combined = Stream.concat(headers, base.values.stream().sorted()).limit(MAX_ENTRIES).collect(Collectors.toUnmodifiableSet());
         return new RequestVocabulary(base.fieldNames, combined, base.mutatedFieldNames, base.singleMutation);

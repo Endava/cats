@@ -119,7 +119,7 @@ class RequestVocabularyTest {
 
     @Test
     void shouldKeepMutatedPathAndQueryEntriesOfPayloadsWiderThanTheCap() {
-        String fields = IntStream.range(0, 100).mapToObj(index -> "\"field%1$03d\":\"value%1$03d\"".formatted(index)).collect(Collectors.joining(","));
+        String fields = IntStream.range(0, 100).mapToObj("\"field%1$03d\":\"value%1$03d\""::formatted).collect(Collectors.joining(","));
         String payload = "{" + fields + ",\"zeta\":{\"target\":\"fuzzed-value\"}}";
         RequestVocabulary vocabulary = RequestVocabulary.from(payload, "/owners/owner-42/pets?status=pending-review",
                 "/owners/{ownerId}/pets", List.of("body.zeta#target"));

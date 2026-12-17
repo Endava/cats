@@ -323,11 +323,12 @@ class BaselineComparisonEngineTest {
     @ValueSource(ints = {0, -1, 2, 3})
     void shouldRejectOtherVersionsOnEitherSide(int version) {
         var old = CatsTestReport.builder().problemKeyVersion(version).problems(List.of()).testCases(List.of()).build();
-        Assertions.assertThatThrownBy(() -> compare(old, report(), false))
+        var current = report();
+        Assertions.assertThatThrownBy(() -> compare(old, current, false))
                 .isInstanceOf(UnsupportedReportException.class)
                 .hasMessageContaining("baseline has incompatible or missing persisted problems")
                 .hasMessageContaining("re-run it with this CATS version");
-        Assertions.assertThatThrownBy(() -> compare(report(), old, false))
+        Assertions.assertThatThrownBy(() -> compare(current, old, false))
                 .isInstanceOf(UnsupportedReportException.class).hasMessageContaining("target has incompatible or missing persisted problems");
     }
 

@@ -18,6 +18,7 @@ import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -37,6 +38,80 @@ class FingerprintingConfigTest {
 
     @TempDir
     Path tempDir;
+
+    @Test
+    void shouldTreatAbsentConfigurationAsEmpty() {
+        var config = new FingerprintingConfig(null, null, null, null);
+
+        Assertions.assertThat(config).isEqualTo(FingerprintingConfig.EMPTY).hasSameHashCodeAs(FingerprintingConfig.EMPTY);
+        Assertions.assertThat(config.isEmpty()).isTrue();
+        Assertions.assertThat(config.applyMasks("original")).isEqualTo("original");
+        Assertions.assertThat(config.isCustomReplacement("HASH")).isFalse();
+        Assertions.assertThat(config.isLibraryFrame("vendor.Router")).isFalse();
+        Assertions.assertThat(config.isIgnoredField("node")).isFalse();
+        Assertions.assertThat(config.isGenericCode("SERVER_ERROR")).isFalse();
+        Assertions.assertThat(config.isGenericProblemType("urn:example:error")).isFalse();
+    }
+
+    @Test
+    void shouldCompareMaskRulesByPatternTextAndLiteralReplacement() {
+        var first = new FingerprintingConfig.MaskRule("session", Pattern.compile("session"), null);
+        var same = new FingerprintingConfig.MaskRule("session", Pattern.compile("session"), "   ");
+        var differentPattern = new FingerprintingConfig.MaskRule("request", Pattern.compile("request"), "HASH");
+        var differentReplacement = new FingerprintingConfig.MaskRule("session", Pattern.compile("session"), "SESSION");
+
+        Assertions.assertThat(first).isEqualTo(same).hasSameHashCodeAs(same)
+                .isNotEqualTo(differentPattern).isNotEqualTo(differentReplacement).isNotEqualTo("session");
+        var config = new FingerprintingConfig(List.of(first), List.of("vendor"), Set.of("node"), Set.of("ERROR"));
+        Assertions.assertThat(config).hasToString("FingerprintingConfig[masks=1, libraryFrames=1, ignoreFields=1, genericCodes=1]");
+        Assertions.assertThat(config.applyMasks(null)).isNull();
+        Assertions.assertThat(config.applyMasks("")).isEmpty();
+        Assertions.assertThat(config.isCustomReplacement(null)).isFalse();
+        Assertions.assertThat(config.isCustomReplacement("SESSION")).isFalse();
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "vendor, vendor, true",
+            "vendor, vendor.Dispatch@Dispatch.java, true",
+            "vendor, vendor:dispatch@dispatch.rb, true",
+            "vendor, vendor$Internal@Router.java, true",
+            "vendor, vendor<Closure>@call.js, true",
+            "vendor, vendor#dispatch@dispatch.rb, true",
+            "vendor, vendorized.Dispatch@Dispatch.java, false",
+            "vendor/router.js, C:\\srv\\VENDOR\\ROUTER.js, true",
+            "router.js, /app/root/router.js, true",
+            "router.js, ROUTER.JS, true"
+    })
+    void shouldMatchLibraryNamesAndPathsAtBoundaries(String entry, String location, boolean expected) {
+        var config = new FingerprintingConfig(List.of(), List.of(entry), Set.of(), Set.of());
+
+        Assertions.assertThat(config.isLibraryFrame(location)).isEqualTo(expected);
+        Assertions.assertThat(config.isLibraryFrame(null)).isFalse();
+        Assertions.assertThat(config.isLibraryFrame("")).isFalse();
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "https://api.example/errors, https://api.example/errors?status=500, true",
+            "https://api.example/errors, https://api.example/errors#fallback, true",
+            "https://api.example/errors, https://api.example/errors:unknown, true",
+            "https://api.example/errors/, HTTPS://API.EXAMPLE/ERRORS/UNKNOWN, true",
+            "urn:example:, urn:example:fallback, true",
+            "http://api.example/errors, http://api.example/errors/unknown, true",
+            "https://api.example/errors, https://api.example/errors-detail, false"
+    })
+    void shouldMatchGenericProblemTypesAtUriBoundaries(String prefix, String type, boolean expected) {
+        var config = new FingerprintingConfig(List.of(), List.of(), Set.of("node"), Set.of(prefix));
+
+        Assertions.assertThat(config.isGenericProblemType(type)).isEqualTo(expected);
+        Assertions.assertThat(config.isGenericCode(type)).isEqualTo(expected);
+        Assertions.assertThat(config.isGenericCode(null)).isFalse();
+        Assertions.assertThat(config.isGenericCode(" ")).isFalse();
+        Assertions.assertThat(config.isGenericProblemType(null)).isFalse();
+        Assertions.assertThat(config.isGenericProblemType(" ")).isFalse();
+        Assertions.assertThat(config.isIgnoredField(null)).isFalse();
+    }
 
     @Test
     void shouldLoadAllFingerprintingSectionsFromCatsYml() throws IOException {
