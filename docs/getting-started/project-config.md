@@ -5,7 +5,7 @@ description: Unified schema-validated cats.yml project configuration
 
 # Project Configuration (`cats.yml`)
 
-Starting with CATS 16.0.0, CATS uses a single, schema-validated YAML configuration file (`cats.yml` or `cats.yaml`) to configure your contract, server, default CLI options, headers, reference data, query/URL parameters, correlations, custom profiles, per-fuzzer overrides, error-leak keywords, path execution order, quality gates, and per-subcommand defaults.
+Starting with CATS 16.0.0, CATS uses a single, schema-validated YAML configuration file (`cats.yml` or `cats.yaml`) to configure your contract, server, default CLI options, headers, reference data, query/URL parameters, correlations, custom profiles, per-fuzzer overrides, error-leak keywords, path execution order, custom error fingerprinting rules, quality gates, and per-subcommand defaults.
 
 :::warning Legacy `.cats.properties` removed in 16.0.0
 `.cats.properties` and `--configFile <file>.properties` are no longer supported in CATS 16.0.0. Auto-discovery ignores legacy `.cats.properties` with a warning, and passing a `.properties` file explicitly to `--configFile` exits with code `2`. See the [16.0.0 migration guide](../upgrading-to-16.md#project-configuration-catsyml-replacing-catsproperties-and-non-yaml-file-flags).
@@ -92,6 +92,21 @@ qualityGate:
   qualityGate: "errors<1,warns<20"
   baseline: "./baseline-report"
   failOnNewWarnings: false
+  failOnNewVariants: false
+  failOnNotComparable: false
+
+# Custom error fingerprinting rules (applied automatically by cats, cats compare, and cats triage)
+fingerprinting:
+  masks:
+    - "REQ-[A-Z0-9]{12}"
+    - pattern: "tenant_[0-9]+"
+      replacement: "TENANT_ID"
+  libraryFrames:
+    - "com.acme.platform.http."
+  ignoreFields:
+    - "correlationToken"
+  genericCodes:
+    - "INTERNAL_ERROR"
 
 # Scoped HTTP headers (all, /path, /prefix*, "METHOD /path", "METHOD /prefix*")
 headers:

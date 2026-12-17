@@ -54,7 +54,7 @@ The `TemplateFuzzer` sends the following types of data:
 For a full list of arguments run `cats template -h`.
 
 :::note
-You can also supply your own dictionary of data using the `-w file` (`--words`) argument, pass `-j` / `--json` for structured JSON output on `stdout`, or pass `-q` / `--quiet`.
+You can also supply your own dictionary of data using the `-w file` (`--words`) argument, pass `-j` / `--json` for structured JSON output on `stdout`, pass `-q` / `--quiet`, and enforce quality gates (`--failOn`, `--qualityGate`, `--baseline`, `--failOnNewWarnings`, `--failOnNewVariants`, `--failOnNotComparable`). `cats template` exits with code `1` when findings violate the configured quality gate (and includes `exitCode` and `baselineComparison` in `-j` JSON output).
 :::
 
 :::info

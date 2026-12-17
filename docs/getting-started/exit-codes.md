@@ -15,9 +15,9 @@ CATS 16.0.0 follows a consistent CLI contract across all commands so CI jobs, sh
 | `1` | `FINDINGS` | Execution completed cleanly, but API/spec findings, baseline regressions, `cats smoke` `5XX`/auth failures, `cats triage --verify` unresolved `5XX` occurrences, or `cats validate` spec errors failed the check or quality gate. |
 | `2` | `USAGE` | CLI usage error, invalid `cats.yml` schema or unknown option key, missing required argument, or incompatible/incomplete report input. |
 | `3` | `RUNTIME_ERROR` | Runtime, infrastructure, I/O, unreadable contract/flow/report file, unreachable server (`cats smoke`), or unexpected internal execution error. |
-| `130` | `CANCELLED` | Execution cancelled by the user (`SIGINT` / `Ctrl+C` or pressing `q` in `--tui`). |
+| `130` | `CANCELLED` | Execution cancelled by the user (`SIGINT` / `Ctrl+C` or pressing `q` in `--tui`). Partial reports are flushed cleanly and the quality gate is marked as not evaluated. |
 
-A fuzzing run (`cats`, `cats run`, `cats random`, `cats template`) against a server that refuses connections still completes: every failed request is recorded as an error, so the run exits with `1` unless the quality gate tolerates those errors. Use `cats smoke` to get exit code `3` for an unreachable server before starting a long run.
+A fuzzing run (`cats`, `cats run`, `cats random`, `cats template`) against a server that refuses connections still completes: every failed request is recorded as an error (up to the `--stopAfterConsecutiveUnavailable` circuit breaker, default `50`), so the run exits with `1` unless the quality gate tolerates those errors. On cancelled (`130`) or failed (`3`) runs, the quality gate is marked as not evaluated. Use `cats smoke` to get exit code `3` for an unreachable server before starting a long run.
 
 :::warning Breaking change from CATS 15.x
 In CATS 15.x, runtime and I/O errors returned exit code `1` alongside quality-gate failures. Starting in CATS 16.0.0, runtime/infrastructure errors return **`3`** while findings/quality-gate failures return **`1`**.
@@ -46,14 +46,14 @@ cats -c openapi.yml -s http://localhost:8080 > run.log 2>&1
 
 ## Console verbosity (`-v` / `-vv` / `-vvv`)
 
-CATS 16.0.0 replaces `--verbosity` and `-D`/`--debug` with repeatable `-v` (`--verbose`) flags and a unified flush-left console layout:
+CATS 16.0.0 replaces `--verbosity` and `-D`/`--debug` across **all** commands (including `cats replay` and `cats generate`) with repeatable `-v` (`--verbose`) flags and a unified flush-left console layout:
 
 | Flag | Console output on `stderr` |
 | --- | --- |
 | *(default)* | Compact 2-line startup banner, live hairline wave progress (`1/4 Seed` through `4/4 Full`), errors by reason, final counts, top distinct problems preview, quality gate, and report link. |
-| `-v` | Full startup configuration, final per-path summary table, top 5 fuzzers with most errors, and unresolved parameters summary. |
-| `-vv` | Per-test execution log (equivalent to the former `--verbosity=DETAILED`). |
-| `-vvv` | Full diagnostic debug trace including internal logs and stacktraces (replaces `-D` / `--debug`). |
+| `-v` | Full startup configuration, final per-path summary table, top 5 fuzzers with most errors, and unresolved parameters summary. *(On `cats replay`: verbose response/diff output; on `cats generate`: info logs; on `cats compare`: full per-occurrence details and uncapped `Not comparable` entries.)* |
+| `-vv` | Per-test execution log (equivalent to the former `--verbosity=DETAILED`). *(On `cats replay` and `cats generate`: enables debug logging.)* |
+| `-vvv` | Full diagnostic debug trace including internal logs and stacktraces (replaces `-D` / `--debug` everywhere). |
 
 ## Quiet mode (`-q` / `--quiet`) and root JSON output (`-j` / `--json`)
 

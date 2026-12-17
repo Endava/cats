@@ -93,9 +93,9 @@ See `cats list --fuzzers` for the full list in your installed version.
 - `UppercaseExpandingBytesInStringFields` - iterate to string fields and send values that expand the byte representation when uppercased
 - `UppercaseExpandingLengthInStringFields` - iterate to string fields and send values that expand their length when uppercased
 - `UserDictionaryFields` - iterates through each request fields and sends values from the user supplied dictionary
-- `VeryLargeStringsInFields` - iterate through each String field and send requests with very large values (40000 characters) in the targeted field
-- `VeryLargeDecimalsInNumericFields` - iterate through each numeric field and send requests with very large numbers (40000 characters) in the targeted field
-- `VeryLargeIntegersInNumericFields` - iterate through each numeric field and send requests with very large numbers (40000 characters) in the targeted field
+- `VeryLargeStringsInFields` - iterate through each String field and send requests with very large values (default `4096` characters, or `40000` with `--extremePayloads`) in the targeted field
+- `VeryLargeDecimalsInNumericFields` - iterate through each numeric field and send requests with very large decimal numbers (default `500` integer digits + `40` decimal digits, or `40000` with `--extremePayloads`) in the targeted field
+- `VeryLargeIntegersInNumericFields` - iterate through each numeric field and send requests with very large integers (default `500` digits, or `40000` with `--extremePayloads`) in the targeted field
 - `VeryLargeUnicodeStringsInFields` - iterate through each field and send requests with very large random unicode values in the targeted field
 - `WithinControlCharsInStringFields` - iterate through each field and send values containing unicode control chars
 - `WithinSingleCodePointEmojisInStringFields` - iterate through each field and send values containing single code point emojis

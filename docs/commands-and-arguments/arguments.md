@@ -43,7 +43,8 @@ All canonical long CLI options use **camelCase** (e.g., `--skipFuzzers`, `--expo
 - `--insecure` disables TLS certificate and hostname verification. Use only for trusted test environments.
 - `--envFile=FILE` loads fallback environment variables from a dotenv file instead of the auto-detected `./.env`.
 - `--noEnvFile` disables automatic loading of `./.env`.
-- `--proxyHost=HOST` and `--proxyPort=PORT` configure the proxy server.
+- `--proxyHost=HOST` and `--proxyPort=PORT` configure an explicit proxy server (overriding environment variables and JVM defaults). When unset, CATS automatically honors `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` / `NO_PROXY` (and lowercase variants) and falls back to `ProxySelector.getDefault()`.
+- `--noProxy` bypasses all environment, JVM, and configured proxies (useful when global `HTTP_PROXY` variables are set in CI while targeting local or internal services). See [Running Behind Proxy](../getting-started/proxy-settings.md).
 - `--headers=FILE` loads per-path headers from YAML. `-H, --header name=value` adds a header globally.
 - `--queryParams=FILE` loads per-path query parameters from YAML. `-Q, --queryParam name=value` adds a query parameter globally.
 - `--refData=FILE` loads fixed values required for valid business requests. `-R, --refDataParam name=value` adds reference data globally.
@@ -74,8 +75,7 @@ for Web Fuzzing Commons configuration.
 - `-F, --checkFields` runs only Field Fuzzers.
 - `-A, --checkHeaders` runs only Header Fuzzers.
 - `-T, --checkHttp` runs only HTTP Fuzzers.
-- `-C, --checkContract` (`--includeContract`, `--includeLinters`) includes Contract/Linter Fuzzers.
-- `-W, --includeWhitespaces`, `-E, --includeEmojis`, and `-U, --includeControlChars` enable the corresponding opt-in fuzzers.
+- `-W, --includeWhitespaces`, `-E, --includeEmojis`, and `-U, --includeControlChars` enable the corresponding opt-in fuzzers. *(Contract and portfolio linters are run exclusively via `cats lint`.)*
 - `-p, --paths=PATH,...` (`--path`) limits execution to selected paths.
 - `--skipPaths=PATH,...` (`--skipPath`) excludes paths.
 - `--operationIds=ID,...` (`--operationId`) limits execution to selected operation IDs.
@@ -98,8 +98,9 @@ for Web Fuzzing Commons configuration.
 - `--interactionStrength=2|3` sets optional-field interaction coverage for `PAIRWISE`. Default: `2`. See [Remove Fields](../fuzzers/field-fuzzers/remove-fields.md).
 - `--maxFieldsToRemove=NUMBER` limits fields removed by the `SIZE` strategy.
 - `--limitFuzzedFields=NUMBER` limits request fields selected for fuzzing. `0` means all fields.
-- `--largeStringsSize=NUMBER` controls the size of generated large strings. Default: `40000`.
-- `--randomHeadersNumber=NUMBER` controls the number of generated random headers. Default: `10000`.
+- `--largeStringsSize=NUMBER` controls the size of generated large strings (and derived large numbers, unconstrained right-boundary strings, arrays, and maps). Default: `4096` (`512` for URL-parameter Unicode, `500` digits for large numbers, `1100` items / `64 KB` for unconstrained arrays, `510` keys for unconstrained maps), or `40000` with `--extremePayloads`.
+- `--randomHeadersNumber=NUMBER` controls the number of generated random headers. Default: `1000`, or `10000` with `--extremePayloads`.
+- `--extremePayloads` switches oversized-payload fuzzers from the default app-reachable sizes to extreme container-stressing sizes (`40000`-char strings/numbers/arrays, `10010`-key maps, `10000` random headers). Explicit `--largeStringsSize` or `--randomHeadersNumber` values still take precedence. Default: `false`.
 - `-L, --selfReferenceDepth=NUMBER` limits generated depth for cyclic request objects. Default: `2`.
 - `--limitXxxOfCombinations=NUMBER` limits generated `oneOf`/`anyOf` combinations. Default: `20`.
 - `--resolveXxxOfCombinationForResponses` also resolves `oneOf`/`anyOf` combinations in responses.
@@ -146,7 +147,7 @@ The non-YAML standalone file flags `--fuzzersConfig`, `-K`/`--errorLeaksKeywords
 - `--printProgress` prints URLs matching the configured filters.
 - `--tui` runs OpenAPI fuzzing in the interactive terminal interface (cannot be combined with `--dryRun`, `--json`, or `--quiet`).
 - `--tuiMaxResults=NUMBER` controls how many recent test details the TUI retains. Default: `10000`.
-- `-v, --verbose` increases console output verbosity (replaces `--verbosity` and `-D`/`--debug` in 16.0.0). Repeat for more detail: default (compact 2-line banner + hairline wave progress + distinct problems preview), `-v` (full configuration, per-path summary, top fuzzers, unresolved parameters), `-vv` (per-test execution log), `-vvv` (full debug trace with all internal logs and stacktraces).
+- `-v, --verbose` increases console output verbosity (replaces `--verbosity` and `-D`/`--debug` across all commands in 16.0.0). Repeat for more detail: default (compact 2-line banner + hairline wave progress + distinct problems preview), `-v` (full configuration, per-path summary, top fuzzers, unresolved parameters), `-vv` (per-test execution log), `-vvv` (full debug trace with all internal logs and stacktraces).
 - `--[no-]checkUpdate` controls startup version checks. Default: `false`.
 - `--[no-]color` enables or disables coloured console output. Automatically respects `NO_COLOR`, `FORCE_COLOR`, `TERM=dumb`, and TTY detection.
 - `-j, --json` outputs structured execution results to `stdout` in JSON format and suppresses human console progress on `stderr` (supported on every command including root `cats`, `lint`, `run`, `random`, and `template`).
@@ -164,11 +165,14 @@ The non-YAML standalone file flags `--fuzzersConfig`, `-K`/`--errorLeaksKeywords
 
 - `--failOn=error,warn` makes CATS exit with code `1` when any selected result type is reported. Default: `error`.
 - `--qualityGate="errors<5,warns<20"` sets numeric thresholds. Supported metrics are `errors`, `warns`, and `warnings` (non-negative integer thresholds); quality-gate thresholds take precedence over `--failOn`.
-- `--baseline=FILE_OR_DIR` compares persisted problem occurrences against a baseline report directory or summary JSON file with `problemKeyVersion: 2`. New error occurrences fail the gate.
-- `--failOnNewWarnings` when used with `--baseline`, also fails the build if new warnings are introduced compared to the baseline.
+- `--baseline=FILE_OR_DIR` compares persisted problem occurrences against a baseline report directory or summary JSON file with `problemKeyVersion: 1`. New error or escalated occurrences fail the gate.
+- `--[no-]failOnNewWarnings` when used with `--baseline`, also fails the build if new warnings are introduced compared to the baseline. Default: `false`.
+- `--[no-]failOnNewVariants` when used with `--baseline`, also fails the build if new server-message variants appear at a known application frame or business error code. Default: `false`.
+- `--[no-]failOnNotComparable` when used with `--baseline`, also fails the build on target occurrences that could not be assessed against the baseline (respecting `--failOnNewWarnings` for warnings; baseline-only unconfirmed fixes never fail). Default: `false`.
 - `--stopAfterErrors=NUMBER` (`--se`) stops after the specified number of error results.
 - `--stopAfterTests=NUMBER` (`--stopAfterMutations`, `--sm`) stops after the specified number of executed test cases (excluding pre-execution skips where a fuzzer marks a field or case as not applicable).
 - `--stopAfterTimeInSec=SECONDS` (`--st`) stops after the specified elapsed time.
+- `--stopAfterConsecutiveUnavailable=NUMBER` aborts the run after the specified number of consecutive `502`/`503`/`504` or connection/transport failures across paths (`0` disables the circuit breaker). Default: `50`.
 - `--fillTimeBudget` (`--withRandom`) continues fuzzing with `RandomFuzzer` after the deterministic fuzzers finish until the `--stopAfterTimeInSec` time budget expires.
 
 Stop conditions apply to normal OpenAPI fuzzing as well as continuous and
@@ -213,13 +217,13 @@ Every subcommand supports `--configFile=FILE` in addition to the options below:
 - `cats init` supports `-c, --contract=FILE` (to scaffold unified `cats.yml` and `functionalTests.yml`), `--skills [devin,codex,claude,opencode,cursor,all]` (to install the bundled CATS AI coding agent skills), `--global` (install skills into home config directories), `-o, --output=DIR`, `--force`, and `-j, --json`.
 - `cats smoke` (alias `probe`) supports the standard contract, `--overlay`/`--strictOverlay`, server, `--followRedirects`/`--maxRedirects`, authentication, files, filter, and reporting options plus `--includeDelete` and `-j, --json`.
 - `cats triage` (aliases `diagnose`, `doctor`) supports `-r, --report=DIR` (default: `cats-report`), `-c, --contract=FILE`, `--overlay`, `--strictOverlay`, `-s, --server=URL`, `-H, --header=NAME=VALUE`, `--verify` (replays one representative request per problem occurrence and reports `FIXED`, `STILL_FAILING`, or `INCONCLUSIVE`), `--includeWarnings`, `--showReproducers`, `--exportRefData=FILE`, `--exportCorrelations=FILE`, `--exportContractPatch=FILE` (writes an OpenAPI Overlay 1.0.0 document), `--includeResponseFields` (includes undeclared top-level `2XX` JSON response properties in `--exportContractPatch`), `--exportReproducers=FILE`, and `-j, --json`.
-- `cats compare` (alias `diff`) requires `--baseline=FILE_OR_DIR` and `--target=FILE_OR_DIR`, and supports `--failOnNewWarnings`, `--markdown` (GitHub-flavored Markdown on `stdout`, capped at 60 KB; mutually exclusive with `-j`), `--markdownOut=FILE` (combinable with `-j`), and `-j, --json`. New error occurrences always fail comparison.
+- `cats compare` (alias `diff`) requires `--baseline=FILE_OR_DIR` and `--target=FILE_OR_DIR`, and supports `--[no-]failOnNewWarnings`, `--[no-]failOnNewVariants`, `--[no-]failOnNotComparable`, `-v, --verbose` (full per-occurrence details, uncapped `Not comparable` entries, and unchanged test-count deltas instead of the concise default summary), `--markdown` (GitHub-flavored Markdown on `stdout`, capped at 60 KB; mutually exclusive with `-j`), `--markdownOut=FILE` (combinable with `-j`), and `-j, --json`. New error and escalated occurrences always fail comparison.
 - `cats list` supports `-f, --fuzzers`, `--linters`, `--profiles`, `--formats`, `-m, --mutators`, `--customMutatorTypes` (`--cmt`), `--fieldsFuzzingStrategies`, and `-p, --paths` (with `-c, --contract`, `--path`, `-t, --tag`, and `--executionOrder` / `--dependencyOrder`), plus `-j, --json`.
 - `cats explain` requires `--type=fuzzer|linter|mutator|profile|response_code|error_reason` and the target name/code.
-- `cats generate` requires `-c, --contract=FILE` and `-p, --path=PATH`, and supports `--overlay`, `--strictOverlay`, `-X, --httpMethod`, `--limit`, `--pretty`, `--contentType`, `-L, --selfReferenceDepth` (default: `2`), `--useExamples`, `--seed`, and `-D, --debug`.
-- `cats replay` supports `-r, --report=DIR`, `-H, --header`, `-R, --refDataParam`, `-s, --server`, `-o, --output`, `--errors`, `--warnings`, `--curl`, `--stateful`, `--exportFlow=FILE`, `--exportHar=FILE` (exports selected tests to HAR 1.2 without HTTP calls), `--followRedirects`, `--maxRedirects`, `--callTimeout`, `--maxResponseBytes`, `-v, --verbose`, and `-D, --debug`.
+- `cats generate` requires `-c, --contract=FILE` and `-p, --path=PATH`, and supports `--overlay`, `--strictOverlay`, `-X, --httpMethod`, `--limit`, `--pretty`, `--contentType`, `-L, --selfReferenceDepth` (default: `2`), `--useExamples`, `--seed`, and repeatable `-v, --verbose` (`-v` info, `-vv`/`-vvv` debug).
+- `cats replay` supports `-r, --report=DIR`, `-H, --header`, `-R, --refDataParam`, `-s, --server`, `-o, --output`, `--errors`, `--warnings`, `--curl`, `--stateful`, `--exportFlow=FILE`, `--exportHar=FILE` (exports selected tests to HAR 1.2 without HTTP calls), `--followRedirects`, `--maxRedirects`, `--callTimeout`, `--maxResponseBytes`, and repeatable `-v, --verbose` (`-v` verbose response/diff output, `-vv`/`-vvv` debug).
 - `cats stats` requires `-c, --contract=FILE` and supports `--detailed`, `--skip`, and `-j, --json`.
 - `cats validate` requires `-c, --contract=FILE` and supports `--overlay`, `--strictOverlay`, `--detailed`, and `-j, --json`.
-- `cats template` supports `-X, --httpMethod`, `--data=BODY|@FILE`, `--targetFields=FIELD,...`, `-H, --header`, `--headers=FILE`, `--correlations=FILE`, `--followRedirects`, `--maxRedirects`, `--random`, `--seed`, plus standard auth, ignore, match, reporting, stop, and `-w, --words` options.
+- `cats template` supports `-X, --httpMethod`, `--data=BODY|@FILE`, `--targetFields=FIELD,...`, `-H, --header`, `--headers=FILE`, `--correlations=FILE`, `--followRedirects`, `--maxRedirects`, `--random`, `--seed`, quality-gate options (`--failOn`, `--qualityGate`, `--baseline`, `--failOnNewWarnings`, `--failOnNewVariants`, `--failOnNotComparable`; exits with code `1` on findings violating the gate), plus standard auth, ignore, match, reporting, stop, and `-w, --words` options.
 - `cats random` supports `-p, --path`, `-X, --httpMethod`, `--overlay`, `--strictOverlay`, `--followRedirects`, `--maxRedirects`, `--contentType`, `--oneOfSelection` / `--anyOfSelection`, `--seed`, `-m, --mutators`, and stop/match/ignore/reporting options.
 - `cats lint` requires either `-c, --contract=FILE` (for single-contract linting across 68 contract linters) or `--portfolio=PATH_OR_GLOB,...` (mutually exclusive with `-c`, for cross-contract consistency linting across 13 portfolio linters with optional `--exclude=GLOB,...`). Supports `--rules=FILE,...` (`--rule`, repeatable or comma-separated declarative YAML lint rulesets), `--rulesOnly` (run only custom `--rules`), `--overlay`, `--strictOverlay`, `--linters`, `--skipLinters`, `-p, --paths`, `--skipPaths`, `-t, --tags`, `--skipTags`, `--operationIds`, `--skipOperationIds`, `-X, --httpMethods`, `--skipHttpMethods`, `--skipDeprecatedOperations`, `--skipLintersForExtension`, naming options (`--pathNaming`, `--idempotencyHeader`, `--strict`, etc.), quality-gate options, and reporting options (`-j, --json`, `-q, --quiet`, `-o, --output`, `--reportFormat`).

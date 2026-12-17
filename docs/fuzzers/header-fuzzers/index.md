@@ -14,8 +14,8 @@ See `cats list --fuzzers` for the full list in your installed version.
 - `EmptyStringsInHeaders` - send empty header values
 - `ExtraHeaders` - add an unexpected `Cats-Fuzzy-Header`
 - `InvalidContentLengthHeaders` - send an invalid `Content-Length` and expect `400`
-- `LargeNumberOfRandomAlphanumericHeaders` - send 10,000 random alphanumeric headers
-- `LargeNumberOfRandomHeaders` - send 10,000 random headers
+- `LargeNumberOfRandomAlphanumericHeaders` - send random alphanumeric headers (default `1,000`, or `10,000` with `--extremePayloads`)
+- `LargeNumberOfRandomHeaders` - send random headers (default `1,000`, or `10,000` with `--extremePayloads`)
 - `LeadingControlCharsInHeaders` - prefix header values with control characters
 - `LeadingMultiCodePointEmojisInHeaders` - prefix header values with multi-code-point emojis
 - `LeadingSingleCodePointEmojisInHeaders` - prefix header values with single-code-point emojis

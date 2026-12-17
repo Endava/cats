@@ -17,11 +17,7 @@ used for grouping appears under **How these tests were grouped**. A pattern
 can cover multiple responses, so use the linked test to inspect the full
 exchange.
 
-CATS persists the problem catalog, problem IDs, and key version in
-`cats-summary-report.json`. Test records hold `expectedResponseCodes` and
-`expectedOutcome` where an effective HTTP expectation is available. These
-fields reflect the oracle after configuration overrides. Older test evidence
-can display its saved expectation text.
+CATS persists the problem catalog, problem IDs, key version, `reportedResults`, `requestsAttempted`, ISO-8601 `timestamp`, active `profile`, and `contractOperations` in `cats-summary-report.json`. Test records hold `expectedResponseCodes` and `expectedOutcome` where an effective HTTP expectation is available. These fields reflect the oracle after configuration overrides. Older test evidence can display its saved expectation text. You can customize error-message masking, library stack-frame prefixes, ignored volatile JSON/XML fields, and generic catch-all error codes via the `fingerprinting:` section of [`cats.yml`](./project-config.md).
 
 ## HTML_JS
 
@@ -178,5 +174,5 @@ need the full evidence for triage.
 Recent reports also include the active fuzzer profile (`--profile`), configured
 quality-gate status, stop-condition status, redirect configuration, a **Volatile Fields** section listing response JSON paths passively detected as non-deterministic across identical reads (also stored in `cats-summary-report.json` under `volatileFields`), and execution summaries. A run can
 stop before all generated tests are executed because of `--stopAfterTests`,
-`--stopAfterErrors`, or `--stopAfterTimeInSec`; tests already executed remain
-included in the summary.
+`--stopAfterErrors`, `--stopAfterTimeInSec`, `--stopAfterConsecutiveUnavailable`,
+or user cancellation (`Ctrl+C`); tests already executed remain included in the summary.

@@ -37,7 +37,7 @@ All available subcommands are listed below:
 
 - `cats replay "Test1,Test2"` replays the given tests `Test1` and `Test2` (use `--curl` to print equivalent `curl` commands on `stdout`, `--stateful` to replay upstream `2XX` producer steps first and substitute fresh IDs, `-r` / `--report` to select the report folder, `--followRedirects` / `--maxRedirects` to opt in to same-origin redirect following, `--exportFlow FILE` to export the test and its upstream producer chain as a runnable `steps:` flow YAML file, or `--exportHar FILE` to export selected tests to a HAR 1.2 archive)
 
-- `cats template` fuzzes based on a given request template (`--data`, `--targetFields`, `-X`, `-H`) rather than an OpenAPI contract *(the legacy `cats fuzz` alias was removed in 16.0.0)*
+- `cats template` fuzzes based on a given request template (`--data`, `--targetFields`, `-X`, `-H`) rather than an OpenAPI contract *(the legacy `cats fuzz` alias was removed in 16.0.0; supports quality gates, `-j` / `--json`, and `-q` / `--quiet`)*
 
 - `cats run` runs functional and targeted security flows written in the CATS `steps:` YAML format (supports `-j` / `--json` and `-q` / `--quiet`)
 
@@ -59,7 +59,7 @@ All available subcommands are listed below:
 
 - `cats triage` (aliases `diagnose`, `doctor`) reviews persisted report error problems (add `--includeWarnings` for warnings), verifies fixes live against a server (`--verify`), prints full curl commands (`--showReproducers`), mines working `--refData` from `2XX` exchanges (`--exportRefData`), synthesizes `--correlations` rules (`--exportCorrelations`), exports OpenAPI Overlay 1.0.0 drift patches (`--exportContractPatch`, covering undocumented status codes, response `Content-Type`s, and with `--includeResponseFields` undeclared top-level `2XX` JSON response properties), and writes minimal `curl` reproducer scripts (`--exportReproducers`) — automatically creating missing parent directories for any `--export*` path.
 
-- `cats compare` (alias `diff`) compares two `cats-report` folders or `cats-summary-report.json` files (`--baseline`, `--target`) using persisted problem occurrences to identify `NEW`, `FIXED`, `UNCHANGED`, and `NOT_COMPARABLE` findings, in console, JSON (`-j`), or GitHub-flavored Markdown (`--markdown` / `--markdownOut <file>`)
+- `cats compare` (alias `diff`) compares two `cats-report` folders or `cats-summary-report.json` files (`--baseline`, `--target`) using evidence-backed persisted problem occurrences to identify `NEW`, `NEW_VARIANT`, `ESCALATED`, `FIXED`, `UNCHANGED`, and `NOT_COMPARABLE` findings, in concise console summary (or `-v` / `--verbose`), JSON (`-j`), or GitHub-flavored Markdown (`--markdown` / `--markdownOut <file>`)
 
 - `cats explain` explains a given fuzzer, linter, profile (including custom `cats.yml` profiles), mutator, response code, or error reason
 

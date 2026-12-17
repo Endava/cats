@@ -158,8 +158,7 @@ The rules DSL aligns directly with CATS's `flows.yml` syntax (`imports`, `variab
 
 
 :::info
-`Linter` Fuzzers are disabled by default. You must either use the `cats lint ...` command to run only the linters or
-the `--includeLinters` argument to run them along other Fuzzers.
+Contract and portfolio linters are run exclusively via the `cats lint` subcommand (`cats lint -c <spec>` or `cats lint --portfolio <globs>`). They are separate from root `cats` fuzzing runs.
 :::
 
 ```mdx-code-block
