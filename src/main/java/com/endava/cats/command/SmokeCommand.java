@@ -132,9 +132,6 @@ public class SmokeCommand implements Runnable, CommandLine.IExitCodeGenerator {
 
     private void configureSmokeExecution() {
         filterArguments.customFilter(ConsoleUtils.simpleFuzzerName(HappyPathFuzzer.class));
-        if (filterArguments.getCheckArguments() != null) {
-            filterArguments.getCheckArguments().setIncludeContract(false);
-        }
         if (!includeDelete) {
             filterArguments.setSkippedHttpMethods(List.of(HttpMethod.DELETE));
         }

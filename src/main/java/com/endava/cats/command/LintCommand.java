@@ -185,7 +185,6 @@ public class LintCommand implements Runnable, CommandLine.IExitCodeGenerator {
         context.setSkippedHttpMethods(skipHttpMethods);
         context.setSkipDeprecated(skipDeprecated);
         context.setSkipFuzzersForExtension(skipLintersForExtension);
-        context.setIncludeContract(true);
         context.setLimitXxxOfCombinations(6);
         context.setTotalCountType(FilterArguments.TotalCountType.LINTERS);
 

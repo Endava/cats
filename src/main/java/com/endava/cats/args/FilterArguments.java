@@ -11,6 +11,7 @@ import com.endava.cats.annotations.SpecialFuzzer;
 import com.endava.cats.annotations.WhitespaceFuzzer;
 import com.endava.cats.args.util.ProfileLoader;
 import com.endava.cats.command.model.ConfigOptions;
+import com.endava.cats.fuzzer.FuzzerTypes;
 import com.endava.cats.fuzzer.api.Fuzzer;
 import com.endava.cats.fuzzer.fields.UserDictionaryFieldsFuzzer;
 import com.endava.cats.fuzzer.headers.UserDictionaryHeadersFuzzer;
@@ -237,9 +238,9 @@ public class FilterArguments {
             description = "Fuzzer selection mode. Available values:%n" +
                     "  @|bold ALL|@       - Run all fuzzers (default).%n" +
                     "  @|bold NEGATIVE|@  - Run only negative test scenarios (fuzzers expecting 4XX responses: " +
-                    "validation, invalid values, authentication, etc). Excludes happy path fuzzers and linters.%n" +
+                    "validation, invalid values, authentication, etc). Excludes happy path fuzzers.%n" +
                     "  @|bold POSITIVE|@   - Run only positive test scenarios (fuzzers expecting 2XX responses: " +
-                    "happy path, valid examples, default values). Excludes validation error fuzzers and linters.",
+                    "happy path, valid examples, default values). Excludes validation error fuzzers.",
             defaultValue = "ALL",
             showDefaultValue = CommandLine.Help.Visibility.ALWAYS
     )
@@ -732,11 +733,6 @@ public class FilterArguments {
 
     private List<String> processSuppliedFuzzers() {
         List<String> initialFuzzersList = this.constructFuzzersListFromCheckArguments();
-        if (totalCountType == TotalCountType.LINTERS) {
-            initialFuzzersList = initialFuzzersList.stream()
-                    .filter(fuzzer -> fuzzer.endsWith("Linter"))
-                    .toList();
-        }
 
         if (!this.getSuppliedFuzzers().isEmpty()) {
             List<String> suppliedFuzzerNames = suppliedFuzzers.stream().map(String::trim).toList();
@@ -763,6 +759,12 @@ public class FilterArguments {
     }
 
     private List<String> constructFuzzersListFromCheckArguments() {
+        if (totalCountType == TotalCountType.LINTERS) {
+            return fuzzers.stream()
+                    .filter(fuzzer -> AnnotationUtils.findAnnotation(fuzzer.getClass(), Linter.class) != null)
+                    .map(Object::toString)
+                    .toList();
+        }
         List<String> finalList = new ArrayList<>();
         finalList.addAll(this.filterFuzzersByAnnotationWhenCheckArgumentSupplied(checkArguments.isCheckFields(), FieldFuzzer.class));
         finalList.addAll(this.filterFuzzersByAnnotationWhenCheckArgumentSupplied(checkArguments.isCheckHeaders(), HeaderFuzzer.class));
@@ -775,7 +777,7 @@ public class FilterArguments {
         finalList = this.filterByAnnotationAndIncludeArgument(checkArguments.isIncludeControlChars(), ControlCharFuzzer.class, finalList);
         finalList = this.filterByAnnotationAndIncludeArgument(checkArguments.isIncludeEmojis(), EmojiFuzzer.class, finalList);
         finalList = this.filterByAnnotationAndIncludeArgument(checkArguments.isIncludeWhitespaces(), WhitespaceFuzzer.class, finalList);
-        finalList = this.filterByAnnotationAndIncludeArgument(checkArguments.isIncludeContract(), Linter.class, finalList);
+        finalList = this.filterByAnnotationAndIncludeArgument(false, Linter.class, finalList);
 
         return finalList;
     }
@@ -932,6 +934,9 @@ public class FilterArguments {
         this.httpMethods = defaultHttpMethods();
         this.skippedHttpMethods = Collections.emptyList();
         this.dryRun = false;
+        this.totalCountType = FuzzerTypes.LINTER.equalsIgnoreCase(specialFuzzer)
+                ? TotalCountType.LINTERS
+                : TotalCountType.FUZZERS;
         clearCaches();
     }
 
@@ -944,15 +949,12 @@ public class FilterArguments {
 
 
     /**
-     * Determines whether the current run includes the {@code Linter} fuzzer.
-     * <p>
-     * This is useful to distinguish whether a linting-specific analysis will be performed.
+     * Determines whether the current run is executing contract linters (via {@code cats lint}).
      *
-     * @return {@code true} if the supplied fuzzers include "Linter", {@code false} otherwise
+     * @return {@code true} when running in linter mode, {@code false} otherwise
      */
     public boolean isLinting() {
-        return totalCountType == TotalCountType.LINTERS || this.getSuppliedFuzzers().stream()
-                .anyMatch(fuzzer -> fuzzer.equalsIgnoreCase("Linter"));
+        return totalCountType == TotalCountType.LINTERS;
     }
 
     /**
@@ -1090,9 +1092,7 @@ public class FilterArguments {
      */
     public long getTotalFuzzersOrLinters() {
         return switch (totalCountType) {
-            case FUZZERS -> checkArguments.isIncludeContract()
-                    ? this.getTotalFuzzers() + this.getTotalLinters()
-                    : this.getTotalFuzzers();
+            case FUZZERS -> this.getTotalFuzzers();
             case LINTERS -> this.getTotalLinters();
             case ALL -> this.getTotalLinters() + this.getTotalFuzzers();
         };

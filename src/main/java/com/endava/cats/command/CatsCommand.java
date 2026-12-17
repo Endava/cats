@@ -122,7 +122,7 @@ import java.util.concurrent.TimeUnit;
                 "@|bold cats (list | replay | run | template | lint | info | stats | validate | random | generate | explain | smoke | compare | init | analyze | triage)|@ [OPTIONS]", "%n"},
         exitCodeListHeading = "%n@|bold,underline Exit Codes:|@%n",
         exitCodeList = {"@|bold 0|@:Successful execution and quality gate passed",
-                "@|bold 1|@:Fuzzing or linting findings violated the quality gate",
+                "@|bold 1|@:Fuzzing findings violated the quality gate",
                 "@|bold 2|@:Usage error: user input for the command was incorrect",
                 "@|bold 3|@:Runtime error: an internal, configuration, or I/O execution error occurred",
                 "@|bold 130|@:Execution cancelled from the terminal interface"},
@@ -279,6 +279,7 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
     private boolean breakingChangesViolated;
     private List<File> activeLintRulesFiles = List.of();
     private boolean activeRulesOnly;
+    private boolean invokedViaSubcommand;
     private final FuzzerWaveExecutor waveExecutor;
 
     void setSuppressJsonSummary(boolean suppressJsonSummary) {
@@ -325,11 +326,6 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
         context.getSkipOperationIds().ifPresent(filterArguments::setSkipOperationIds);
         context.getSkipFuzzersForExtension().ifPresent(filterArguments::setSkipFuzzersForExtension);
         context.getSkipDeprecated().ifPresent(filterArguments::setSkipDeprecated);
-        context.getIncludeContract().ifPresent(include -> {
-            if (filterArguments.getCheckArguments() != null) {
-                filterArguments.getCheckArguments().setIncludeContract(include);
-            }
-        });
         context.getContract().ifPresent(apiArguments::setContract);
         context.getServer().ifPresent(apiArguments::setServer);
         context.getOverlays().ifPresent(apiArguments::setOverlays);
@@ -342,12 +338,20 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
         this.activeRulesOnly = context.getRulesOnly().orElse(false);
 
         // Run normal execution
-        this.run();
+        this.invokedViaSubcommand = true;
+        try {
+            this.run();
+        } finally {
+            this.invokedViaSubcommand = false;
+        }
     }
 
     @Override
     public void run() {
         exitCodeDueToErrors = CatsExitCode.OK;
+        if (!invokedViaSubcommand && filterArguments != null) {
+            filterArguments.setTotalCountType(FilterArguments.TotalCountType.FUZZERS);
+        }
         if (reportingArguments.isTui()) {
             if (filterArguments.isDryRun()) {
                 logger.fatal("--tui cannot be combined with --dryRun");

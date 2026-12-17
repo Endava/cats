@@ -39,7 +39,6 @@ public class CommandContext {
     private List<String> skipOperationIds;
     private List<String> skipFuzzersForExtension;
     private Boolean skipDeprecated;
-    private Boolean includeContract;
     private String contract;
     private String server;
     private List<File> overlays;
@@ -116,10 +115,6 @@ public class CommandContext {
 
     public Optional<List<HttpMethod>> getSkippedHttpMethods() {
         return Optional.ofNullable(skippedHttpMethods);
-    }
-
-    public Optional<Boolean> getIncludeContract() {
-        return Optional.ofNullable(includeContract);
     }
 
     public Optional<String> getContract() {

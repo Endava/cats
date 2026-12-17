@@ -121,6 +121,19 @@ class CliOptionsConsistencyTest {
         Assertions.assertThat(template.getCommandSpec().findOption("--baseline")).isNotNull();
     }
 
+    @Test
+    void shouldNotExposeContractOrLintingInclusionOptionsOnRootCommand() {
+        CommandLine root = new CommandLine(catsCommand, factory);
+
+        Assertions.assertThat(root.getCommandSpec().findOption("-C")).isNull();
+        Assertions.assertThat(root.getCommandSpec().findOption("--checkContract")).isNull();
+        Assertions.assertThat(root.getCommandSpec().findOption("--includeContract")).isNull();
+        Assertions.assertThat(root.getCommandSpec().findOption("--includeLinters")).isNull();
+        Assertions.assertThat(root.getCommandSpec().findOption("--linters")).isNull();
+        Assertions.assertThat(root.getCommandSpec().findOption("--rules")).isNull();
+        Assertions.assertThat(root.getCommandSpec().findOption("--portfolio")).isNull();
+    }
+
     private List<CommandLine> allCatsCommands() {
         CommandLine root = new CommandLine(catsCommand, factory);
         List<CommandLine> commands = new ArrayList<>();

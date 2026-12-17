@@ -74,8 +74,7 @@ class FilterArgumentsTest {
             "checkFields,RemoveFieldsFuzzer,CheckSecurityHeadersFuzzer",
             "checkHttp,HappyPathFuzzer,CheckSecurityHeadersFuzzer", "includeControlChars,LeadingControlCharsInHeadersFuzzer,LeadingWhitespacesInHeadersFuzzer",
             "includeEmojis,LeadingMultiCodePointEmojisInFieldsFuzzer,LeadingControlCharsInHeadersFuzzer",
-            "includeWhitespaces,LeadingWhitespacesInFieldsFuzzer,LeadingControlCharsInHeadersFuzzer",
-            "includeContract,TopLevelElementsLinter,LeadingWhitespacesInHeadersFuzzer"})
+            "includeWhitespaces,LeadingWhitespacesInFieldsFuzzer,LeadingControlCharsInHeadersFuzzer"})
     void shouldReturnCheckHeadersFuzzers(String argument, String matching, String notMatching) {
         ReflectionTestUtils.setField(checkArguments, argument, true);
         List<String> fuzzers = filterArguments.getFirstPhaseFuzzersForPath();
@@ -88,7 +87,6 @@ class FilterArgumentsTest {
         ReflectionTestUtils.setField(checkArguments, "includeControlChars", true);
         ReflectionTestUtils.setField(checkArguments, "includeEmojis", true);
         ReflectionTestUtils.setField(checkArguments, "includeWhitespaces", true);
-        ReflectionTestUtils.setField(checkArguments, "includeContract", true);
         List<String> fuzzers = filterArguments.getFirstPhaseFuzzersForPath();
 
         Assertions.assertThat(fuzzers).contains("LeadingControlCharsInHeadersFuzzer", "LeadingWhitespacesInHeadersFuzzer", "LeadingMultiCodePointEmojisInFieldsFuzzer"
@@ -99,7 +97,22 @@ class FilterArgumentsTest {
                         "RegexEngineAndPatternDifferentialFieldsFuzzer", "UnicodeNormalizationDifferentialFieldsFuzzer",
                         "ContentTypeParameterDifferentialHeadersFuzzer", "CombinatorialBoundaryAndHeaderHavocFuzzer",
                         "HeadGetParityAndAuthBypassFuzzer", "PathNormalizationAclBypassFuzzer",
-                        "ErrorGuidedInputRepairFuzzer").hasSize(279);
+                        "ErrorGuidedInputRepairFuzzer")
+                .noneMatch(f -> f.endsWith("Linter"))
+                .hasSize(211);
+    }
+
+    @Test
+    void shouldNeverIncludeContractLintersInNormalFuzzingMode() {
+        ReflectionTestUtils.setField(filterArguments, "suppliedFuzzers", List.of("TopLevelElementsLinter", "Linter"));
+        Assertions.assertThat(filterArguments.isLinting()).isFalse();
+        Assertions.assertThat(filterArguments.getFirstPhaseFuzzersForPath()).isEmpty();
+
+        ReflectionTestUtils.setField(filterArguments, "suppliedFuzzers", Collections.emptyList());
+        ReflectionTestUtils.setField(filterArguments, "addFuzzers", List.of("PathTagsLinter"));
+        filterArguments.clearCaches();
+        Assertions.assertThat(filterArguments.getFirstPhaseFuzzersForPath())
+                .noneMatch(f -> f.endsWith("Linter"));
     }
 
     @Test
