@@ -43,7 +43,18 @@ public class VeryLargeUnicodeStringsInFieldsFuzzer extends ExpectOnly4XXBaseFiel
 
     @Override
     protected List<FuzzingStrategy> getFieldFuzzingStrategy(FuzzingData data, String fuzzedField) {
-        return FuzzingStrategy.getLargeValuesStrategy(processingArguments.getLargeStringsSize());
+        int targetSize = isUrlParameter(data, fuzzedField)
+                ? processingArguments.getLargeUnicodeUrlStringsSize()
+                : processingArguments.getLargeStringsSize();
+        return FuzzingStrategy.getLargeValuesStrategy(targetSize);
+    }
+
+    private static boolean isUrlParameter(FuzzingData data, String fuzzedField) {
+        if (data == null) {
+            return false;
+        }
+        return !FuzzingData.sendsRequestBody(data)
+                || (fuzzedField != null && data.getQueryParams() != null && data.isQueryParam(fuzzedField));
     }
 
     @Override

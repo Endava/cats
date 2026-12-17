@@ -1,5 +1,6 @@
 package com.endava.cats.args;
 
+import com.endava.cats.util.CatsUtil;
 import io.quarkus.test.junit.QuarkusTest;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -12,6 +13,86 @@ import java.util.Map;
 
 @QuarkusTest
 class ProcessingArgumentsTest {
+
+    @Test
+    void shouldUseAppReachablePayloadSizeDefaults() {
+        ProcessingArguments processingArguments = new ProcessingArguments();
+
+        new CommandLine(processingArguments).parseArgs();
+
+        Assertions.assertThat(processingArguments.isExtremePayloads()).isFalse();
+        Assertions.assertThat(processingArguments.getLargeStringsSize()).isEqualTo(ProcessingArguments.DEFAULT_LARGE_STRINGS_SIZE);
+        Assertions.assertThat(processingArguments.getLargeUnicodeUrlStringsSize()).isEqualTo(ProcessingArguments.DEFAULT_URL_UNICODE_STRINGS_SIZE);
+        Assertions.assertThat(processingArguments.getLargeNumbersSize()).isEqualTo(ProcessingArguments.DEFAULT_LARGE_NUMBERS_SIZE);
+        Assertions.assertThat(processingArguments.getOverflowArraySize()).isEqualTo(ProcessingArguments.DEFAULT_OVERFLOW_ARRAY_SIZE);
+        Assertions.assertThat(processingArguments.getOverflowArrayMaxBytes()).isEqualTo(ProcessingArguments.DEFAULT_OVERFLOW_ARRAY_MAX_BYTES);
+        Assertions.assertThat(processingArguments.getOverflowMapSize()).isEqualTo(ProcessingArguments.DEFAULT_OVERFLOW_MAP_SIZE);
+        Assertions.assertThat(processingArguments.getRandomHeadersNumber()).isEqualTo(ProcessingArguments.DEFAULT_RANDOM_HEADERS_NUMBER);
+    }
+
+    @Test
+    void shouldSwitchToExtremePayloadSizesWhenExtremePayloadsEnabled() {
+        ProcessingArguments processingArguments = new ProcessingArguments();
+
+        new CommandLine(processingArguments).parseArgs("--extremePayloads");
+
+        Assertions.assertThat(processingArguments.isExtremePayloads()).isTrue();
+        Assertions.assertThat(processingArguments.getLargeStringsSize()).isEqualTo(ProcessingArguments.EXTREME_LARGE_STRINGS_SIZE);
+        Assertions.assertThat(processingArguments.getLargeUnicodeUrlStringsSize()).isEqualTo(ProcessingArguments.EXTREME_LARGE_STRINGS_SIZE);
+        Assertions.assertThat(processingArguments.getLargeNumbersSize()).isEqualTo(ProcessingArguments.EXTREME_LARGE_STRINGS_SIZE);
+        Assertions.assertThat(processingArguments.getOverflowArraySize()).isEqualTo(ProcessingArguments.EXTREME_LARGE_STRINGS_SIZE);
+        Assertions.assertThat(processingArguments.getOverflowArrayMaxBytes()).isEqualTo(CatsUtil.MAX_ARRAY_LENGTH);
+        Assertions.assertThat(processingArguments.getOverflowMapSize()).isEqualTo(ProcessingArguments.EXTREME_LARGE_STRINGS_SIZE / 4);
+        Assertions.assertThat(processingArguments.getRandomHeadersNumber()).isEqualTo(ProcessingArguments.EXTREME_RANDOM_HEADERS_NUMBER);
+    }
+
+    @Test
+    void shouldAllowExplicitSizeOverridesToTakePrecedenceOverExtremePayloads() {
+        ProcessingArguments processingArguments = new ProcessingArguments();
+
+        new CommandLine(processingArguments).parseArgs("--extremePayloads", "--largeStringsSize=12000", "--randomHeadersNumber=250");
+
+        Assertions.assertThat(processingArguments.isExtremePayloads()).isTrue();
+        Assertions.assertThat(processingArguments.getLargeStringsSize()).isEqualTo(12000);
+        Assertions.assertThat(processingArguments.getLargeUnicodeUrlStringsSize()).isEqualTo(12000);
+        Assertions.assertThat(processingArguments.getLargeNumbersSize()).isEqualTo(12000);
+        Assertions.assertThat(processingArguments.getOverflowArraySize()).isEqualTo(12000);
+        Assertions.assertThat(processingArguments.getOverflowMapSize()).isEqualTo(3000);
+        Assertions.assertThat(processingArguments.getRandomHeadersNumber()).isEqualTo(250);
+    }
+
+    @Test
+    void shouldKeepExtremePayloadsNonNegatable() {
+        ProcessingArguments processingArguments = new ProcessingArguments();
+        CommandLine commandLine = new CommandLine(processingArguments);
+
+        Assertions.assertThat(commandLine.getCommandSpec().findOption("--extremePayloads").negatable()).isFalse();
+        Assertions.assertThatThrownBy(() -> commandLine.parseArgs("--no-extremePayloads"))
+                .isInstanceOf(CommandLine.UnmatchedArgumentException.class);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"0", "-1", "-50"})
+    void shouldRejectNonPositiveLargeStringsSize(int invalidSize) {
+        ProcessingArguments processingArguments = new ProcessingArguments();
+        CommandLine commandLine = new CommandLine(processingArguments);
+        commandLine.parseArgs("--largeStringsSize=" + invalidSize);
+
+        Assertions.assertThatThrownBy(() -> processingArguments.validatePayloadSizes(commandLine.getCommandSpec()))
+                .isInstanceOf(CommandLine.ParameterException.class)
+                .hasMessageContaining("--largeStringsSize must be greater than 0");
+    }
+
+    @Test
+    void shouldRejectNegativeRandomHeadersNumber() {
+        ProcessingArguments processingArguments = new ProcessingArguments();
+        CommandLine commandLine = new CommandLine(processingArguments);
+        commandLine.parseArgs("--randomHeadersNumber=-1");
+
+        Assertions.assertThatThrownBy(() -> processingArguments.validatePayloadSizes(commandLine.getCommandSpec()))
+                .isInstanceOf(CommandLine.ParameterException.class)
+                .hasMessageContaining("--randomHeadersNumber must be 0 or greater");
+    }
 
     @Test
     void shouldEnableRuntimeResourceReuseByDefault() {

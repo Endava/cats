@@ -740,6 +740,7 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
         processingArguments.validatePreseedCollectionGets(spec);
         processingArguments.validateMaxInferredPaths(spec);
         processingArguments.validateInteractionStrength(spec);
+        processingArguments.validatePayloadSizes(spec);
         if (filesArguments.getFunctionalFlowFile() != null) {
             if (!FunctionalFlowParser.isFunctionalFlowFile(filesArguments.getFunctionalFlowFile())) {
                 throw new CatsException("Invalid FunctionalFlow file format. Make sure you supply a valid 'steps:' flow YAML file!");
@@ -973,10 +974,11 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
                 AnsiUtils.blue(processingArguments.isUsePropertyExamples()),
                 AnsiUtils.blue(processingArguments.isUseResponseBodyExamples()),
                 AnsiUtils.blue(processingArguments.isUseDefaults()));
-        logger.config("selfReferenceDepth {}, largeStringsSize {}, randomHeadersNumber {}, limitFuzzedFields {}, limitXxxOfCombinations {}",
+        logger.config("selfReferenceDepth {}, largeStringsSize {}, randomHeadersNumber {}, extremePayloads {}, limitFuzzedFields {}, limitXxxOfCombinations {}",
                 AnsiUtils.blue(processingArguments.getSelfReferenceDepth()),
                 AnsiUtils.blue(processingArguments.getLargeStringsSize()),
                 AnsiUtils.blue(processingArguments.getRandomHeadersNumber()),
+                AnsiUtils.blue(processingArguments.isExtremePayloads()),
                 AnsiUtils.blue(processingArguments.getLimitNumberOfFields()),
                 AnsiUtils.blue(processingArguments.getLimitXxxOfCombinations()));
         logger.config("How the service handles whitespaces and random unicodes: edgeSpacesStrategy {}, sanitizationStrategy {}",

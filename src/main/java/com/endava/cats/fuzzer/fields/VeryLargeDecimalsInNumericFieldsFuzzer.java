@@ -30,6 +30,6 @@ public class VeryLargeDecimalsInNumericFieldsFuzzer extends VeryLargeIntegersInN
 
     @Override
     public String getTheActualData() {
-        return NumberGenerator.generateVeryLargeDecimal(processingArguments.getLargeStringsSize() / 4);
+        return NumberGenerator.generateVeryLargeDecimal(Math.max(1, processingArguments.getLargeNumbersSize() / 4));
     }
 }

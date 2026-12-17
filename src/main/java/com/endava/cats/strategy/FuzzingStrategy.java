@@ -312,9 +312,14 @@ public abstract sealed class FuzzingStrategy permits InsertFuzzingStrategy, Noop
         String generatedValue = StringGenerator.generateRandomUnicode();
         int payloadSize = largeStringsSize / generatedValue.length();
         if (payloadSize == 0) {
-            return Collections.singletonList(FuzzingStrategy.replace().withData(markLargeString(generatedValue.substring(0, largeStringsSize))));
+            int endIndex = Math.min(largeStringsSize, generatedValue.length());
+            String sliced = endIndex > 0 && endIndex < generatedValue.length()
+                    && Character.isHighSurrogate(generatedValue.charAt(endIndex - 1))
+                    ? generatedValue.substring(0, endIndex - 1) + 'a'
+                    : generatedValue.substring(0, endIndex);
+            return List.of(FuzzingStrategy.replace().withData(markLargeString(sliced)));
         }
-        return Collections.singletonList(FuzzingStrategy.replace().withData(markLargeString(StringUtils.repeat(generatedValue, payloadSize + 1))));
+        return List.of(FuzzingStrategy.replace().withData(markLargeString(StringUtils.repeat(generatedValue, payloadSize + 1))));
     }
 
     /**

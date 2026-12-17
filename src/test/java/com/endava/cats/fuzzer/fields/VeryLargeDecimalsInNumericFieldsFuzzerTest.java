@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mockito;
+import picocli.CommandLine;
 
 import java.util.Map;
 
@@ -23,20 +24,33 @@ class VeryLargeDecimalsInNumericFieldsFuzzerTest {
 
     @BeforeEach
     void setup() {
-        processingArguments = Mockito.mock(ProcessingArguments.class);
+        processingArguments = new ProcessingArguments();
         veryLargeDecimalsInNumericFieldsFuzzer = new VeryLargeDecimalsInNumericFieldsFuzzer(null, null, null, processingArguments);
     }
 
     @Test
     void shouldReturnDescriptionAndTypeOfData() {
-        Assertions.assertThat(veryLargeDecimalsInNumericFieldsFuzzer.description()).isNotNull();
+        Assertions.assertThat(veryLargeDecimalsInNumericFieldsFuzzer.description()).contains("500");
         Assertions.assertThat(veryLargeDecimalsInNumericFieldsFuzzer.typeOfDataSentToTheService()).isNotNull();
 
     }
 
     @Test
+    void shouldUseDefaultAppReachableSizeAndExtremePayloadsSize() {
+        FuzzingData data = Mockito.mock(FuzzingData.class);
+        Mockito.when(data.getRequestPropertyTypes()).thenReturn(Map.of("myField", new NumberSchema()));
+
+        Assertions.assertThat(veryLargeDecimalsInNumericFieldsFuzzer.getFieldFuzzingStrategy(data, "myField").getFirst().getData().toString())
+                .hasSize(ProcessingArguments.DEFAULT_LARGE_NUMBERS_SIZE + 41);
+
+        processingArguments.setExtremePayloads(true);
+        Assertions.assertThat(veryLargeDecimalsInNumericFieldsFuzzer.getFieldFuzzingStrategy(data, "myField").getFirst().getData().toString())
+                .hasSize(ProcessingArguments.EXTREME_LARGE_STRINGS_SIZE + 41);
+    }
+
+    @Test
     void shouldGetPayloadSizeForNumberSchema() {
-        Mockito.when(processingArguments.getLargeStringsSize()).thenReturn(20000);
+        new CommandLine(processingArguments).parseArgs("--largeStringsSize=20000");
         FuzzingData data = Mockito.mock(FuzzingData.class);
         Mockito.when(data.getRequestPropertyTypes()).thenReturn(Map.of("myField", new NumberSchema()));
 
@@ -45,7 +59,7 @@ class VeryLargeDecimalsInNumericFieldsFuzzerTest {
 
     @Test
     void shouldGetPayloadSizeForIntegerSchema() {
-        Mockito.when(processingArguments.getLargeStringsSize()).thenReturn(30000);
+        new CommandLine(processingArguments).parseArgs("--largeStringsSize=30000");
         FuzzingData data = Mockito.mock(FuzzingData.class);
         Mockito.when(data.getRequestPropertyTypes()).thenReturn(Map.of("myField", new IntegerSchema()));
 
@@ -54,7 +68,7 @@ class VeryLargeDecimalsInNumericFieldsFuzzerTest {
 
     @Test
     void shouldSkipWhenNotNumericFields() {
-        Mockito.when(processingArguments.getLargeStringsSize()).thenReturn(30000);
+        new CommandLine(processingArguments).parseArgs("--largeStringsSize=30000");
         FuzzingData data = Mockito.mock(FuzzingData.class);
         Mockito.when(data.getRequestPropertyTypes()).thenReturn(Map.of("myField", new StringSchema()));
 

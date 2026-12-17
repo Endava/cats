@@ -45,7 +45,8 @@ class LargeNumberOfRandomAlphanumericHeadersFuzzerTest {
 
     @Test
     void shouldHaveDescription() {
-        Assertions.assertThat(largeNumberOfRandomAlphanumericHeadersFuzzer.description()).isNotBlank();
+        Assertions.assertThat(largeNumberOfRandomAlphanumericHeadersFuzzer.description())
+                .contains("10000");
     }
 
     @Test

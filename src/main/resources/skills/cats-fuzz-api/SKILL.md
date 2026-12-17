@@ -146,6 +146,12 @@ cats -c <spec> -s <url> --followRedirects --maxRedirects 5
 # Pass --noProxy to bypass all environment/JVM proxies (e.g. when testing localhost/internal targets in CI with global proxy vars set):
 cats -c <spec> -s <url> --noProxy
 
+# Oversized payloads: defaults are tuned to pass HTTP server/parser ceilings and trigger app/DB faults
+# (4096-char strings, 512-char URL Unicode, 500-digit numbers, 1100-item/64 KB arrays, 510-key maps, 1000 random headers).
+# Pass --extremePayloads to switch to container-stressing sizes (40000 strings/numbers/arrays, 10000 headers),
+# or override explicitly with --largeStringsSize / --randomHeadersNumber:
+cats -c <spec> -s <url> --extremePayloads
+
 # Blackbox mode: retain 5XX (except 501) and high-severity security findings; -k drops suppressed results/successes
 cats -c <spec> -s <url> -b -k
 ```

@@ -43,6 +43,25 @@ class VeryLargeUnicodeStringsInFieldsFuzzerTest {
     }
 
     @Test
+    void shouldUseSmallerUnicodeSizeForUrlParametersInDefaultMode() {
+        ProcessingArguments realArgs = new ProcessingArguments();
+        VeryLargeUnicodeStringsInFieldsFuzzer fuzzer = new VeryLargeUnicodeStringsInFieldsFuzzer(null, null, null, realArgs);
+
+        FuzzingData getData = FuzzingData.builder().method(HttpMethod.GET).build();
+        FuzzingData postData = FuzzingData.builder().method(HttpMethod.POST).build();
+
+        String urlValue = fuzzer.getFieldFuzzingStrategy(getData, "q").getFirst().getData().toString();
+        String bodyValue = fuzzer.getFieldFuzzingStrategy(postData, "name").getFirst().getData().toString();
+
+        Assertions.assertThat(urlValue.length()).isLessThanOrEqualTo(ProcessingArguments.DEFAULT_URL_UNICODE_STRINGS_SIZE + "cats".length());
+        Assertions.assertThat(bodyValue.length()).isGreaterThan(ProcessingArguments.DEFAULT_LARGE_STRINGS_SIZE);
+
+        realArgs.setExtremePayloads(true);
+        String extremeUrlValue = fuzzer.getFieldFuzzingStrategy(getData, "q").getFirst().getData().toString();
+        Assertions.assertThat(extremeUrlValue.length()).isGreaterThan(ProcessingArguments.EXTREME_LARGE_STRINGS_SIZE);
+    }
+
+    @Test
     void shouldOverrideToNotMatchPatterns() {
         Assertions.assertThat(veryLargeUnicodeStringsInFieldsFuzzer.shouldCheckForFuzzedValueMatchingPattern()).isFalse();
     }

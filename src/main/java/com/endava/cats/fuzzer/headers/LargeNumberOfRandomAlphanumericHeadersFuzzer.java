@@ -30,7 +30,7 @@ public class LargeNumberOfRandomAlphanumericHeadersFuzzer extends BaseRandomHead
 
     @Override
     public String description() {
-        return "send a 'happy' flow request with 10 000 extra random alphanumeric headers";
+        return "send a 'happy' flow request with %s extra random alphanumeric headers".formatted(super.processingArguments.getRandomHeadersNumber());
     }
 
     @Override

@@ -7,10 +7,12 @@ import com.endava.cats.fuzzer.executor.FieldsIteratorExecutor;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.http.ResponseCodeFamilyPredefined;
 import com.endava.cats.io.ServiceCaller;
+import com.endava.cats.io.ServiceData;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.report.TestReportsGenerator;
+import com.endava.cats.util.CatsUtil;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.mockito.InjectSpy;
 import io.swagger.v3.oas.models.media.ArraySchema;
@@ -20,6 +22,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -87,6 +90,40 @@ class OverflowArraySizeFieldsFuzzerTest {
                 """);
         overflowArraySizeFieldsFuzzer.fuzz(data);
         Mockito.verify(testCaseListener, Mockito.times(1)).reportResult(Mockito.any(), Mockito.eq(data), Mockito.any(), Mockito.eq(ResponseCodeFamilyPredefined.FOURXX));
+    }
+
+    @Test
+    void shouldKeepUnconstrainedArrayUnderAppBodyLimitByDefaultAndExpandInExtremeMode() {
+        ProcessingArguments localArgs = new ProcessingArguments();
+        OverflowArraySizeFieldsFuzzer fuzzer = new OverflowArraySizeFieldsFuzzer(catsExecutor, localArgs);
+        FuzzingData data = Mockito.mock(FuzzingData.class);
+        Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(CatsResponse.builder().body("{}").responseCode(400).build());
+        Mockito.when(data.getAllFieldsByHttpMethod()).thenReturn(Set.of("arrayField"));
+        Mockito.when(data.getRequestPropertyTypes()).thenReturn(Map.of("arrayField", new ArraySchema()));
+        Mockito.when(data.getPayload()).thenReturn("""
+                   {"arrayField": [{"inner": "innerValue", "extra": "paddingValue1234567890"}]}
+                """);
+
+        fuzzer.fuzz(data);
+        ArgumentCaptor<ServiceData> defaultCaptor = ArgumentCaptor.forClass(ServiceData.class);
+        Mockito.verify(serviceCaller).call(defaultCaptor.capture());
+        Assertions.assertThat(defaultCaptor.getValue().getPayload().length())
+                .isLessThanOrEqualTo(ProcessingArguments.DEFAULT_OVERFLOW_ARRAY_MAX_BYTES + 200);
+
+        Mockito.reset(serviceCaller);
+        Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(CatsResponse.builder().body("{}").responseCode(400).build());
+        localArgs.setExtremePayloads(true);
+        fuzzer.fuzz(data);
+        ArgumentCaptor<ServiceData> extremeCaptor = ArgumentCaptor.forClass(ServiceData.class);
+        Mockito.verify(serviceCaller).call(extremeCaptor.capture());
+        Assertions.assertThat(extremeCaptor.getValue().getPayload().length())
+                .isGreaterThan(ProcessingArguments.DEFAULT_OVERFLOW_ARRAY_MAX_BYTES * 2);
+    }
+
+    @Test
+    void shouldNotOverflowWhenSchemaDeclaresIntegerMaxValueMaxItems() {
+        int repetitions = CatsUtil.getMaxArraySizeBasedOnFieldsLength("\"x\"", Integer.MAX_VALUE);
+        Assertions.assertThat(repetitions).isGreaterThan(100);
     }
 
 

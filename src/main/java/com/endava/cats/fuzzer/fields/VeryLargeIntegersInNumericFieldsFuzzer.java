@@ -56,7 +56,7 @@ public class VeryLargeIntegersInNumericFieldsFuzzer extends ExpectOnly4XXBaseFie
     }
 
     public String getTheActualData() {
-        return NumberGenerator.generateVeryLargeInteger(processingArguments.getLargeStringsSize() / 4);
+        return NumberGenerator.generateVeryLargeInteger(Math.max(1, processingArguments.getLargeNumbersSize() / 4));
     }
 
     @Override
@@ -71,6 +71,6 @@ public class VeryLargeIntegersInNumericFieldsFuzzer extends ExpectOnly4XXBaseFie
 
     @Override
     public String description() {
-        return "iterate through each numeric field and send very large numbers (40000 characters)";
+        return "iterate through each numeric field and send very large numbers (%d characters)".formatted(processingArguments.getLargeNumbersSize());
     }
 }

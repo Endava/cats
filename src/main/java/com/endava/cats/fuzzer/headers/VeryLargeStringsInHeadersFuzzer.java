@@ -10,7 +10,7 @@ import com.endava.cats.http.ResponseCodeFamilyPredefined;
 import com.endava.cats.strategy.FuzzingStrategy;
 import jakarta.inject.Singleton;
 
-import java.util.Collections;
+import java.util.List;
 
 
 /**
@@ -38,9 +38,9 @@ public class VeryLargeStringsInHeadersFuzzer extends BaseHeadersFuzzer {
                 .expectedHttpCodeForRequiredHeadersFuzzed(ResponseCodeFamilyPredefined.FOURXX)
                 .expectedHttpForOptionalHeadersFuzzed(ResponseCodeFamilyPredefined.FOURXX)
                 .typeOfDataSentToTheService("large values")
-                .fuzzStrategy(Collections.singletonList(
+                .fuzzStrategy(List.of(
                         FuzzingStrategy.replace().withData(
-                                StringGenerator.generateLargeString(processingArguments.getLargeStringsSize() / 4))))
+                                StringGenerator.generateLargeString(Math.max(1, processingArguments.getLargeStringsSize() / 4)))))
                 .matchResponseSchema(false)
                 .matchResponseContentType(false)
                 .build();

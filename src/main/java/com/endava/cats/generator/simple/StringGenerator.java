@@ -47,7 +47,7 @@ public class StringGenerator {
     /**
      * Default max length when no maxLength is specified for a schema.
      */
-    public static final int DEFAULT_MAX_LENGTH = 10000;
+    public static final int DEFAULT_MAX_LENGTH = 4096;
 
     /**
      * Default alphanumeric pattern.
@@ -689,7 +689,19 @@ public class StringGenerator {
      * @return a random String whose length is bigger than maxLength
      */
     public static String generateRightBoundString(Schema<?> schema) {
-        long maxLength = getRightBoundaryLength(schema);
+        return generateRightBoundString(schema, DEFAULT_MAX_LENGTH);
+    }
+
+    /**
+     * Generates a random right boundary String value, using {@code defaultMaxLength} when the schema has no
+     * explicit {@code maxLength}, enum, or fixed-length format.
+     *
+     * @param schema           the associated schema of current fuzzed field
+     * @param defaultMaxLength fallback length when no boundary is declared on the schema
+     * @return a random String whose length is bigger than maxLength
+     */
+    public static String generateRightBoundString(Schema<?> schema, int defaultMaxLength) {
+        long maxLength = getRightBoundaryLength(schema, defaultMaxLength);
         return generate(ALPHANUMERIC_PLUS, (int) maxLength, (int) maxLength);
     }
 
@@ -700,6 +712,17 @@ public class StringGenerator {
      * @return a string larger than Schema's maxLength
      */
     public static long getRightBoundaryLength(Schema<?> schema) {
+        return getRightBoundaryLength(schema, DEFAULT_MAX_LENGTH);
+    }
+
+    /**
+     * Computes the right-boundary length for a schema, falling back to {@code defaultMaxLength} when unconstrained.
+     *
+     * @param schema           the OpenAPI schema
+     * @param defaultMaxLength fallback length when no boundary is declared on the schema
+     * @return the target right-boundary string length
+     */
+    public static long getRightBoundaryLength(Schema<?> schema, int defaultMaxLength) {
         if (schema.getMaxLength() != null) {
             long maxLength = schema.getMaxLength().longValue() + 10;
             return maxLength > Integer.MAX_VALUE ? Integer.MAX_VALUE / 100 : maxLength;
@@ -713,7 +736,7 @@ public class StringGenerator {
             return Math.max(maxEnumLength, 1) + 10L;
         }
         Long fixedFormatLength = getFixedFormatRightBoundaryLength(schema);
-        return fixedFormatLength != null ? fixedFormatLength : DEFAULT_MAX_LENGTH;
+        return fixedFormatLength != null ? fixedFormatLength : defaultMaxLength;
     }
 
     private static Long getFixedFormatRightBoundaryLength(Schema<?> schema) {

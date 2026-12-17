@@ -37,11 +37,13 @@ public class OverflowArraySizeFieldsFuzzer extends BaseReplaceFieldsFuzzer {
     @Override
     public BaseReplaceFieldsFuzzer.BaseReplaceFieldsContext getContext(FuzzingData data) {
         BiFunction<Schema<?>, String, List<Object>> fuzzValueProducer = (schema, string) -> {
-            int size = schema.getMaxItems() != null ? schema.getMaxItems() : processingArguments.getLargeStringsSize();
-            logger.info("Fuzzing field [{}] with an array of size [{}]", string, size);
+            boolean hasSchemaMax = schema.getMaxItems() != null;
+            int size = hasSchemaMax ? schema.getMaxItems() : processingArguments.getOverflowArraySize();
+            int maxBytes = hasSchemaMax ? CatsUtil.MAX_ARRAY_LENGTH : processingArguments.getOverflowArrayMaxBytes();
 
             String fieldValue = JsonUtils.serialize(JsonUtils.getVariableFromJson(data.getPayload(), string + "[0]"));
-            int repetitions = CatsUtil.getMaxArraySizeBasedOnFieldsLength(Optional.ofNullable(fieldValue).orElse("ARRAY"), size);
+            int repetitions = CatsUtil.getMaxArraySizeBasedOnFieldsLength(Optional.ofNullable(fieldValue).orElse("ARRAY"), size, maxBytes);
+            logger.info("Fuzzing field [{}] with an array of size [{}]", string, repetitions);
 
             return List.of("[" + StringUtils.repeat(fieldValue, ",", repetitions) + "]");
         };

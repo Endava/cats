@@ -1,6 +1,7 @@
 package com.endava.cats.fuzzer.fields;
 
 import com.endava.cats.args.FilesArguments;
+import com.endava.cats.args.ProcessingArguments;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.http.ResponseCodeFamilyPredefined;
 import com.endava.cats.io.ServiceCaller;
@@ -29,15 +30,17 @@ class StringFieldsRightBoundaryFuzzerTest {
     @InjectSpy
     private TestCaseListener testCaseListener;
     private FilesArguments filesArguments;
+    private ProcessingArguments processingArguments;
     private StringFieldsRightBoundaryFuzzer stringFieldsRightBoundaryFuzzer;
 
     @BeforeEach
     void setup() {
         serviceCaller = Mockito.mock(ServiceCaller.class);
         filesArguments = Mockito.mock(FilesArguments.class);
+        processingArguments = new ProcessingArguments();
         Mockito.when(filesArguments.getRefData(Mockito.anyString())).thenReturn(Map.of());
         ReflectionTestUtils.setField(testCaseListener, "testReportsGenerator", Mockito.mock(TestReportsGenerator.class));
-        stringFieldsRightBoundaryFuzzer = new StringFieldsRightBoundaryFuzzer(serviceCaller, testCaseListener, filesArguments);
+        stringFieldsRightBoundaryFuzzer = new StringFieldsRightBoundaryFuzzer(serviceCaller, testCaseListener, filesArguments, processingArguments);
     }
 
     @Test
@@ -80,6 +83,15 @@ class StringFieldsRightBoundaryFuzzerTest {
                 .responseCodes(Set.of("200", "400"))
                 .responseContentTypes(Map.of("400", List.of("application/json")))
                 .build();
+
+        stringFieldsRightBoundaryFuzzer.fuzz(unconstrainedPath);
+
+        Mockito.verify(testCaseListener).reportResult(
+                Mockito.any(), Mockito.eq(unconstrainedPath), Mockito.eq(html400),
+                Mockito.eq(ResponseCodeFamilyPredefined.FOURXX), Mockito.eq(true), Mockito.eq(true));
+
+        Mockito.reset(testCaseListener);
+        processingArguments.setExtremePayloads(true);
 
         stringFieldsRightBoundaryFuzzer.fuzz(unconstrainedPath);
 

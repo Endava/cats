@@ -7,10 +7,12 @@ import com.endava.cats.fuzzer.executor.FieldsIteratorExecutor;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.http.ResponseCodeFamilyPredefined;
 import com.endava.cats.io.ServiceCaller;
+import com.endava.cats.io.ServiceData;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.report.TestReportsGenerator;
+import com.endava.cats.util.JsonUtils;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.mockito.InjectSpy;
 import io.swagger.v3.oas.models.media.MapSchema;
@@ -21,6 +23,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -90,6 +93,34 @@ class OverflowMapSizeFieldsFuzzerTest {
                 """);
         overflowMapSizeFieldsFuzzer.fuzz(data);
         Mockito.verify(testCaseListener, Mockito.times(1)).reportResult(Mockito.any(), Mockito.eq(data), Mockito.any(), Mockito.eq(ResponseCodeFamilyPredefined.FOURXX));
+    }
+
+    @Test
+    void shouldUseDefaultOverflowMapSizeAndNotUnderShootDeclaredMaxProperties() {
+        ProcessingArguments localArgs = new ProcessingArguments();
+        OverflowMapSizeFieldsFuzzer fuzzer = new OverflowMapSizeFieldsFuzzer(catsExecutor, localArgs);
+        FuzzingData data = Mockito.mock(FuzzingData.class);
+        Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(CatsResponse.builder().body("{}").responseCode(400).build());
+        Mockito.when(data.getAllFieldsByHttpMethod()).thenReturn(Set.of("mapField"));
+        Mockito.when(data.getPayload()).thenReturn("""
+                   {"mapField": {"inner": "innerValue"}}
+                """);
+
+        Mockito.when(data.getRequestPropertyTypes()).thenReturn(Map.of("mapField", new MapSchema().additionalProperties(true)));
+        fuzzer.fuzz(data);
+        ArgumentCaptor<ServiceData> defaultCaptor = ArgumentCaptor.forClass(ServiceData.class);
+        Mockito.verify(serviceCaller).call(defaultCaptor.capture());
+        Set<?> defaultKeys = (Set<?>) JsonUtils.getVariableFromJson(defaultCaptor.getValue().getPayload(), "mapField.keys()");
+        Assertions.assertThat(defaultKeys).hasSize(ProcessingArguments.DEFAULT_OVERFLOW_MAP_SIZE + 10);
+
+        Mockito.reset(serviceCaller);
+        Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(CatsResponse.builder().body("{}").responseCode(400).build());
+        Mockito.when(data.getRequestPropertyTypes()).thenReturn(Map.of("mapField", new MapSchema().maxProperties(800).additionalProperties(true)));
+        fuzzer.fuzz(data);
+        ArgumentCaptor<ServiceData> boundedCaptor = ArgumentCaptor.forClass(ServiceData.class);
+        Mockito.verify(serviceCaller).call(boundedCaptor.capture());
+        Set<?> boundedKeys = (Set<?>) JsonUtils.getVariableFromJson(boundedCaptor.getValue().getPayload(), "mapField.keys()");
+        Assertions.assertThat(boundedKeys).hasSize(810);
     }
 
     @Test

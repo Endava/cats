@@ -2,6 +2,7 @@ package com.endava.cats.args;
 
 import com.endava.cats.fuzzer.special.FieldCorrelationEvaluator;
 import com.endava.cats.model.FuzzingData;
+import com.endava.cats.util.CatsUtil;
 import com.endava.cats.util.JsonUtils;
 import jakarta.inject.Singleton;
 import lombok.Getter;
@@ -18,6 +19,16 @@ import java.util.Optional;
 @Singleton
 @Getter
 public class ProcessingArguments {
+    public static final int DEFAULT_LARGE_STRINGS_SIZE = 4096;
+    public static final int EXTREME_LARGE_STRINGS_SIZE = 40000;
+    public static final int DEFAULT_URL_UNICODE_STRINGS_SIZE = 512;
+    public static final int DEFAULT_LARGE_NUMBERS_SIZE = 500;
+    public static final int DEFAULT_OVERFLOW_ARRAY_SIZE = 1100;
+    public static final int DEFAULT_OVERFLOW_ARRAY_MAX_BYTES = 65536;
+    public static final int DEFAULT_OVERFLOW_MAP_SIZE = 500;
+    public static final int DEFAULT_RANDOM_HEADERS_NUMBER = 1000;
+    public static final int EXTREME_RANDOM_HEADERS_NUMBER = 10000;
+
     @Setter
     @CommandLine.Option(names = {"--fieldsFuzzingStrategy"},
             description = "The strategy used by RemoveFieldsFuzzer: @|bold,underline ONEBYONE|@ (1 request per field), @|bold,underline PAIRWISE|@ (ONEBYONE plus a covering array over optional fields: 5 extra requests for 10 optional fields, 6 for 15, 7 for 35, 8 for 56, 9 for 126), @|bold,underline SIZE|@ (subsets up to --maxFieldsToRemove), or @|bold,underline POWERSET|@ (all 2^n subsets). Default: @|bold,underline ${DEFAULT-VALUE}|@")
@@ -69,12 +80,17 @@ public class ProcessingArguments {
     private boolean cachePayloads = true;
 
     @CommandLine.Option(names = {"--largeStringsSize"},
-            description = "The size of the strings used by the Fuzzers sending large values like @|bold VeryLargeStringsFuzzer|@. Default: @|bold,underline ${DEFAULT-VALUE}|@")
-    private int largeStringsSize = 40000;
+            description = "The size of the strings (and derived large numbers, arrays, maps) used by oversized-payload fuzzers like @|bold VeryLargeStringsInFieldsFuzzer|@. Default: @|bold,underline 4096|@ (or @|bold 40000|@ with @|bold --extremePayloads|@)")
+    private Integer largeStringsSize;
 
     @CommandLine.Option(names = {"--randomHeadersNumber"},
-            description = "The number of random headers that will be sent by the @|bold LargeNumberOfRandomAlphanumericHeadersFuzzer and LargeNumberOfRandomHeadersFuzzer|@. Default: @|bold,underline ${DEFAULT-VALUE}|@")
-    private int randomHeadersNumber = 10000;
+            description = "The number of random headers that will be sent by @|bold LargeNumberOfRandomAlphanumericHeadersFuzzer|@ and @|bold LargeNumberOfRandomHeadersFuzzer|@. Default: @|bold,underline 1000|@ (or @|bold 10000|@ with @|bold --extremePayloads|@)")
+    private Integer randomHeadersNumber;
+
+    @Setter
+    @CommandLine.Option(names = {"--extremePayloads"},
+            description = "When set to @|bold true|@, switches oversized-payload fuzzers to extreme container-stressing sizes (40000-char strings/numbers/arrays, 10000 random headers) instead of app-reachable defaults. Explicit @|bold --largeStringsSize|@ or @|bold --randomHeadersNumber|@ values still take precedence. Default: @|bold,underline ${DEFAULT-VALUE}|@")
+    private boolean extremePayloads;
 
     @Setter
     @CommandLine.Option(names = {"-L", "--selfReferenceDepth"},
@@ -201,6 +217,111 @@ public class ProcessingArguments {
         if (interactionStrength < 2 || interactionStrength > 3) {
             throw new CommandLine.ParameterException(spec.commandLine(), "--interactionStrength must be 2 or 3");
         }
+    }
+
+    /**
+     * Rejects non-positive large string sizes or negative random header counts before fuzzing begins.
+     *
+     * @param spec command specification used to produce a CLI usage error
+     */
+    public void validatePayloadSizes(CommandLine.Model.CommandSpec spec) {
+        if (largeStringsSize != null && largeStringsSize <= 0) {
+            throw new CommandLine.ParameterException(spec.commandLine(), "--largeStringsSize must be greater than 0");
+        }
+        if (randomHeadersNumber != null && randomHeadersNumber < 0) {
+            throw new CommandLine.ParameterException(spec.commandLine(), "--randomHeadersNumber must be 0 or greater");
+        }
+    }
+
+    /**
+     * Returns the effective large string size: explicit {@code --largeStringsSize}, or {@value #EXTREME_LARGE_STRINGS_SIZE}
+     * when {@code --extremePayloads} is enabled, or {@value #DEFAULT_LARGE_STRINGS_SIZE} by default.
+     *
+     * @return the effective large string size in characters
+     */
+    public int getLargeStringsSize() {
+        if (largeStringsSize != null) {
+            return largeStringsSize;
+        }
+        return extremePayloads ? EXTREME_LARGE_STRINGS_SIZE : DEFAULT_LARGE_STRINGS_SIZE;
+    }
+
+    /**
+     * Returns the effective large Unicode string size for URL path/query parameters so percent-encoded
+     * payloads stay below typical HTTP server 8 KB request-line limits in default mode.
+     *
+     * @return the effective URL Unicode string size in characters
+     */
+    public int getLargeUnicodeUrlStringsSize() {
+        if (largeStringsSize != null) {
+            return largeStringsSize;
+        }
+        return extremePayloads ? EXTREME_LARGE_STRINGS_SIZE : DEFAULT_URL_UNICODE_STRINGS_SIZE;
+    }
+
+    /**
+     * Returns the effective digit count for very large integer/decimal fuzzers. In default mode,
+     * {@value #DEFAULT_LARGE_NUMBERS_SIZE} digits overflows int64/DECIMAL(38)/IEEE-754 double while staying below
+     * Jackson's 1000-digit parser ceiling so values reach application code.
+     *
+     * @return the effective large number digit count
+     */
+    public int getLargeNumbersSize() {
+        if (largeStringsSize != null) {
+            return largeStringsSize;
+        }
+        return extremePayloads ? EXTREME_LARGE_STRINGS_SIZE : DEFAULT_LARGE_NUMBERS_SIZE;
+    }
+
+    /**
+     * Returns the fallback array element count used when an array schema has no {@code maxItems}.
+     *
+     * @return the effective unconstrained overflow array item count
+     */
+    public int getOverflowArraySize() {
+        if (largeStringsSize != null) {
+            return largeStringsSize;
+        }
+        return extremePayloads ? EXTREME_LARGE_STRINGS_SIZE : DEFAULT_OVERFLOW_ARRAY_SIZE;
+    }
+
+    /**
+     * Returns the serialized byte ceiling for unconstrained overflow arrays so default payloads pass
+     * common 100 KB body parsers (e.g. Express) and reach application logic.
+     *
+     * @return the effective byte cap for unconstrained overflow arrays
+     */
+    public int getOverflowArrayMaxBytes() {
+        if (largeStringsSize != null || extremePayloads) {
+            return CatsUtil.MAX_ARRAY_LENGTH;
+        }
+        return DEFAULT_OVERFLOW_ARRAY_MAX_BYTES;
+    }
+
+    /**
+     * Returns the fallback entry count (before {@code + 10}) used when a map schema has no {@code maxProperties}.
+     *
+     * @return the effective unconstrained overflow map base entry count
+     */
+    public int getOverflowMapSize() {
+        if (largeStringsSize != null) {
+            return largeStringsSize / 4;
+        }
+        return extremePayloads ? EXTREME_LARGE_STRINGS_SIZE / 4 : DEFAULT_OVERFLOW_MAP_SIZE;
+    }
+
+    /**
+     * Returns the effective number of extra random headers: explicit {@code --randomHeadersNumber},
+     * or {@value #EXTREME_RANDOM_HEADERS_NUMBER} when {@code --extremePayloads} is enabled,
+     * or {@value #DEFAULT_RANDOM_HEADERS_NUMBER} by default.
+     *
+     * @return the effective random header count
+     */
+    public int getRandomHeadersNumber() {
+        if (randomHeadersNumber != null) {
+            return randomHeadersNumber;
+        }
+        return extremePayloads ? EXTREME_RANDOM_HEADERS_NUMBER : DEFAULT_RANDOM_HEADERS_NUMBER;
     }
 
     /**

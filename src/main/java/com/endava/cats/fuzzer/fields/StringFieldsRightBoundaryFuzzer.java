@@ -2,6 +2,7 @@ package com.endava.cats.fuzzer.fields;
 
 import com.endava.cats.annotations.FieldFuzzer;
 import com.endava.cats.args.FilesArguments;
+import com.endava.cats.args.ProcessingArguments;
 import com.endava.cats.fuzzer.fields.base.BaseBoundaryFieldFuzzer;
 import com.endava.cats.generator.simple.StringGenerator;
 import com.endava.cats.io.ServiceCaller;
@@ -20,6 +21,7 @@ import java.util.List;
 @Singleton
 @FieldFuzzer
 public class StringFieldsRightBoundaryFuzzer extends BaseBoundaryFieldFuzzer {
+    private final ProcessingArguments processingArguments;
 
     /**
      * Constructor for initializing common dependencies for fuzzing string fields with the expectation of right boundary conditions.
@@ -27,9 +29,11 @@ public class StringFieldsRightBoundaryFuzzer extends BaseBoundaryFieldFuzzer {
      * @param sc The {@link ServiceCaller} used to make service calls.
      * @param lr The {@link TestCaseListener} for reporting test case events.
      * @param cp The {@link FilesArguments} for file-related arguments.
+     * @param pa The {@link ProcessingArguments} for payload sizing options.
      */
-    public StringFieldsRightBoundaryFuzzer(ServiceCaller sc, TestCaseListener lr, FilesArguments cp) {
+    public StringFieldsRightBoundaryFuzzer(ServiceCaller sc, TestCaseListener lr, FilesArguments cp, ProcessingArguments pa) {
         super(sc, lr, cp);
+        this.processingArguments = pa;
     }
 
     @Override
@@ -39,7 +43,7 @@ public class StringFieldsRightBoundaryFuzzer extends BaseBoundaryFieldFuzzer {
 
     @Override
     public String getBoundaryValue(Schema schema) {
-        return StringGenerator.generateRightBoundString(schema);
+        return StringGenerator.generateRightBoundString(schema, processingArguments.getLargeStringsSize());
     }
 
     @Override

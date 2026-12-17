@@ -134,6 +134,15 @@ class CliOptionsConsistencyTest {
         Assertions.assertThat(root.getCommandSpec().findOption("--portfolio")).isNull();
     }
 
+    @Test
+    void shouldExposeNonNegatableExtremePayloadsFlagOnRootCommand() {
+        CommandLine root = new CommandLine(catsCommand, factory);
+        CommandLine.Model.OptionSpec option = root.getCommandSpec().findOption("--extremePayloads");
+
+        Assertions.assertThat(option).isNotNull();
+        Assertions.assertThat(option.negatable()).isFalse();
+    }
+
     private List<CommandLine> allCatsCommands() {
         CommandLine root = new CommandLine(catsCommand, factory);
         List<CommandLine> commands = new ArrayList<>();

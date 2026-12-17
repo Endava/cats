@@ -12,7 +12,6 @@ import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.strategy.FuzzingStrategy;
 import jakarta.inject.Singleton;
 
-import java.util.Collections;
 import java.util.List;
 
 /**
@@ -44,9 +43,9 @@ public class VeryLargeStringsInFieldsFuzzer extends ExpectOnly4XXBaseFieldsFuzze
 
     @Override
     protected List<FuzzingStrategy> getFieldFuzzingStrategy(FuzzingData data, String fuzzedField) {
-        return Collections.singletonList(
+        return List.of(
                 FuzzingStrategy.replace().withData(
-                        StringGenerator.generateLargeString(processingArguments.getLargeStringsSize() / 4)));
+                        StringGenerator.generateLargeString(Math.max(1, processingArguments.getLargeStringsSize() / 4))));
     }
 
     @Override
@@ -66,6 +65,6 @@ public class VeryLargeStringsInFieldsFuzzer extends ExpectOnly4XXBaseFieldsFuzze
 
     @Override
     public String description() {
-        return "iterate through each String field and send very large values (40000 characters)";
+        return "iterate through each String field and send very large values (%d characters)".formatted(processingArguments.getLargeStringsSize());
     }
 }

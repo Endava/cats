@@ -2,6 +2,7 @@ package com.endava.cats.fuzzer.special;
 
 import com.endava.cats.annotations.SpecialFuzzer;
 import com.endava.cats.args.MatchArguments;
+import com.endava.cats.args.ProcessingArguments;
 import com.endava.cats.args.StopArguments;
 import com.endava.cats.args.UserArguments;
 import com.endava.cats.exception.CatsExecutionCancelledException;
@@ -235,7 +236,7 @@ public class TemplateFuzzer implements Fuzzer {
                 List<String> payloads = UnicodeGenerator.getAllPayloadsOfSize(payloadSize);
                 payloads.add(UnicodeGenerator.getBadPayload());
                 payloads.add(UnicodeGenerator.getZalgoText());
-                payloads.add(StringGenerator.generateLargeString(20000));
+                payloads.add(StringGenerator.generateLargeString(ProcessingArguments.DEFAULT_LARGE_STRINGS_SIZE / 4));
                 payloads.add(EMPTY);
                 return payloads;
             } else {

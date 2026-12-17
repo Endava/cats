@@ -360,10 +360,23 @@ public abstract class CatsUtil {
      * @return The maximum number of array elements that can be generated.
      */
     public static int getMaxArraySizeBasedOnFieldsLength(String fieldValue, int maxSizeFromSchema) {
-        int fieldLength = fieldValue.length();
-        int maxRepetitions = (MAX_ARRAY_LENGTH + 1) / (fieldLength + 1);
+        return getMaxArraySizeBasedOnFieldsLength(fieldValue, maxSizeFromSchema, MAX_ARRAY_LENGTH);
+    }
 
-        return Math.min(maxSizeFromSchema + 10, maxRepetitions);
+    /**
+     * Returns the maximum number of array elements that can be generated based on the length of the field value
+     * and an explicit serialized byte ceiling.
+     *
+     * @param fieldValue        The field value to be used for calculating the maximum number of array elements.
+     * @param maxSizeFromSchema The target maximum size of the array before adding the overflow margin.
+     * @param maxBytes          The maximum serialized byte length allowed for the generated array.
+     * @return The maximum number of array elements that can be generated.
+     */
+    public static int getMaxArraySizeBasedOnFieldsLength(String fieldValue, int maxSizeFromSchema, int maxBytes) {
+        int fieldLength = fieldValue.length();
+        int maxRepetitions = Math.max(2, (maxBytes + 1) / (fieldLength + 1));
+
+        return (int) Math.min((long) maxSizeFromSchema + 10L, maxRepetitions);
     }
 
 
