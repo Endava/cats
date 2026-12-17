@@ -2,6 +2,7 @@ package com.endava.cats.command.triage;
 
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.http.ResponseCodeFamily;
+import com.endava.cats.io.EnvironmentProxySelector;
 import com.endava.cats.model.CatsRequest;
 import com.endava.cats.util.KeyValuePair;
 import com.endava.cats.util.SensitiveDataPolicy;
@@ -64,7 +65,10 @@ final class LiveClusterVerifier {
     private final UnaryOperator<String> environment;
 
     LiveClusterVerifier(String serverOverride, Map<String, String> headerOverrides, UnaryOperator<String> environment) {
+        EnvironmentProxySelector proxySelector = EnvironmentProxySelector.create();
         this.client = new OkHttpClient.Builder()
+                .proxySelector(proxySelector)
+                .proxyAuthenticator(proxySelector.proxyAuthenticator())
                 .connectTimeout(Duration.ofSeconds(5))
                 .readTimeout(Duration.ofSeconds(10))
                 .followRedirects(false)

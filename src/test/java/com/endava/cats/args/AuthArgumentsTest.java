@@ -149,6 +149,17 @@ class AuthArgumentsTest {
     }
 
     @Test
+    void shouldDisableProxyWhenNoProxyFlagIsSupplied() {
+        AuthArguments args = new AuthArguments();
+        new CommandLine(args).parseArgs("--proxyHost", "localhost", "--proxyPort", "8080", "--noProxy");
+
+        Assertions.assertThat(args.isNoProxy()).isTrue();
+        Assertions.assertThat(args.isProxySupplied()).isFalse();
+        Assertions.assertThat(args.getProxy()).isEqualTo(Proxy.NO_PROXY);
+        Assertions.assertThat(args.getProxyDescription()).contains("--noProxy");
+    }
+
+    @Test
     void shouldParseAndValidateWfcAuthUsers(@TempDir Path tempDir) throws Exception {
         Path wfcFile = tempDir.resolve("auth.yml");
         Files.writeString(wfcFile, "auth: []\n");

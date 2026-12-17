@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.IOException;
+import java.net.Proxy;
 
 @QuarkusTest
 class OkHttpClientFactoryTest {
@@ -35,6 +36,36 @@ class OkHttpClientFactoryTest {
         Assertions.assertThat(client.followSslRedirects()).isFalse();
         Assertions.assertThat(client.retryOnConnectionFailure()).isTrue();
         Assertions.assertThat(client.protocols()).containsExactly(Protocol.HTTP_2, Protocol.HTTP_1_1);
+        Assertions.assertThat(client.proxy()).isNull();
+        Assertions.assertThat(client.proxySelector()).isInstanceOf(EnvironmentProxySelector.class);
+    }
+
+    @Test
+    void shouldForceDirectConnectionWhenNoProxyIsEnabledEvenIfProxyHostIsSet() throws Exception {
+        ApiArguments apiArguments = new ApiArguments();
+        AuthArguments authArguments = new AuthArguments();
+        ReflectionTestUtils.setField(authArguments, "proxyHost", "proxy.internal");
+        ReflectionTestUtils.setField(authArguments, "proxyPort", 8080);
+        ReflectionTestUtils.setField(authArguments, "noProxy", true);
+        ProcessingArguments processingArguments = new ProcessingArguments();
+
+        OkHttpClient client = OkHttpClientFactory.create(apiArguments, authArguments, processingArguments);
+
+        Assertions.assertThat(client.proxy()).isEqualTo(Proxy.NO_PROXY);
+    }
+
+    @Test
+    void shouldUseExplicitProxyWhenProxyHostAndPortAreSupplied() throws Exception {
+        ApiArguments apiArguments = new ApiArguments();
+        AuthArguments authArguments = new AuthArguments();
+        ReflectionTestUtils.setField(authArguments, "proxyHost", "proxy.internal");
+        ReflectionTestUtils.setField(authArguments, "proxyPort", 8080);
+        ProcessingArguments processingArguments = new ProcessingArguments();
+
+        OkHttpClient client = OkHttpClientFactory.create(apiArguments, authArguments, processingArguments);
+
+        Assertions.assertThat(client.proxy()).isNotNull();
+        Assertions.assertThat(client.proxy().type()).isEqualTo(Proxy.Type.HTTP);
     }
 
     @Test

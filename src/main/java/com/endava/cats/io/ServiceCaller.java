@@ -160,7 +160,7 @@ public class ServiceCaller {
         okHttpClient = null;
         try {
             okHttpClient = OkHttpClientFactory.create(apiArguments, authArguments, processingArguments);
-            logger.debug("Proxy configuration to be used: {}", authArguments.getProxy());
+            logger.debug("Proxy configuration to be used: {}", authArguments.getProxyDescription());
         } catch (GeneralSecurityException | IOException e) {
             logger.warning("Failed to configure HTTP CLIENT: {}", e.getMessage());
             logger.debug("Stacktrace", e);

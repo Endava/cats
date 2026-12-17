@@ -71,6 +71,10 @@ public class AuthArguments {
             description = "The proxy server's port number")
     private int proxyPort;
 
+    @CommandLine.Option(names = {"--noProxy"},
+            description = "Disable all proxy usage, ignoring HTTP_PROXY/HTTPS_PROXY/ALL_PROXY environment variables, JVM proxy properties, and --proxyHost/--proxyPort. Default: @|bold,underline ${DEFAULT-VALUE}|@")
+    private boolean noProxy;
+
     @CommandLine.Option(names = {"--authRefreshScript", "--ars"},
             description = "Script to get executed after --authRefreshInterval in order to get new auth credentials. " +
                     "The script will replace any headers that have @|bold,underline auth_script|@ as value. " +
@@ -97,12 +101,13 @@ public class AuthArguments {
 
 
     /**
-     * Checks if proxy details were supplied via the {@code --proxyXXX} arguments.
+     * Checks if explicit proxy details were supplied via the {@code --proxyHost}/{@code --proxyPort} arguments
+     * and proxy usage has not been disabled via {@code --noProxy}.
      *
-     * @return true if proxy arguments are supplied, false otherwise
+     * @return true if explicit proxy arguments are active, false otherwise
      */
     public boolean isProxySupplied() {
-        return proxyHost != null && proxyPort != 0;
+        return !noProxy && StringUtils.isNotBlank(proxyHost) && proxyPort > 0;
     }
 
     /**
@@ -198,7 +203,7 @@ public class AuthArguments {
     }
 
     /**
-     * Returns the Proxy if set or NO_PROXY otherwise.
+     * Returns the explicit Proxy if set (and not disabled via {@code --noProxy}), or {@link Proxy#NO_PROXY} otherwise.
      *
      * @return the Proxy settings supplied through args
      */
@@ -208,6 +213,21 @@ public class AuthArguments {
             proxy = new Proxy(Proxy.Type.HTTP, new InetSocketAddress(proxyHost, proxyPort));
         }
         return proxy;
+    }
+
+    /**
+     * Returns a human-readable summary of the active proxy configuration without exposing credentials.
+     *
+     * @return proxy configuration description
+     */
+    public String getProxyDescription() {
+        if (noProxy) {
+            return "DIRECT (--noProxy)";
+        }
+        if (isProxySupplied()) {
+            return getProxy().toString();
+        }
+        return "system/environment (HTTP_PROXY/HTTPS_PROXY/NO_PROXY + JVM ProxySelector)";
     }
 
     /**

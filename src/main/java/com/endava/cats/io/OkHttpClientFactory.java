@@ -17,6 +17,7 @@ import javax.net.ssl.X509TrustManager;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.Proxy;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
 import java.security.SecureRandom;
@@ -36,7 +37,6 @@ final class OkHttpClientFactory {
     static OkHttpClient create(ApiArguments apiArguments, AuthArguments authArguments,
                                ProcessingArguments processingArguments) throws GeneralSecurityException, IOException {
         OkHttpClient.Builder clientBuilder = new OkHttpClient.Builder()
-                .proxy(authArguments.getProxy())
                 .connectTimeout(apiArguments.getConnectionTimeout(), TimeUnit.SECONDS)
                 .callTimeout(apiArguments.getCallTimeout(), TimeUnit.SECONDS)
                 .readTimeout(apiArguments.getReadTimeout(), TimeUnit.SECONDS)
@@ -47,8 +47,21 @@ final class OkHttpClientFactory {
                 .followSslRedirects(false)
                 .protocols(resolveProtocols(processingArguments));
 
+        configureProxy(clientBuilder, authArguments);
         configureTls(clientBuilder, authArguments);
         return clientBuilder.build();
+    }
+
+    private static void configureProxy(OkHttpClient.Builder clientBuilder, AuthArguments authArguments) {
+        if (authArguments.isNoProxy()) {
+            clientBuilder.proxy(Proxy.NO_PROXY);
+        } else if (authArguments.isProxySupplied()) {
+            clientBuilder.proxy(authArguments.getProxy());
+        } else {
+            EnvironmentProxySelector selector = EnvironmentProxySelector.create();
+            clientBuilder.proxySelector(selector)
+                    .proxyAuthenticator(selector.proxyAuthenticator());
+        }
     }
 
     private static List<Protocol> resolveProtocols(ProcessingArguments processingArguments) {
