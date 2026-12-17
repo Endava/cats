@@ -30,6 +30,9 @@ public final class GenericMasks {
     private static final Pattern JWT = Pattern.compile("(?<!\\w)eyJ[A-Za-z0-9_-]{8,}\\.eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}(?!\\w)");
     private static final Pattern UUID = Pattern.compile("(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
     private static final Pattern ULID = Pattern.compile("\\b[0-7](?:(?=[0-9]*[A-Z])[0-9A-HJKMNP-TV-Z]{25}|(?=[0-9]*[a-z])[0-9a-hjkmnp-tv-z]{25})\\b");
+    private static final Pattern PREFIXED_ULID = Pattern.compile("(?<![A-Za-z0-9])([a-zA-Z][a-zA-Z0-9]{0,15}[_-])[0-7]"
+            + "(?:(?=[0-9]*[A-Z])(?=[A-Z]*[0-9])[0-9A-HJKMNP-TV-Z]{25}"
+            + "|(?=[0-9]*[a-z])(?=[a-z]*[0-9])[0-9a-hjkmnp-tv-z]{25})(?![A-Za-z0-9])");
     private static final Pattern IPV6 = Pattern.compile("(?i)(?<![\\w:])(?=[0-9a-f:.]{2,39}\\d)(?:"
             + "(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}"
             + "|::ffff:(?:\\d{1,3}\\.){3}\\d{1,3}"
@@ -43,11 +46,12 @@ public final class GenericMasks {
             + "|reference|job|task|execution)(?:[-_ ]?(?:id|no))?[ :=#]{1,4}['\"(]?)(?!0x[89a-f][0-9a-f]{7}\\b)"
             + "(?=[\\w-]{0,63}\\d)(?:0x[0-9a-f]{6,16}|[a-z0-9_-]{6,64})(?![\\w-])");
     private static final Pattern RANDOM_TOKEN = Pattern.compile("(?<![\\w-])(?=[A-Za-z0-9]*[g-zG-Z])[A-Za-z0-9]{8,64}(?![\\w-])");
-    private static final Pattern PREFIXED_TOKEN = Pattern.compile("(?<![\\w-])([a-z]{2,5}_)([A-Za-z0-9]{8,48})(?![\\w-])");
+    private static final Pattern PREFIXED_TOKEN = Pattern.compile("(?<![\\w-])([a-z]{2,12}[_-])([A-Za-z0-9]{8,48})(?![\\w-])");
     private static final int RANDOM_TOKEN_TRANSITIONS = 3;
     private static final Pattern MEASUREMENT = Pattern.compile("(?<![\\w.])\\d++(?:\\.\\d++)?(?=(?:ns|us|µs|ms|s|sec|secs|m|min|mins|h"
             + "|hrs|[KMGT]i?B|[kmgt]b|B|bytes)\\b)");
     private static final Pattern OBJECT_ID_HEX = Pattern.compile("(?i)(?<![\\w'\"])(?=[0-9]*+[a-f])(?=[a-f]*+[0-9])[0-9a-f]{24}(?![\\w'\"])");
+    private static final Pattern PREFIXED_OBJECT_ID = Pattern.compile("(?<![A-Za-z0-9])([a-z]{2,12}[_-])(?=[0-9]*+[a-fA-F])(?=[a-fA-F]*+[0-9])[0-9a-fA-F]{24}(?![A-Za-z0-9])");
     private static final Pattern LABELLED_HEX = Pattern.compile("(?i)\\b((?:container|span|trace|object|commit|image|digest|instance|node|build)"
             + "(?:[-_ ]?id)?[ :=#]{1,4})(?=[a-f]*+[0-9])(?:[0-9a-f]{16}|[0-9a-f]{12})(?![\\w-])");
     private static final Pattern HASH = Pattern.compile("(?i)\\b(?=[0-9]*+[a-f])(?=[a-f]*+[0-9])[0-9a-f]{32,}+\\b");
@@ -91,6 +95,7 @@ public final class GenericMasks {
         normalized = TIMESTAMP.matcher(normalized).replaceAll("TIMESTAMP");
         normalized = JWT.matcher(normalized).replaceAll("HASH");
         normalized = UUID.matcher(normalized).replaceAll("UUID");
+        normalized = PREFIXED_ULID.matcher(normalized).replaceAll("$1HASH");
         normalized = ULID.matcher(normalized).replaceAll("HASH");
         normalized = IPV6.matcher(normalized).replaceAll("IP");
         normalized = TRACE_ID.matcher(normalized).replaceAll("$1HASH");
@@ -100,6 +105,7 @@ public final class GenericMasks {
         normalized = HEX_POINTER.matcher(normalized).replaceAll("0xHASH");
         normalized = POD.matcher(normalized).replaceAll("$1-HASH");
         normalized = LABELLED_REFERENCE.matcher(normalized).replaceAll("$1HASH");
+        normalized = PREFIXED_OBJECT_ID.matcher(normalized).replaceAll("$1HASH");
         normalized = RANDOM_TOKEN.matcher(normalized).replaceAll(GenericMasks::randomToken);
         normalized = PREFIXED_TOKEN.matcher(normalized).replaceAll(GenericMasks::prefixedToken);
         normalized = MEASUREMENT.matcher(normalized).replaceAll("NUM");

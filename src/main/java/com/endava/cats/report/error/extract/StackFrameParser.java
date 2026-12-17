@@ -148,31 +148,41 @@ public final class StackFrameParser {
                 "^(?:java|jdk|sun|com\\.sun)\\.",
                 "^(?:org\\.springframework|org\\.apache|org\\.hibernate|org\\.glassfish|org\\.jboss|org\\.eclipse|org\\.h2"
                         + "|org\\.postgresql|org\\.mariadb|org\\.slf4j|org\\.jooq|org\\.jdbi|org\\.mybatis|org\\.mongodb"
-                        + "|org\\.redisson|org\\.bouncycastle|com\\.fasterxml|com\\.google|com\\.zaxxer|com\\.mysql"
-                        + "|com\\.amazonaws|software\\.amazon|io\\.netty|io\\.quarkus|io\\.vertx|io\\.smallrye|io\\.undertow"
-                        + "|io\\.micronaut|io\\.ktor|io\\.javalin|io\\.helidon|io\\.dropwizard|io\\.grpc|io\\.lettuce"
-                        + "|io\\.jsonwebtoken|jakarta|javax|reactor|kotlin|kotlinx|scala|akka|zio|cats\\.effect|play\\.api"
-                        + "|ch\\.qos|net\\.bytebuddy)\\.|\\$\\$|\\$Proxy",
+                        + "|org\\.redisson|org\\.bouncycastle|org\\.flywaydb|org\\.quartz|org\\.springdoc|org\\.keycloak"
+                        + "|org\\.http4k|org\\.jetbrains\\.exposed|org\\.axonframework|liquibase|graphql"
+                        + "|com\\.fasterxml|com\\.google|com\\.zaxxer|com\\.mysql|com\\.amazonaws|com\\.azure|com\\.nimbusds"
+                        + "|com\\.linecorp\\.armeria|software\\.amazon|io\\.netty|io\\.quarkus|io\\.vertx|io\\.smallrye"
+                        + "|io\\.undertow|io\\.micronaut|io\\.ktor|io\\.javalin|io\\.helidon|io\\.dropwizard|io\\.grpc"
+                        + "|io\\.lettuce|io\\.jsonwebtoken|io\\.opentelemetry|io\\.micrometer|io\\.github\\.resilience4j"
+                        + "|io\\.swagger|io\\.pekko|io\\.temporal|jakarta|javax|reactor|kotlin|kotlinx|scala|akka|zio"
+                        + "|cats\\.effect|play\\.api|ch\\.qos|net\\.bytebuddy)\\.|\\$\\$|\\$Proxy",
                 "(?m)^\\s*(?:Caused by:|root cause)", false),
         DOTNET("\\bat\\s+(?<fn>[\\w.`<>$+\\[\\],|]+)\\((?!Native Method\\)|Unknown Source\\))(?:[^():\\n]*\\s[^():\\n]*)?\\)"
                 + "(?:\\s+in\\s+(?<file>[^\\n]+?):line\\s+(?<line>\\d+))?",
                 "^System\\.",
                 "^(?:Microsoft\\.|Newtonsoft\\.|Npgsql\\.|Dapper\\.|AutoMapper\\.|FluentValidation\\.|Polly\\.|Serilog\\."
-                        + "|Grpc\\.|FastEndpoints\\.|Swashbuckle\\.|MediatR\\.|MassTransit\\.|StackExchange\\.Redis\\.|lambda_method)",
+                        + "|Grpc\\.|FastEndpoints\\.|Swashbuckle\\.|MediatR\\.|MassTransit\\.|StackExchange\\.Redis\\."
+                        + "|EntityFramework|MongoDB\\.|MySqlConnector\\.|Oracle\\.ManagedDataAccess\\.|Azure\\.|Amazon\\."
+                        + "|AWSSDK\\.|Hangfire\\.|Quartz\\.|Refit\\.|RestSharp\\.|Carter\\.|HotChocolate\\.|GraphQL\\."
+                        + "|OpenTelemetry\\.|Duende\\.|IdentityServer|Autofac\\.|Castle\\.DynamicProxy\\.|lambda_method)",
                 null, false),
         RUST("(?m)(?:^\\h*(?:thread '[^'\\r\\n]+' (?:\\(\\d+\\) )?)?panicked at (?:'(?<reason>[^\\r\\n]*?)',\\h+)?|^\\h*\\d+:\\h+(?<fn>\\S+)\\h*\\R\\h+at )"
                 + "(?<file>[^\\r\\n:',]+\\.rs):(?<line>\\d+)(?::\\d+)?:?\\h*",
                 "^(?:std::|core::|alloc::|__rust)|/rustc/",
-                "/\\.?cargo/registry/|/vendor/|^(?:tokio|actix|axum|hyper|tower|serde|sqlx|rocket|warp|poem|salvo|tonic"
-                        + "|reqwest|diesel|sea_orm|deadpool|redis|futures|async_trait)::", null, false),
+                "/\\.?cargo/registry/|/vendor/|^(?:tokio|actix|axum|hyper|tower|serde|sqlx|sea_orm|sea_query|rocket|warp"
+                        + "|poem|salvo|tonic|reqwest|diesel|deadpool|bb8|r2d2|redis|futures|async_trait|tracing|opentelemetry"
+                        + "|aws_sdk|aws_smithy|async_graphql|utoipa|jsonwebtoken|lapin|rdkafka)(?:_[a-z0-9_]+)?::", null, false),
         NODE("\\bat\\s+(?:async\\s+)?(?:new\\s+)?(?:(?<fn>[^\\s()]+)(?:\\s\\[as\\s[^\\]]+])?\\s\\()?"
                 + "(?<file>(?:file://)?(?=[^\\s()]*(?:[/\\\\]|\\.[A-Za-z]))[^\\s()]+?):(?<line>\\d+):\\d+\\)?",
-                "@(?:node:|internal/|<anonymous>|native\\b)", "node_modules", null, false),
+                "@(?:node:|bun:|ext:(?:deno_|core/)|internal/|<anonymous>|native\\b)",
+                "node_modules|@(?:https?://deno\\.land/|jsr:|npm:)", null, false),
         PYTHON("File \"(?<file>[^\"\\n]+)\",\\s+line (?<line>\\d+),\\s+in (?<fn>\\S+)",
                 "@<|/lib/python\\d[^/]*/(?!(?:site|dist)-packages/)", "(?:site|dist)-packages/|\\.pyx$", null, true),
         GO("(?m)^(?<fn>\\S+)\\([^()\\r\\n]*\\)\\R\\h+(?<file>\\S+\\.go):(?<line>\\d+)",
                 "^(?:runtime[./]|panic@|internal/)|/usr/local/go/src/|/go/src/(?:runtime|internal)/",
-                "/pkg/mod/|/vendor/|^(?:golang\\.org|gopkg\\.in|google\\.golang\\.org)/", "(?m)^panic\\(", false),
+                "/pkg/mod/|/vendor/|^(?:golang\\.org|gopkg\\.in|google\\.golang\\.org|go\\.opentelemetry\\.io|gorm\\.io)/"
+                        + "|^github\\.com/(?:gin-gonic|labstack/echo|gofiber/fiber|go-chi/chi|gorilla|jackc/pgx|lib/pq"
+                        + "|go-sql-driver|redis/go-redis|grpc-ecosystem)/", "(?m)^panic\\(", false),
         RUBY("(?<file>(?:[\\w-]+ \\([\\w.]+\\) )?[^\\s\"'\\[\\]:]+\\.rb):(?<line>\\d+):in [`'](?<fn>[^'`\\n]+)'",
                 "@<internal:|/lib/ruby/\\d[^/]*/(?!gems/)", "\\) |/gems/", null, false),
         ELIXIR("(?m)^\\h*\\([a-z][\\w-]*\\s+[\\w.+-]+\\)\\s+(?<file>[^\\s:]+\\.exs?):(?<line>\\d+):\\s+(?<fn>[^\\r\\n(]+)",

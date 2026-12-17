@@ -95,10 +95,18 @@ class GenericMasksTest {
                 Arguments.of("SIGSEGV at 0x0000000000000000 and 0x7fff5fbff8a0", "SIGSEGV at 0x0000000000000000 and 0xHASH"),
                 Arguments.of("Payment failed for cus_Pq9xL4mN2k and ord_9f8a7b6c5d and pi_3MtwBwLkdIwHu7ix28a3tqPa",
                         "Payment failed for cus_HASH and ord_HASH and pi_HASH"),
+                Arguments.of("TypeID user_01h455vb4pex5vsknk084sn02q and invoice-01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                        "TypeID user_HASH and invoice-HASH"),
+                Arguments.of("ObjectId obj_507f1f77bcf86cd799439011 and order-00000000000000000000a1b2",
+                        "ObjectId obj_HASH and order-HASH"),
+                Arguments.of("Long prefix customer_9f8a7b6c5d and ord-8f4a2c9b1e3d and session-3MtwBwLkdIwHu7ix28a3tqPa",
+                        "Long prefix customer_HASH and ord-HASH and session-HASH"),
                 Arguments.of("Code err_InvalidInput and user_v2Service and api_oauth2Token",
                         "Code err_InvalidInput and user_v2Service and api_oauth2Token"),
                 Arguments.of("Fields user_AddressLine1 and json_SchemaDraft07 and auth_OAuth2Provider",
-                        "Fields user_AddressLine1 and json_SchemaDraft07 and auth_OAuth2Provider")
+                        "Fields user_AddressLine1 and json_SchemaDraft07 and auth_OAuth2Provider"),
+                Arguments.of("Static XEL-4040 and ERR_INVALID_TOKEN and sha-256bitkey and aes-256gcm128 and order_pending",
+                        "Static XEL-NUM and ERR_INVALID_TOKEN and sha-256bitkey and aes-256gcm128 and order_pending")
         );
     }
 
