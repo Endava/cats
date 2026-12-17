@@ -6,6 +6,7 @@ import com.endava.cats.model.CatsTestReport;
 import com.endava.cats.model.Problem;
 import org.apache.commons.lang3.StringUtils;
 
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -18,14 +19,28 @@ final class ReportCompleteness {
     }
 
     static void validate(CatsTestReport summary, List<TriageTestCase> tests) {
-        Set<String> loaded = tests.stream().map(test -> test.testCase().getTestId()).collect(Collectors.toSet());
+        validate(summary, tests, Set.of());
+    }
+
+    static void validate(CatsTestReport summary, List<TriageTestCase> tests, Set<String> verifiedPassingIds) {
+        Set<String> present = tests.stream()
+                .map(test -> test.testCase().getTestId())
+                .collect(Collectors.toCollection(HashSet::new));
+        present.addAll(verifiedPassingIds);
         List<String> missing = referencedIds(summary).filter(StringUtils::isNotBlank)
-                .distinct().filter(id -> !loaded.contains(id)).sorted().toList();
+                .distinct().filter(id -> !present.contains(id)).sorted().toList();
         if (!missing.isEmpty()) {
-            throw new UnsupportedReportException("Incomplete report: %d referenced test file(s) are missing, unreadable or lack request/response data: %s%s. "
-                    .formatted(missing.size(), String.join(", ", missing.stream().limit(10).map(id -> normalized(id) + ".json").toList()), missing.size() > 10 ? ", ..." : "")
-                    + "Copy the complete report including Test*.json, or re-run CATS. No triage or exports were produced.");
+            throw incompleteReport(missing);
         }
+    }
+
+    static UnsupportedReportException incompleteReport(List<String> missing) {
+        String sample = String.join(", ", missing.stream().limit(10).map(id -> normalized(id) + ".json").toList());
+        String suffix = missing.size() > 10 ? ", ..." : "";
+        return new UnsupportedReportException(
+                "Incomplete report: %d referenced test file(s) are missing, unreadable or lack request/response data: %s%s. "
+                        .formatted(missing.size(), sample, suffix)
+                        + "Copy the complete report including Test*.json, or re-run CATS. No triage or exports were produced.");
     }
 
     private static Stream<String> referencedIds(CatsTestReport summary) {

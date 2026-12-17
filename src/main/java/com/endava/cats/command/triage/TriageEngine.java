@@ -2,22 +2,21 @@ package com.endava.cats.command.triage;
 
 import com.endava.cats.exception.UnsupportedReportException;
 import com.endava.cats.http.ResponseCodeFamily;
-import com.endava.cats.model.CatsTestCase;
+import com.endava.cats.model.CatsTestCaseSummary;
 import com.endava.cats.model.CatsTestReport;
 import com.endava.cats.model.Problem;
 import com.endava.cats.model.ProblemKind;
 import com.endava.cats.report.BaselineComparisonEngine;
 import com.endava.cats.report.BaselineFailureRegistry;
 import com.endava.cats.report.ComparisonUnits;
-import com.endava.cats.util.JsonUtils;
-import com.google.gson.JsonObject;
 import io.swagger.v3.oas.models.OpenAPI;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Comparator;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -25,11 +24,9 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.function.Function;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 /**
  * Builds a {@link TriageReport} from a {@code cats-report} folder: it reads the problems persisted in
@@ -39,7 +36,6 @@ import java.util.stream.Stream;
  */
 public final class TriageEngine {
     static final String SUMMARY_FILE = "cats-summary-report.json";
-    private static final Pattern TEST_FILE = Pattern.compile("Test(\\d+)\\.json$");
 
     private final TriageOptions options;
 
@@ -48,20 +44,23 @@ public final class TriageEngine {
     }
 
     public TriageReport triage(Path reportFolder, OpenAPI openAPI) throws IOException {
+        return triage(reportFolder, openAPI, true);
+    }
+
+    TriageReport triage(Path reportFolder, OpenAPI openAPI, boolean allowSelective) throws IOException {
         CatsTestReport summary = readProblems(reportFolder);
-        List<TriageTestCase> tests = loadTestCases(reportFolder);
-        ReportCompleteness.validate(summary, tests);
-        annotateBaselineMatches(tests, openAPI);
-        ReportScan scan = ReportScan.of(tests, openAPI, options.includeResponseFields(),
+        LoadedReport loaded = loadReportEvidence(reportFolder, summary, openAPI, allowSelective);
+        annotateBaselineMatches(loaded.tests(), openAPI);
+        ReportScan scan = ReportScan.of(loaded, openAPI, options.includeResponseFields(),
                 options.componentResponseRefs(), options.declaredComponentSchemas());
         RequestSchemaLookup schemaLookup = new RequestSchemaLookup(openAPI);
-        List<ClusterClassifier.Candidate> candidates = analyze(tests.stream().filter(this::isTriaged).toList(), schemaLookup);
+        List<ClusterClassifier.Candidate> candidates = analyze(loaded.tests().stream().filter(this::isTriaged).toList(), schemaLookup);
         SynthesizedRules rules = SynthesizedRules.of(candidates, new CorrelationRuleSynthesizer(schemaLookup));
         OccurrenceTriage occurrenceTriage = new OccurrenceTriage(new ClusterClassifier(scan.context(rules, openAPI)), verifier(),
                 ComparisonUnits.keysByTestId(summary.getProblems()));
         List<TriageProblem> problems = triageProblems(summary.getProblems(), byTestId(candidates), occurrenceTriage);
         int occurrences = problems.stream().mapToInt(problem -> problem.occurrences().size()).sum();
-        return new TriageReport(reportFolder.toString(), summary.getProblemKeyVersion(), tests.size(), scan.errorCount(), scan.warningCount(),
+        return new TriageReport(reportFolder.toString(), summary.getProblemKeyVersion(), loaded.totalTestsScanned(), scan.errorCount(), scan.warningCount(),
                 problems.size(), occurrences, noiseReduction(candidates.size(), problems.size()), problems, rules.distinct(),
                 CorrelationsYamlRenderer.render(rules.distinct()), scan.refDataMiner().renderYaml(), scan.drift().renderPatch());
     }
@@ -84,36 +83,88 @@ public final class TriageEngine {
     }
 
     static List<TriageTestCase> loadTestCases(Path folder) throws IOException {
-        try (Stream<Path> files = Files.list(folder)) {
-            return files.map(TriageEngine::readNumbered)
-                    .flatMap(Optional::stream)
-                    .filter(test -> test.testCase().getRequest() != null && test.testCase().getResponse() != null)
-                    .sorted(Comparator.comparingInt(TriageTestCase::number))
-                    .toList();
-        }
+        return TestEvidenceLoader.loadAll(folder);
     }
 
-    private static Optional<TriageTestCase> readNumbered(Path file) {
-        Matcher matcher = TEST_FILE.matcher(file.getFileName().toString());
-        if (!matcher.find()) {
+    private static LoadedReport loadReportEvidence(Path reportFolder, CatsTestReport summary, OpenAPI openAPI, boolean allowSelective) throws IOException {
+        Map<Integer, Path> diskFiles = TestEvidenceLoader.indexTestFiles(reportFolder);
+        List<CatsTestCaseSummary> summaries = Optional.ofNullable(summary.getTestCases()).orElse(List.of());
+        if (!allowSelective || openAPI != null || summaries.isEmpty()) {
+            return loadAllEvidence(summary, diskFiles);
+        }
+        return trySelectiveLoad(summary, summaries, diskFiles).orElseGet(() -> loadAllEvidence(summary, diskFiles));
+    }
+
+    private static LoadedReport loadAllEvidence(CatsTestReport summary, Map<Integer, Path> diskFiles) {
+        List<TriageTestCase> tests = TestEvidenceLoader.loadFiles(diskFiles.values());
+        ReportCompleteness.validate(summary, tests);
+        return new LoadedReport(tests, Map.of(), diskFiles);
+    }
+
+    private static Optional<LoadedReport> trySelectiveLoad(CatsTestReport summary, List<CatsTestCaseSummary> summaries,
+                                                           Map<Integer, Path> diskFiles) {
+        Map<Integer, CatsTestCaseSummary> byNumber = indexSummariesByNumber(summaries);
+        if (byNumber == null) {
             return Optional.empty();
         }
-        int number = Integer.parseInt(matcher.group(1));
-        return readEvidence(file).map(testCase -> new TriageTestCase(number, testCase));
-    }
+        Set<String> problemTestIds = problemReferencedIds(summary);
+        List<Path> toLoad = new ArrayList<>();
+        Map<Integer, CatsTestCaseSummary> skippedPassing = new TreeMap<>();
+        Set<String> verifiedPassingIds = new LinkedHashSet<>();
 
-    private static Optional<CatsTestCase> readEvidence(Path file) {
-        try {
-            JsonObject data = JsonUtils.parseAsJsonElement(Files.readString(file)).getAsJsonObject();
-            if (!data.has("request") || !data.get("request").isJsonObject()
-                    || !data.has("response") || !data.get("response").isJsonObject()
-                    || !data.getAsJsonObject("response").has("responseCode")) {
-                return Optional.empty();
+        diskFiles.forEach((number, path) -> {
+            CatsTestCaseSummary entry = byNumber.get(number);
+            if (entry == null || mustLoadUpfront(entry, problemTestIds)) {
+                toLoad.add(path);
+            } else if (TestEvidenceLoader.isNonEmptyRegularFile(path)) {
+                skippedPassing.put(number, entry);
+                verifiedPassingIds.add(entry.getId());
+            } else {
+                toLoad.add(path);
             }
-            return Optional.of(JsonUtils.GSON.fromJson(data, CatsTestCase.class));
-        } catch (IOException | RuntimeException _) {
-            return Optional.empty();
+        });
+
+        List<TriageTestCase> loaded = TestEvidenceLoader.loadFiles(toLoad);
+        ReportCompleteness.validate(summary, loaded, verifiedPassingIds);
+        return Optional.of(new LoadedReport(loaded, skippedPassing, diskFiles));
+    }
+
+    private static Map<Integer, CatsTestCaseSummary> indexSummariesByNumber(List<CatsTestCaseSummary> summaries) {
+        Map<Integer, CatsTestCaseSummary> byNumber = new LinkedHashMap<>();
+        for (CatsTestCaseSummary entry : summaries) {
+            if (entry == null) {
+                return null;
+            }
+            Optional<Integer> number = TestEvidenceLoader.parseTestIdNumber(entry.getId());
+            if (number.isEmpty() || byNumber.putIfAbsent(number.get(), entry) != null) {
+                return null;
+            }
         }
+        return byNumber;
+    }
+
+    private static Set<String> problemReferencedIds(CatsTestReport summary) {
+        return summary.getProblems().stream()
+                .flatMap(problem -> problem.occurrences().stream())
+                .flatMap(occurrence -> occurrence.testIds().stream())
+                .collect(Collectors.toSet());
+    }
+
+    private static boolean mustLoadUpfront(CatsTestCaseSummary entry, Set<String> problemTestIds) {
+        if (entry.getHttpResponseCode() <= 0 || StringUtils.isAnyBlank(entry.getPath(), entry.getHttpMethod(), entry.getResult())) {
+            return true;
+        }
+        if (entry.getError() || entry.getWarning() || problemTestIds.contains(entry.getId())) {
+            return true;
+        }
+        if (BaselineFailureRegistry.isSeedFuzzer(entry.getFuzzer())) {
+            return true;
+        }
+        if (ResponseCodeFamily.is2xxCode(entry.getHttpResponseCode()) && "delete".equalsIgnoreCase(entry.getHttpMethod())) {
+            return true;
+        }
+        return Strings.CI.contains(entry.getResultReason(), "undocumented")
+                || Strings.CI.contains(entry.getResultDetails(), "undocumented");
     }
 
     // One pass in execution order, like the run: a fuzzed test that ran before a seed failure is not attributed to it.
@@ -187,6 +238,14 @@ public final class TriageEngine {
         return Math.round(percent * 10.0) / 10.0;
     }
 
+    /** Evidence loaded upfront paired with verified passing summaries that can be materialized lazily if needed. */
+    private record LoadedReport(List<TriageTestCase> tests, Map<Integer, CatsTestCaseSummary> skippedPassing,
+                                Map<Integer, Path> diskFiles) {
+        int totalTestsScanned() {
+            return tests.size() + skippedPassing.size();
+        }
+    }
+
     /**
      * Deduplicated synthesized rules plus the rule (if any) associated with each failing test.
      */
@@ -216,19 +275,59 @@ public final class TriageEngine {
     private record ReportScan(Set<String> pathsWithSuccessfulPost, Map<String, Integer> firstDeleteTestByPath,
                               RefDataMiner refDataMiner, ContractDriftDetector drift, int errorCount, int warningCount) {
 
-        static ReportScan of(List<TriageTestCase> tests, OpenAPI openAPI, boolean includeResponseFields,
+        static ReportScan of(LoadedReport loaded, OpenAPI openAPI, boolean includeResponseFields,
                              Map<String, String> componentResponseRefs, Set<String> declaredComponentSchemas) {
             Set<String> successfulPosts = new LinkedHashSet<>();
             Map<String, Integer> firstDeletes = new LinkedHashMap<>();
-            RefDataMiner miner = new RefDataMiner(knownPaths(tests, openAPI));
+            RefDataMiner miner = new RefDataMiner(knownPaths(loaded, openAPI));
             ContractDriftDetector drift = new ContractDriftDetector(
                     openAPI, includeResponseFields, componentResponseRefs, declaredComponentSchemas);
-            tests.forEach(test -> recordProducerAndDelete(test, successfulPosts, firstDeletes));
-            tests.forEach(miner::observe);
-            tests.forEach(drift::observe);
-            int errors = (int) tests.stream().filter(TriageTestCase::isError).count();
-            int warnings = (int) tests.stream().filter(TriageTestCase::isWarning).count();
+            loaded.tests().forEach(test -> recordProducerAndDelete(test, successfulPosts, firstDeletes));
+            loaded.skippedPassing().values().forEach(summary -> recordSkippedProducer(summary, successfulPosts));
+            observeRefData(loaded, miner);
+            loaded.tests().forEach(drift::observe);
+            int errors = (int) loaded.tests().stream().filter(TriageTestCase::isError).count();
+            int warnings = (int) loaded.tests().stream().filter(TriageTestCase::isWarning).count();
             return new ReportScan(successfulPosts, firstDeletes, miner, drift, errors, warnings);
+        }
+
+        private static void observeRefData(LoadedReport loaded, RefDataMiner miner) {
+            if (loaded.skippedPassing().isEmpty()) {
+                loaded.tests().forEach(miner::observe);
+                return;
+            }
+            Map<Integer, TriageTestCase> loadedByNumber = loaded.tests().stream()
+                    .collect(Collectors.toMap(TriageTestCase::number, Function.identity(), (left, _) -> left, TreeMap::new));
+            TreeMap<Integer, Object> ordered = new TreeMap<>(loadedByNumber);
+            ordered.putAll(loaded.skippedPassing());
+            ordered.forEach((number, item) -> observeOrderedRefData(number, item, loaded.diskFiles(), miner));
+        }
+
+        private static void observeOrderedRefData(int number, Object item, Map<Integer, Path> diskFiles, RefDataMiner miner) {
+            if (item instanceof TriageTestCase test) {
+                miner.observe(test);
+                return;
+            }
+            CatsTestCaseSummary summary = (CatsTestCaseSummary) item;
+            if (!needsRefDataSample(summary, miner)) {
+                return;
+            }
+            TriageTestCase materialized = TestEvidenceLoader.readNumbered(diskFiles.get(number))
+                    .orElseThrow(() -> ReportCompleteness.incompleteReport(List.of(summary.getId())));
+            miner.observe(materialized);
+        }
+
+        private static boolean needsRefDataSample(CatsTestCaseSummary summary, RefDataMiner miner) {
+            if (!ResponseCodeFamily.is2xxCode(summary.getHttpResponseCode()) || expectsOnly4xx(summary)) {
+                return false;
+            }
+            String path = summary.getPath();
+            return miner.needsPath(path) || ("post".equalsIgnoreCase(summary.getHttpMethod()) && miner.needsCollectionPost(path));
+        }
+
+        private static boolean expectsOnly4xx(CatsTestCaseSummary summary) {
+            List<String> expected = summary.getExpectedResponseCodes();
+            return expected != null && !expected.isEmpty() && new ExpectedCodes(expected).expectsOnly4xx();
         }
 
         ClassificationContext context(SynthesizedRules rules, OpenAPI openAPI) {
@@ -247,8 +346,15 @@ public final class TriageEngine {
             }
         }
 
-        private static Set<String> knownPaths(List<TriageTestCase> tests, OpenAPI openAPI) {
-            Set<String> paths = tests.stream().map(TriageTestCase::path).collect(Collectors.toCollection(LinkedHashSet::new));
+        private static void recordSkippedProducer(CatsTestCaseSummary summary, Set<String> successfulPosts) {
+            if (ResponseCodeFamily.is2xxCode(summary.getHttpResponseCode()) && "post".equalsIgnoreCase(summary.getHttpMethod())) {
+                successfulPosts.add(summary.getPath());
+            }
+        }
+
+        private static Set<String> knownPaths(LoadedReport loaded, OpenAPI openAPI) {
+            Set<String> paths = loaded.tests().stream().map(TriageTestCase::path).collect(Collectors.toCollection(LinkedHashSet::new));
+            loaded.skippedPassing().values().stream().map(CatsTestCaseSummary::getPath).filter(StringUtils::isNotBlank).forEach(paths::add);
             Optional.ofNullable(openAPI).map(OpenAPI::getPaths).ifPresent(contractPaths -> paths.addAll(contractPaths.keySet()));
             return paths;
         }

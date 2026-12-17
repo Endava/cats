@@ -176,7 +176,7 @@ public class BaselineFailureRegistry {
         return ConsoleUtils.removeFuzzerSuffix(ConsoleUtils.sanitizeFuzzerName(fuzzer.trim()));
     }
 
-    static boolean isSeedFuzzer(String fuzzer) {
+    public static boolean isSeedFuzzer(String fuzzer) {
         String normalized = normalizeFuzzer(fuzzer);
         return SEED_FUZZERS.stream().anyMatch(seed -> seed.equalsIgnoreCase(normalized));
     }

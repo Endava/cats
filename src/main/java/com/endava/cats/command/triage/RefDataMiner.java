@@ -8,6 +8,7 @@ import com.google.gson.JsonPrimitive;
 import org.apache.commons.lang3.StringUtils;
 
 import java.net.URI;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -29,27 +30,56 @@ final class RefDataMiner {
             """;
     private static final Set<String> GENERIC_ID_KEYS = Set.of("id", "uuid", "guid");
 
-    private final Set<String> knownPaths;
+    private final Map<String, List<String>> directItemParamsByCollection;
+    private final Map<String, List<String>> templateParamsByPath;
     private final Map<String, Map<String, Object>> mined = new LinkedHashMap<>();
     private final Set<String> deletedValues = new LinkedHashSet<>();
 
     RefDataMiner(Set<String> knownPaths) {
-        this.knownPaths = Set.copyOf(knownPaths);
+        this.directItemParamsByCollection = indexDirectItemParams(knownPaths);
+        this.templateParamsByPath = indexTemplateParams(knownPaths);
     }
 
     void observe(TriageTestCase testCase) {
         if (!ResponseCodeFamily.is2xxCode(testCase.statusCode()) || testCase.expected().expectsOnly4xx()) {
             return;
         }
-        Map<String, String> pathParams = unmutatedPathParams(testCase);
+        String path = testCase.path();
         if ("DELETE".equals(testCase.method())) {
-            pathParams.forEach((name, value) -> deletedValues.add(deletionKey(name, value)));
+            unmutatedPathParams(testCase).forEach((name, value) -> deletedValues.add(deletionKey(name, value)));
             return;
         }
-        pathParams.forEach((name, value) -> store(testCase.path(), name, value));
-        if ("POST".equals(testCase.method())) {
+        if (needsPath(path)) {
+            unmutatedPathParams(testCase).forEach((name, value) -> store(path, name, value));
+        }
+        if ("POST".equals(testCase.method()) && needsCollectionPost(path)) {
             mineCreatedIdentifiers(testCase);
         }
+    }
+
+    boolean needsPath(String path) {
+        if (path == null || !path.contains("{")) {
+            return false;
+        }
+        List<String> expectedParams = templateParamsByPath.computeIfAbsent(path, RefDataMiner::extractTemplateParamNames);
+        if (expectedParams.isEmpty()) {
+            return false;
+        }
+        Map<String, Object> existing = mined.get(path);
+        return existing == null || existing.size() < expectedParams.size();
+    }
+
+    boolean needsCollectionPost(String collectionPath) {
+        List<String> itemParams = directItemParamsByCollection.getOrDefault(collectionPath, List.of());
+        if (itemParams.isEmpty()) {
+            return false;
+        }
+        return itemParams.stream().anyMatch(param -> !hasMinedParam(collectionPath + "/{" + param + "}", param));
+    }
+
+    private boolean hasMinedParam(String itemPath, String param) {
+        Map<String, Object> existing = mined.get(itemPath);
+        return existing != null && existing.containsKey(param);
     }
 
     /**
@@ -85,9 +115,14 @@ final class RefDataMiner {
     }
 
     private void mineCreatedIdentifiers(TriageTestCase testCase) {
+        List<String> itemParams = directItemParamsByCollection.getOrDefault(testCase.path(), List.of());
+        if (itemParams.isEmpty()) {
+            return;
+        }
         testCase.responseJson().filter(JsonElement::isJsonObject)
                 .map(JsonElement::getAsJsonObject)
-                .ifPresent(body -> body.entrySet().forEach(entry -> mineCreatedIdentifier(testCase.path(), entry.getKey(), entry.getValue())));
+                .ifPresent(body -> body.entrySet().forEach(entry ->
+                        mineCreatedIdentifier(testCase.path(), itemParams, entry.getKey(), entry.getValue())));
     }
 
     private static Map<String, String> unmutatedPathParams(TriageTestCase testCase) {
@@ -124,23 +159,51 @@ final class RefDataMiner {
         }
     }
 
-    private void mineCreatedIdentifier(String collectionPath, String key, JsonElement value) {
+    private void mineCreatedIdentifier(String collectionPath, List<String> itemParams, String key, JsonElement value) {
         if (!isIdKey(key) || !value.isJsonPrimitive() || value.getAsJsonPrimitive().isBoolean()) {
             return;
         }
-        List<String> itemParams = knownPaths.stream()
-                .filter(path -> isDirectItemPath(collectionPath, path))
-                .map(path -> templateName(path.substring(collectionPath.length() + 1)))
-                .toList();
         itemParams.stream()
                 .filter(param -> param.equalsIgnoreCase(key) || (GENERIC_ID_KEYS.contains(key.toLowerCase(Locale.ROOT)) && itemParams.size() == 1))
                 .findFirst()
                 .ifPresent(param -> store(collectionPath + "/{" + param + "}", param, primitiveValue(value.getAsJsonPrimitive())));
     }
 
-    private static boolean isDirectItemPath(String collectionPath, String candidate) {
-        String prefix = collectionPath + "/";
-        return candidate.startsWith(prefix) && isTemplate(candidate.substring(prefix.length()));
+    private static Map<String, List<String>> indexDirectItemParams(Set<String> knownPaths) {
+        Map<String, List<String>> index = new LinkedHashMap<>();
+        for (String candidate : knownPaths) {
+            if (candidate == null) {
+                continue;
+            }
+            int lastSlash = candidate.lastIndexOf('/');
+            if (lastSlash < 0) {
+                continue;
+            }
+            String tail = candidate.substring(lastSlash + 1);
+            if (isTemplate(tail)) {
+                String parent = candidate.substring(0, lastSlash);
+                index.computeIfAbsent(parent, _ -> new ArrayList<>()).add(templateName(tail));
+            }
+        }
+        return index;
+    }
+
+    private static Map<String, List<String>> indexTemplateParams(Set<String> knownPaths) {
+        Map<String, List<String>> index = new LinkedHashMap<>();
+        for (String path : knownPaths) {
+            if (path != null && path.contains("{")) {
+                index.put(path, extractTemplateParamNames(path));
+            }
+        }
+        return index;
+    }
+
+    private static List<String> extractTemplateParamNames(String path) {
+        return Splitter.on('/').splitToStream(path)
+                .filter(RefDataMiner::isTemplate)
+                .map(RefDataMiner::templateName)
+                .distinct()
+                .toList();
     }
 
     private void store(String path, String name, Object value) {
