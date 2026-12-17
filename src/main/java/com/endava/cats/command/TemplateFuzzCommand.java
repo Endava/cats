@@ -5,6 +5,7 @@ import com.endava.cats.args.AuthArguments;
 import com.endava.cats.args.FilesArguments;
 import com.endava.cats.args.IgnoreArguments;
 import com.endava.cats.args.MatchArguments;
+import com.endava.cats.args.QualityGateArguments;
 import com.endava.cats.args.ReportingArguments;
 import com.endava.cats.args.StopArguments;
 import com.endava.cats.args.UserArguments;
@@ -70,6 +71,7 @@ import java.util.stream.Collectors;
         synopsisHeading = "%nUsage: ",
         exitCodeListHeading = "%n@|bold,underline Exit Codes:|@%n",
         exitCodeList = {"@|bold 0|@:Successful program execution",
+                "@|bold 1|@:Fuzzing findings violated the quality gate",
                 "@|bold 2|@:Usage error: user input for the command was incorrect",
                 "@|bold 3|@:Runtime error: an execution or I/O error occurred",
                 "@|bold 130|@:Execution cancelled by user"},
@@ -126,6 +128,10 @@ public class TemplateFuzzCommand implements Runnable, CommandLine.IExitCodeGener
     @Inject
     @CommandLine.ArgGroup(heading = "%n@|bold,underline Dictionary Options:|@%n", exclusive = false)
     UserArguments userArguments;
+
+    @Inject
+    @CommandLine.ArgGroup(heading = "%n@|bold,underline Quality Gate Options:|@%n", exclusive = false)
+    QualityGateArguments qualityGateArguments;
 
     @CommandLine.Spec
     CommandLine.Model.CommandSpec spec;
@@ -279,6 +285,9 @@ public class TemplateFuzzCommand implements Runnable, CommandLine.IExitCodeGener
         reportingArguments.processLogData();
         authArguments.getEnvironmentVariables();
         logger.config("Environment file: {}", authArguments.getEnvironmentFileStatus());
+        if (qualityGateArguments != null) {
+            logger.config("Quality gate: {}", AnsiUtils.blue(qualityGateArguments.getQualityGateDescription()));
+        }
         ConsoleUtils.initTerminalWidth(spec);
         validateRequiredFields();
         testCaseListener.renderFuzzingHeader();
@@ -348,25 +357,46 @@ public class TemplateFuzzCommand implements Runnable, CommandLine.IExitCodeGener
         ExecutionSummary executionSummary = null;
         try {
             executionSummary = testCaseListener.endSession();
-            if (!parameterError && executionSummary != null && executionSummary.outcome() != null
-                    && executionSummary.outcome().status() == RunOutcome.Status.FAILED) {
-                exitCode = CatsExitCode.RUNTIME_ERROR;
-            }
+            updateFinalExitCode(executionSummary, parameterError);
         } catch (RuntimeException e) {
             executionStatisticsListener.markFailed("Session finalization failed: " + e.getMessage());
             exitCode = CatsExitCode.RUNTIME_ERROR;
             logger.debug("Template session finalization failed", e);
         }
-        if (!parameterError && reportingArguments.isJsonOutput()) {
-            CatsRunJsonOutput jsonOutput = CatsRunJsonOutput.from(
-                    exitCode, executionSummary, testCaseListener.getReportingPath(), testCaseListener.getLastProblems());
-            PrettyLoggerFactory.getConsoleLogger().noFormat(jsonOutput.toJson());
+        emitJsonSummaryIfRequested(executionSummary, parameterError);
+    }
+
+    private void updateFinalExitCode(ExecutionSummary executionSummary, boolean parameterError) {
+        if (exitCode != CatsExitCode.CANCELLED && testCaseListener.isBaselineUsageError()) {
+            exitCode = CatsExitCode.USAGE;
+        } else if (!parameterError && exitCode != CatsExitCode.USAGE && executionSummary != null
+                && executionSummary.outcome() != null && executionSummary.outcome().status() == RunOutcome.Status.FAILED) {
+            exitCode = CatsExitCode.RUNTIME_ERROR;
         }
+    }
+
+    private void emitJsonSummaryIfRequested(ExecutionSummary executionSummary, boolean parameterError) {
+        if (parameterError || !reportingArguments.isJsonOutput()) {
+            return;
+        }
+        CatsRunJsonOutput jsonOutput = CatsRunJsonOutput.from(
+                        getExitCode(), executionSummary, testCaseListener.getReportingPath(), testCaseListener.getLastProblems())
+                .withBaselineComparison(testCaseListener.getLastBaselineComparison());
+        PrettyLoggerFactory.getConsoleLogger().noFormat(jsonOutput.toJson());
     }
 
     @Override
     public int getExitCode() {
-        return exitCode;
+        if (exitCode > 0) {
+            return exitCode;
+        }
+        if (qualityGateArguments != null && executionStatisticsListener != null
+                && qualityGateArguments.shouldFailBuild(
+                executionStatisticsListener.getErrors(), executionStatisticsListener.getWarns())) {
+            logger.debug("Build failed due to quality gate: {}", qualityGateArguments.getQualityGateDescription());
+            return CatsExitCode.FINDINGS;
+        }
+        return CatsExitCode.OK;
     }
 
     private void beforeFuzz(String path, String method) throws IOException {

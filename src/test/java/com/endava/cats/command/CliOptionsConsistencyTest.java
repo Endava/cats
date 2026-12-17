@@ -111,6 +111,16 @@ class CliOptionsConsistencyTest {
         Assertions.assertThat(legacyDebug).isEmpty();
     }
 
+    @Test
+    void shouldExposeQualityGateOptionsOnTemplateCommand() {
+        CommandLine root = new CommandLine(catsCommand, factory);
+        CommandLine template = root.getSubcommands().get("template");
+
+        Assertions.assertThat(template.getCommandSpec().findOption("--failOn")).isNotNull();
+        Assertions.assertThat(template.getCommandSpec().findOption("--qualityGate")).isNotNull();
+        Assertions.assertThat(template.getCommandSpec().findOption("--baseline")).isNotNull();
+    }
+
     private List<CommandLine> allCatsCommands() {
         CommandLine root = new CommandLine(catsCommand, factory);
         List<CommandLine> commands = new ArrayList<>();

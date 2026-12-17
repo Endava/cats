@@ -4,6 +4,7 @@ import com.endava.cats.args.AuthArguments;
 import com.endava.cats.args.FilesArguments;
 import com.endava.cats.args.IgnoreArguments;
 import com.endava.cats.args.MatchArguments;
+import com.endava.cats.args.QualityGateArguments;
 import com.endava.cats.args.ReportingArguments;
 import com.endava.cats.args.StopArguments;
 import com.endava.cats.args.UserArguments;
@@ -48,6 +49,8 @@ class TemplateFuzzCommandTest {
     TestCaseListener testCaseListener;
     @Inject
     ExecutionStatisticsListener executionStatisticsListener;
+    @Inject
+    QualityGateArguments qualityGateArguments;
     TemplateFuzzer templateFuzzer;
     StopArguments stopArguments;
     IgnoreArguments ignoreArguments;
@@ -62,9 +65,20 @@ class TemplateFuzzCommandTest {
         ReflectionTestUtils.setField(templateFuzzCommand, "stopArguments", stopArguments);
         ignoreArguments = Mockito.mock(IgnoreArguments.class);
         ReflectionTestUtils.setField(templateFuzzCommand, "ignoreArguments", ignoreArguments);
+        resetQualityGateArguments();
+        ReflectionTestUtils.setField(templateFuzzCommand, "qualityGateArguments", qualityGateArguments);
         ReflectionTestUtils.setField(templateFuzzCommand, "testCaseListener", testCaseListener);
         ReflectionTestUtils.setField(templateFuzzCommand, "executionStatisticsListener", executionStatisticsListener);
         Mockito.when(matchArguments.isAnyMatchArgumentSupplied()).thenReturn(true);
+    }
+
+    private void resetQualityGateArguments() {
+        ReflectionTestUtils.setField(qualityGateArguments, "failOn", null);
+        ReflectionTestUtils.setField(qualityGateArguments, "qualityGate", null);
+        qualityGateArguments.setBaseline(null);
+        qualityGateArguments.setFailOnNewWarnings(false);
+        qualityGateArguments.setFailOnNewVariants(false);
+        qualityGateArguments.setBaselineRegressionDetected(null);
     }
 
     @Test
@@ -344,5 +358,72 @@ class TemplateFuzzCommandTest {
 
         ReflectionTestUtils.invokeMethod(cmd, "completeLifecycle", "/pets", true);
         Assertions.assertThat(cmd.getExitCode()).isEqualTo(CatsExitCode.RUNTIME_ERROR);
+    }
+
+    @Test
+    void shouldExitWithFindingsWhenDefaultQualityGateFailsOnError() {
+        templateFuzzCommand.setRandom(false);
+        templateFuzzCommand.data = "{\"field\":\"value\"}";
+        templateFuzzCommand.url = "http://localhost";
+        Mockito.doAnswer(invocation -> {
+            executionStatisticsListener.increaseErrors("/pets");
+            return null;
+        }).when(templateFuzzer).fuzz(Mockito.any());
+
+        templateFuzzCommand.run();
+
+        Assertions.assertThat(templateFuzzCommand.getExitCode()).isEqualTo(CatsExitCode.FINDINGS);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "errors<3, , 2, 0, 0",
+            "errors<3, , 3, 0, 1",
+            ", warn, 0, 1, 1",
+            ", error, 0, 1, 0"
+    })
+    void shouldEvaluateCustomQualityGateAndFailOnThresholds(String qualityGate, String failOn, int errors, int warns, int expectedExitCode) {
+        ReflectionTestUtils.setField(qualityGateArguments, "qualityGate", qualityGate);
+        ReflectionTestUtils.setField(qualityGateArguments, "failOn", failOn);
+        templateFuzzCommand.setRandom(false);
+        templateFuzzCommand.data = "{\"field\":\"value\"}";
+        templateFuzzCommand.url = "http://localhost";
+        Mockito.doAnswer(invocation -> {
+            for (int i = 0; i < errors; i++) {
+                executionStatisticsListener.increaseErrors("/pets");
+            }
+            for (int i = 0; i < warns; i++) {
+                executionStatisticsListener.increaseWarns("/pets");
+            }
+            return null;
+        }).when(templateFuzzer).fuzz(Mockito.any());
+
+        try {
+            templateFuzzCommand.run();
+            Assertions.assertThat(templateFuzzCommand.getExitCode()).isEqualTo(expectedExitCode);
+        } finally {
+            resetQualityGateArguments();
+        }
+    }
+
+    @Test
+    void shouldReturnUsageExitCodeOnBaselineUsageErrorEvenWhenErrorsRecorded() {
+        TemplateFuzzCommand command = new TemplateFuzzCommand();
+        ReportingArguments arguments = Mockito.mock(ReportingArguments.class);
+        TestCaseListener listener = Mockito.mock(TestCaseListener.class);
+        ExecutionStatisticsListener stats = Mockito.mock(ExecutionStatisticsListener.class);
+        ExecutionSummary summary = new ExecutionSummary(
+                1, 1, 0, 0, 0, 0, 0, 0, Map.of(), Map.of(), false, "errors=0", RunOutcome.completed());
+        Mockito.when(listener.endSession()).thenReturn(summary);
+        Mockito.when(listener.isBaselineUsageError()).thenReturn(true);
+        Mockito.when(stats.getErrors()).thenReturn(1L);
+        ReflectionTestUtils.setField(command, "reportingArguments", arguments);
+        ReflectionTestUtils.setField(command, "testCaseListener", listener);
+        ReflectionTestUtils.setField(command, "executionStatisticsListener", stats);
+        ReflectionTestUtils.setField(command, "qualityGateArguments", new QualityGateArguments());
+
+        ReflectionTestUtils.invokeMethod(command, "completeLifecycle", "/pets", false);
+
+        Assertions.assertThat(command.getExitCode()).isEqualTo(CatsExitCode.USAGE);
     }
 }
