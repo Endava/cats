@@ -11,6 +11,8 @@ import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 @QuarkusTest
@@ -62,10 +64,31 @@ class RequestVocabularyTest {
         Assertions.assertThat(vocabulary.values()).containsExactlyInAnyOrder("' OR '1'='1", "uk-UA");
     }
 
+    @Test
+    void shouldCollectFieldNamesAndValuesFromXmlPayloads() {
+        RequestVocabulary vocabulary = RequestVocabulary.from(
+                "<order xmlns:ns='urn:test'><ns:customerName>Alice Smith</ns:customerName><item><sku>SKU-999</sku></item></order>",
+                null, null);
+
+        Assertions.assertThat(vocabulary.fieldNames()).containsExactlyInAnyOrder("order", "customerName", "item", "sku");
+        Assertions.assertThat(vocabulary.values()).containsExactlyInAnyOrder("Alice Smith", "SKU-999");
+        Assertions.assertThat(RequestVocabulary.from("<!DOCTYPE x [<!ENTITY a 'b'>]><x>&a;</x>", null, null))
+                .isEqualTo(RequestVocabulary.EMPTY);
+        Assertions.assertThat(RequestVocabulary.from("<broken><xml", null, null))
+                .isEqualTo(RequestVocabulary.EMPTY);
+    }
+
     @ParameterizedTest
     @CsvSource({
             "http://localhost:8080/api/v1/pets/0xa14f5/toys, /pets/{id}/toys, 0xa14f5",
             "/pets/abc%20def, /pets/{id}, abc def",
+            "/products/RYXK;.json/features/HY, /products/{product}/features/{feature}, RYXK;.json|RYXK",
+            "/products/QNHPIJRM..%20;/, /products/{product}, QNHPIJRM.. ;|QNHPIJRM..",
+            "/pets/alpha%3Bbeta, /pets/{id}, alpha;beta",
+            "/pets/alpha%3Bbeta;x=1;y=2, /pets/{id}, alpha;beta;x=1;y=2|alpha;beta",
+            "/pets/ab;type=cat, /pets/{id}, ab;type=cat",
+            "/pets/alpha?list=gamma;delta, /pets/{id}, alpha|gamma;delta",
+            "/base/pets/alpha?/visits/other, /pets/{id}/visits/{visit}, alpha",
             "https://host/pets/owner-1/visits/visit-2?x=1, /pets/{owner}/visits/{visit}, owner-1|visit-2"
     })
     void shouldAlignPathParametersWithTheEndOfTheUrl(String url, String contractPath, String expected) {
@@ -92,5 +115,16 @@ class RequestVocabularyTest {
 
         Assertions.assertThat(vocabulary.mutatedFieldNames())
                 .containsExactlyInAnyOrder("address.city", "city", "status");
+    }
+
+    @Test
+    void shouldKeepMutatedPathAndQueryEntriesOfPayloadsWiderThanTheCap() {
+        String fields = IntStream.range(0, 100).mapToObj(index -> "\"field%1$03d\":\"value%1$03d\"".formatted(index)).collect(Collectors.joining(","));
+        String payload = "{" + fields + ",\"zeta\":{\"target\":\"fuzzed-value\"}}";
+        RequestVocabulary vocabulary = RequestVocabulary.from(payload, "/owners/owner-42/pets?status=pending-review",
+                "/owners/{ownerId}/pets", List.of("body.zeta#target"));
+
+        Assertions.assertThat(vocabulary.fieldNames()).hasSize(64).contains("zeta.target", "target", "status");
+        Assertions.assertThat(vocabulary.values()).hasSize(64).contains("fuzzed-value", "owner-42", "pending-review");
     }
 }

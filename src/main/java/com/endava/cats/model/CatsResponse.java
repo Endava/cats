@@ -81,6 +81,28 @@ public class CatsResponse {
     }
 
     /**
+     * Returns the raw response text, falling back to {@code jsonBody} when {@code body} was omitted on deserialization
+     * and unwrapping the report's {@code {"notAJson": "..."}} envelope for non-JSON responses.
+     *
+     * @return the raw response body text, or {@code ""} when absent
+     */
+    public String rawBody() {
+        if (body != null && !body.isBlank()) {
+            return body;
+        }
+        if (jsonBody == null || jsonBody.isJsonNull()) {
+            return "";
+        }
+        if (jsonBody.isJsonObject() && jsonBody.getAsJsonObject().size() == 1) {
+            JsonElement nonJson = jsonBody.getAsJsonObject().get("notAJson");
+            if (nonJson != null && nonJson.isJsonPrimitive()) {
+                return nonJson.getAsString();
+            }
+        }
+        return jsonBody.isJsonPrimitive() ? jsonBody.getAsString() : jsonBody.toString();
+    }
+
+    /**
      * Returns a copy of this response with its redirect hops replaced by sanitized entries.
      *
      * @param sanitizedHops sanitized redirect hops

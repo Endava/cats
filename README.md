@@ -102,7 +102,7 @@ cats -c openapi.yml -s http://localhost:8080 --reportFormat HTML_JS,JUNIT,SARIF,
 | `cats analyze` | Inspect contract readiness, unresolved parameters, PR blast radius (`--changedSince`), and runtime hints before fuzzing |
 | `cats lint` | Lint an OpenAPI contract for structural, schema, and security-definition issues |
 | `cats triage` | Cluster report failures into root-cause problems, export `curl` reproducers, and generate OpenAPI Overlay 1.0.0 drift patches |
-| `cats compare` | Compare two reports (`NEW`, `FIXED`, `UNCHANGED`) in console, JSON, or `--markdown` and fail CI on regressions |
+| `cats compare` | Compare two reports (`NEW`, `NEW_VARIANT`, `ESCALATED`, `FIXED`, `UNCHANGED`, `NOT_COMPARABLE`) in console, JSON, or `--markdown` and fail CI on regressions |
 | `cats replay` | Re-execute saved `Test*.json` cases (`--stateful` for fresh IDs), print `--curl`, or export `--exportHar` / `--exportFlow` |
 | `cats random` | Run continuous mutation-based fuzzing for a time budget or request count |
 | `cats run` | Execute declarative YAML functional tests and multi-step API flows |
@@ -165,7 +165,42 @@ Compare two report folders (or their `cats-summary-report.json` files) to gate C
 cats compare --baseline baseline-report --target current-report -j
 ```
 
-You can also pass `--baseline <report>` directly during a fuzzing run. Exit codes are `0` (no regression), `1` (new error occurrence, or new warning with `--failOnNewWarnings`), and `2` (invalid input); `cats compare` also returns `3` when an existing report cannot be read.
+Comparison works on stable keys, never on the learned display groups, so the same response gets the same key in every run:
+
+- **Server errors and rejections** are keyed by operation, status and verdict family plus, in this order, the application crash site (`function@file:line`, with the file reduced to its last two path segments so build and deployment roots do not matter) when the response holds an application stack frame, the specific business error code (an application code or specific RFC 9457 problem type) on non-5xx rejections, or the code (if present) plus masked message. Library-only stack frames (e.g. Jackson, Spring, Express, Pydantic) do not drop the message, and codes that only restate an HTTP status or generic catch-all category (`INTERNAL_SERVER_ERROR`, `UNEXPECTED_ERROR`, `BadRequest`, `VALIDATION_ERROR`, RFC 9110 section links) are ignored. Server errors (5xx) without an application stack frame and generic exception classes without one are always keyed by code plus masked message, matching Sentry/Rollbar/Datadog so distinct server crashes behind a shared exception type or problem URI never merge.
+- **Accepted requests** are keyed by problem, operation and mutated field so every newly vulnerable field gates as `NEW`.
+- **Response schema violations** (`Not matching response schema`) are keyed per individual masked violation (split before abbreviation so repeated array-item failures collapse and later violations are not truncated).
+- **Other findings** are keyed by problem and operation.
+
+A different message at a known application crash site or under a known non-5xx business error code is a *new variant*: it is listed and only fails the comparison with `--failOnNewVariants`. Newly accepted fields on an `ACCEPTED_REQUEST`, new response-schema violations, distinct 5xx messages without an application stack frame, and findings on brand-new declared endpoints absent from the baseline contract gate as `NEW`. For example, two messages from the same application frame `OrderService.create@OrderService.java:42` or under the same 409 business code `ORD-17` are one key with two variants, while two 500 messages without an application stack frame such as `backend cache failed` and `backend ledger failed` are different keys. A crash site whose line moved matches the same key, pairing the closest lines first; an additional line is new. A known key that only warned in the baseline and now holds errors is `ESCALATED` and fails the comparison when the baseline ran an equivalent test of the failing one.
+
+A difference is only `NEW` when the baseline ran an equivalent test: the same operation, fuzzer and masked scenario, so runs with different seeds remain comparable. Findings on a newly declared endpoint present in the target's `contractOperations` and absent from the baseline's (ignoring path parameter renames; excluding undeclared HTTP methods and `9xx` transport failures) gate as `NEW` automatically without `--changedSince`. A baseline test that got `404` on a path with a parameter (`/pets/{id}`), an auth block (`401` with no later non-auth response on that operation, e.g. missing credentials or mid-run token expiry, or `401`/`403` when the operation's seed test was also auth-blocked), or a transient/transport failure (`429`/`503`/`9xx`) is no evidence when the other side did not observe or explicitly expect that status. When the same scenario got different statuses within either run, its outcome depends on the request, so only the same request counts. `FIXED` is stricter: the target must have resent the same request (method, request target, payload and targeted headers; server address, timestamps and UUIDs ignored), as must a new transport failure (`9xx`). Otherwise the occurrence is `NOT_COMPARABLE` with a `reason`: `OPERATION_NOT_RUN`, `FUZZER_NOT_RUN`, `SCENARIO_NOT_RUN`, `UNSTABLE_SCENARIO`, `DIFFERENT_REQUEST` or `PRECONDITION_NOT_MET`. Not comparable occurrences never fail the gate, but the verdict always counts them (`PASSED WITH GAPS` in markdown). Seeds are not required; the same `--seed` for both runs only makes `FIXED` confirmations likelier.
+
+CATS uses the fields that fuzzers actually changed to recognize variable names in free-text messages such as `Field 'email' is required`, pooling the evidence of both reports on the same operation. When a test removes several fields, each of its messages reuses a pattern that single-field tests already confirmed. Masking ignores recognized timestamps, labelled request IDs and references (`session`, `txn`, `ref`, `job`...), MongoDB ObjectIds, 12/16-hex identifiers after a label (`container`, `span`, `trace`, `commit`...), Kubernetes pod names, generated alphanumeric tokens, measured durations and sizes, and reflected inputs. Problem cards and `cats triage` list the distinct server messages that share one display pattern.
+
+SARIF results use the line-number-free comparison key (`OccurrenceKey.stableIdentity()`) for their `partialFingerprints.primaryLocationLineHash` (so line shifts and Drain template drift do not churn alerts); the learned `problemId` and `comparisonKey` remain result properties.
+
+You can also pass `--baseline <report>` directly during a fuzzing run; the console shows the same comparison as `cats compare`, and `-j` output includes it as `baselineComparison`. Exit codes are `0` (no regression), `1` (new error occurrence, an escalated occurrence, a new warning with `--failOnNewWarnings`, or a new variant with `--failOnNewVariants`; both are negatable, so `--no-failOnNewWarnings` overrides a `cats.yml` default), and `2` (invalid input); `cats compare` also returns `3` when an existing report cannot be read.
+
+To adapt fingerprinting to proprietary frameworks, internal IDs, volatile metadata fields, or catch-all error codes without modifying CATS, add an optional `fingerprinting:` section to `cats.yml` (honored automatically by `cats`, `cats compare`, and `cats triage`):
+
+```yaml
+fingerprinting:
+  masks:
+    - "tenant_[a-z0-9]{12}"                   # replaced with HASH
+    - pattern: "shard-[a-z]+-\\d+"
+      replacement: "SHARD"
+  libraryFrames:
+    - "com.mycompany.platform."
+    - "my_internal_sdk/"
+  ignoreFields:
+    - "serverNode"
+    - "diagnosticCode"
+  genericCodes:
+    - "COMPANY_GENERIC_ERR"
+    - "MyBaseAppException"
+    - "https://api.example.com/errors/generic"
+```
 
 ## Runtime Defaults
 

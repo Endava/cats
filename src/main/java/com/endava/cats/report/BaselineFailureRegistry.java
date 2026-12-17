@@ -8,10 +8,14 @@ import com.endava.cats.model.CatsResultFactory;
 import com.endava.cats.model.CatsTestCase;
 import com.endava.cats.model.ErrorSignature;
 import com.endava.cats.model.RequestVocabulary;
+import com.endava.cats.report.error.contract.ErrorResponseContract;
+import com.endava.cats.report.error.contract.ErrorResponseContracts;
 import com.endava.cats.report.error.extract.EmptyBody;
 import com.endava.cats.report.error.mask.ErrorSignatureMasker;
+import com.endava.cats.report.problem.OccurrenceKey;
+import com.endava.cats.report.problem.ProblemKey;
 import com.endava.cats.util.ConsoleUtils;
-import com.google.gson.JsonElement;
+import io.swagger.v3.oas.models.OpenAPI;
 import jakarta.inject.Singleton;
 import org.apache.commons.lang3.StringUtils;
 
@@ -27,9 +31,10 @@ import java.util.Set;
 
 /**
  * Tracks baseline seed-wave failures ({@code HappyPath}, {@code OnlyRequiredFields}) per operation during a run
- * and annotates subsequent fuzzed tests that fail on the same operation with the same HTTP status, result reason and
- * online error signature key. The result reason is part of the key because successful responses that echo the created
- * resource have near-identical signatures whatever the finding is.
+ * and annotates subsequent fuzzed tests that fail on the same operation with the same HTTP status, verdict and online
+ * error signature key. The verdict ({@link ProblemKey#verdict}) is part of the key because successful responses that
+ * echo the created resource have near-identical signatures whatever the finding is; its wording is not, so a seed 500
+ * and a fuzzer 500 with the same body correlate.
  */
 @Singleton
 public class BaselineFailureRegistry {
@@ -51,6 +56,17 @@ public class BaselineFailureRegistry {
      * @param testCase the completed test case
      */
     public void recordOrAnnotate(CatsTestCase testCase) {
+        recordOrAnnotate(testCase, null);
+    }
+
+    /**
+     * Records a seed-fuzzer failure or annotates a non-seed error/warning test case using the OpenAPI contract's
+     * declared error response schema (when available) and the same error discriminator precedence as {@link OccurrenceKey}.
+     *
+     * @param testCase the completed test case
+     * @param openAPI  the OpenAPI specification, or {@code null} when unavailable
+     */
+    public void recordOrAnnotate(CatsTestCase testCase, OpenAPI openAPI) {
         if (testCase == null || !isErrorOrWarning(testCase.getResult())) {
             return;
         }
@@ -58,7 +74,7 @@ public class BaselineFailureRegistry {
         if (fuzzer.isEmpty()) {
             return;
         }
-        computeKey(testCase).ifPresent(key -> applyKey(testCase, fuzzer, key));
+        computeKey(testCase, openAPI).ifPresent(key -> applyKey(testCase, fuzzer, key));
     }
 
     private void applyKey(CatsTestCase testCase, String fuzzer, BaselineKey key) {
@@ -74,12 +90,13 @@ public class BaselineFailureRegistry {
         });
     }
 
-    private static Optional<BaselineKey> computeKey(CatsTestCase testCase) {
+    private static Optional<BaselineKey> computeKey(CatsTestCase testCase, OpenAPI openAPI) {
         String operation = resolveOperation(testCase);
         if (operation.isEmpty() || testCase.getResponse() == null) {
             return Optional.empty();
         }
-        if (ResponseCodeFamily.is3xxCode(testCase.getResponse().getResponseCode())) {
+        int statusCode = testCase.getResponse().getResponseCode();
+        if (ResponseCodeFamily.is3xxCode(statusCode)) {
             return computeRedirectBaselineKey(operation, testCase);
         }
         String body = extractResponseBody(testCase.getResponse());
@@ -89,13 +106,13 @@ public class BaselineFailureRegistry {
         CatsRequest request = Optional.ofNullable(testCase.getRequest()).orElse(CatsRequest.empty());
         String contractPath = StringUtils.defaultIfBlank(testCase.getContractPath(), testCase.getPath());
         String url = StringUtils.defaultIfBlank(request.getUrl(), testCase.getFullRequestPath());
-        ErrorSignature signature = ErrorSignatureMasker.signatureOf(
-                body, null, RequestVocabulary.from(request.getPayload(), url, contractPath));
+        ErrorResponseContract declaredBody = ErrorResponseContracts.lookup(openAPI, request.getHttpMethod(), contractPath, statusCode);
+        ErrorSignature signature = ErrorSignatureMasker.signatureOf(body, null,
+                RequestVocabulary.fromRequest(request.toBuilder().url(url).build(), contractPath, testCase.mutationTargetLabels()), declaredBody);
         if (isEmptySignature(signature)) {
             return Optional.empty();
         }
-        return Optional.of(new BaselineKey(operation, testCase.getResponse().getResponseCode(),
-                StringUtils.defaultString(testCase.getResultReason()), signatureHash(signature)));
+        return Optional.of(new BaselineKey(operation, statusCode, verdict(testCase), signatureHash(signature, statusCode)));
     }
 
     private static Optional<BaselineKey> computeRedirectBaselineKey(String operation, CatsTestCase testCase) {
@@ -107,8 +124,11 @@ public class BaselineFailureRegistry {
                 .map(RedirectLocationClassifier::normalizeSignatureKey)
                 .filter(StringUtils::isNotBlank)
                 .orElse("redirect:none");
-        return Optional.of(new BaselineKey(operation, response.getResponseCode(),
-                StringUtils.defaultString(testCase.getResultReason()), locationKey));
+        return Optional.of(new BaselineKey(operation, response.getResponseCode(), verdict(testCase), locationKey));
+    }
+
+    private static String verdict(CatsTestCase testCase) {
+        return ProblemKey.verdict(testCase.getResponse().getResponseCode(), testCase.getResultReason());
     }
 
     private static boolean isEmptySignature(ErrorSignature signature) {
@@ -116,8 +136,8 @@ public class BaselineFailureRegistry {
                 || (signature.errorType().isEmpty() && signature.tokens().isEmpty() && signature.stackFrame().isEmpty());
     }
 
-    static String signatureHash(ErrorSignature signature) {
-        String raw = signature.errorType() + "|" + String.join(" ", signature.tokens()) + "|" + signature.stackFrame();
+    static String signatureHash(ErrorSignature signature, int statusCode) {
+        String raw = OccurrenceKey.discriminator(signature, statusCode);
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(raw.getBytes(StandardCharsets.UTF_8));
             return HexFormat.of().formatHex(digest);
@@ -140,17 +160,7 @@ public class BaselineFailureRegistry {
     }
 
     private static String extractResponseBody(CatsResponse response) {
-        if (response == null) {
-            return "";
-        }
-        if (StringUtils.isNotBlank(response.getBody())) {
-            return response.getBody();
-        }
-        JsonElement jsonBody = response.getJsonBody();
-        if (jsonBody == null || jsonBody.isJsonNull()) {
-            return "";
-        }
-        return jsonBody.isJsonPrimitive() ? jsonBody.getAsString() : jsonBody.toString();
+        return response == null ? "" : response.rawBody();
     }
 
     private static boolean isErrorOrWarning(String result) {
@@ -166,8 +176,9 @@ public class BaselineFailureRegistry {
         return ConsoleUtils.removeFuzzerSuffix(ConsoleUtils.sanitizeFuzzerName(fuzzer.trim()));
     }
 
-    private static boolean isSeedFuzzer(String normalizedFuzzer) {
-        return SEED_FUZZERS.stream().anyMatch(seed -> seed.equalsIgnoreCase(normalizedFuzzer));
+    static boolean isSeedFuzzer(String fuzzer) {
+        String normalized = normalizeFuzzer(fuzzer);
+        return SEED_FUZZERS.stream().anyMatch(seed -> seed.equalsIgnoreCase(normalized));
     }
 
     /**
@@ -180,7 +191,7 @@ public class BaselineFailureRegistry {
         return testCase != null && isSeedFuzzer(normalizeFuzzer(testCase.getFuzzer()));
     }
 
-    record BaselineKey(String operation, int statusCode, String resultReason, String signatureKey) {
+    record BaselineKey(String operation, int statusCode, String verdict, String signatureKey) {
     }
 
     record BaselineOrigin(String testId, String fuzzer) {

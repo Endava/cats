@@ -8,6 +8,7 @@ import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.util.List;
@@ -16,6 +17,19 @@ import java.util.stream.Stream;
 
 @QuarkusTest
 class ErrorSignatureMaskerTest {
+
+    @Test
+    void shouldPreferTheSameItemsInputOverAnUnrelatedSingleRequestValue() {
+        String body = """
+                {"detail":[{"msg":"Unexpected token 'A' at position 0","input":"%s"}]}""";
+        var vocabulary = RequestVocabulary.from("{\"note\":\"Alpha\"}", null, null);
+        var mismatch = ErrorSignatureMasker.signatureOf(body.formatted("Beta"), null, vocabulary);
+        var match = ErrorSignatureMasker.signatureOf(body.formatted("Alpha"), null, vocabulary);
+        Assertions.assertThat(mismatch.tokens()).contains("'A'");
+        Assertions.assertThat(match.tokens()).contains("'<INPUT>'");
+        var rule = ErrorSignatureMasker.signatureOf("Rule 'A' at stage 0", null, vocabulary);
+        Assertions.assertThat(rule.tokens()).contains("'A'");
+    }
 
     @Test
     void shouldKeepTheSameSignatureWhenAParseErrorEchoesDifferentRootStringInputs() {
@@ -33,10 +47,82 @@ class ErrorSignatureMaskerTest {
         return ErrorSignatureMasker.signatureOf(body, null, RequestVocabulary.from(JsonUtils.GSON.toJson(value), null, null));
     }
 
+    @Test
+    void shouldPreserveTheRuleEvenWhenItContainsTheNameOfTheField() {
+        var vocabulary = RequestVocabulary.from("{\"email\":\"\"}", null, null, List.of("body.email"));
+        String message = "email: must be a well-formed email address";
+        var signature = ErrorSignatureMasker.signatureOf(message, null, vocabulary);
+        Assertions.assertThat(String.join(" ", signature.tokens())).isEqualTo("<FIELD>: must be a well-formed email address");
+        // The rule word is only a candidate. Mining generalizes it only after another field produces the same pattern.
+        Assertions.assertThat(signature.withFieldMasked().tokens()).containsExactly("<FIELD>:", "must", "be", "a", "well-formed", "<FIELD>", "address");
+    }
+
+    @Test
+    void shouldMaskCompleteLongEchoesWithoutTreatingAPrefixAsEvidence() {
+        String prefix = "A" + "\u0301".repeat(300);
+        var vocabulary = RequestVocabulary.from(JsonUtils.GSON.toJson(prefix + "xyz"), null, null);
+        Assertions.assertThat(ErrorSignatureMasker.maskText("Rejeté " + prefix + "xyz", vocabulary)).isEqualTo("Rejeté <INPUT>");
+        Assertions.assertThat(ErrorSignatureMasker.maskText("Rejeté " + prefix + "abc", vocabulary)).endsWith("abc");
+    }
+
+    @Test
+    void shouldRecognizeTransformedDataButPreserveOrdinaryWords() {
+        var vocabulary = RequestVocabulary.from("{\"role\":\"trial-abc\",\"name\":\"USER\"}", null, null);
+        Assertions.assertThat(ErrorSignatureMasker.maskText("Unknown user TRIAL-ABC", vocabulary)).isEqualTo("Unknown user <INPUT>");
+    }
+
+    @Test
+    void shouldMaskTheReportedCharacterOnlyWhenItOccursAtThatPositionInTheInput() {
+        String detail = """
+                {"detail":[{"loc":["body","id"],"type":"uuid_parsing","msg":"invalid character `%s` at 1",
+                "input":"aX","ctx":{"error":"invalid character `%s` at 1"}}""";
+        String item = detail.formatted("X", "X");
+        var full = ErrorSignatureMasker.signatureOf(item + "]}", null, RequestVocabulary.EMPTY);
+        var cut = ErrorSignatureMasker.signatureOf(item + ",{", null, RequestVocabulary.EMPTY);
+        Assertions.assertThat(cut).isEqualTo(full);
+        Assertions.assertThat(String.join(" ", full.tokens())).contains("`<INPUT>` at NUM");
+        var rule = ErrorSignatureMasker.signatureOf(detail.formatted("Y", "Y") + "]}", null, RequestVocabulary.EMPTY);
+        Assertions.assertThat(rule.tokens()).contains("`Y`");
+        var special = ErrorSignatureMasker.signatureOf(detail.formatted("$", "$") + "]}", null, RequestVocabulary.EMPTY);
+        Assertions.assertThat(special.tokens()).contains("`$`");
+    }
+
+    @Test
+    void shouldPreserveOrdinaryWordsInProseAndMaskExplicitValues() {
+        var request = RequestVocabulary.from("{\"mode\":\"cookie\"}", null, null);
+        String message = "A token is required in the payload or cookie.";
+        Assertions.assertThat(ErrorSignatureMasker.maskText(message, request)).isEqualTo(message);
+        Assertions.assertThat(ErrorSignatureMasker.maskText("Invalid mode 'cookie'", request)).isEqualTo("Invalid mode '<INPUT>'");
+        var query = RequestVocabulary.from(null, "/orders?sortBy=foo", "/orders");
+        Assertions.assertThat(ErrorSignatureMasker.maskText("sortBy was foo.", query)).isEqualTo("sortBy was <INPUT>.");
+    }
+
+    @Test
+    void shouldDecodeRubyInspectionAndMaskOnlyTheNulTerminatedEcho() {
+        var request = RequestVocabulary.from(JsonUtils.GSON.toJson(Map.of("name", "WN\0JZ")), null, null);
+        String inspected = "#<DbError:" + JsonUtils.GSON.toJson("Syntax error: \"'WN\"\nWHERE name = 'WN") + ">";
+        String body = JsonUtils.GSON.toJson(Map.of("exception", inspected));
+        var error = ErrorSignatureMasker.signatureOf(body, null, request);
+        Assertions.assertThat(error.errorType()).isEqualTo("DbError");
+        Assertions.assertThat(String.join(" ", error.tokens())).contains("WHERE name = '<INPUT>").doesNotContain("WN");
+        Assertions.assertThat(ErrorSignatureMasker.maskText("WN failed", request)).isEqualTo("WN failed");
+    }
+
     static Stream<Arguments> maskedDetails() {
         return Stream.of(
+                Arguments.of("Unknown job '4.9E-324' with Config(name=4.9E-324)", "{\"name\":4.9E-324}", null, null,
+                        "Unknown job '<INPUT>' with Config(name=<INPUT>)"),
+                Arguments.of("Value must be below 1.2e+3", "{\"age\":1200}", null, null, "Value must be below NUM"),
                 Arguments.of("{\"title\":\"Bad Request\",\"detail\":\"name: must not be blank\"}", "{\"name\":\"\"}", null, null,
                         "<FIELD>: must not be blank"),
+                Arguments.of("{\"detail\":\"items[0].price: must be positive\"}", "{\"items\":[{\"price\":-1}]}", null, null,
+                        "<FIELD>: must be positive"),
+                Arguments.of("{\"detail\":\"users[0][email]: is invalid\"}", "{\"users\":[{\"email\":\"bad\"}]}", null, null,
+                        "<FIELD>: is invalid"),
+                Arguments.of("{\"message\":\"Unexpected token 'X' at position 0\"}", "{\"code\":\"Xabc\"}", null, null,
+                        "Unexpected token '<INPUT>' at position NUM"),
+                Arguments.of("{\"message\":\"Unexpected token 'Y' at position 0\"}", "{\"code\":\"Xabc\"}", null, null,
+                        "Unexpected token 'Y' at position NUM"),
                 Arguments.of("{\"message\":\"Value \\\"hello world\\\" is invalid\"}", "{\"note\":\"hello world\"}", null, null,
                         "Value \"<INPUT>\" is invalid"),
                 Arguments.of("{\"message\":\"Unable to determine status\"}", "{\"to\":\"0xabc\"}", null, null,
@@ -47,7 +133,7 @@ class ErrorSignatureMaskerTest {
                 Arguments.of("{\"message\":\"Cannot invoke \\\"String.length()\\\" because \\\"val\\\" is null\"}", null, null, null,
                         "Cannot invoke \"String.length()\" because \"val\" is null"),
                 Arguments.of("{\"message\":\"age must be less than 100 but was 12345\"}", "{\"age\":12345}", null, null,
-                        "<FIELD> must be less than NUM but was NUM"),
+                        "age must be less than NUM but was NUM"),
                 Arguments.of("{\"message\":\"not one of [A, B, C]\"}", null, null, null, "not one of [LIST]"),
                 Arguments.of("{\"message\":\"Couldn't parse date string ' OR '1'='1.\"}", null,
                         "http://localhost/projects?startDate=%27+OR+%271%27%3D%271", null, "Couldn't parse date string <INPUT>."),
@@ -107,6 +193,29 @@ class ErrorSignatureMaskerTest {
 
         Assertions.assertThat(signature).isEqualTo(new ErrorSignature("NullPointerException", java.util.List.of("boom"),
                 "com.acme.OrderService.create@OrderService.java:88"));
+        Assertions.assertThat(signature.code()).as("a title is free text").isEmpty();
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "{\"exception\":\"PatternSyntaxException\",\"message\":\"Unclosed group\"}|PatternSyntaxException",
+            "{\"code\":\"ORD-17\",\"message\":\"Order locked\"}|ORD-17",
+            "{\"exception\":\"AppException\",\"code\":\"USR-001\",\"message\":\"failed\"}|AppException USR-001",
+            "{\"code\":\"INTERNAL_SERVER_ERROR\",\"message\":\"Rejected\"}|''",
+            "{\"code\":\"BadRequest\",\"message\":\"Rejected\"}|''",
+            "{\"error\":\"Order locked\"}|''",
+            "{\"type\":\"https://tools.ietf.org/html/rfc9110#section-15.5.1\",\"title\":\"Bad Request\"}|''",
+            "KeyError: 'width'|''"})
+    void shouldKeepOnlyIdentifyingCodesAsTheTypedIdentity(String body, String code) {
+        Assertions.assertThat(ErrorSignatureMasker.signatureOf(body, null, RequestVocabulary.EMPTY).code()).isEqualTo(code);
+    }
+
+    @Test
+    void shouldUseASpecificProblemTypeAsTheTypedIdentity() {
+        String body = "{\"type\":\"https://api.test/problems/out-of-stock\",\"title\":\"Conflict\",\"detail\":\"Item sold out\"}";
+        var signature = ErrorSignatureMasker.signatureOf(body, null, RequestVocabulary.EMPTY);
+        Assertions.assertThat(signature.code()).startsWith("type-").hasSize(17);
+        Assertions.assertThat(signature.errorType()).endsWith("[" + signature.code() + "]");
     }
 
     @Test
@@ -139,15 +248,12 @@ class ErrorSignatureMaskerTest {
         ErrorSignature baselineDup = ErrorSignatureMasker.signatureOf("{\"errors\":[\"failed to parse JSON input: duplicate key 'nonce' in object\"]}", null, withoutMutatedFields);
 
         Assertions.assertThat(String.join(" ", nonceDup.tokens())).isEqualTo("failed to parse JSON input: duplicate key 'nonce' in object");
-        Assertions.assertThat(nonceDup.unpinnedPositions()).containsExactly(7);
         Assertions.assertThat(String.join(" ", keyDup.tokens())).isEqualTo("failed to parse JSON input: duplicate key 'key' in object");
-        Assertions.assertThat(keyDup.unpinnedPositions()).containsExactly(7);
         Assertions.assertThat(String.join(" ", baselineDup.tokens())).isEqualTo("failed to parse JSON input: duplicate key 'nonce' in object");
-        Assertions.assertThat(baselineDup.unpinnedPositions()).isEmpty();
     }
 
     @Test
-    void shouldUnpinRenamedAndCommonWordQuotedMutatedFieldNames() {
+    void shouldPreserveEvidenceBeforeMaskingQuotedFieldsForTheReport() {
         RequestVocabulary renamed = RequestVocabulary.from(
                 "{\"max_versions\":10}", "/secret/config", "/secret/config", List.of("body.max_versions"));
         RequestVocabulary commonWord = RequestVocabulary.from(
@@ -159,9 +265,8 @@ class ErrorSignatureMaskerTest {
                 "{\"errors\":[\"duplicate key 'type' in object\"]}", null, commonWord);
 
         Assertions.assertThat(String.join(" ", renamedSig.tokens())).isEqualTo("Field validation for 'MaxVersions' failed");
-        Assertions.assertThat(renamedSig.unpinnedPositions()).containsExactly(3);
-        Assertions.assertThat(String.join(" ", commonSig.tokens())).isEqualTo("duplicate key 'type' in object");
-        Assertions.assertThat(commonSig.unpinnedPositions()).containsExactly(2);
+        Assertions.assertThat(renamedSig.withFieldMasked().tokens()).contains("<FIELD>");
+        Assertions.assertThat(commonSig.withFieldMasked().tokens()).containsExactly("duplicate", "key", "<FIELD>", "in", "object");
     }
 
     @Test
@@ -172,6 +277,7 @@ class ErrorSignatureMaskerTest {
         ErrorSignature signature = ErrorSignatureMasker.signatureOf(
                 "{\"message\":\"invalid input: limit must be positive\"}", null, vocabulary);
 
-        Assertions.assertThat(String.join(" ", signature.tokens())).isEqualTo("invalid input: <FIELD> must be positive");
+        Assertions.assertThat(String.join(" ", signature.tokens())).isEqualTo("invalid input: limit must be positive");
+        Assertions.assertThat(String.join(" ", signature.withFieldMasked().tokens())).isEqualTo("invalid input: <FIELD> must be positive");
     }
 }

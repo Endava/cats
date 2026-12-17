@@ -3,6 +3,7 @@ package com.endava.cats.report;
 import com.endava.cats.command.model.ComparisonResult;
 import com.endava.cats.model.ProblemKind;
 import com.endava.cats.report.problem.OccurrenceDelta;
+import com.endava.cats.report.problem.OccurrenceDelta.NotComparableReason;
 import com.endava.cats.report.problem.OccurrenceDelta.State;
 import io.quarkus.test.junit.QuarkusTest;
 import org.assertj.core.api.Assertions;
@@ -32,7 +33,7 @@ class ComparisonMarkdownRendererTest {
                         null))
                 .toList();
         ComparisonResult result = new ComparisonResult("base-report", "pr-report", 1, true,
-                newItems, List.of(), List.of(), List.of(), 0);
+                newItems, List.of(), List.of(), List.of(), List.of(), List.of(), 0, null);
 
         String md = ComparisonMarkdownRenderer.render(result);
 
@@ -48,6 +49,63 @@ class ComparisonMarkdownRendererTest {
         Assertions.assertThat(md.indexOf("`p1`")).isLessThan(md.indexOf("`p11`"));
         Assertions.assertThat(md.getBytes(StandardCharsets.UTF_8))
                 .hasSizeLessThanOrEqualTo(ComparisonMarkdownRenderer.MAX_BYTES);
+    }
+
+    @Test
+    void shouldNeverRenderGapsAsACleanPass() {
+        List<OccurrenceDelta> incomparable = List.of(incomparable(NotComparableReason.PRECONDITION_NOT_MET),
+                incomparable(NotComparableReason.DIFFERENT_REQUEST), incomparable(NotComparableReason.PRECONDITION_NOT_MET));
+        ComparisonResult result = new ComparisonResult("base", "pr", 1, false, List.of(), List.of(), List.of(), List.of(), List.of(), incomparable, 0, null);
+
+        Assertions.assertThat(ComparisonMarkdownRenderer.render(result))
+                .contains("**PASSED WITH GAPS** — No new regressions among comparable occurrences; 3 could not be assessed")
+                .contains("| Not Comparable | 3 |")
+                .contains("3 occurrence(s) could not be assessed: 1 different request, 2 precondition not met.")
+                .contains("the same `--seed` for both runs makes that likelier")
+                .doesNotContain("**PASSED** —");
+        ComparisonResult clean = new ComparisonResult("base", "pr", 1, false, List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), 0, null);
+        Assertions.assertThat(ComparisonMarkdownRenderer.render(clean)).contains("**PASSED** — No new regressions detected").doesNotContain("--seed");
+    }
+
+    private static OccurrenceDelta incomparable(NotComparableReason reason) {
+        return new OccurrenceDelta(State.NOT_COMPARABLE, "p", ProblemKind.SERVER_ERROR, "error", "boom", "GET /items/{id}", "",
+                List.of(500), 0, 1, null, List.of("RemoveFields"), reason);
+    }
+
+    @Test
+    void shouldListEscalatedOccurrencesWhenOnlyEscalationsFailedTheRun() {
+        var escalated = new OccurrenceDelta(State.ESCALATED, "esc1", ProblemKind.ACCEPTED_REQUEST, "error",
+                "Unexpectedly accepted request", "POST /orders", "body.total", List.of(200), 1, 2, null);
+        var result = new ComparisonResult("base", "pr", 1, true, List.of(), List.of(), List.of(escalated), List.of(), List.of(), List.of(), 0, null);
+
+        Assertions.assertThat(ComparisonMarkdownRenderer.render(result))
+                .contains("**FAILED** — New regressions detected")
+                .contains("| Escalated To Error | 1 |")
+                .contains("### Escalated To Error")
+                .contains("| `esc1` | ERROR | `POST /orders [body.total]` | Unexpectedly accepted request | 2 |")
+                .doesNotContain("### Top New Problems");
+    }
+
+    @Test
+    void shouldListGatingNewVariantsAndShowWarningFooterOnlyWhenWarningsPass() {
+        var variant = new OccurrenceDelta(State.NEW_VARIANT, "v1", ProblemKind.SERVER_ERROR, "error",
+                "PatternSyntaxException: Unclosed group", "GET /jobs", "", List.of(500), 0, 2, null);
+        var warning = new OccurrenceDelta(State.NEW, "w1", ProblemKind.STATUS_CODE, "warn",
+                "Warning", "POST /orders", "", List.of(400), 0, 1, null);
+        var result = new ComparisonResult("base", "pr", 1, true, List.of(warning), List.of(variant), List.of(),
+                List.of(), List.of(), List.of(), 0, new ComparisonPolicy(false, true));
+
+        Assertions.assertThat(ComparisonMarkdownRenderer.render(result))
+                .contains("**FAILED** — New regressions detected")
+                .contains("### New Variants")
+                .contains("| `v1` | ERROR | `GET /jobs` | PatternSyntaxException: Unclosed group | 2 |")
+                .contains("New warnings do not fail this comparison unless `--failOnNewWarnings` is enabled.")
+                .doesNotContain("unless `--failOnNewVariants` is enabled");
+
+        var strict = new ComparisonResult("base", "pr", 1, true, List.of(warning), List.of(), List.of(),
+                List.of(), List.of(), List.of(), 0, new ComparisonPolicy(true, false));
+        Assertions.assertThat(ComparisonMarkdownRenderer.render(strict))
+                .doesNotContain("unless `--failOnNewWarnings` is enabled");
     }
 
     @Test

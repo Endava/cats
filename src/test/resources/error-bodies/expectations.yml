@@ -17,7 +17,7 @@
   group: one-field
   expect:
     errorType: One or more validation errors occurred.
-    tokens: 'Age: The field Age must be between NUM and NUM.'
+    tokens: '<FIELD>: The field Age must be between NUM and NUM.'
     stackFrame: ''
 - file: aspnet/validation-three-fields.json
   status: 400
@@ -27,7 +27,7 @@
   group: three-fields
   expect:
     errorType: One or more validation errors occurred.
-    tokens: 'Age: The field Age must be between NUM and NUM.; Email: The Email field is not a valid e-mail address.; Name: The field Name must be a string or array type with a maximum length of ''NUM''.'
+    tokens: '<FIELD>: The Email field is not a valid e-mail address.; <FIELD>: The field Age must be between NUM and NUM.; <FIELD>: The field Name must be a string or array type with a maximum length of ''NUM''.'
     stackFrame: ''
 - file: aspnet/validation-three-fields-reordered.json
   status: 400
@@ -38,7 +38,7 @@
   derived: true
   expect:
     errorType: One or more validation errors occurred.
-    tokens: 'Age: The field Age must be between NUM and NUM.; Email: The Email field is not a valid e-mail address.; Name: The field Name must be a string or array type with a maximum length of ''NUM''.'
+    tokens: '<FIELD>: The Email field is not a valid e-mail address.; <FIELD>: The field Age must be between NUM and NUM.; <FIELD>: The field Name must be a string or array type with a maximum length of ''NUM''.'
     stackFrame: ''
 - file: aspnet/validation-three-fields-other-values.json
   status: 400
@@ -48,7 +48,7 @@
   group: three-fields
   expect:
     errorType: One or more validation errors occurred.
-    tokens: 'Age: The field Age must be between NUM and NUM.; Email: The Email field is not a valid e-mail address.; Name: The field Name must be a string or array type with a maximum length of ''NUM''.'
+    tokens: '<FIELD>: The Email field is not a valid e-mail address.; <FIELD>: The field Age must be between NUM and NUM.; <FIELD>: The field Name must be a string or array type with a maximum length of ''NUM''.'
     stackFrame: ''
 - file: aspnet/validation-missing.json
   status: 400
@@ -142,7 +142,7 @@
   group: three-fields
   expect:
     errorType: ''
-    tokens: '<FIELD>: Ensure this field has no more than NUM characters.; <FIELD>: Ensure this value is greater than or equal to NUM.; <FIELD>: Enter a valid <FIELD> address.'
+    tokens: '<FIELD>: Ensure this field has no more than NUM characters.; <FIELD>: Ensure this value is greater than or equal to NUM.; <FIELD>: Enter a valid email address.'
     stackFrame: ''
 - file: drf/validation-three-fields-reordered.json
   status: 400
@@ -153,7 +153,7 @@
   derived: true
   expect:
     errorType: ''
-    tokens: '<FIELD>: Ensure this field has no more than NUM characters.; <FIELD>: Ensure this value is greater than or equal to NUM.; <FIELD>: Enter a valid <FIELD> address.'
+    tokens: '<FIELD>: Ensure this field has no more than NUM characters.; <FIELD>: Ensure this value is greater than or equal to NUM.; <FIELD>: Enter a valid email address.'
     stackFrame: ''
 - file: drf/validation-three-fields-other-values.json
   status: 400
@@ -163,7 +163,7 @@
   group: three-fields
   expect:
     errorType: ''
-    tokens: '<FIELD>: Ensure this field has no more than NUM characters.; <FIELD>: Ensure this value is greater than or equal to NUM.; <FIELD>: Enter a valid <FIELD> address.'
+    tokens: '<FIELD>: Ensure this field has no more than NUM characters.; <FIELD>: Ensure this value is greater than or equal to NUM.; <FIELD>: Enter a valid email address.'
     stackFrame: ''
 - file: drf/validation-missing.json
   status: 400
@@ -373,7 +373,7 @@
   group: three-fields
   expect:
     errorType: ''
-    tokens: '<FIELD>: Input should be greater than or equal to NUM; <FIELD>: String should have at most NUM characters; <FIELD>: value is not a valid <FIELD> address: An <FIELD> address must have an @-sign.'
+    tokens: '<FIELD>: Input should be greater than or equal to NUM; <FIELD>: String should have at most NUM characters; <FIELD>: value is not a valid email address: An email address must have an @-sign.'
     stackFrame: ''
 - file: fastapi/validation-three-fields-reordered.json
   status: 422
@@ -384,7 +384,7 @@
   derived: true
   expect:
     errorType: ''
-    tokens: '<FIELD>: Input should be greater than or equal to NUM; <FIELD>: String should have at most NUM characters; <FIELD>: value is not a valid <FIELD> address: An <FIELD> address must have an @-sign.'
+    tokens: '<FIELD>: Input should be greater than or equal to NUM; <FIELD>: String should have at most NUM characters; <FIELD>: value is not a valid email address: An email address must have an @-sign.'
     stackFrame: ''
 - file: fastapi/validation-three-fields-other-values.json
   status: 422
@@ -394,7 +394,7 @@
   group: three-fields
   expect:
     errorType: ''
-    tokens: '<FIELD>: Input should be greater than or equal to NUM; <FIELD>: String should have at most NUM characters; <FIELD>: value is not a valid <FIELD> address: An <FIELD> address must have an @-sign.'
+    tokens: '<FIELD>: Input should be greater than or equal to NUM; <FIELD>: String should have at most NUM characters; <FIELD>: value is not a valid email address: An email address must have an @-sign.'
     stackFrame: ''
 - file: fastapi/validation-missing.json
   status: 422
@@ -846,7 +846,7 @@
   group: one-field
   expect:
     errorType: ''
-    tokens: '<FIELD>: The <FIELD> field must be at least NUM.'
+    tokens: '<FIELD>: The age field must be at least NUM.'
     stackFrame: ''
 - file: laravel/validation-three-fields.json
   status: 422
@@ -856,7 +856,7 @@
   group: three-fields
   expect:
     errorType: ''
-    tokens: '<FIELD>: The <FIELD> field must be a valid <FIELD> address.; <FIELD>: The <FIELD> field must be at least NUM.; <FIELD>: The <FIELD> field must not be greater than NUM characters.'
+    tokens: '<FIELD>: The age field must be at least NUM.; <FIELD>: The email field must be a valid email address.; <FIELD>: The name field must not be greater than NUM characters.'
     stackFrame: ''
 - file: laravel/validation-three-fields-reordered.json
   status: 422
@@ -867,7 +867,7 @@
   derived: true
   expect:
     errorType: ''
-    tokens: '<FIELD>: The <FIELD> field must be a valid <FIELD> address.; <FIELD>: The <FIELD> field must be at least NUM.; <FIELD>: The <FIELD> field must not be greater than NUM characters.'
+    tokens: '<FIELD>: The age field must be at least NUM.; <FIELD>: The email field must be a valid email address.; <FIELD>: The name field must not be greater than NUM characters.'
     stackFrame: ''
 - file: laravel/validation-three-fields-other-values.json
   status: 422
@@ -877,7 +877,7 @@
   group: three-fields
   expect:
     errorType: ''
-    tokens: '<FIELD>: The <FIELD> field must be a valid <FIELD> address.; <FIELD>: The <FIELD> field must be at least NUM.; <FIELD>: The <FIELD> field must not be greater than NUM characters.'
+    tokens: '<FIELD>: The age field must be at least NUM.; <FIELD>: The email field must be a valid email address.; <FIELD>: The name field must not be greater than NUM characters.'
     stackFrame: ''
 - file: laravel/validation-missing.json
   status: 422
@@ -961,7 +961,7 @@
   group: one-field
   expect:
     errorType: Bad Request
-    tokens: <FIELD> must not be less than NUM
+    tokens: age must not be less than NUM
     stackFrame: ''
 - file: nestjs/validation-three-fields.json
   status: 400
@@ -971,7 +971,7 @@
   group: three-fields
   expect:
     errorType: Bad Request
-    tokens: <FIELD> must be an <FIELD>; <FIELD> must be shorter than or equal to NUM characters; <FIELD> must not be less than NUM
+    tokens: age must not be less than NUM; email must be an email; name must be shorter than or equal to NUM characters
     stackFrame: ''
 - file: nestjs/validation-three-fields-reordered.json
   status: 400
@@ -982,7 +982,7 @@
   derived: true
   expect:
     errorType: Bad Request
-    tokens: <FIELD> must be an <FIELD>; <FIELD> must be shorter than or equal to NUM characters; <FIELD> must not be less than NUM
+    tokens: age must not be less than NUM; email must be an email; name must be shorter than or equal to NUM characters
     stackFrame: ''
 - file: nestjs/validation-three-fields-other-values.json
   status: 400
@@ -992,7 +992,7 @@
   group: three-fields
   expect:
     errorType: Bad Request
-    tokens: <FIELD> must be an <FIELD>; <FIELD> must be shorter than or equal to NUM characters; <FIELD> must not be less than NUM
+    tokens: age must not be less than NUM; email must be an email; name must be shorter than or equal to NUM characters
     stackFrame: ''
 - file: nestjs/validation-missing.json
   status: 400
@@ -1239,7 +1239,7 @@
   group: whitelabel-not-found
   expect:
     errorType: Whitelabel Error Page
-    tokens: This application has no explicit mapping for PATH, so you are seeing this as a fallback. Fri Nov NUM NUM:NUM:NUM GMT NUM There was an unexpected error (type=Not Found, status=NUM). No message available
+    tokens: This application has no explicit mapping for PATH, so you are seeing this as a fallback. TIMESTAMP There was an unexpected error (type=Not Found, status=NUM). No message available
     stackFrame: ''
 - file: spring/tomcat-product-not-found-a.html
   status: 500

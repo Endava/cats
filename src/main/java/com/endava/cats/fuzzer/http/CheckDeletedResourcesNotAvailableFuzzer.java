@@ -9,7 +9,7 @@ import com.endava.cats.fuzzer.executor.SimpleExecutor;
 import com.endava.cats.fuzzer.executor.SimpleExecutorContext;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.http.ResponseCodeFamily;
-import com.endava.cats.http.ResponseCodeFamilyPredefined;
+import com.endava.cats.http.ResponseCodeFamilyDynamic;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.pool.RuntimeResourcePool;
@@ -34,6 +34,7 @@ import java.util.Optional;
 @SecondPhaseFuzzer(triggers = {SecondPhaseFuzzer.Trigger.PATH_COMPLETED, SecondPhaseFuzzer.Trigger.PATH_RESOURCES_DELETED})
 @Singleton
 public class CheckDeletedResourcesNotAvailableFuzzer implements Fuzzer {
+    private static final ResponseCodeFamily DELETED_RESOURCE_CODES = new ResponseCodeFamilyDynamic(List.of("404", "405", "410"));
     private final PrettyLogger logger = PrettyLoggerFactory.getLogger(CheckDeletedResourcesNotAvailableFuzzer.class);
     private final SimpleExecutor simpleExecutor;
     private final CatsGlobalContext catsGlobalContext;
@@ -102,7 +103,7 @@ public class CheckDeletedResourcesNotAvailableFuzzer implements Fuzzer {
                     SimpleExecutorContext.builder()
                             .logger(logger)
                             .fuzzer(this)
-                            .expectedResponseCode(ResponseCodeFamilyPredefined.FOURXX)
+                            .expectedResponseCode(DELETED_RESOURCE_CODES)
                             .fuzzingData(data)
                             .payload("{}")
                             .path(relativePath)

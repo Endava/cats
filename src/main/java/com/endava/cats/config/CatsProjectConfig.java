@@ -28,7 +28,27 @@ public record CatsProjectConfig(
         Map<String, ProfileLoader.Profile> customProfiles,
         Properties fuzzersConfig,
         Set<String> errorLeaksKeywords,
-        List<String> pathsRunOrder) {
+        List<String> pathsRunOrder,
+        FingerprintingConfig fingerprinting) {
+
+    public CatsProjectConfig(
+            Path sourcePath,
+            boolean explicitlySupplied,
+            Map<String, String> rootOptionDefaults,
+            Map<String, Map<String, String>> subcommandOptionDefaults,
+            Map<String, Map<String, Object>> headers,
+            Map<String, Map<String, Object>> refData,
+            Map<String, Map<String, Object>> queryParams,
+            Map<String, Object> urlParams,
+            List<FieldCorrelationRule> correlations,
+            Map<String, ProfileLoader.Profile> customProfiles,
+            Properties fuzzersConfig,
+            Set<String> errorLeaksKeywords,
+            List<String> pathsRunOrder) {
+        this(sourcePath, explicitlySupplied, rootOptionDefaults, subcommandOptionDefaults,
+                headers, refData, queryParams, urlParams, correlations, customProfiles,
+                fuzzersConfig, errorLeaksKeywords, pathsRunOrder, FingerprintingConfig.EMPTY);
+    }
 
     public CatsProjectConfig {
         rootOptionDefaults = copyStringMap(rootOptionDefaults);
@@ -42,6 +62,7 @@ public record CatsProjectConfig(
         fuzzersConfig = copyProperties(fuzzersConfig);
         errorLeaksKeywords = copyOrderedSet(errorLeaksKeywords);
         pathsRunOrder = pathsRunOrder == null ? List.of() : List.copyOf(pathsRunOrder);
+        fingerprinting = fingerprinting == null ? FingerprintingConfig.EMPTY : fingerprinting;
     }
 
     @Override
@@ -52,7 +73,7 @@ public record CatsProjectConfig(
     public static CatsProjectConfig empty() {
         return new CatsProjectConfig(
                 null, false, Map.of(), Map.of(), Map.of(), Map.of(), Map.of(),
-                Map.of(), List.of(), Map.of(), new Properties(), Set.of(), List.of());
+                Map.of(), List.of(), Map.of(), new Properties(), Set.of(), List.of(), FingerprintingConfig.EMPTY);
     }
 
     private static Map<String, String> copyStringMap(Map<String, String> source) {

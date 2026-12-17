@@ -76,6 +76,9 @@ public final class TriageConsoleRenderer {
                 renderField("Fields", abbreviated(occurrence.fields()));
             }
             renderField("Fuzzers", abbreviated(occurrence.fuzzers()));
+            if (occurrence.messages().size() > 1) {
+                renderField("Messages", abbreviated(occurrence.messages()));
+            }
             renderField("Sample Tests", String.join(", ", occurrence.sampleTestIds()));
             if (showReproducers) {
                 renderField("Reproducer", occurrence.curlReproducer());

@@ -136,6 +136,70 @@
         "type": "string"
       }
     },
+    "fingerprinting": {
+      "type": "object",
+      "description": "Custom error fingerprinting rules for masks, library stack-frame prefixes, ignored volatile JSON fields, and generic error codes.",
+      "additionalProperties": false,
+      "properties": {
+        "masks": {
+          "type": "array",
+          "description": "Regex patterns masked before error fingerprinting (plain regex string replaced with 'HASH', or object with 'pattern' and optional 'replacement').",
+          "items": {
+            "oneOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "\\S"
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["pattern"],
+                "properties": {
+                  "pattern": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "\\S"
+                  },
+                  "replacement": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "\\S"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "libraryFrames": {
+          "type": "array",
+          "description": "Package, module, namespace, or file-path prefixes treated as library/framework stack frames rather than application code.",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          }
+        },
+        "ignoreFields": {
+          "type": "array",
+          "description": "JSON or XML error body field/element names ignored as volatile per-request or infrastructure metadata.",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          }
+        },
+        "genericCodes": {
+          "type": "array",
+          "description": "Catch-all error codes, base exception names, or problem-type URI prefixes treated as non-identifying without an application stack frame.",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          }
+        }
+      }
+    },
     "qualityGate": {
       "type": "object",
       "description": "Quality gate and baseline comparison defaults.",
@@ -151,6 +215,9 @@
           "type": "string"
         },
         "failOnNewWarnings": {
+          "type": "boolean"
+        },
+        "failOnNewVariants": {
           "type": "boolean"
         }
       }

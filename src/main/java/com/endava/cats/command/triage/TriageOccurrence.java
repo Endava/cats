@@ -27,11 +27,19 @@ import java.util.List;
  * @param verificationNote   why a replay was inconclusive
  * @param attribution        {@link #SAME_AS_BASELINE} or {@code null}
  * @param sample             expectations, confidence and evidence from the representative test
+ * @param messages           the distinct masked server messages of its triaged tests, for problems identified by them
+ * @param comparisonKeys     the canonical comparison keys ({@code OccurrenceDelta.key()}) of its triaged tests
  */
 @Builder(toBuilder = true)
 public record TriageOccurrence(String operation, List<Integer> statusCodes, int testCount, String category, int severityRank,
                                String diagnosis, String remediation, List<String> fuzzers, List<String> fields,
                                List<String> sampleTestIds, String curlReproducer, String verificationStatus,
-                               Integer verifiedStatusCode, String verificationNote, String attribution, TriageSample sample) {
+                               Integer verifiedStatusCode, String verificationNote, String attribution, TriageSample sample,
+                               List<String> messages, List<String> comparisonKeys) {
     public static final String SAME_AS_BASELINE = "SAME_AS_BASELINE";
+
+    public TriageOccurrence {
+        messages = messages == null ? List.of() : List.copyOf(messages);
+        comparisonKeys = comparisonKeys == null ? List.of() : List.copyOf(comparisonKeys);
+    }
 }

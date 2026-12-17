@@ -3,6 +3,7 @@ package com.endava.cats.report;
 import com.endava.cats.model.CatsRequest;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.CatsTestCase;
+import com.endava.cats.model.Problem;
 import com.endava.cats.model.CatsTestCaseSummary;
 import com.endava.cats.report.problem.ProblemCatalog;
 import com.endava.cats.report.problem.ResponseSchemaNames;
@@ -13,6 +14,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 import java.util.List;
+import java.util.Map;
 import java.util.stream.IntStream;
 
 @QuarkusTest
@@ -97,6 +99,50 @@ class ProblemPageTest {
 
         Assertions.assertThat(card.level()).isEqualTo("error");
         Assertions.assertThat(card.hasWarnings()).isTrue();
+    }
+
+    @Test
+    void shouldListDistinctServerMessagesOfOneDisplayPattern() {
+        CatsTestCase cache = serverErrorTest(1, "/items", "HappyPath", "error", "Unexpected server error");
+        cache.setResponse(errorResponse("backend cache failed"));
+        CatsTestCase ledger = serverErrorTest(2, "/items", "HappyPath", "error", "Unexpected server error");
+        ledger.setResponse(errorResponse("backend ledger failed"));
+        CatsTestCase repeat = serverErrorTest(3, "/items", "HappyPath", "error", "Unexpected server error");
+        repeat.setResponse(errorResponse("backend ledger failed"));
+
+        ProblemCard card = cards(List.of(cache, ledger, repeat)).getFirst();
+
+        Assertions.assertThat(card.variantsLabel()).isEqualTo("Distinct server messages (2)");
+        Assertions.assertThat(card.variants()).extracting(ProblemCard.VariantRow::text, ProblemCard.VariantRow::count)
+                .containsExactly(Assertions.tuple("backend ledger failed", 2), Assertions.tuple("backend cache failed", 1));
+        Assertions.assertThat(card.groupedBy()).contains("2 distinct server messages");
+    }
+
+    @Test
+    void shouldKeepTheSameTextUnderAnotherCodeAsItsOwnRow() {
+        var locked = new Problem.MessageVariant("Order locked", "ORD-17", "", List.of("Test 1", "Test 2"), List.of("HappyPath"), "error", null);
+        var archived = new Problem.MessageVariant("Order locked", "ORD-18", "", List.of("Test 3"), List.of("HappyPath"), "error", null);
+        Problem problem = ComparisonFixtures.typed("a", "Order locked", "ORD-17", "").toBuilder().occurrences(List.of(new Problem.Occurrence(
+                "POST /orders", List.of(), List.of("Test 1", "Test 2", "Test 3"), List.of(500), List.of("HappyPath"), List.of(locked, archived))))
+                .alsoIn(List.of()).variants(List.of()).build();
+
+        ProblemCard card = ProblemCards.of(List.of(problem), Map.of(), true).getFirst();
+
+        Assertions.assertThat(card.variants()).extracting(ProblemCard.VariantRow::text, ProblemCard.VariantRow::count)
+                .containsExactly(Assertions.tuple("Order locked [ORD-17]", 2), Assertions.tuple("Order locked [ORD-18]", 1));
+        Assertions.assertThat(card.groupedBy()).contains("gates each crash site or error code once");
+    }
+
+    @Test
+    void shouldNotListMessagesForASingleServerMessage() {
+        ProblemCard card = cards(List.of(serverErrorTest(1, "/items", "HappyPath", "error", "Unexpected server error"),
+                serverErrorTest(2, "/items", "HappyPath", "error", "Unexpected server error"))).getFirst();
+
+        Assertions.assertThat(card.hasVariants()).isFalse();
+    }
+
+    private static CatsResponse errorResponse(String message) {
+        return CatsResponse.builder().responseCode(503).responseTimeInMs(5).body("{\"errors\":[\"" + message + "\"]}").build();
     }
 
     private static CatsTestCase serverErrorTest(int number, String path, String fuzzer, String result, String reason) {

@@ -9,6 +9,7 @@ import com.endava.cats.report.error.mask.ErrorSignatureMasker;
 import com.endava.cats.report.error.template.ErrorSample;
 import com.endava.cats.report.error.template.ErrorTemplate;
 import com.endava.cats.report.error.template.ErrorTemplateMiner;
+import com.endava.cats.report.problem.ProblemKey;
 import io.swagger.v3.oas.models.OpenAPI;
 import org.apache.commons.lang3.StringUtils;
 
@@ -31,7 +32,7 @@ public class ClusterCompute {
 
     /**
      * Mines and assigns an error template to every error and warning test case with a 4xx/5xx response, partitioned
-     * by result reason. Does nothing when all of them already carry a template, e.g. summaries read back from
+     * by verdict family for rejections and across verdicts for server errors. Does nothing when all of them already carry a template, e.g. summaries read back from
      * {@code cats-summary-report.json}.
      *
      * @param testCases the test case summaries of a run
@@ -56,9 +57,15 @@ public class ClusterCompute {
         if (errorMessageCases.stream().map(CatsTestCaseSummary::getErrorTemplateId).allMatch(Objects::nonNull)) {
             return;
         }
-        List<ErrorTemplate> templates = ErrorTemplateMiner.mine(errorMessageCases.stream().map(testCase -> errorSample(testCase, openAPI)).toList());
-        IntStream.range(0, errorMessageCases.size())
-                .forEach(index -> errorMessageCases.get(index).assignErrorTemplate(templates.get(index).id(), templates.get(index).text()));
+        List<ErrorSample> samples = ErrorTemplateMiner.resolveMentions(errorMessageCases.stream().map(testCase -> errorSample(testCase, openAPI)).toList());
+        List<ErrorTemplate> templates = ErrorTemplateMiner.mine(samples);
+        IntStream.range(0, errorMessageCases.size()).forEach(index -> assign(errorMessageCases.get(index), samples.get(index), templates.get(index)));
+    }
+
+    // Comparison reads the signature after multi-target resolution, so combinations of one rule stay one variant.
+    private static void assign(CatsTestCaseSummary testCase, ErrorSample sample, ErrorTemplate template) {
+        testCase.attachErrorSignature(sample.signature());
+        testCase.assignErrorTemplate(template.id(), template.text());
     }
 
     /**
@@ -73,8 +80,8 @@ public class ClusterCompute {
     }
 
     private static ErrorSample errorSample(CatsTestCaseSummary testCase, OpenAPI openAPI) {
-        return new ErrorSample(testCase.getResultReason(), testCase.getHttpResponseCode(), testCase.getErrorSignature()
-                .orElseGet(() -> signatureOf(testCase, openAPI)));
+        ErrorSignature signature = testCase.getErrorSignature().orElseGet(() -> signatureOf(testCase, openAPI));
+        return new ErrorSample(ProblemKey.templateScope(testCase), testCase.getHttpResponseCode(), signature);
     }
 
     private static ErrorSignature signatureOf(CatsTestCaseSummary testCase, OpenAPI openAPI) {

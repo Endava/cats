@@ -206,7 +206,7 @@ cats run -c <spec> -s <server_url> flows.yml --skipStepTags=destructive,slow
 - `--stepTags` / `--skipStepTags` (or flow-level `stepTags:` / `skipStepTags:`, overridden by CLI flags) filter which flow `steps:` execute (case-insensitive; skip wins over include) without colliding with OpenAPI operation `--tags`. CATS logs a warning when untagged steps are excluded by `stepTags`.
 - Before sending any HTTP request, CATS validates the resolved flow and fails fast on missing imports, import cycles, undefined `${var}` references (including in `omit:` and `headers: "${var}"`), non-map `headers: "${var}"` references, or steps depending on variables / `$steps.<name>` / `$prev` produced by tag-excluded steps.
 - To export a `--refData` file populated with variables captured by `save:`, pass `--exportRefData <file.yml>`.
-- Supported auth/config/gate flags: `-H`, `--headers`, `--queryParams`, `-Q`, `--refData`, `-R`, `--correlations`, `--exportRefData`, `--stepTags`, `--skipStepTags`, `--wfcAuth`, `--basicAuth`, `--oneOfSelection`, `--seed`, `-o`, `--failOn`, `--qualityGate`, `--baseline`, `--failOnNewWarnings`.
+- Supported auth/config/gate flags: `-H`, `--headers`, `--queryParams`, `-Q`, `--refData`, `-R`, `--correlations`, `--exportRefData`, `--stepTags`, `--skipStepTags`, `--wfcAuth`, `--basicAuth`, `--oneOfSelection`, `--seed`, `-o`, `--failOn`, `--qualityGate`, `--baseline`, `--failOnNewWarnings`, `--failOnNewVariants`.
 
 ---
 

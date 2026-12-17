@@ -65,7 +65,7 @@ public class TestCaseExporterSarif extends TestCaseExporter {
                 .map(CatsConfiguration::contract)
                 .orElse(null);
         SarifBuildContext context = new SarifBuildContext(getAppVersion(), contract, specPositionIndex, reportingArguments);
-        SarifLog sarifLog = SarifReportBuilder.build(summaries, problems, context);
+        SarifLog sarifLog = SarifReportBuilder.build(summaries, new SarifReportBuilder.SarifFindings(problems, ComparisonUnits.keysByTestId(problems)), context);
 
         try {
             Path target = Paths.get(getReportingPath().toFile().getAbsolutePath(), SARIF_REPORT_FILE);

@@ -1,6 +1,7 @@
 package com.endava.cats.command;
 
 import com.endava.cats.command.triage.TriageOccurrence;
+import com.endava.cats.command.triage.TriageProblem;
 import com.endava.cats.command.triage.TriageReportFixtures;
 import com.endava.cats.command.triage.SynthesizedCorrelationRule;
 import com.endava.cats.command.triage.TriageReport;
@@ -836,6 +837,29 @@ class TriageCommandTest {
                         Assertions.tuple("/risk-watchlists", "name", null, "name"),
                         Assertions.tuple("/risk-rules", "expression.operator", "GT", "expression.value"),
                         Assertions.tuple("/risk-rules", "expression.type", "NOT", "expression.children"));
+    }
+
+    @Test
+    void shouldReportOnlyTheReasonsAndFieldsOfTriagedTests(@TempDir Path folder) throws Exception {
+        String test = """
+                {"testId": "Test %d", "result": "%s", "resultReason": "%s", "fuzzer": "%s", "contractPath": "/orders", "path": "/orders",
+                 "request": {"httpMethod": "POST", "url": "http://localhost:8080/orders", "payload": "{}"},
+                 "requestProvenance": {"mutationTargets": [{"location": "BODY", "name": "%s"}], "runtimeCorrelations": []},
+                 "response": {"responseCode": 500, "jsonBody": {"notAJson": "Ledger write failed"}}}
+                """;
+        Files.writeString(folder.resolve("Test1.json"), test.formatted(1, "error", "Server error", "NullValuesInFields", "name"), StandardCharsets.UTF_8);
+        Files.writeString(folder.resolve("Test2.json"), test.formatted(2, "warn", "Response time exceeds max", "VeryLargeStringsInFields", "note"),
+                StandardCharsets.UTF_8);
+        TriageCommand errorsOnly = new TriageCommand();
+        errorsOnly.reportFolder = folder.toString();
+        runOn(errorsOnly);
+
+        TriageProblem problem = errorsOnly.getLastReport().problems().getFirst();
+        Assertions.assertThat(problem.reasons()).containsExactly("Server error");
+        Assertions.assertThat(problem.occurrences()).singleElement().satisfies(occurrence -> {
+            Assertions.assertThat(occurrence.fields()).containsExactly("body.name");
+            Assertions.assertThat(occurrence.fuzzers()).containsExactly("NullValuesInFields");
+        });
     }
 
     private static void runOn(TriageCommand command) {

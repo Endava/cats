@@ -3,6 +3,7 @@ package com.endava.cats.model;
 import lombok.Builder;
 
 import java.util.List;
+import java.util.Objects;
 
 /**
  * A set of failing tests that share one problem key: the evidence the oracle judged, never the response body by
@@ -51,19 +52,55 @@ public record Problem(String id, ProblemKind kind, String title, String discrimi
      * @param fields    the mutated request fields with their test counts, most tests first
      * @param testIds   the ids of the tests, in execution order
      * @param statuses  the distinct HTTP status codes, ascending
+     * @param messageVariants distinct comparison evidence for server-message problems
      * @param fuzzers   the distinct fuzzers, most tests first
      */
     public record Occurrence(String operation, List<FieldCount> fields, List<String> testIds, List<Integer> statuses,
-                             List<String> fuzzers) {
+                             List<String> fuzzers, List<MessageVariant> messageVariants) {
+        public Occurrence(String operation, List<FieldCount> fields, List<String> testIds, List<Integer> statuses, List<String> fuzzers) {
+            this(operation, fields, testIds, statuses, fuzzers, List.of());
+        }
+
+        public Occurrence {
+            fields = safeCopy(fields);
+            testIds = safeCopy(testIds);
+            statuses = safeCopy(statuses);
+            fuzzers = safeCopy(fuzzers);
+            messageVariants = safeCopy(messageVariants);
+        }
     }
 
     /**
-     * A mutated request field, e.g. {@code body.description}, with the number of tests that mutated it.
-     *
-     * @param field the field
-     * @param tests the number of tests
+     * Masked message before template learning. The first test is the representative, the list size is the count.
+     * {@code code} and {@code frame} are the typed identity and crash site that comparison prefers over the message.
      */
-    public record FieldCount(String field, int tests) {
+    public record MessageVariant(String message, String code, String frame, List<String> testIds, List<String> fuzzers, String level,
+                                 FieldEvidence field) {
+        public MessageVariant {
+            code = code == null ? "" : code;
+            frame = frame == null ? "" : frame;
+        }
+    }
+
+    /** Evidence for a possible field substitution. The message itself remains available for exact matching. */
+    public record FieldEvidence(String name, String pattern, boolean ambiguous) {
+    }
+
+    /**
+     * A mutated request field, e.g. {@code body.description}, with the tests that mutated it.
+     *
+     * @param field   the field
+     * @param tests   the number of tests
+     * @param testIds the ids of the tests, in execution order
+     */
+    public record FieldCount(String field, int tests, List<String> testIds) {
+        public FieldCount {
+            testIds = safeCopy(testIds);
+        }
+    }
+
+    private static <T> List<T> safeCopy(List<T> values) {
+        return values == null ? List.of() : values.stream().filter(Objects::nonNull).toList();
     }
 
     /**

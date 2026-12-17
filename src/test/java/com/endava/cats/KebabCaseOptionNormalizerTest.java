@@ -30,6 +30,7 @@ class KebabCaseOptionNormalizerTest {
             "--no-reuse-successful-resources,--no-reuseSuccessfulResources",
             "--no-preseed-collection-gets,--no-preseedCollectionGets",
             "--no-use-examples,--no-useExamples",
+            "--no-fail-on-new-variants,--no-failOnNewVariants",
             "--no-color,--no-color",
             "--rfc-7396,--rfc7396"
     })
@@ -53,6 +54,8 @@ class KebabCaseOptionNormalizerTest {
             "replay,--export-flow,--exportFlow",
             "compare,--fail-on-new-warnings,--failOnNewWarnings",
             "diff,--fail-on-new-warnings,--failOnNewWarnings",
+            "compare,--fail-on-new-variants,--failOnNewVariants",
+            "compare,--no-fail-on-new-variants,--no-failOnNewVariants",
             "tr,--include-warnings,--includeWarnings",
             "list,--fields-fuzzing-strategies,--fieldsFuzzingStrategies"
     })

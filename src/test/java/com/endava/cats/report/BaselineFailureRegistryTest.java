@@ -114,6 +114,22 @@ class BaselineFailureRegistryTest {
         Assertions.assertThat(otherFinding.getSameErrorAsBaselineTest()).isNull();
     }
 
+    @Test
+    void shouldCorrelateServerErrorsWhateverTheirResultReasonWording() {
+        BaselineFailureRegistry registry = new BaselineFailureRegistry();
+        String crash = "{\"error\":\"Database connection pool exhausted\"}";
+        CatsTestCase seed = testCase("Test 1", "HappyPath", "error", "POST", "/orders", 500, "{}", crash);
+        seed.setResultReason("Unexpected response code: 500");
+        CatsTestCase fuzzed = testCase("Test 2", "RemoveFields", "error", "POST", "/orders", 500, "{}", crash);
+        fuzzed.setResultReason("Server error");
+
+        registry.recordOrAnnotate(seed);
+        registry.recordOrAnnotate(fuzzed);
+
+        Assertions.assertThat(fuzzed.getSameErrorAsBaselineTest()).isEqualTo("Test 1");
+        Assertions.assertThat(fuzzed.getSameErrorAsBaselineFuzzer()).isEqualTo("HappyPath");
+    }
+
     @ParameterizedTest
     @CsvSource(nullValues = "NULL", value = {
             "NULL",
@@ -205,7 +221,7 @@ class BaselineFailureRegistryTest {
                 .problems(ProblemCatalog.build(List.of(summaryBefore), schemas)).build();
         var after = CatsTestReport.builder().problemKeyVersion(Problem.KEY_VERSION).testCases(List.of(summaryAfter))
                 .problems(ProblemCatalog.build(List.of(summaryAfter), schemas)).build();
-        var comparison = BaselineComparisonEngine.compare(new BaselineComparisonEngine.Reports("before", "after", before, after), true);
+        var comparison = BaselineComparisonEngine.compare(new BaselineComparisonEngine.Reports("before", "after", before, after), new ComparisonPolicy(true, false));
         Assertions.assertThat(comparison.regression()).isFalse();
         Assertions.assertThat(comparison.unchangedOccurrences()).hasSize(1);
 
@@ -252,6 +268,64 @@ class BaselineFailureRegistryTest {
         Assertions.assertThat(BaselineFailureRegistry.isSeedTestCase(null)).isFalse();
         Assertions.assertThat(BaselineFailureRegistry.isSeedTestCase(jsonBodyOnlySeed)).isTrue();
         Assertions.assertThat(BaselineFailureRegistry.isSeedTestCase(matchingNonSeed)).isFalse();
+    }
+
+    @Test
+    void shouldUnwrapNotAJsonEnvelopeWhenAnnotatingDeserializedReportTestCases() {
+        BaselineFailureRegistry registry = new BaselineFailureRegistry();
+        String xml = "<error><message>Invalid field value</message></error>";
+        CatsTestCase seed = new CatsTestCase();
+        seed.setTestId("Test 1");
+        seed.setFuzzer("HappyPath");
+        seed.setResult("error");
+        seed.setContractPath("/movies");
+        seed.setRequest(CatsRequest.builder().httpMethod("POST").url("http://localhost:8080/movies").payload("{}").build());
+        seed.setResponse(CatsResponse.builder().responseCode(500).body("")
+                .jsonBody(JsonParser.parseString("{\"notAJson\":\"" + xml + "\"}")).build());
+
+        CatsTestCase fuzzed = testCase("Test 2", "RemoveFields", "error", "POST", "/movies", 500, "{}", xml);
+
+        registry.recordOrAnnotate(seed);
+        registry.recordOrAnnotate(fuzzed);
+
+        Assertions.assertThat(fuzzed.getSameErrorAsBaselineTest()).isEqualTo("Test 1");
+        Assertions.assertThat(fuzzed.getSameErrorAsBaselineFuzzer()).isEqualTo("HappyPath");
+    }
+
+    @Test
+    void shouldUseOccurrenceKeyTypedPrecedenceWhenCorrelatingSeedFailures() {
+        BaselineFailureRegistry registry = new BaselineFailureRegistry();
+        CatsTestCase frameSeed = testCase("Test 1", "HappyPath", "error", "GET", "/regex", 500, "{}",
+                "java.util.regex.PatternSyntaxException: Unclosed group near index 4\n\tat com.acme.RegexService.compile(RegexService.java:42)");
+        CatsTestCase frameFuzzed = testCase("Test 2", "RemoveFields", "error", "GET", "/regex", 500, "{}",
+                "java.util.regex.PatternSyntaxException: Dangling meta character near index 1\n\tat com.acme.RegexService.compile(RegexService.java:42)");
+        registry.recordOrAnnotate(frameSeed);
+        registry.recordOrAnnotate(frameFuzzed);
+        Assertions.assertThat(frameFuzzed.getSameErrorAsBaselineTest()).isEqualTo("Test 1");
+
+        CatsTestCase clientCodeSeed = testCase("Test 7", "HappyPath", "error", "POST", "/orders", 409, "{}",
+                "{\"code\":\"ORD-17\",\"message\":\"Order locked\"}");
+        CatsTestCase clientCodeFuzzed = testCase("Test 8", "RemoveFields", "error", "POST", "/orders", 409, "{}",
+                "{\"code\":\"ORD-17\",\"message\":\"Order archived\"}");
+        registry.recordOrAnnotate(clientCodeSeed);
+        registry.recordOrAnnotate(clientCodeFuzzed);
+        Assertions.assertThat(clientCodeFuzzed.getSameErrorAsBaselineTest()).isEqualTo("Test 7");
+
+        CatsTestCase noFrame500Seed = testCase("Test 3", "HappyPath", "error", "POST", "/items", 500, "{}",
+                "{\"exception\":\"PatternSyntaxException\",\"message\":\"Unclosed group near index 4\"}");
+        CatsTestCase noFrame500Other = testCase("Test 4", "RemoveFields", "error", "POST", "/items", 500, "{}",
+                "{\"exception\":\"PatternSyntaxException\",\"message\":\"Dangling meta character near index 1\"}");
+        registry.recordOrAnnotate(noFrame500Seed);
+        registry.recordOrAnnotate(noFrame500Other);
+        Assertions.assertThat(noFrame500Other.getSameErrorAsBaselineTest()).isNull();
+
+        CatsTestCase genericTitleSeed = testCase("Test 5", "HappyPath", "error", "GET", "/orders/{id}", 404, "{}",
+                "{\"title\":\"Not Found\",\"detail\":\"user 5 missing\"}");
+        CatsTestCase genericTitleOther = testCase("Test 6", "InvalidValuesInPathFuzzer", "error", "GET", "/orders/{id}", 404, "{}",
+                "{\"title\":\"Not Found\",\"detail\":\"order 9 missing\"}");
+        registry.recordOrAnnotate(genericTitleSeed);
+        registry.recordOrAnnotate(genericTitleOther);
+        Assertions.assertThat(genericTitleOther.getSameErrorAsBaselineTest()).isNull();
     }
 
     private static CatsTestCase testCase(String id, String fuzzer, String result, String method, String path,

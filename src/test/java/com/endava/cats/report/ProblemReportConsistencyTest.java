@@ -141,7 +141,8 @@ class ProblemReportConsistencyTest {
         Problem ssti = report.getProblems().stream().filter(problem -> problem.title().startsWith("SSTI")).findFirst().orElseThrow();
         Assertions.assertThat(ssti.kind()).isEqualTo(ProblemKind.ACCEPTED_REQUEST);
         Assertions.assertThat(ssti.title()).isEqualTo("SSTI injection vulnerability detected (HTTP 2xx)");
-        Assertions.assertThat(ssti.occurrences()).hasSize(2).allMatch(occurrence -> occurrence.fields().equals(List.of(new Problem.FieldCount("body.name", 1))));
+        Assertions.assertThat(ssti.occurrences()).hasSize(2).allMatch(occurrence -> occurrence.fields().stream().map(field -> field.field() + "=" + field.tests() + "/" + field.testIds().size()).toList()
+                .equals(List.of("body.name=1/1")));
         Assertions.assertThat(ssti.evidence().confidence()).isEqualTo(FindingConfidence.CONFIRMED);
         Assertions.assertThat(ssti.evidence().details()).contains("evaluated to 49 in the response");
         Problem reflected = byTitle(report, "XSS payload reflected in response (HTTP 2xx)");
@@ -276,7 +277,7 @@ class ProblemReportConsistencyTest {
         write(List.of(rootStringRejection("TOKEN_ALPHA")), baseline);
         write(List.of(rootStringRejection("TOKEN_BETA")), target);
 
-        var comparison = BaselineComparisonEngine.compareReports(baseline, target, true);
+        var comparison = BaselineComparisonEngine.compareReports(baseline, target, new ComparisonPolicy(true, false));
 
         Assertions.assertThat(comparison.regression()).isFalse();
         Assertions.assertThat(comparison.newOccurrences()).isEmpty();
@@ -296,7 +297,7 @@ class ProblemReportConsistencyTest {
         CatsTestReport target = write(after, reportDirectory.resolve("after"));
 
         Assertions.assertThat(target.getProblems()).isEqualTo(baseline.getProblems());
-        Assertions.assertThat(BaselineComparisonEngine.compareReports(reportDirectory.resolve("before"), reportDirectory.resolve("after"), true).regression()).isFalse();
+        Assertions.assertThat(BaselineComparisonEngine.compareReports(reportDirectory.resolve("before"), reportDirectory.resolve("after"), new ComparisonPolicy(true, false)).regression()).isFalse();
         var oldFaults = WfcReportBuilder.build(before, null, ProblemReportFixtures.RISK_CONTRACT, List.of(), null, "test", 0).getFaults();
         var newFaults = WfcReportBuilder.build(after, null, ProblemReportFixtures.RISK_CONTRACT, List.of(), null, "test", 0).getFaults();
         Assertions.assertThat(JsonUtils.GSON.toJson(newFaults)).isEqualTo(JsonUtils.GSON.toJson(oldFaults));

@@ -45,14 +45,19 @@ public class QualityGateArguments {
 
     @CommandLine.Option(names = {"--baseline"},
             description = "Path to a baseline cats-report directory or cats-summary-report.json file. " +
-                    "Compares problem occurrences and fails on new errors; both reports must use the current problemKeyVersion.")
+                    "Compares problem occurrences and fails on new or escalated errors; both reports must use the current problemKeyVersion.")
     @Setter
     private File baseline;
 
-    @CommandLine.Option(names = {"--failOnNewWarnings"},
+    @CommandLine.Option(names = {"--failOnNewWarnings"}, negatable = true, defaultValue = "false", fallbackValue = "true",
             description = "When --baseline is supplied, also fail the build if new warnings are introduced compared to the baseline. Default: @|bold,underline ${DEFAULT-VALUE}|@")
     @Setter
     private boolean failOnNewWarnings;
+
+    @CommandLine.Option(names = {"--failOnNewVariants"}, negatable = true, defaultValue = "false", fallbackValue = "true",
+            description = "When --baseline is supplied, also fail the build on new server messages inside occurrences the baseline already had. Default: @|bold,underline ${DEFAULT-VALUE}|@")
+    @Setter
+    private boolean failOnNewVariants;
 
     @Setter
     private Boolean baselineRegressionDetected;
@@ -117,6 +122,11 @@ public class QualityGateArguments {
      */
     public boolean isFailOnNewWarnings() {
         return failOnNewWarnings || isFailOnWarningsConfigured();
+    }
+
+    private String baselineGateDescription() {
+        String findings = isFailOnNewWarnings() ? "new errors or warnings" : "new errors";
+        return " (fail on %s%s)".formatted(findings, failOnNewVariants ? ", including new variants" : "");
     }
 
     private boolean isFailOnWarningsConfigured() {
@@ -249,14 +259,13 @@ public class QualityGateArguments {
     public String getQualityGateDescription() {
         boolean hasQualityGate = qualityGate != null && !qualityGate.trim().isEmpty();
         if (hasQualityGate && baseline != null) {
-            return "Quality gate: " + qualityGate + "; Baseline comparison: " + baseline.getPath()
-                    + (isFailOnNewWarnings() ? " (fail on new errors or warnings)" : " (fail on new errors)");
+            return "Quality gate: " + qualityGate + "; Baseline comparison: " + baseline.getPath() + baselineGateDescription();
         }
         if (hasQualityGate) {
             return "Quality gate: " + qualityGate;
         }
         if (baseline != null) {
-            return "Baseline comparison: " + baseline.getPath() + (isFailOnNewWarnings() ? " (fail on new errors or warnings)" : " (fail on new errors)");
+            return "Baseline comparison: " + baseline.getPath() + baselineGateDescription();
         }
         if (failOn != null && !failOn.trim().isEmpty()) {
             return "Fail on: " + failOn;

@@ -2,9 +2,11 @@ package com.endava.cats.command;
 
 import com.endava.cats.command.model.ConfigOptions;
 import com.endava.cats.command.model.ComparisonResult;
+import com.endava.cats.config.FingerprintingContext;
 import com.endava.cats.exception.CatsUsageException;
 import com.endava.cats.exception.UnsupportedReportException;
 import com.endava.cats.report.BaselineComparisonEngine;
+import com.endava.cats.report.ComparisonPolicy;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.VersionProvider;
 import com.endava.cats.logging.PrettyLogger;
@@ -32,7 +34,7 @@ import java.nio.file.Path;
         abbreviateSynopsis = true,
         exitCodeListHeading = "%n@|bold,underline Exit Codes:|@%n",
         exitCodeList = {"@|bold 0|@:No new regressions detected compared to baseline",
-                "@|bold 1|@:New error occurrences (or warnings with --failOnNewWarnings)",
+                "@|bold 1|@:New or escalated error occurrences (or warnings with --failOnNewWarnings, new variants with --failOnNewVariants)",
                 "@|bold 2|@:Usage error: missing, invalid or incompatible report",
                 "@|bold 3|@:Runtime error: a report could not be read or an internal execution error occurred"},
         footerHeading = "%n@|bold,underline Examples:|@%n",
@@ -57,9 +59,13 @@ public class CompareCommand implements Runnable, CommandLine.IExitCodeGenerator 
             description = "Target (current/PR) cats-report folder or cats-summary-report.json file.")
     File target;
 
-    @CommandLine.Option(names = {"--failOnNewWarnings"},
+    @CommandLine.Option(names = {"--failOnNewWarnings"}, negatable = true, defaultValue = "false", fallbackValue = "true",
             description = "Also exit with code 1 when new warnings are introduced. Default: @|bold,underline ${DEFAULT-VALUE}|@")
     boolean failOnNewWarnings;
+
+    @CommandLine.Option(names = {"--failOnNewVariants"}, negatable = true, defaultValue = "false", fallbackValue = "true",
+            description = "Also exit with code 1 on new server messages inside occurrences the baseline already had. Default: @|bold,underline ${DEFAULT-VALUE}|@")
+    boolean failOnNewVariants;
 
     @CommandLine.Option(names = {"-j", "--json"},
             description = "Output the comparison result as JSON.")
@@ -102,21 +108,23 @@ public class CompareCommand implements Runnable, CommandLine.IExitCodeGenerator 
     }
 
     private void compareReports() throws IOException {
-        var reports = new BaselineComparisonEngine.Reports(baseline.toString(), target.toString(),
-                BaselineComparisonEngine.loadReport(baseline.toPath()), BaselineComparisonEngine.loadReport(target.toPath()));
-        lastResult = BaselineComparisonEngine.compare(reports, failOnNewWarnings);
-        String renderedMarkdown = (markdown || markdownOut != null)
-                ? BaselineComparisonEngine.renderToMarkdown(lastResult, reports)
-                : null;
-        if (markdownOut != null) {
-            writeMarkdownOut(markdownOut.toPath(), renderedMarkdown);
-        }
-        if (json) {
-            logger.noFormat(JsonUtils.GSON.toJson(lastResult));
-        } else if (markdown) {
-            logger.noFormat(renderedMarkdown);
-        } else {
-            BaselineComparisonEngine.renderToConsole(logger, lastResult, reports);
+        try (var _ = FingerprintingContext.useIfPresent(configOptions != null ? configOptions.getProjectConfig() : null)) {
+            var reports = new BaselineComparisonEngine.Reports(baseline.toString(), target.toString(),
+                    BaselineComparisonEngine.loadReport(baseline.toPath()), BaselineComparisonEngine.loadReport(target.toPath()));
+            lastResult = BaselineComparisonEngine.compare(reports, new ComparisonPolicy(failOnNewWarnings, failOnNewVariants));
+            String renderedMarkdown = (markdown || markdownOut != null)
+                    ? BaselineComparisonEngine.renderToMarkdown(lastResult, reports)
+                    : null;
+            if (markdownOut != null) {
+                writeMarkdownOut(markdownOut.toPath(), renderedMarkdown);
+            }
+            if (json) {
+                logger.noFormat(JsonUtils.GSON.toJson(lastResult));
+            } else if (markdown) {
+                logger.noFormat(renderedMarkdown);
+            } else {
+                BaselineComparisonEngine.renderToConsole(logger, lastResult, reports);
+            }
         }
     }
 

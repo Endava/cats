@@ -36,6 +36,7 @@ public class CatsTestCaseSummary implements Comparable<CatsTestCaseSummary> {
     private String problemId;
     private String sameErrorAsBaselineTest;
     private String sameErrorAsBaselineFuzzer;
+    private String requestFingerprint;
     // Gson must exclude this in-memory state from every serializer, including plain Gson.
     @SuppressWarnings("java:S2065")
     private transient RequestVocabulary requestVocabulary;
@@ -79,9 +80,7 @@ public class CatsTestCaseSummary implements Comparable<CatsTestCaseSummary> {
         if (summary.getError() || summary.getWarning() || isNoBodyStatus(summary.httpResponseCode) || "head".equals(summary.httpMethod)) {
             summary.responseBody = response.substring(0, Math.min(response.length(), 1000));
         }
-        summary.mutatedFields = Optional.ofNullable(testCase.getRequestProvenance())
-                .map(RequestProvenance::getMutationTargets).orElse(List.of()).stream()
-                .sorted(RequestTarget.ordering()).map(RequestTarget::label).toList();
+        summary.mutatedFields = testCase.mutationTargetLabels();
         summary.captureRequestVocabulary(testCase);
 
         return summary;
@@ -97,7 +96,7 @@ public class CatsTestCaseSummary implements Comparable<CatsTestCaseSummary> {
             return;
         }
         CatsRequest request = testCase.getRequest();
-        requestVocabulary = RequestVocabulary.from(request.getPayload(), request.getUrl(), testCase.getContractPath(), mutatedFields);
+        requestVocabulary = RequestVocabulary.fromRequest(request, testCase.getContractPath(), mutatedFields);
     }
 
     private void captureExpectedResponse(CatsTestCase testCase) {
@@ -152,6 +151,15 @@ public class CatsTestCaseSummary implements Comparable<CatsTestCaseSummary> {
      */
     public String getErrorTemplate() {
         return errorTemplate;
+    }
+
+    /**
+     * Records which request this test sent, so a baseline comparison can require the same request in both runs.
+     *
+     * @param fingerprint the request fingerprint
+     */
+    public void attachRequestFingerprint(String fingerprint) {
+        this.requestFingerprint = fingerprint;
     }
 
     /**

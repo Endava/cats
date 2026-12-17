@@ -106,13 +106,13 @@ class ErrorTemplateMinerTest {
                 sampleWithMutation(400, "failed to parse JSON input: duplicate key 'nonce' in object", "{\"key\":\"v\",\"nonce\":\"n\"}", "body.nonce")));
 
         Assertions.assertThat(quotedFields).extracting(ErrorTemplate::text)
-                .containsOnly("failed to parse JSON input: duplicate key <*> in object");
+                .containsOnly("failed to parse JSON input: duplicate key <FIELD> in object");
 
         List<ErrorTemplate> leadingMutatedFields = ErrorTemplateMiner.mine(List.of(
                 sampleWithMutation(400, "'name' must not be blank", "{\"name\":\"\"}", "body.name"),
                 sampleWithMutation(400, "'email' must not be blank", "{\"email\":\"\"}", "body.email")));
         Assertions.assertThat(leadingMutatedFields).extracting(ErrorTemplate::text)
-                .containsOnly("<*> must not be blank");
+                .containsOnly("<FIELD> must not be blank");
 
         List<ErrorTemplate> nonMutatedCrashSites = mine(500,
                 "Cannot read properties of undefined (reading 'id')",
@@ -137,21 +137,21 @@ class ErrorTemplateMinerTest {
     }
 
     @Test
-    void shouldKeepPinnedNonMutatedSampleSeparateFromGeneralizedMutatedFieldsRegardlessOfOrder() {
-        ErrorSample mutatedName = sampleWithMutation(500, "duplicate key 'name' in object", "{\"name\":\"a\"}", "body.name");
-        ErrorSample mutatedNonce = sampleWithMutation(500, "duplicate key 'nonce' in object", "{\"nonce\":\"b\"}", "body.nonce");
-        ErrorSample pinnedInternal = sample("", 500, "duplicate key 'name' in object");
+    void shouldReuseConfirmedSlotOnlyForAnExactReproductionRegardlessOfOrder() {
+        ErrorSample name = sampleWithMutation(500, "duplicate key 'name' in object", "{\"name\":\"a\"}", "body.name");
+        ErrorSample nonce = sampleWithMutation(500, "duplicate key 'nonce' in object", "{\"nonce\":\"b\"}", "body.nonce");
+        ErrorSample token = sampleWithMutation(500, "duplicate key 'token' in object", "{\"token\":\"c\"}", "body.token");
+        ErrorSample copy = sample("", 500, "duplicate key 'name' in object");
+        ErrorSample pinned = sample("", 500, "duplicate key 'other' in object");
+        String literal = "duplicate key 'other' in object";
+        String pattern = "duplicate key <FIELD> in object";
 
-        List<ErrorTemplate> order1 = ErrorTemplateMiner.mine(List.of(mutatedName, pinnedInternal, mutatedNonce));
-        List<ErrorTemplate> order2 = ErrorTemplateMiner.mine(List.of(mutatedName, mutatedNonce, pinnedInternal));
-        List<ErrorTemplate> order3 = ErrorTemplateMiner.mine(List.of(pinnedInternal, mutatedName, mutatedNonce));
-
-        Assertions.assertThat(order1).extracting(ErrorTemplate::text)
-                .containsExactly("duplicate key <*> in object", "duplicate key 'name' in object", "duplicate key <*> in object");
-        Assertions.assertThat(order2).extracting(ErrorTemplate::text)
-                .containsExactly("duplicate key <*> in object", "duplicate key <*> in object", "duplicate key 'name' in object");
-        Assertions.assertThat(order3).extracting(ErrorTemplate::text)
-                .containsExactly("duplicate key 'name' in object", "duplicate key <*> in object", "duplicate key <*> in object");
+        Assertions.assertThat(ErrorTemplateMiner.mine(List.of(name, pinned, nonce, token, copy))).extracting(ErrorTemplate::text)
+                .containsExactly(pattern, literal, pattern, pattern, pattern);
+        Assertions.assertThat(ErrorTemplateMiner.mine(List.of(name, nonce, token, pinned))).extracting(ErrorTemplate::text)
+                .containsExactly(pattern, pattern, pattern, literal);
+        Assertions.assertThat(ErrorTemplateMiner.mine(List.of(copy, pinned, token, nonce, name))).extracting(ErrorTemplate::text)
+                .containsExactly(pattern, literal, pattern, pattern, pattern);
     }
 
     @Test
@@ -183,6 +183,7 @@ class ErrorTemplateMinerTest {
 
     private static ErrorSample sampleWithMutation(int status, String body, String payload, String mutatedField) {
         RequestVocabulary vocabulary = RequestVocabulary.from(payload, "/items", "/items", List.of(mutatedField));
-        return new ErrorSample("", status, ErrorSignatureMasker.signatureOf(body, null, vocabulary));
+        var signature = ErrorSignatureMasker.signatureOf(body, null, vocabulary);
+        return new ErrorSample("", status, signature);
     }
 }

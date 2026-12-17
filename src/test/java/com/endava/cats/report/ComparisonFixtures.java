@@ -24,6 +24,22 @@ public final class ComparisonFixtures {
                 List.of(400), List.of("RemoveFields"));
     }
 
+    /**
+     * A server error whose single message variant has a typed identity.
+     *
+     * @param id      the display problem id
+     * @param message the masked message
+     * @param code  the error code, or empty
+     * @param frame the crash site, or empty
+     * @return the problem
+     */
+    public static Problem typed(String id, String message, String code, String frame) {
+        var variant = new Problem.MessageVariant(message, code, frame, List.of("Test 1"), List.of("RemoveFields"), "error", null);
+        return problem(id, ProblemKind.SERVER_ERROR, 1).toBuilder().errorTemplate(message).title("Server error (HTTP 500): " + message)
+                .occurrences(List.of(new Problem.Occurrence("POST /orders", List.of(), List.of("Test 1"), List.of(500),
+                        List.of("RemoveFields"), List.of(variant)))).build();
+    }
+
     public static CatsTestReport report(Problem... problems) {
         return CatsTestReport.builder().problemKeyVersion(Problem.KEY_VERSION).problems(List.of(problems))
                 .testCases(List.of(ran("RemoveFields"))).build();

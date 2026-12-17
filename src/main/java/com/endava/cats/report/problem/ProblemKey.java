@@ -25,6 +25,29 @@ import java.util.List;
  */
 public record ProblemKey(ProblemKind kind, List<String> parts) {
 
+    /** Mining must use the same verdict boundary as the final problem. */
+    public static String templateScope(CatsTestCaseSummary test) {
+        String reason = test.getResultReason();
+        return switch (ProblemKind.of(test.getHttpResponseCode(), reason)) {
+            case SERVER_ERROR -> ProblemKind.SERVER_ERROR.name();
+            case ERROR_MESSAGE -> ResultReasons.verdictFamily(reason);
+            default -> StringUtils.defaultString(reason);
+        };
+    }
+
+    /**
+     * Returns what the oracle judged, without the wording or status suffix of the result reason: any 5xx is one server
+     * error whatever the reason, other kinds keep their verdict family.
+     *
+     * @param statusCode   the HTTP status code of the response
+     * @param resultReason the result reason as written in reports
+     * @return the verdict, e.g. {@code SERVER_ERROR} or {@code RESPONSE_VIOLATION|Not matching response schema}
+     */
+    public static String verdict(int statusCode, String resultReason) {
+        ProblemKind kind = ProblemKind.of(statusCode, resultReason);
+        return kind == ProblemKind.SERVER_ERROR ? kind.name() : kind.name() + "|" + ResultReasons.verdictFamily(resultReason);
+    }
+
     /**
      * Computes the problem key of a failing or warning test.
      *

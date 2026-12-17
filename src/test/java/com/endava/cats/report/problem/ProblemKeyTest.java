@@ -161,7 +161,9 @@ class ProblemKeyTest {
     @CsvSource(delimiter = '|', value = {
             "Response content type not matching the contract: expected [application/json], actual [text/html;charset=utf-8]|text/html",
             "Missing recommended Security Headers: [X-Frame-Options=DENY]|Missing recommended Security Headers: [X-Frame-Options=DENY]",
-            "The following response headers defined in the contract are missing: [X-Rate-Limit-42]|The following response headers defined in the contract are missing: [X-Rate-Limit-N]"
+            "The following response headers defined in the contract are missing: [X-Rate-Limit-42]|The following response headers defined in the contract are missing: [X-Rate-Limit-NUM]",
+            "Invalid id 550e8400-e29b-41d4-a716-446655440000 at 2026-12-16T10:00:00Z|Invalid id UUID at TIMESTAMP",
+            "Response time exceeds max, actual [1523]|NUM"
     })
     void shouldKeyOtherViolationsByTheMaskedViolation(String details, String violation) {
         Assertions.assertThat(ProblemKey.of(test(1).reason("Response content type not matching the contract", 400).details(details).build(), SCHEMAS).parts())

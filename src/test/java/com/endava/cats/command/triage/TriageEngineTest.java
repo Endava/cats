@@ -112,6 +112,18 @@ class TriageEngineTest {
     }
 
     @Test
+    void shouldListDistinctServerMessagesSharingOneDisplayPattern(@TempDir Path dir) throws IOException {
+        write(dir, 1, test("HappyPath", "Should return [2XX]", "POST", "/orders", 500, "{}", "{\\\"message\\\":\\\"backend cache failed\\\"}", null));
+        write(dir, 2, test("HappyPath", "Should return [2XX]", "POST", "/orders", 500, "{}", "{\\\"message\\\":\\\"backend ledger failed\\\"}", null));
+
+        TriageReport report = triage(dir);
+
+        Assertions.assertThat(report.problems()).singleElement().satisfies(problem -> Assertions.assertThat(problem.errorTemplate()).isEqualTo("backend <*> failed"));
+        Assertions.assertThat(occurrences(report)).singleElement()
+                .satisfies(occurrence -> Assertions.assertThat(occurrence.messages()).containsExactlyInAnyOrder("backend cache failed", "backend ledger failed"));
+    }
+
+    @Test
     void shouldTriageReportsContainingLinterResultsWithoutAnHttpMethod(@TempDir Path dir) throws IOException {
         Files.writeString(dir.resolve("Test1.json"), """
                 {"testId": "Test 1", "result": "error", "fuzzer": "UnusedComponentsLinter", "contractPath": "/pets",
@@ -181,7 +193,8 @@ class TriageEngineTest {
         Assertions.assertThat(report.problems()).singleElement().satisfies(problem -> {
             Assertions.assertThat(problem.errorTemplateId()).isEqualTo("cafe0400");
             Assertions.assertThat(problem.errorTemplate()).isEqualTo("HTTP Status NUM – Bad Request");
-            Assertions.assertThat(problem.occurrences()).hasSize(3).allMatch(occurrence -> occurrence.testCount() == 1);
+            Assertions.assertThat(problem.occurrences()).hasSize(3)
+                    .allMatch(occurrence -> occurrence.testCount() == 1 && !occurrence.comparisonKeys().isEmpty());
         });
     }
 

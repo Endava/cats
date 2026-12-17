@@ -3,6 +3,7 @@ package com.endava.cats.report.error.fields;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
+import java.net.URI;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -37,18 +38,20 @@ public final class ErrorTypeFields {
      * An error type and whether it was read from a code or type field.
      *
      * @param value         the error type, or empty
+     * @param problemType   a specific type URI, or empty when the URL identifies the request
+     * @param additionalCode error code accompanying an exception, or empty
      * @param fromCodeField {@code true} unless the value is free text such as a title
      */
-    public record ErrorType(String value, boolean fromCodeField) {
-        static final ErrorType EMPTY = new ErrorType("", false);
+    public record ErrorType(String value, boolean fromCodeField, String problemType, String additionalCode) {
+        static final ErrorType EMPTY = new ErrorType("", false, "", "");
     }
 
     private record Candidate(String field, String value, int rank) {
     }
 
     /**
-     * Chooses the error type of a JSON error object. A problem-details {@code type} URI or {@code about:blank} is
-     * replaced by the title, which stays the same across occurrences of the problem.
+     * Chooses the error type of a JSON error object. A problem-details URI can distinguish equal titles.
+     * The generic {@code about:blank} carries no additional identity.
      *
      * @param obj   the error object
      * @param roles the field roles
@@ -57,7 +60,7 @@ public final class ErrorTypeFields {
     public static ErrorType choose(JsonObject obj, ErrorFieldRoles roles) {
         return obj.entrySet().stream().map(entry -> candidate(entry.getKey(), entry.getValue(), roles)).flatMap(Optional::stream)
                 .min(Comparator.comparingInt(Candidate::rank))
-                .map(candidate -> withTitleForProblemTypes(candidate, obj))
+                .map(candidate -> withTitleForProblemTypes(candidate, obj, roles))
                 .orElse(ErrorType.EMPTY);
     }
 
@@ -82,10 +85,49 @@ public final class ErrorTypeFields {
         return ErrorFieldRoleResolver.lastWord(field).startsWith("code") ? CODE_RANK : KIND_RANK;
     }
 
-    private static ErrorType withTitleForProblemTypes(Candidate candidate, JsonObject obj) {
-        String title = isProblemTypeUri(candidate.value()) ? JsonErrorFields.firstStringProperty(obj, TITLE_FIELDS) : "";
-        return title.isEmpty() ? new ErrorType(candidate.value(), !FREE_TEXT_FIELDS.contains(candidate.field()))
-                : new ErrorType(title, false);
+    private static ErrorType withTitleForProblemTypes(Candidate candidate, JsonObject obj, ErrorFieldRoles roles) {
+        String title = isProblemTypeUri(candidate.value()) ? JsonErrorFields.firstStringProperty(obj, TITLE_FIELDS, roles) : "";
+        String type = roles.has("type", ErrorFieldRole.VARIABLE) ? "" : problemType(obj);
+        String code = "exception".equals(candidate.field()) ? additionalCode(obj, roles) : "";
+        return title.isEmpty() ? new ErrorType(candidate.value(), !FREE_TEXT_FIELDS.contains(candidate.field()), type, code)
+                : new ErrorType(title, false, type, code);
+    }
+
+    private static String additionalCode(JsonObject obj, ErrorFieldRoles roles) {
+        List<String> fields = List.of("errorCode", "code").stream()
+                .filter(field -> !roles.has(field, ErrorFieldRole.VARIABLE)).toList();
+        return ErrorFieldReader.firstPrimitive(obj, fields);
+    }
+
+    /** Some frameworks copy the request URL into type. Ignore occurrence paths and variable URL components. */
+    private static String problemType(JsonObject obj) {
+        return problemType(ErrorFieldReader.firstPrimitive(obj, List.of("type")),
+                ErrorFieldReader.firstPrimitive(obj, List.of("instance")), ErrorFieldReader.firstPrimitive(obj, List.of("title")));
+    }
+
+    /** Apply the same type URI checks to XML and JSON problem details. */
+    public static String problemType(String value, String instance, String title) {
+        if (!value.startsWith("https://") && !value.startsWith("http://") && !value.startsWith("urn:") && !value.startsWith("/")) {
+            return "";
+        }
+        try {
+            URI uri = URI.create(value);
+            if (value.equals(instance) || isOccurrencePath(uri, instance, title)) {
+                return "";
+            }
+            return uri.getRawQuery() == null && uri.getUserInfo() == null ? value : "";
+        } catch (IllegalArgumentException _) {
+            return "";
+        }
+    }
+
+    private static boolean isOccurrencePath(URI uri, String instance, String title) {
+        String path = uri.getRawPath();
+        if (path == null) {
+            return false;
+        }
+        return path.equals(instance) || uri.getPath().equals(instance)
+                || (title.endsWith("Exception") && path.matches(".*/-?\\d+/?"));
     }
 
     private static boolean isProblemTypeUri(String value) {

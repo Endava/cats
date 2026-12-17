@@ -1,16 +1,16 @@
 package com.endava.cats.report.error.template;
 
+import com.endava.cats.model.ErrorSignature;
+import com.endava.cats.report.error.mask.MessageParts;
 import com.endava.cats.report.error.mask.QuotedFragments;
 
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.stream.IntStream;
 
 /**
@@ -28,13 +28,14 @@ import java.util.stream.IntStream;
  * Calibrated on 13.9k RESTgym error responses: similarity {@code 0.8}.
  * <p>
  * Samples are only compared within their {@link ErrorSample#partitionKey() partition}. Mining runs in two passes so the
- * outcome depends as little as possible on the order errors were observed in: the first pass learns templates, the
- * second assigns every sample to the most specific final template that matches it.
+ * first learns from distinct signatures in canonical order, and the second assigns every sample to the most
+ * specific matching template, preserving the original test order.
  */
 public final class ErrorTemplateMiner {
     static final String WILDCARD = "<*>";
     static final double DEFAULT_SIMILARITY = 0.8;
     private static final int MAX_CHILDREN = 100;
+    private static final int MAX_WORD_LENGTH = 64;
     private static final String NO_PREFIX = "";
 
     private final double similarity;
@@ -57,10 +58,92 @@ public final class ErrorTemplateMiner {
 
     static List<ErrorTemplate> mine(List<ErrorSample> samples, double similarity) {
         ErrorTemplateMiner miner = new ErrorTemplateMiner(similarity);
-        List<TemplateCluster> learned = samples.stream().map(miner::learn).toList();
-        return IntStream.range(0, samples.size())
-                .mapToObj(index -> templateOf(samples.get(index), learned.get(index)))
-                .toList();
+        List<ErrorSample> resolved = resolveFields(resolveMentions(samples));
+        // Drain is greedy. Learn once per distinct observation in a canonical order, then restore test order.
+        Map<ErrorSample, TemplateCluster> learned = new HashMap<>();
+        resolved.stream().distinct().sorted(ErrorTemplateMiner::compareTokens)
+                .forEach(sample -> learned.put(sample, miner.learn(sample)));
+        return resolved.stream().map(sample -> templateOf(sample, learned.get(sample))).toList();
+    }
+
+    /**
+     * Generalizes a message of a test that changed several targets only when tests that changed one target already
+     * established the same field pattern. The messages are then deduplicated, so the same rule violated by different
+     * combinations of fields reads the same. Other samples are returned unchanged.
+     *
+     * @param samples the error samples, in observation order
+     * @return the samples, in the same order
+     */
+    public static List<ErrorSample> resolveMentions(List<ErrorSample> samples) {
+        FieldSupport<ErrorSample> support = support(samples);
+        return samples.stream().map(sample -> withMentionsResolved(sample, support)).toList();
+    }
+
+    private static int compareTokens(ErrorSample first, ErrorSample second) {
+        var left = first.signature().tokens();
+        var right = second.signature().tokens();
+        return IntStream.range(0, Math.min(left.size(), right.size())).map(index -> right.get(index).compareTo(left.get(index)))
+                .filter(order -> order != 0).findFirst().orElseGet(() -> Integer.compare(left.size(), right.size()));
+    }
+
+    private static List<ErrorSample> resolveFields(List<ErrorSample> samples) {
+        FieldSupport<ErrorSample> support = support(samples);
+        return samples.stream().map(sample -> resolve(sample, support)).toList();
+    }
+
+    private static FieldSupport<ErrorSample> support(List<ErrorSample> samples) {
+        var support = new FieldSupport<ErrorSample>();
+        samples.forEach(sample -> observe(support, sample));
+        return support;
+    }
+
+    private static void observe(FieldSupport<ErrorSample> support, ErrorSample sample) {
+        Optional.ofNullable(ErrorSample.evidence(sample.signature(), false))
+                .ifPresent(evidence -> support.observe(literal(sample), withSignature(sample, sample.signature().withFieldMasked()), evidence));
+    }
+
+    private static ErrorSample withMentionsResolved(ErrorSample sample, FieldSupport<ErrorSample> support) {
+        ErrorSignature signature = sample.signature();
+        if (signature.mentions().isEmpty()) {
+            return sample;
+        }
+        List<String> messages = MessageParts.of(signature.tokens()).stream().map(part -> messageText(sample, part, support)).toList();
+        List<String> tokens = MessageParts.join(messages, signature.tokens().size());
+        return tokens.equals(signature.tokens()) ? sample
+                : withSignature(sample, signature.withTokens(tokens));
+    }
+
+    private static String messageText(ErrorSample sample, MessageParts.Part part, FieldSupport<ErrorSample> support) {
+        List<String> tokens = sample.signature().tokens().subList(part.start(), part.end());
+        return sample.signature().mentions().stream().filter(mention -> mention.index() >= part.start() && mention.index() < part.end())
+                .findFirst().map(mention -> masked(tokens, mention.index() - part.start(), mention.replacement()))
+                .filter(text -> support.supports(asSingleMessage(sample, text)))
+                .orElseGet(() -> MessageParts.text(tokens));
+    }
+
+    // A single-target test with this one message would have produced exactly this pattern.
+    private static ErrorSample asSingleMessage(ErrorSample sample, String message) {
+        return withSignature(sample, sample.signature().withTokens(List.of(message.split(" "))));
+    }
+
+    private static String masked(List<String> tokens, int index, String replacement) {
+        var masked = new ArrayList<>(tokens);
+        masked.set(index, replacement);
+        return MessageParts.text(masked);
+    }
+
+    private static ErrorSample withSignature(ErrorSample sample, ErrorSignature signature) {
+        return new ErrorSample(sample.scope(), sample.statusCode(), signature);
+    }
+
+    private static ErrorSample literal(ErrorSample sample) {
+        return withSignature(sample, sample.signature().literal());
+    }
+
+    private static ErrorSample resolve(ErrorSample sample, FieldSupport<ErrorSample> support) {
+        ErrorSample literal = literal(sample);
+        ErrorSample resolved = support.resolve(literal);
+        return resolved.equals(literal) ? sample : resolved;
     }
 
     private static ErrorTemplate templateOf(ErrorSample sample, TemplateCluster learned) {
@@ -68,16 +151,18 @@ public final class ErrorTemplateMiner {
     }
 
     private static TemplateCluster mostSpecificMatch(ErrorSample sample, TemplateCluster learned) {
+        List<String> tokens = sample.signature().tokens();
         return learned.leaf().stream()
-                .filter(cluster -> cluster.matches(sample))
+                .filter(cluster -> cluster.matches(tokens))
                 .min(Comparator.comparingLong(TemplateCluster::wildcardCount).thenComparingInt(TemplateCluster::id))
                 .orElse(learned);
     }
 
     private TemplateCluster learn(ErrorSample sample) {
+        List<String> tokens = sample.signature().tokens();
         return searchLeaf(sample)
-                .flatMap(leaf -> bestMatch(leaf, sample))
-                .map(cluster -> cluster.absorb(sample))
+                .flatMap(leaf -> bestMatch(leaf, tokens))
+                .map(cluster -> cluster.absorb(tokens))
                 .orElseGet(() -> createCluster(sample));
     }
 
@@ -87,18 +172,14 @@ public final class ErrorTemplateMiner {
             return Optional.empty();
         }
         String prefix = firstToken(sample);
-        if (sample.signature().unpinnedPositions().contains(0)) {
-            return Optional.ofNullable(lengthNode.get(WILDCARD));
-        }
         return Optional.ofNullable(lengthNode.get(lengthNode.containsKey(prefix) ? prefix : WILDCARD));
     }
 
-    private Optional<TemplateCluster> bestMatch(List<TemplateCluster> leaf, ErrorSample sample) {
-        List<String> tokens = sample.signature().tokens();
+    private Optional<TemplateCluster> bestMatch(List<TemplateCluster> leaf, List<String> tokens) {
         long allowedDifferences = allowedDifferences(tokens.size());
         return leaf.stream()
-                .filter(cluster -> cluster.differences(sample) <= allowedDifferences)
-                .min(Comparator.<TemplateCluster>comparingLong(cluster -> cluster.differences(sample))
+                .filter(cluster -> cluster.differences(tokens) <= allowedDifferences)
+                .min(Comparator.<TemplateCluster>comparingLong(cluster -> cluster.differences(tokens))
                         .thenComparing(Comparator.comparingLong(TemplateCluster::wildcardCount).reversed())
                         .thenComparingInt(TemplateCluster::id));
     }
@@ -110,15 +191,12 @@ public final class ErrorTemplateMiner {
     private TemplateCluster createCluster(ErrorSample sample) {
         Map<String, List<TemplateCluster>> lengthNode = tree.computeIfAbsent(LengthNodeKey.of(sample), _ -> new LinkedHashMap<>());
         List<TemplateCluster> leaf = lengthNode.computeIfAbsent(insertionPrefix(lengthNode, sample), _ -> new ArrayList<>());
-        TemplateCluster cluster = new TemplateCluster(nextClusterId++, leaf, sample.signature().tokens(), sample.signature().unpinnedPositions());
+        TemplateCluster cluster = new TemplateCluster(nextClusterId++, leaf, sample.signature().tokens());
         leaf.add(cluster);
         return cluster;
     }
 
     private static String insertionPrefix(Map<String, List<TemplateCluster>> lengthNode, ErrorSample sample) {
-        if (sample.signature().unpinnedPositions().contains(0)) {
-            return WILDCARD;
-        }
         String first = firstToken(sample);
         if (first.isEmpty() || lengthNode.containsKey(first)) {
             return first;
@@ -136,9 +214,11 @@ public final class ErrorTemplateMiner {
         return token.chars().anyMatch(Character::isDigit);
     }
 
-    private record LengthNodeKey(String partition, int length) {
+    private record LengthNodeKey(String partition, int length, String unresolved) {
         static LengthNodeKey of(ErrorSample sample) {
-            return new LengthNodeKey(sample.partitionKey(), sample.signature().tokens().size());
+            var signature = sample.signature();
+            String unresolved = signature.field() == null ? "" : signature.field().name();
+            return new LengthNodeKey(sample.partitionKey(), signature.tokens().size(), unresolved);
         }
     }
 
@@ -149,14 +229,15 @@ public final class ErrorTemplateMiner {
     private static final class TemplateCluster {
         private final int id;
         private final List<TemplateCluster> leaf;
+        private final boolean protectWords;
         private List<String> tokens;
-        private final Set<Integer> unpinnedPositions;
 
-        private TemplateCluster(int id, List<TemplateCluster> leaf, List<String> tokens, Set<Integer> unpinnedPositions) {
+        private TemplateCluster(int id, List<TemplateCluster> leaf, List<String> tokens) {
             this.id = id;
             this.leaf = leaf;
+            // A terse diagnosis or a numeric rule has little room for a second, speculative variable.
+            this.protectWords = tokens.size() <= 2 || tokens.getLast().equals("NUM");
             this.tokens = tokens;
-            this.unpinnedPositions = new HashSet<>(unpinnedPositions);
         }
 
         int id() {
@@ -171,10 +252,8 @@ public final class ErrorTemplateMiner {
             return tokens;
         }
 
-        TemplateCluster absorb(ErrorSample sample) {
-            List<String> sampleTokens = sample.signature().tokens();
+        TemplateCluster absorb(List<String> sampleTokens) {
             tokens = IntStream.range(0, tokens.size()).mapToObj(index -> mergedToken(index, sampleTokens)).toList();
-            unpinnedPositions.retainAll(sample.signature().unpinnedPositions());
             return this;
         }
 
@@ -184,45 +263,24 @@ public final class ErrorTemplateMiner {
 
         /**
          * Counts the positions that differ, or returns {@link Long#MAX_VALUE} when a pinned token (a quoted code
-         * identifier that is not a mutated request field, see {@link QuotedFragments#isPinned(String)}) differs:
-         * such samples never share a template.
+         * identifier, see {@link QuotedFragments#isPinned(String)}) differs: such samples never share a template.
          */
-        long differences(ErrorSample sample) {
-            List<String> sampleTokens = sample.signature().tokens();
-            Set<Integer> sampleUnpinned = sample.signature().unpinnedPositions();
-            boolean pinConflict = IntStream.range(0, tokens.size())
-                    .anyMatch(index -> hasPinConflict(sampleTokens, sampleUnpinned, index));
-            if (pinConflict) {
-                return Long.MAX_VALUE;
-            }
+        long differences(List<String> sampleTokens) {
+            List<Integer> differing = IntStream.range(0, tokens.size())
+                    .filter(index -> isWildcard(index) || !tokens.get(index).equals(sampleTokens.get(index))).boxed().toList();
+            boolean pinConflict = differing.stream().anyMatch(index -> pinned(tokens.get(index)) || pinned(sampleTokens.get(index)));
+            return pinConflict ? Long.MAX_VALUE : differing.size();
+        }
+
+        private boolean pinned(String token) {
+            return token.startsWith("<FIELD>") || QuotedFragments.isPinned(token)
+                    || (protectWords && token.length() <= MAX_WORD_LENGTH && token.codePoints().allMatch(Character::isLetter));
+        }
+
+        boolean matches(List<String> sampleTokens) {
             return IntStream.range(0, tokens.size())
-                    .filter(index -> isWildcard(index) || !tokens.get(index).equals(sampleTokens.get(index)))
-                    .count();
-        }
-
-        private boolean hasPinConflict(List<String> sampleTokens, Set<Integer> sampleUnpinned, int index) {
-            boolean clusterPinned = isPinnedInCluster(index);
-            boolean samplePinned = isPinnedInSample(sampleTokens, sampleUnpinned, index);
-            if (isWildcard(index) || !tokens.get(index).equals(sampleTokens.get(index))) {
-                return clusterPinned || samplePinned;
-            }
-            return clusterPinned != samplePinned;
-        }
-
-        private boolean isPinnedInCluster(int index) {
-            return !unpinnedPositions.contains(index) && QuotedFragments.isPinned(tokens.get(index));
-        }
-
-        private static boolean isPinnedInSample(List<String> sampleTokens, Set<Integer> sampleUnpinned, int index) {
-            return !sampleUnpinned.contains(index) && QuotedFragments.isPinned(sampleTokens.get(index));
-        }
-
-        boolean matches(ErrorSample sample) {
-            List<String> sampleTokens = sample.signature().tokens();
-            Set<Integer> sampleUnpinned = sample.signature().unpinnedPositions();
-            return IntStream.range(0, tokens.size())
-                    .allMatch(index -> !hasPinConflict(sampleTokens, sampleUnpinned, index)
-                            && (isWildcard(index) || tokens.get(index).equals(sampleTokens.get(index))));
+                    .allMatch(index -> tokens.get(index).equals(sampleTokens.get(index))
+                            || (isWildcard(index) && !pinned(sampleTokens.get(index))));
         }
 
         long wildcardCount() {

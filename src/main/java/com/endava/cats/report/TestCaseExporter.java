@@ -27,6 +27,7 @@ import com.github.mustachejava.MustacheFactory;
 import com.google.gson.Gson;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
+import io.swagger.v3.oas.models.OpenAPI;
 import jakarta.inject.Inject;
 import lombok.Getter;
 import org.apache.commons.lang3.StringUtils;
@@ -53,6 +54,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -373,13 +375,7 @@ public abstract class TestCaseExporter {
         if (problems == null || problems.isEmpty()) {
             return;
         }
-        List<Problem> rankedProblems = problems.stream()
-                .filter(Objects::nonNull)
-                .sorted(Comparator.comparing(Problem::isError).reversed()
-                        .thenComparing(p -> p.kind() == ProblemKind.SERVER_ERROR, Comparator.reverseOrder())
-                        .thenComparing(Problem::testCount, Comparator.reverseOrder())
-                        .thenComparing(p -> Objects.toString(p.title(), "")))
-                .toList();
+        List<Problem> rankedProblems = problems.stream().filter(Objects::nonNull).toList();
         if (rankedProblems.isEmpty()) {
             return;
         }
@@ -549,6 +545,7 @@ public abstract class TestCaseExporter {
 
         List<String> persistedAddedOps = addedOperations.isEmpty() ? null : List.copyOf(addedOperations);
         addedOperations = List.of();
+        List<String> persistedContractOps = contractOperations(catsGlobalContext.getOpenAPI());
         return CatsTestReport.builder().testCases(sortedSummaries).errors(executionSummary.errors())
                 .success(executionSummary.success())
                 .reportedResults(executionSummary.reportedResults())
@@ -581,7 +578,20 @@ public abstract class TestCaseExporter {
                 .problems(problems)
                 .volatileFields(volatileFieldRegistry == null ? Map.of() : volatileFieldRegistry.volatileFieldsByOperation())
                 .addedOperations(persistedAddedOps)
+                .contractOperations(persistedContractOps.isEmpty() ? null : persistedContractOps)
                 .build();
+    }
+
+    static List<String> contractOperations(OpenAPI openAPI) {
+        if (openAPI == null || openAPI.getPaths() == null) {
+            return List.of();
+        }
+        return openAPI.getPaths().entrySet().stream()
+                .filter(entry -> entry.getValue() != null)
+                .flatMap(entry -> entry.getValue().readOperationsMap().keySet().stream()
+                        .map(method -> method.name().toUpperCase(Locale.ROOT) + " " + entry.getKey()))
+                .sorted()
+                .toList();
     }
 
     private List<SummaryReportContext.VolatileFieldEntry> volatileFieldEntries() {

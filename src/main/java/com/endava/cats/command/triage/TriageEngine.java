@@ -8,9 +8,11 @@ import com.endava.cats.model.Problem;
 import com.endava.cats.model.ProblemKind;
 import com.endava.cats.report.BaselineComparisonEngine;
 import com.endava.cats.report.BaselineFailureRegistry;
+import com.endava.cats.report.ComparisonUnits;
 import com.endava.cats.util.JsonUtils;
 import com.google.gson.JsonObject;
 import io.swagger.v3.oas.models.OpenAPI;
+import org.apache.commons.lang3.StringUtils;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -49,13 +51,14 @@ public final class TriageEngine {
         CatsTestReport summary = readProblems(reportFolder);
         List<TriageTestCase> tests = loadTestCases(reportFolder);
         ReportCompleteness.validate(summary, tests);
-        annotateBaselineMatches(tests);
+        annotateBaselineMatches(tests, openAPI);
         ReportScan scan = ReportScan.of(tests, openAPI, options.includeResponseFields(),
                 options.componentResponseRefs(), options.declaredComponentSchemas());
         RequestSchemaLookup schemaLookup = new RequestSchemaLookup(openAPI);
         List<ClusterClassifier.Candidate> candidates = analyze(tests.stream().filter(this::isTriaged).toList(), schemaLookup);
         SynthesizedRules rules = SynthesizedRules.of(candidates, new CorrelationRuleSynthesizer(schemaLookup));
-        OccurrenceTriage occurrenceTriage = new OccurrenceTriage(new ClusterClassifier(scan.context(rules, openAPI)), verifier());
+        OccurrenceTriage occurrenceTriage = new OccurrenceTriage(new ClusterClassifier(scan.context(rules, openAPI)), verifier(),
+                ComparisonUnits.keysByTestId(summary.getProblems()));
         List<TriageProblem> problems = triageProblems(summary.getProblems(), byTestId(candidates), occurrenceTriage);
         int occurrences = problems.stream().mapToInt(problem -> problem.occurrences().size()).sum();
         return new TriageReport(reportFolder.toString(), summary.getProblemKeyVersion(), tests.size(), scan.errorCount(), scan.warningCount(),
@@ -113,16 +116,13 @@ public final class TriageEngine {
         }
     }
 
-    private static void annotateBaselineMatches(List<TriageTestCase> tests) {
+    // One pass in execution order, like the run: a fuzzed test that ran before a seed failure is not attributed to it.
+    private static void annotateBaselineMatches(List<TriageTestCase> tests, OpenAPI openAPI) {
         BaselineFailureRegistry registry = new BaselineFailureRegistry();
         tests.stream()
                 .map(TriageTestCase::testCase)
-                .filter(BaselineFailureRegistry::isSeedTestCase)
-                .forEach(registry::recordOrAnnotate);
-        tests.stream()
-                .map(TriageTestCase::testCase)
-                .filter(testCase -> !testCase.hasSameErrorAsBaseline())
-                .forEach(registry::recordOrAnnotate);
+                .filter(testCase -> BaselineFailureRegistry.isSeedTestCase(testCase) || !testCase.hasSameErrorAsBaseline())
+                .forEach(testCase -> registry.recordOrAnnotate(testCase, openAPI));
     }
 
     private boolean isTriaged(TriageTestCase testCase) {
@@ -152,14 +152,25 @@ public final class TriageEngine {
     private static Optional<TriageProblem> triageProblem(Problem problem, Map<String, ClusterClassifier.Candidate> candidates,
                                                          OccurrenceTriage occurrenceTriage) {
         List<TriageOccurrence> occurrences = problem.occurrences().stream()
-                .map(occurrence -> occurrenceTriage.triage(occurrence, occurrence.testIds().stream().map(candidates::get).filter(Objects::nonNull).toList()))
+                .map(occurrence -> occurrenceTriage.triage(occurrence, triaged(occurrence, candidates)))
                 .flatMap(Optional::stream)
                 .toList();
         if (occurrences.isEmpty()) {
             return Optional.empty();
         }
-        return Optional.of(new TriageProblem(problem.id(), problem.kind(), problem.title(), problem.level(), problem.reasons(),
+        return Optional.of(new TriageProblem(problem.id(), problem.kind(), problem.title(), problem.level(), triagedReasons(problem, candidates),
                 occurrences.stream().mapToInt(TriageOccurrence::testCount).sum(), problem.errorTemplateId(), problem.errorTemplate(), occurrences));
+    }
+
+    private static List<ClusterClassifier.Candidate> triaged(Problem.Occurrence occurrence, Map<String, ClusterClassifier.Candidate> candidates) {
+        return occurrence.testIds().stream().map(candidates::get).filter(Objects::nonNull).toList();
+    }
+
+    // Warning tests left out by --includeWarnings must not contribute their reasons; the problem's order is kept.
+    private static List<String> triagedReasons(Problem problem, Map<String, ClusterClassifier.Candidate> candidates) {
+        Set<String> reasons = problem.occurrences().stream().flatMap(occurrence -> triaged(occurrence, candidates).stream())
+                .map(candidate -> StringUtils.defaultString(candidate.testCase().testCase().getResultReason())).collect(Collectors.toSet());
+        return Optional.ofNullable(problem.reasons()).orElse(List.of()).stream().filter(reasons::contains).toList();
     }
 
     private Optional<LiveClusterVerifier> verifier() {

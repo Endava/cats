@@ -6,6 +6,7 @@ import com.endava.cats.model.ProblemKind;
 import com.endava.cats.model.RunOutcome;
 import com.endava.cats.openapi.diff.SpecDiffModels.BreakingChange;
 import com.endava.cats.openapi.diff.SpecDiffModels.SpecDiffSummary;
+import com.endava.cats.report.problem.OccurrenceDelta;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import io.quarkus.test.junit.QuarkusTest;
@@ -72,5 +73,19 @@ class CatsRunJsonOutputTest {
         Assertions.assertThat(diffJson.get("base").getAsString()).isEqualTo("git:main:openapi.yml");
         Assertions.assertThat(diffJson.get("changedOperations").getAsInt()).isEqualTo(2);
         Assertions.assertThat(diffJson.getAsJsonArray("seedOnlyProducers").get(0).getAsString()).isEqualTo("/users");
+        Assertions.assertThat(JsonParser.parseString(withDiff.toJson()).getAsJsonObject().get("baselineComparison").isJsonNull()).isTrue();
+    }
+
+    @Test
+    void shouldIncludeTheBaselineComparisonWithItsGaps() {
+        OccurrenceDelta gap = new OccurrenceDelta(OccurrenceDelta.State.NOT_COMPARABLE, "p", ProblemKind.SERVER_ERROR, "error", "boom",
+                "GET /orders/{id}", "", List.of(500), 0, 1, null, List.of("HappyPath"), OccurrenceDelta.NotComparableReason.PRECONDITION_NOT_MET);
+        ComparisonResult comparison = new ComparisonResult("base", "current run", 1, false, List.of(), List.of(), List.of(), List.of(),
+                List.of(), List.of(gap), 0, null);
+        JsonObject json = JsonParser.parseString(CatsRunJsonOutput.from(0, null, "cats-report", List.of())
+                .withBaselineComparison(comparison).toJson()).getAsJsonObject().getAsJsonObject("baselineComparison");
+        Assertions.assertThat(json.get("regression").getAsBoolean()).isFalse();
+        Assertions.assertThat(json.getAsJsonArray("notComparable").get(0).getAsJsonObject().get("reason").getAsString())
+                .isEqualTo("PRECONDITION_NOT_MET");
     }
 }

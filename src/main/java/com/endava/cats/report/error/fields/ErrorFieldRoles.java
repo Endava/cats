@@ -1,6 +1,7 @@
 package com.endava.cats.report.error.fields;
 
 import java.util.Optional;
+import java.util.function.Predicate;
 
 /**
  * Tells which {@link ErrorFieldRole} a field of a JSON error body plays, from its name.
@@ -25,5 +26,15 @@ public interface ErrorFieldRoles {
      */
     default boolean has(String fieldName, ErrorFieldRole role) {
         return roleOf(fieldName).filter(role::equals).isPresent();
+    }
+
+    /**
+     * Returns a view that treats fields matching the predicate as {@link ErrorFieldRole#VARIABLE}.
+     *
+     * @param ignored predicate matching field names to ignore
+     * @return wrapped field roles
+     */
+    default ErrorFieldRoles withIgnoredFields(Predicate<String> ignored) {
+        return fieldName -> ignored.test(fieldName) ? Optional.of(ErrorFieldRole.VARIABLE) : roleOf(fieldName);
     }
 }

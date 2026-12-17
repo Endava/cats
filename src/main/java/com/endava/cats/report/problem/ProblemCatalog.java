@@ -3,9 +3,11 @@ package com.endava.cats.report.problem;
 import com.endava.cats.model.CatsTestCaseSummary;
 import com.endava.cats.model.Problem;
 import com.endava.cats.model.ProblemKind;
+import com.endava.cats.report.error.template.ErrorTemplate;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -76,7 +78,15 @@ public final class ProblemCatalog {
      */
     private record CrossLinks(Map<ProblemKey, Set<String>> messages, Map<ProblemKey, Set<String>> fuzzers) {
         static CrossLinks of(Map<ProblemKey, List<CatsTestCaseSummary>> groups) {
-            return new CrossLinks(attributes(groups, CatsTestCaseSummary::getErrorTemplateId), attributes(groups, CatsTestCaseSummary::getFuzzer));
+            Map<ProblemKey, Set<String>> messages = attributes(groups, CatsTestCaseSummary::getErrorTemplateId);
+            // Identical responses can have different display templates when only one test mutated the quoted field.
+            groups.forEach((key, tests) -> tests.stream().filter(test -> test.getErrorTemplateId() != null)
+                    .map(CrossLinks::originalMessage).flatMap(Optional::stream).forEach(messages.get(key)::add));
+            return new CrossLinks(messages, attributes(groups, CatsTestCaseSummary::getFuzzer));
+        }
+
+        private static Optional<String> originalMessage(CatsTestCaseSummary test) {
+            return test.getErrorSignature().map(signature -> test.getHttpResponseCode() + "|" + ErrorTemplate.textOf(signature));
         }
 
         List<String> of(ProblemKey key) {
@@ -100,7 +110,7 @@ public final class ProblemCatalog {
         private static Map<ProblemKey, Set<String>> attributes(Map<ProblemKey, List<CatsTestCaseSummary>> groups,
                                                                Function<CatsTestCaseSummary, String> attribute) {
             return groups.entrySet().stream().collect(Collectors.toMap(Map.Entry::getKey, entry -> entry.getValue().stream()
-                    .map(attribute).filter(StringUtils::isNotBlank).collect(Collectors.toSet())));
+                    .map(attribute).filter(StringUtils::isNotBlank).collect(Collectors.toCollection(HashSet::new))));
         }
     }
 

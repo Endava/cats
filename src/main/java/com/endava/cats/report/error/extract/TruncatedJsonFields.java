@@ -1,7 +1,16 @@
 package com.endava.cats.report.error.extract;
 
+import com.endava.cats.report.error.fields.ErrorEnvelope;
+import com.endava.cats.util.JsonUtils;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonToken;
 import org.apache.commons.text.StringEscapeUtils;
 
+import java.io.IOException;
+import java.io.StringReader;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.regex.Matcher;
@@ -18,6 +27,63 @@ public final class TruncatedJsonFields {
             "\"(?:trace|stackTrace|stack|exceptionTrace|stack_trace|backtrace)\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*+)");
 
     private TruncatedJsonFields() {
+    }
+
+    record Validation(JsonArray items, JsonObject fields) {
+    }
+
+    /** Keep complete validation entries with their sibling codes, never a partial item's nested context. */
+    static Validation validation(String body, int limit) {
+        var result = new Validation(new JsonArray(), new JsonObject());
+        try (JsonReader reader = new JsonReader(new StringReader(body))) {
+            reader.beginObject();
+            readValidation(reader, result, limit, true);
+        } catch (IOException | JsonParseException | IllegalStateException _) {
+            // A partial final item is expected. Never attach its input to an earlier message.
+        }
+        return result;
+    }
+
+    private static void readValidation(JsonReader reader, Validation result, int limit, boolean unwrapEnvelope) throws IOException {
+        boolean canUnwrap = unwrapEnvelope;
+        while (reader.hasNext() && result.fields().size() < limit) {
+            String name = reader.nextName();
+            JsonToken token = reader.peek();
+            if (canUnwrap && ErrorEnvelope.isEnvelopeField(name) && token == JsonToken.BEGIN_OBJECT) {
+                canUnwrap = false;
+                readEnvelope(reader, result, limit);
+            } else if (token == JsonToken.BEGIN_ARRAY && ("detail".equals(name) || "errors".equals(name))) {
+                readItems(reader, result.items(), limit);
+            } else if (token == JsonToken.STRING || token == JsonToken.NUMBER) {
+                addField(result.fields(), name, reader.nextString(), canUnwrap || !unwrapEnvelope);
+            } else {
+                reader.skipValue();
+            }
+        }
+    }
+
+    private static void readEnvelope(JsonReader reader, Validation result, int limit) throws IOException {
+        reader.beginObject();
+        readValidation(reader, result, limit, false);
+        reader.endObject();
+    }
+
+    private static void addField(JsonObject fields, String name, String value, boolean overwrite) {
+        if (overwrite || !fields.has(name)) {
+            fields.addProperty(name, value);
+        }
+    }
+
+    private static void readItems(JsonReader reader, JsonArray items, int limit) throws IOException {
+        reader.beginArray();
+        while (items.size() < limit && reader.peek() == JsonToken.BEGIN_OBJECT) {
+            JsonObject item = JsonUtils.JSON_STRICT_PARSER.fromJson(reader, JsonObject.class);
+            items.add(item);
+        }
+        while (reader.hasNext()) {
+            reader.skipValue();
+        }
+        reader.endArray();
     }
 
     /**

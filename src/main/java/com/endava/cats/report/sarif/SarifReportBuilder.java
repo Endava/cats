@@ -8,6 +8,7 @@ import com.endava.cats.model.Problem;
 import com.endava.cats.model.SecurityFindingType;
 import com.endava.cats.openapi.handler.index.SpecPosition;
 import com.endava.cats.openapi.handler.index.SpecPositionIndex;
+import com.endava.cats.report.problem.OccurrenceKey;
 import com.endava.cats.report.sarif.SarifModels.SarifArtifactLocation;
 import com.endava.cats.report.sarif.SarifModels.SarifDriver;
 import com.endava.cats.report.sarif.SarifModels.SarifLocation;
@@ -109,6 +110,28 @@ public final class SarifReportBuilder {
      * @return immutable {@link SarifLog}
      */
     public static SarifLog build(List<CatsTestCaseSummary> summaries, List<Problem> problems, SarifBuildContext context) {
+        return build(summaries, new SarifFindings(problems, Map.of()), context);
+    }
+
+    /**
+     * The problems of a run and the stable comparison key of each failing test, which identifies an alert across runs
+     * while the learned problem ids may change with the set of messages a run saw.
+     *
+     * @param problems        precomputed problems for this execution
+     * @param unitKeyByTestId the comparison unit key per test id
+     */
+    public record SarifFindings(List<Problem> problems, Map<String, OccurrenceKey> unitKeyByTestId) {
+    }
+
+    /**
+     * Builds a SARIF 2.1.0 log whose result fingerprints use the stable comparison unit keys.
+     *
+     * @param summaries executed test case summaries
+     * @param known     the problems and the comparison unit key per test id
+     * @param context   metadata and masking context
+     * @return immutable {@link SarifLog}
+     */
+    public static SarifLog build(List<CatsTestCaseSummary> summaries, SarifFindings known, SarifBuildContext context) {
         List<CatsTestCaseSummary> findings = Optional.ofNullable(summaries).orElse(List.of()).stream()
                 .filter(Objects::nonNull)
                 .filter(summary -> summary.getError() || summary.getWarning())
@@ -117,8 +140,7 @@ public final class SarifReportBuilder {
 
         String artifactUri = normalizeArtifactUri(context.contractLocation());
         SpecPositionIndex positionIndex = resolvePositionIndex(context.specPositionIndex(), context.contractLocation());
-        Map<String, String> problemIdByTestId = indexProblemIds(problems);
-        BuildState state = new BuildState(artifactUri, positionIndex, TextSanitizer.from(context.reportingArguments()), problemIdByTestId);
+        BuildState state = new BuildState(artifactUri, positionIndex, TextSanitizer.from(context.reportingArguments()), FindingIndex.of(known));
         List<SarifResult> results = findings.stream()
                 .map(summary -> toSarifResult(summary, state))
                 .toList();
@@ -164,14 +186,15 @@ public final class SarifReportBuilder {
 
         String method = normalizeMethod(summary.getHttpMethod());
         String path = StringUtils.defaultIfBlank(summary.getPath(), "/");
-        String problemId = resolveProblemId(summary, state.problemIdByTestId);
+        String problemId = resolveProblemId(summary, state.findings.problemIdByTestId());
         SarifLocation location = buildLocation(state.artifactUri, state.positionIndex, path, method);
 
         String level = summary.getError() ? "error" : "warning";
         String messageText = buildMessageText(ruleId, sanitizedReason, sanitizedDetails, summary.getScenario(), state.sanitizer);
+        Optional<OccurrenceKey> unitKey = resolveUnitKey(summary, state.findings);
         Map<String, String> fingerprints = Map.of("primaryLocationLineHash",
-                computeFingerprint(problemId, ruleId, method, path, summary.getResultReason()));
-        Map<String, Object> properties = buildResultProperties(summary, method, path, sanitizedReason, wfcFaults, problemId);
+                computeFingerprint(unitKey, summary, ruleId, method + "|" + path));
+        Map<String, Object> properties = buildResultProperties(summary, method, path, sanitizedReason, wfcFaults, problemId, unitKey);
 
         return new SarifResult(ruleId, level, new SarifMessage(messageText), List.of(location), fingerprints, properties);
     }
@@ -197,7 +220,7 @@ public final class SarifReportBuilder {
 
     private static Map<String, Object> buildResultProperties(CatsTestCaseSummary summary, String method, String path,
                                                              String sanitizedReason, Set<FaultCategoryId> wfcFaults,
-                                                             String problemId) {
+                                                             String problemId, Optional<OccurrenceKey> unitKey) {
         Map<String, Object> props = new LinkedHashMap<>();
         if (StringUtils.isNotBlank(summary.getId())) {
             props.put("testId", summary.getId());
@@ -212,6 +235,8 @@ public final class SarifReportBuilder {
         if (StringUtils.isNotBlank(problemId)) {
             props.put("problemId", problemId);
         }
+        unitKey.map(OccurrenceKey::problemId).filter(StringUtils::isNotBlank)
+                .ifPresent(key -> props.put("comparisonKey", key));
         if (StringUtils.isNotBlank(summary.getIdentity())) {
             props.put("identity", summary.getIdentity());
         }
@@ -233,11 +258,19 @@ public final class SarifReportBuilder {
         return StringUtils.isNotBlank(sanitizedScenario) ? sanitizedScenario : ruleId;
     }
 
-    static String computeFingerprint(String problemId, String ruleId, String method, String path, String reason) {
-        String key = StringUtils.isNotBlank(problemId)
-                ? "%s|%s|%s|%s".formatted(problemId, ruleId, method, path)
-                : "%s|%s|%s|%s".formatted(ruleId, method, path, StringUtils.defaultString(reason));
-        return sha256Hex(key);
+    static String computeFingerprint(Optional<OccurrenceKey> unitKey, CatsTestCaseSummary summary, String ruleId, String operation) {
+        return unitKey.map(key -> sha256Hex("unit:" + key.stableIdentity()))
+                .orElseGet(() -> sha256Hex("reason:%s|%s|%s".formatted(
+                        StringUtils.defaultString(summary.getResultReason()), ruleId, operation)));
+    }
+
+    // The learned problem id depends on which messages a run saw, so it never identifies an alert across runs.
+    private static Optional<OccurrenceKey> resolveUnitKey(CatsTestCaseSummary summary, FindingIndex findings) {
+        if (summary.getId() == null) {
+            return Optional.empty();
+        }
+        return Optional.ofNullable(findings.unitKeyByTestId().get(summary.getId()))
+                .or(() -> Optional.ofNullable(findings.unitKeyByTestId().get(summary.getKey())));
     }
 
     private static String sha256Hex(String value) {
@@ -438,15 +471,37 @@ public final class SarifReportBuilder {
         final String artifactUri;
         final SpecPositionIndex positionIndex;
         final TextSanitizer sanitizer;
-        final Map<String, String> problemIdByTestId;
+        final FindingIndex findings;
         final Map<String, RuleAccumulator> ruleAccumulators = new TreeMap<>();
 
         private BuildState(String artifactUri, SpecPositionIndex positionIndex,
-                           TextSanitizer sanitizer, Map<String, String> problemIdByTestId) {
+                           TextSanitizer sanitizer, FindingIndex findings) {
             this.artifactUri = artifactUri;
             this.positionIndex = positionIndex;
             this.sanitizer = sanitizer;
-            this.problemIdByTestId = problemIdByTestId;
+            this.findings = findings;
+        }
+    }
+
+    /** The display problem id and the stable comparison unit key of each failing test. */
+    private record FindingIndex(Map<String, String> problemIdByTestId, Map<String, OccurrenceKey> unitKeyByTestId) {
+        static FindingIndex of(SarifFindings known) {
+            return Optional.ofNullable(known).map(findings -> new FindingIndex(indexProblemIds(findings.problems()),
+                    indexUnitKeys(findings.unitKeyByTestId()))).orElse(new FindingIndex(Map.of(), Map.of()));
+        }
+
+        private static Map<String, OccurrenceKey> indexUnitKeys(Map<String, OccurrenceKey> keys) {
+            if (keys == null || keys.isEmpty()) {
+                return Map.of();
+            }
+            Map<String, OccurrenceKey> indexed = new HashMap<>(keys.size() * 2);
+            keys.forEach((testId, key) -> {
+                if (StringUtils.isNotBlank(testId) && key != null) {
+                    indexed.putIfAbsent(testId, key);
+                    indexed.putIfAbsent(testId.replace(" ", ""), key);
+                }
+            });
+            return Map.copyOf(indexed);
         }
     }
 

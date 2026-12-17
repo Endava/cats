@@ -10,6 +10,7 @@ import com.endava.cats.model.FindingConfidence;
 import com.endava.cats.model.Problem;
 import com.endava.cats.model.ProblemKind;
 import com.endava.cats.openapi.handler.index.SpecPositionIndex;
+import com.endava.cats.report.problem.OccurrenceKey;
 import com.endava.cats.report.sarif.SarifModels.SarifLog;
 import com.endava.cats.report.sarif.SarifModels.SarifResult;
 import com.endava.cats.report.sarif.SarifModels.SarifRule;
@@ -25,6 +26,7 @@ import picocli.CommandLine;
 import java.net.URI;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 @QuarkusTest
@@ -230,6 +232,43 @@ class SarifReportBuilderTest {
     }
 
     @Test
+    void shouldKeepSarifFingerprintsStableOnLibraryFrameLineShiftsWhileSeparatingDistinctMessages() {
+        String lib1 = "com.fasterxml.jackson.databind.ObjectMapper.readValue@ObjectMapper.java:3566";
+        String lib2 = "com.fasterxml.jackson.databind.ObjectMapper.readValue@ObjectMapper.java:3570";
+        CatsTestCaseSummary s1 = summary("Test 1", "HappyPath", "/pets", "POST", "error", 500, "Server error", "Crash", null, "p1");
+        CatsTestCaseSummary s2 = summary("Test 2", "HappyPath", "/pets", "POST", "error", 500, "Server error", "Crash", null, "p2");
+        CatsTestCaseSummary s3 = summary("Test 3", "HappyPath", "/pets", "POST", "error", 500, "Server error", "Crash", null, "p3");
+        Problem p1 = serverErrorProblem("p1", "Test 1", "IllegalArgumentException: Cannot deserialize LocalDate @ " + lib1, lib1);
+        Problem p2 = serverErrorProblem("p2", "Test 2", "IllegalArgumentException: Cannot deserialize LocalDate @ " + lib2, lib2);
+        Problem p3 = serverErrorProblem("p3", "Test 3", "IllegalArgumentException: Unexpected end-of-input @ " + lib1, lib1);
+
+        SarifBuildContext ctx = new SarifBuildContext("15.6.1", null, null, new ReportingArguments());
+        var r1 = sarifFor(s1, p1, ctx);
+        var r2 = sarifFor(s2, p2, ctx);
+        var r3 = sarifFor(s3, p3, ctx);
+
+        Assertions.assertThat(r1.partialFingerprints()).isEqualTo(r2.partialFingerprints());
+        Assertions.assertThat(r1.partialFingerprints()).isNotEqualTo(r3.partialFingerprints());
+    }
+
+    private static SarifResult sarifFor(CatsTestCaseSummary summary, Problem problem, SarifBuildContext ctx) {
+        Problem.Occurrence occurrence = problem.occurrences().getFirst();
+        Problem.MessageVariant variant = occurrence.messageVariants().getFirst();
+        OccurrenceKey key = OccurrenceKey.typed(problem, occurrence, variant)
+                .orElseGet(() -> OccurrenceKey.message(problem, occurrence, variant, variant.message()));
+        var findings = new SarifReportBuilder.SarifFindings(List.of(problem), Map.of(summary.getId(), key));
+        return SarifReportBuilder.build(List.of(summary), findings, ctx).runs().getFirst().results().getFirst();
+    }
+
+    private static Problem serverErrorProblem(String id, String testId, String message, String frame) {
+        var variant = new Problem.MessageVariant(message, "IllegalArgumentException", frame, List.of(testId), List.of("HappyPath"), "error", null);
+        return Problem.builder().id(id).kind(ProblemKind.SERVER_ERROR).title(message).level("error")
+                .reasons(List.of("Server error")).testCount(1)
+                .occurrences(List.of(new Problem.Occurrence("POST /pets", List.of(), List.of(testId), List.of(500), List.of("HappyPath"), List.of(variant))))
+                .build();
+    }
+
+    @Test
     void shouldProduceValidEmptySarifLogWhenNoErrorsOrWarningsExist() {
         CatsTestCaseSummary pass = summary("Test 1", "HappyPathFuzzer", "/pets", "GET", "success", 200,
                 Reason.ALL_GOOD.value(), "", null, null);
@@ -245,8 +284,10 @@ class SarifReportBuilderTest {
 
     @Test
     void shouldHandleNullInputsMessageFallbacksUriFormsAndShowSecrets() {
-        SarifLog emptyFromNull = SarifReportBuilder.build(null, null, new SarifBuildContext(null, null, null, null));
+        SarifLog emptyFromNull = SarifReportBuilder.build(null, (List<Problem>) null, new SarifBuildContext(null, null, null, null));
         Assertions.assertThat(emptyFromNull.runs().getFirst().results()).isEmpty();
+        Assertions.assertThat(SarifReportBuilder.build(null, (SarifReportBuilder.SarifFindings) null, new SarifBuildContext(null, null, null, null))
+                .runs().getFirst().results()).isEmpty();
 
         Assertions.assertThat(SarifReportBuilder.normalizeRuleId(null)).isEqualTo("UnknownFuzzer");
         Assertions.assertThat(SarifReportBuilder.normalizeRuleId("Fuzzer")).isEqualTo("Fuzzer");

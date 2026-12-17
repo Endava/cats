@@ -46,6 +46,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonSyntaxException;
+import com.endava.cats.logging.PrettyLevel;
 import com.endava.cats.logging.PrettyLogger;
 import io.quarkus.test.junit.QuarkusTest;
 import io.swagger.v3.core.util.Json31;
@@ -70,6 +71,7 @@ import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.helpers.MessageFormatter;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -156,6 +158,7 @@ class TestCaseListenerTest {
         Assertions.assertThat(testCaseListener.testCaseSummaryDetails).singleElement().satisfies(summary -> {
             Assertions.assertThat(summary.getError()).isTrue();
             Assertions.assertThat(summary.getFuzzer()).isEqualTo("BypassAuthentication");
+            Assertions.assertThat(summary.getRequestFingerprint()).hasSize(16);
         });
         Mockito.verify(executionStatisticsListener).increaseErrors("/items");
     }
@@ -675,8 +678,16 @@ class TestCaseListenerTest {
                         .allMatch(test -> test.getProblemId() != null);
                 return new ExecutionStatisticsListener().snapshot(true, "baseline");
             });
+            List<String> lines = new ArrayList<>();
+            ReflectionTestUtils.setField(testCaseListener, "logger", new PrettyLogger() {
+                @Override
+                protected void log(PrettyLevel level, String message, Object... params) {
+                    lines.add(ConsoleUtils.stripAnsi(MessageFormatter.arrayFormat(message, params).getMessage()));
+                }
+            });
             testCaseListener.endSession();
-            var comparison = (com.endava.cats.command.model.ComparisonResult) ReflectionTestUtils.getField(testCaseListener, "lastBaselineComparison");
+            var comparison = testCaseListener.getLastBaselineComparison();
+            Assertions.assertThat(lines).contains("Target findings  0 errors · 0 warnings");
             Mockito.verify(testReportsGenerator).writeSummary(Mockito.same(testCaseListener.testCaseSummaryDetails), Mockito.any(),
                     Mockito.argThat(problems -> problems.stream().allMatch(problem -> comparison.unchangedOccurrences().stream()
                             .anyMatch(delta -> delta.problemId().equals(problem.id())))));
@@ -2465,7 +2476,7 @@ class TestCaseListenerTest {
         ReflectionTestUtils.setField(testCaseListener, "executionSummaryProvider", provider);
         try {
             ReflectionTestUtils.invokeMethod(testCaseListener, "evaluateBaselineIfConfigured", List.of());
-            ReflectionTestUtils.invokeMethod(testCaseListener, "printBaselineComparisonIfConfigured");
+            ReflectionTestUtils.invokeMethod(testCaseListener, "printBaselineComparisonIfConfigured", new ExecutionStatisticsListener().snapshot(true, "baseline"));
             Assertions.assertThat(qgArgs.getBaselineRegressionDetected()).isFalse();
 
             ReflectionTestUtils.setField(qgArgs, "baseline", tempDir.resolve("missing.json").toFile());

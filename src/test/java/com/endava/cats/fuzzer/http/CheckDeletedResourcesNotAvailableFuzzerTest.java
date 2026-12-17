@@ -91,6 +91,7 @@ class CheckDeletedResourcesNotAvailableFuzzerTest {
         Assertions.assertThat(captor.getValue().getPath()).isEqualTo("/users/42");
         Assertions.assertThat(captor.getValue().isReplaceRefData()).isFalse();
         Assertions.assertThat(captor.getValue().isReplaceUrlParams()).isFalse();
+        Assertions.assertThat(captor.getValue().getExpectedResponseCode().allowedResponseCodes()).containsExactly("404", "405", "410");
     }
 
     @Test

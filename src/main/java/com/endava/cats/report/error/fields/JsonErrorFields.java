@@ -26,11 +26,22 @@ public final class JsonErrorFields {
      * @return the error type, or empty
      */
     public static String errorType(JsonObject obj) {
-        String errorType = firstStringProperty(obj, ERROR_TYPE_KEYS);
+        return errorType(obj, ErrorFieldRoleResolver.BY_NAME);
+    }
+
+    /**
+     * Reads the error type while skipping fields marked {@link ErrorFieldRole#VARIABLE}.
+     *
+     * @param obj   the error object
+     * @param roles the active field roles
+     * @return the error type, or empty
+     */
+    public static String errorType(JsonObject obj, ErrorFieldRoles roles) {
+        String errorType = firstStringProperty(obj, ERROR_TYPE_KEYS, roles);
         if (!isProblemTypeUri(errorType)) {
             return errorType;
         }
-        String title = firstStringProperty(obj, TITLE_KEYS);
+        String title = firstStringProperty(obj, TITLE_KEYS, roles);
         return title.isEmpty() ? errorType : title;
     }
 
@@ -47,16 +58,24 @@ public final class JsonErrorFields {
      * @return the trimmed value, or empty
      */
     public static String firstStringProperty(JsonObject obj, List<String> candidateKeys) {
-        return candidateKeys.stream().map(obj::get).map(JsonErrorFields::stringValue).flatMap(Optional::stream)
+        return firstStringProperty(obj, candidateKeys, ErrorFieldRoleResolver.BY_NAME);
+    }
+
+    static String firstStringProperty(JsonObject obj, List<String> candidateKeys, ErrorFieldRoles roles) {
+        return candidateKeys.stream()
+                .filter(key -> !roles.has(key, ErrorFieldRole.VARIABLE))
+                .map(obj::get)
+                .map(element -> stringValue(element, roles))
+                .flatMap(Optional::stream)
                 .findFirst().orElse("");
     }
 
-    private static Optional<String> stringValue(JsonElement element) {
+    private static Optional<String> stringValue(JsonElement element, ErrorFieldRoles roles) {
         if (element != null && element.isJsonPrimitive()) {
             return Optional.of(element.getAsString().trim()).filter(value -> !value.isEmpty());
         }
         if (element != null && element.isJsonObject()) {
-            return Optional.of(firstStringProperty(element.getAsJsonObject(), NESTED_KEYS)).filter(value -> !value.isEmpty());
+            return Optional.of(firstStringProperty(element.getAsJsonObject(), NESTED_KEYS, roles)).filter(value -> !value.isEmpty());
         }
         return Optional.empty();
     }

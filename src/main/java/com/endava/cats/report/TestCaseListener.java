@@ -9,7 +9,6 @@ import com.endava.cats.args.ReportingArguments;
 import com.endava.cats.context.CatsGlobalContext;
 import com.endava.cats.exception.CatsExecutionCancelledException;
 import com.endava.cats.exception.ExecutionCancellation;
-import com.endava.cats.exception.UnsupportedReportException;
 import com.endava.cats.execution.ExecutionStopController;
 import com.endava.cats.execution.ExecutionSummaryProvider;
 import com.endava.cats.fuzzer.api.Fuzzer;
@@ -633,7 +632,7 @@ public class TestCaseListener {
                 recordTargetAvailability(currentTestCase);
             }
             if (currentTestCase.isNotSkipped()) {
-                baselineFailureRegistry.recordOrAnnotate(currentTestCase);
+                baselineFailureRegistry.recordOrAnnotate(currentTestCase, globalContext.getOpenAPI());
                 ExecutionCancellation.writeReport(() -> testReportsGenerator.writeTestCase(currentTestCase));
                 keepSummary(currentTestCase);
             } else {
@@ -719,6 +718,7 @@ public class TestCaseListener {
 
     private void keepSummary(CatsTestCase testCase) {
         CatsTestCaseSummary summary = CatsTestCaseSummary.fromCatsTestCase(testCase);
+        summary.attachRequestFingerprint(RequestFingerprint.of(testCase));
         if (summary.getError() || summary.getWarning()) {
             summary.attachErrorSignature(errorSignatureOf(testCase, summary, summary.getRequestVocabulary()));
         }
@@ -935,7 +935,7 @@ public class TestCaseListener {
             }
             testReportsGenerator.writeSummary(testCaseSummaryDetails, executionSummary, problems);
             testReportsGenerator.printExecutionDetails(executionSummary, problems);
-            printBaselineComparisonIfConfigured();
+            printBaselineComparisonIfConfigured(executionSummary);
             if (!reportingArguments.isConsoleOutputSuppressed()) {
                 writeRecordedErrorsIfPresent();
             }
@@ -965,7 +965,9 @@ public class TestCaseListener {
         // Summary output uses clean tabular whitespace rather than a full-width banner.
     }
 
+    @Getter
     private ComparisonResult lastBaselineComparison;
+    private BaselineComparisonEngine.Reports lastBaselineReports;
     @Getter
     private boolean baselineUsageError;
     @Getter
@@ -983,6 +985,7 @@ public class TestCaseListener {
 
     private void evaluateBaselineIfConfigured(List<Problem> problems) {
         lastBaselineComparison = null;
+        lastBaselineReports = null;
         baselineUsageError = false;
         if (executionSummaryProvider == null || executionSummaryProvider.getQualityGateArguments() == null) {
             return;
@@ -993,12 +996,12 @@ public class TestCaseListener {
             return;
         }
         try {
-            lastBaselineComparison = BaselineComparisonEngine.compareWithCurrent(
-                    qg.getBaseline().toPath(), CatsTestReport.builder().problemKeyVersion(Problem.KEY_VERSION)
-                            .problems(problems).testCases(testCaseSummaryDetails)
-                            .addedOperations(addedOperations).build(), qg.isFailOnNewWarnings());
+            lastBaselineReports = new BaselineComparisonEngine.Reports(qg.getBaseline().toString(), "current run",
+                    BaselineComparisonEngine.loadReport(qg.getBaseline().toPath()), currentReport(problems, null));
+            lastBaselineComparison = BaselineComparisonEngine.compare(lastBaselineReports,
+                    new ComparisonPolicy(qg.isFailOnNewWarnings(), qg.isFailOnNewVariants()));
             qg.setBaselineRegressionDetected(lastBaselineComparison.regression());
-        } catch (IOException | UnsupportedReportException e) {
+        } catch (IOException | RuntimeException e) {
             reportBaselineUsageError(qg.getBaseline(), e);
             qg.setBaselineRegressionDetected(true);
         }
@@ -1009,11 +1012,23 @@ public class TestCaseListener {
         logger.fatal("Unable to load baseline report from {}: {}", baseline, failure.getMessage());
     }
 
-    private void printBaselineComparisonIfConfigured() {
+    // The console shares the coverage and target totals notes of cats compare, which need the final counts.
+    private void printBaselineComparisonIfConfigured(ExecutionSummary totals) {
         if (lastBaselineComparison != null && !reportingArguments.isConsoleOutputSuppressed() &&
                 executionSummaryProvider != null && executionSummaryProvider.getQualityGateArguments() != null) {
-            BaselineComparisonEngine.renderToConsole(logger, lastBaselineComparison);
+            BaselineComparisonEngine.renderToConsole(logger, lastBaselineComparison, new BaselineComparisonEngine.Reports(
+                    lastBaselineReports.baselineName(), lastBaselineReports.targetName(), lastBaselineReports.baseline(), currentReport(lastProblems, totals)));
         }
+    }
+
+    private CatsTestReport currentReport(List<Problem> problems, ExecutionSummary totals) {
+        List<String> contractOps = TestCaseExporter.contractOperations(globalContext.getOpenAPI());
+        CatsTestReport.CatsTestReportBuilder report = CatsTestReport.builder().problemKeyVersion(Problem.KEY_VERSION)
+                .problems(problems).testCases(testCaseSummaryDetails).addedOperations(addedOperations)
+                .contractOperations(contractOps.isEmpty() ? null : contractOps);
+        Optional.ofNullable(totals).ifPresent(summary -> report.errors(summary.errors()).warnings(summary.warnings())
+                .skippedFromReporting(summary.skippedFromReporting()));
+        return report.build();
     }
 
     private void writeRecordedErrorsIfPresent() {

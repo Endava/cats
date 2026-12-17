@@ -1,26 +1,46 @@
 package com.endava.cats.report.error.extract;
 
+import com.endava.cats.config.FingerprintingContext;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
 
 /**
- * Finds stack traces of the JVM, Node.js, .NET, Python, Go, Ruby and PHP in error text and picks the frame that
+ * Finds stack traces of the JVM, Node.js, .NET, Python, Go, Rust, Ruby, Elixir and PHP in error text and picks the frame that
  * identifies the crash site, normalized to {@code function@file:line}.
  * <p>
  * Frames of the language runtime are never picked. Library and framework frames are picked only when the trace holds
  * no application frame, which happens when the body is cut before the application frames. The syntaxes are tried in
- * table order and the first one that matches any frame wins; their patterns do not overlap.
+ * table order. Rust comes before Node since both use {@code at file:line:column}.
  */
 public final class StackFrameParser {
     private static final Pattern NEVER = Pattern.compile("[^\\s\\S]");
     private static final Pattern PARAGRAPH_BREAK = Pattern.compile("\\n\\s*\\n");
     private static final Pattern TRACEBACK_HEADER = Pattern.compile("(?i)traceback \\(most recent call last\\):?");
     private static final Pattern INDENTED_FRAME_LINE = Pattern.compile("(?m)^[ \\t]+at\\s");
+    private static final Pattern TRAILING_LINE = Pattern.compile(":\\d+$");
+    private static final Pattern BUNDLE_HASH = Pattern.compile(
+            "([.-])(?=[0-9a-fA-F]*\\d)[0-9a-fA-F]{8,}(?=(?:\\.(?:min|chunk|bundle|module|esm|cjs|umd|prod|dev))*\\.[mc]?[jt]sx?$)");
+    private static final List<FrameSyntax> EXTENSIONLESS_SYNTAXES = List.of(
+            FrameSyntax.JVM, FrameSyntax.DOTNET, FrameSyntax.NODE, FrameSyntax.PYTHON, FrameSyntax.GO, FrameSyntax.RUST);
+    private static final Map<String, FrameSyntax> SYNTAX_BY_EXTENSION = Map.ofEntries(
+            Map.entry(".java", FrameSyntax.JVM), Map.entry(".kt", FrameSyntax.JVM), Map.entry(".kts", FrameSyntax.JVM),
+            Map.entry(".scala", FrameSyntax.JVM), Map.entry(".groovy", FrameSyntax.JVM), Map.entry(".clj", FrameSyntax.JVM),
+            Map.entry(".cs", FrameSyntax.DOTNET), Map.entry(".fs", FrameSyntax.DOTNET), Map.entry(".vb", FrameSyntax.DOTNET),
+            Map.entry(".rs", FrameSyntax.RUST),
+            Map.entry(".js", FrameSyntax.NODE), Map.entry(".mjs", FrameSyntax.NODE), Map.entry(".cjs", FrameSyntax.NODE),
+            Map.entry(".ts", FrameSyntax.NODE), Map.entry(".tsx", FrameSyntax.NODE), Map.entry(".jsx", FrameSyntax.NODE),
+            Map.entry(".py", FrameSyntax.PYTHON), Map.entry(".pyx", FrameSyntax.PYTHON),
+            Map.entry(".go", FrameSyntax.GO),
+            Map.entry(".rb", FrameSyntax.RUBY),
+            Map.entry(".ex", FrameSyntax.ELIXIR), Map.entry(".exs", FrameSyntax.ELIXIR),
+            Map.entry(".php", FrameSyntax.PHP));
 
     private StackFrameParser() {
     }
@@ -49,13 +69,44 @@ public final class StackFrameParser {
     }
 
     /**
+     * Tells whether a rendered stack frame ({@code function@file:line}) belongs to a library, framework, or runtime
+     * rather than application code. Library-only frames must not drop the error message when building comparison keys.
+     *
+     * @param frame the rendered frame string
+     * @return {@code true} if the frame matches any known library or runtime pattern
+     */
+    public static boolean isLibraryFrame(String frame) {
+        if (StringUtils.isBlank(frame)) {
+            return false;
+        }
+        String location = TRAILING_LINE.matcher(frame.strip()).replaceFirst("");
+        String fileLocation = location.contains("@") ? location : "@" + location;
+        return syntaxesFor(location).stream()
+                .anyMatch(syntax -> syntax.origin(location) != Origin.APPLICATION
+                        || (!location.equals(fileLocation) && syntax.origin(fileLocation) != Origin.APPLICATION));
+    }
+
+    private static List<FrameSyntax> syntaxesFor(String location) {
+        String lower = location.toLowerCase(Locale.ROOT);
+        int dot = lower.lastIndexOf('.');
+        if (dot > lower.lastIndexOf('/') && dot > lower.lastIndexOf('\\')) {
+            FrameSyntax matched = SYNTAX_BY_EXTENSION.get(lower.substring(dot));
+            if (matched != null) {
+                return List.of(matched);
+            }
+        }
+        return EXTENSIONLESS_SYNTAXES;
+    }
+
+    /**
      * A stack trace found in a text.
      *
      * @param start the index of the first frame
      * @param end   the index after the last frame
      * @param frame the crash-site frame as {@code function@file:line}, or empty when all frames belong to the runtime
+     * @param reason inline panic reason when the message occurs inside the frame
      */
-    record StackTrace(int start, int end, String frame) {
+    record StackTrace(int start, int end, String frame, String reason) {
 
         /**
          * Returns the error message that goes with the trace: the first paragraph before it, or, for Python
@@ -65,6 +116,9 @@ public final class StackFrameParser {
          * @return the message, or empty
          */
         String message(String text) {
+            if (reason != null) {
+                return reason;
+            }
             String before = PARAGRAPH_BREAK.splitAsStream(INDENTED_FRAME_LINE.split(text.substring(0, start), 2)[0]).map(String::strip)
                     .filter(StringUtils::isNotEmpty).findFirst().orElse("");
             if (!before.isEmpty() && !TRACEBACK_HEADER.matcher(before).matches()) {
@@ -93,23 +147,39 @@ public final class StackFrameParser {
                 + "\\((?:(?<file>[\\w$.-]+\\.(?:java|kt|kts|scala|groovy|clj)):(?<line>\\d+)|Native Method|Unknown Source|<generated>)\\)",
                 "^(?:java|jdk|sun|com\\.sun)\\.",
                 "^(?:org\\.springframework|org\\.apache|org\\.hibernate|org\\.glassfish|org\\.jboss|org\\.eclipse|org\\.h2"
-                        + "|org\\.postgresql|org\\.mariadb|org\\.slf4j|com\\.fasterxml|com\\.google|com\\.zaxxer|com\\.mysql"
-                        + "|io\\.netty|io\\.quarkus|io\\.vertx|io\\.smallrye|io\\.undertow|io\\.micronaut|jakarta|javax"
-                        + "|reactor|kotlin|kotlinx|scala|akka|ch\\.qos|net\\.bytebuddy)\\.|\\$\\$|\\$Proxy",
+                        + "|org\\.postgresql|org\\.mariadb|org\\.slf4j|org\\.jooq|org\\.jdbi|org\\.mybatis|org\\.mongodb"
+                        + "|org\\.redisson|org\\.bouncycastle|com\\.fasterxml|com\\.google|com\\.zaxxer|com\\.mysql"
+                        + "|com\\.amazonaws|software\\.amazon|io\\.netty|io\\.quarkus|io\\.vertx|io\\.smallrye|io\\.undertow"
+                        + "|io\\.micronaut|io\\.ktor|io\\.javalin|io\\.helidon|io\\.dropwizard|io\\.grpc|io\\.lettuce"
+                        + "|io\\.jsonwebtoken|jakarta|javax|reactor|kotlin|kotlinx|scala|akka|zio|cats\\.effect|play\\.api"
+                        + "|ch\\.qos|net\\.bytebuddy)\\.|\\$\\$|\\$Proxy",
                 "(?m)^\\s*(?:Caused by:|root cause)", false),
         DOTNET("\\bat\\s+(?<fn>[\\w.`<>$+\\[\\],|]+)\\((?!Native Method\\)|Unknown Source\\))(?:[^():\\n]*\\s[^():\\n]*)?\\)"
                 + "(?:\\s+in\\s+(?<file>[^\\n]+?):line\\s+(?<line>\\d+))?",
-                "^System\\.", "^(?:Microsoft\\.|lambda_method)", null, false),
+                "^System\\.",
+                "^(?:Microsoft\\.|Newtonsoft\\.|Npgsql\\.|Dapper\\.|AutoMapper\\.|FluentValidation\\.|Polly\\.|Serilog\\."
+                        + "|Grpc\\.|FastEndpoints\\.|Swashbuckle\\.|MediatR\\.|MassTransit\\.|StackExchange\\.Redis\\.|lambda_method)",
+                null, false),
+        RUST("(?m)(?:^\\h*(?:thread '[^'\\r\\n]+' (?:\\(\\d+\\) )?)?panicked at (?:'(?<reason>[^\\r\\n]*?)',\\h+)?|^\\h*\\d+:\\h+(?<fn>\\S+)\\h*\\R\\h+at )"
+                + "(?<file>[^\\r\\n:',]+\\.rs):(?<line>\\d+)(?::\\d+)?:?\\h*",
+                "^(?:std::|core::|alloc::|__rust)|/rustc/",
+                "/\\.?cargo/registry/|/vendor/|^(?:tokio|actix|axum|hyper|tower|serde|sqlx|rocket|warp|poem|salvo|tonic"
+                        + "|reqwest|diesel|sea_orm|deadpool|redis|futures|async_trait)::", null, false),
         NODE("\\bat\\s+(?:async\\s+)?(?:new\\s+)?(?:(?<fn>[^\\s()]+)(?:\\s\\[as\\s[^\\]]+])?\\s\\()?"
                 + "(?<file>(?:file://)?(?=[^\\s()]*(?:[/\\\\]|\\.[A-Za-z]))[^\\s()]+?):(?<line>\\d+):\\d+\\)?",
                 "@(?:node:|internal/|<anonymous>|native\\b)", "node_modules", null, false),
         PYTHON("File \"(?<file>[^\"\\n]+)\",\\s+line (?<line>\\d+),\\s+in (?<fn>\\S+)",
                 "@<|/lib/python\\d[^/]*/(?!(?:site|dist)-packages/)", "(?:site|dist)-packages/|\\.pyx$", null, true),
-        GO("(?m)^(?<fn>\\S+)\\([^()\\n]*\\)\\n\\s+(?<file>\\S+\\.go):(?<line>\\d+)",
-                "^(?:runtime[./]|panic@|internal/)|/go/src/",
-                "/pkg/mod/|^(?:github\\.com|golang\\.org|gopkg\\.in|google\\.golang\\.org)/", "(?m)^panic\\(", false),
+        GO("(?m)^(?<fn>\\S+)\\([^()\\r\\n]*\\)\\R\\h+(?<file>\\S+\\.go):(?<line>\\d+)",
+                "^(?:runtime[./]|panic@|internal/)|/usr/local/go/src/|/go/src/(?:runtime|internal)/",
+                "/pkg/mod/|/vendor/|^(?:golang\\.org|gopkg\\.in|google\\.golang\\.org)/", "(?m)^panic\\(", false),
         RUBY("(?<file>(?:[\\w-]+ \\([\\w.]+\\) )?[^\\s\"'\\[\\]:]+\\.rb):(?<line>\\d+):in [`'](?<fn>[^'`\\n]+)'",
                 "@<internal:|/lib/ruby/\\d[^/]*/(?!gems/)", "\\) |/gems/", null, false),
+        ELIXIR("(?m)^\\h*\\([a-z][\\w-]*\\s+[\\w.+-]+\\)\\s+(?<file>[^\\s:]+\\.exs?):(?<line>\\d+):\\s+(?<fn>[^\\r\\n(]+)",
+                "^:|^(?:Enum|Kernel|List|Map|String|Stream|Task|GenServer|Agent|Process|Module|Code|IO|File|Application|Supervisor|Access|Keyword|MapSet|Tuple|Regex|Date|Time|DateTime|NaiveDateTime|URI|System)\\.",
+                "^(?:Phoenix|Plug|Ecto|Bandit|Cowboy|Telemetry|Jason|Poison|Absinthe|Oban|Finch|Mint|Req|Tesla|Broadway|Swoosh|Gettext"
+                        + "|Ash|LiveView|Postgrex|MyXQL|DBConnection|Redix|Hackney|HTTPoison|NimbleParsec)\\.",
+                null, false),
         PHP("#\\d+\\s+(?<file>[^\\s(]+\\.php)\\((?<line>\\d+)\\):\\s+(?<fn>[^\\s(]+)\\(", null, "/vendor/", null, false);
 
         private final Pattern frame;
@@ -131,8 +201,11 @@ public final class StackFrameParser {
             if (matches.isEmpty()) {
                 return Optional.empty();
             }
-            return Optional.of(new StackTrace(matches.getFirst().start(), matches.getLast().end(),
-                    crashSite(crashSection(text, matches)).map(Frame::render).orElse("")));
+            // Rust puts the reason between the panic header and the optional numbered backtrace.
+            MatchResult first = matches.getFirst();
+            int end = this == RUST && first.group("fn") == null ? first.end() : matches.getLast().end();
+            String site = crashSite(crashSection(text, matches)).map(Frame::render).orElse("");
+            return Optional.of(new StackTrace(first.start(), end, site, this == RUST ? first.group("reason") : null));
         }
 
         /**
@@ -152,16 +225,21 @@ public final class StackFrameParser {
         }
 
         private Frame toFrame(MatchResult match) {
-            String function = StringUtils.defaultString(match.group("fn"));
-            String file = StringUtils.defaultString(match.group("file"));
+            String function = StringUtils.defaultString(match.group("fn")).stripTrailing();
+            String file = normalizeFile(StringUtils.defaultString(match.group("file")));
             return new Frame(function, file, StringUtils.defaultString(match.group("line")), origin(function + "@" + file));
+        }
+
+        private String normalizeFile(String file) {
+            return this == NODE ? BUNDLE_HASH.matcher(file).replaceAll("$1HASH") : file;
         }
 
         private Origin origin(String location) {
             if (runtime.matcher(location).find()) {
                 return Origin.RUNTIME;
             }
-            return library.matcher(location).find() ? Origin.LIBRARY : Origin.APPLICATION;
+            return library.matcher(location).find() || FingerprintingContext.current().isLibraryFrame(location)
+                    ? Origin.LIBRARY : Origin.APPLICATION;
         }
     }
 }

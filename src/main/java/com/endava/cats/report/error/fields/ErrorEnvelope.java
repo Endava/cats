@@ -32,7 +32,12 @@ public final class ErrorEnvelope {
     }
 
     private static boolean isEnvelope(String field, JsonElement value) {
-        return value.isJsonObject() && ENVELOPE_FIELDS.contains(field.toLowerCase(Locale.ROOT));
+        return value.isJsonObject() && isEnvelopeField(field);
+    }
+
+    /** Streaming recovery uses the same envelope names when the full object is unavailable. */
+    public static boolean isEnvelopeField(String field) {
+        return ENVELOPE_FIELDS.contains(field.toLowerCase(Locale.ROOT));
     }
 
     private static JsonObject flatten(JsonObject body, Map.Entry<String, JsonElement> envelope) {

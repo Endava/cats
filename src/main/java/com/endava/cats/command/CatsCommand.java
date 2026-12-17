@@ -20,6 +20,8 @@ import com.endava.cats.auth.wfc.WfcAuthProvider;
 import com.endava.cats.command.model.CatsRunJsonOutput;
 import com.endava.cats.command.model.CommandContext;
 import com.endava.cats.command.model.ConfigOptions;
+import com.endava.cats.config.FingerprintingConfig;
+import com.endava.cats.config.FingerprintingContext;
 import com.endava.cats.context.CatsGlobalContext;
 import com.endava.cats.exception.CatsException;
 import com.endava.cats.exception.CatsExecutionCancelledException;
@@ -386,7 +388,7 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
         boolean fuzzingCompleted = false;
         boolean parameterError = false;
         Future<VersionChecker.CheckResult> newVersion = null;
-        try {
+        try (var _ = FingerprintingContext.useIfPresent(configOptions != null ? configOptions.getProjectConfig() : null)) {
             reportingArguments.processLogData();
             testCaseListener.startSession();
             newVersion = this.checkForNewVersion();
@@ -475,7 +477,8 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
             return;
         }
         CatsRunJsonOutput jsonOutput = CatsRunJsonOutput.from(
-                getExitCode(), executionSummary, testCaseListener.getReportingPath(), testCaseListener.getLastProblems(), lastSpecDiffSummary);
+                getExitCode(), executionSummary, testCaseListener.getReportingPath(), testCaseListener.getLastProblems(), lastSpecDiffSummary)
+                .withBaselineComparison(testCaseListener.getLastBaselineComparison());
         PrettyLoggerFactory.getConsoleLogger().noFormat(jsonOutput.toJson());
     }
 
@@ -912,6 +915,10 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
         logger.config("Environment file: {}", AnsiUtils.blue(authArguments.getEnvironmentFileStatus()));
         if (configOptions != null && configOptions.getResolvedConfigFile() != null) {
             logger.config("Config file: {}", AnsiUtils.blue(configOptions.getResolvedConfigFile()));
+        }
+        FingerprintingConfig fingerprinting = FingerprintingContext.current();
+        if (!fingerprinting.isEmpty()) {
+            logger.config("Fingerprinting rules: {}", AnsiUtils.blue(fingerprinting));
         }
         if (wfcAuthProvider.isEnabled()) {
             logger.config("WFC Auth file: {}", AnsiUtils.blue(authArguments.getWfcAuthFile()));

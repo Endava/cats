@@ -28,6 +28,7 @@ import java.util.List;
 import static com.endava.cats.report.ComparisonFixtures.occurrence;
 import static com.endava.cats.report.ComparisonFixtures.problem;
 import static com.endava.cats.report.ComparisonFixtures.report;
+import static com.endava.cats.report.ComparisonFixtures.typed;
 
 @QuarkusTest
 class CompareCommandTest {
@@ -39,7 +40,7 @@ class CompareCommandTest {
         Problem a = problem("a", ProblemKind.STATUS_CODE, 2);
         Problem b = problem("b", ProblemKind.STATUS_CODE, 1);
         Problem c = problem("c", ProblemKind.ACCEPTED_REQUEST, 1).toBuilder()
-                .occurrences(List.of(occurrence("POST /orders", 1, List.of(new Problem.FieldCount("body.note", 1))))).build();
+                .occurrences(List.of(occurrence("POST /orders", 1, List.of(new Problem.FieldCount("body.note", 1, List.of("Test 0")))))).build();
         Problem d = problem("d", ProblemKind.SERVER_ERROR, 1).toBuilder().occurrences(List.of(new Problem.Occurrence(
                 "GET /orders", List.of(), List.of("Test 4"), List.of(500), List.of("Absent")))).build();
         CompareCommand command = command(report(a, b), report(problem("a", ProblemKind.STATUS_CODE, 4), c, d));
@@ -65,14 +66,15 @@ class CompareCommandTest {
                         "    baseline 2 tests · target 4 tests",
                         "  ? [ERROR] GET /orders  d",
                         "    baseline not observed · target 1 test",
-                        "    Coverage: no saved baseline results for Absent.",
+                        "    Coverage: the baseline did not test this operation.",
+                        "Why not comparable: 1 operation not run.",
                         "✖ New regressions detected.");
     }
 
     @Test
     void shouldOutputExactlyOneJsonResultWithTheApprovedFields() throws Exception {
-        CompareCommand command = command(report(problem("a", ProblemKind.SERVER_ERROR, 2)),
-                report(problem("b", ProblemKind.SERVER_ERROR, 3).toBuilder().errorTemplate("Cluster <*> cannot be found.").build()));
+        CompareCommand command = command(report(typed("a", "boom", "", "Svc.run@Svc.java:10")),
+                report(typed("b", "boom", "", "Svc.run@Svc.java:12")));
         PrettyLogger logger = Mockito.mock(PrettyLogger.class);
         ReflectionTestUtils.setField(command, "logger", logger);
         command.json = true;
@@ -82,13 +84,15 @@ class CompareCommandTest {
         Mockito.verifyNoMoreInteractions(logger);
         JsonObject json = JsonParser.parseString(output.getValue()).getAsJsonObject();
         Assertions.assertThat(json.keySet()).containsExactlyInAnyOrder("baseline", "target", "problemKeyVersion", "regression",
-                "newOccurrences", "fixedOccurrences", "unchangedOccurrences", "notComparable", "matchedByPattern");
+                "newOccurrences", "newVariants", "escalatedOccurrences", "fixedOccurrences", "unchangedOccurrences", "notComparable", "matchedByPattern", "policy");
+        Assertions.assertThat(json.getAsJsonObject("policy").keySet()).containsExactlyInAnyOrder("failOnNewWarnings", "failOnNewVariants");
         Assertions.assertThat(json.get("regression").getAsBoolean()).isFalse();
         Assertions.assertThat(json.get("problemKeyVersion").getAsInt()).isEqualTo(Problem.KEY_VERSION);
         Assertions.assertThat(json.get("matchedByPattern").getAsInt()).isEqualTo(1);
         JsonObject delta = json.getAsJsonArray("unchangedOccurrences").get(0).getAsJsonObject();
         Assertions.assertThat(delta.keySet()).containsExactlyInAnyOrder("state", "problemId", "kind", "level", "title", "operation", "field",
-                "statuses", "baselineTests", "targetTests", "matchedBy");
+                "statuses", "baselineTests", "targetTests", "matchedBy", "fuzzers", "reason", "key");
+        Assertions.assertThat(delta.get("key").getAsString()).startsWith("SERVER_ERROR|[500]|").contains("frame:Svc.run@Svc.java:");
         Assertions.assertThat(delta.get("matchedBy").getAsString()).isEqualTo("PATTERN");
         Assertions.assertThat(command.getExitCode()).isZero();
     }
@@ -119,6 +123,19 @@ class CompareCommandTest {
         warnings.failOnNewWarnings = true;
         warnings.run();
         Assertions.assertThat(warnings.getExitCode()).isEqualTo(1);
+    }
+
+    @Test
+    void shouldFailOnNewVariantsOnlyWhenRequested() throws Exception {
+        CompareCommand command = command(report(typed("a", "Unclosed group", "PatternSyntaxException", "Svc.run@Svc.java:10")),
+                report(typed("a", "Unclosed group", "PatternSyntaxException", "Svc.run@Svc.java:10"),
+                        typed("b", "Dangling meta character", "PatternSyntaxException", "Svc.run@Svc.java:10")));
+        command.run();
+        Assertions.assertThat(command.getExitCode()).isZero();
+        Assertions.assertThat(command.getLastResult().newVariants()).hasSize(1);
+        command.failOnNewVariants = true;
+        command.run();
+        Assertions.assertThat(command.getExitCode()).isEqualTo(1);
     }
 
     @Test

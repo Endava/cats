@@ -1,14 +1,23 @@
 package com.endava.cats.model;
 
 import com.endava.cats.util.JsonUtils;
+import com.endava.cats.util.XmlUtils;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParseException;
 import org.apache.commons.lang3.StringUtils;
 
+import javax.xml.stream.XMLStreamConstants;
+import javax.xml.stream.XMLStreamException;
+import javax.xml.stream.XMLStreamReader;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.List;
+import java.util.Locale;
+import java.util.MissingResourceException;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Pattern;
@@ -21,20 +30,25 @@ import java.util.stream.Stream;
  * echoed back in error responses, which generic log parsers can only guess at.
  *
  * @param fieldNames        JSON keys (at any depth), query parameter and form field names
- * @param values            primitive JSON, query parameter, form field and path parameter values that are long enough to
+ * @param values            primitive JSON, query, form, path and targeted header values that are long enough to
  *                          identify reflected input
+ * @param singleMutation    whether exactly one explicit request target was changed
  * @param mutatedFieldNames field/parameter names explicitly targeted by the fuzzer, used to prioritize masking over
  *                          incidental payload keys
  */
-public record RequestVocabulary(Set<String> fieldNames, Set<String> values, Set<String> mutatedFieldNames) {
+public record RequestVocabulary(Set<String> fieldNames, Set<String> values, Set<String> mutatedFieldNames, boolean singleMutation) {
     public static final RequestVocabulary EMPTY = new RequestVocabulary(Set.of(), Set.of(), Set.of());
     private static final int MAX_ENTRIES = 64;
     private static final int MAX_DEPTH = 16;
     private static final int MIN_VALUE_LENGTH = 3;
-    private static final int MAX_VALUE_LENGTH = 200;
+    private static final int MAX_VALUE_LENGTH = 4096;
     private static final Set<String> NON_IDENTIFYING_VALUES = Set.of("true", "false", "null");
     private static final Pattern FORM_BODY = Pattern.compile("[\\w.\\[\\]%-]+=[^&\\s]*(?:&[\\w.\\[\\]%-]+=[^&\\s]*)*+");
     private static final Pattern MUTATED_TARGET_PREFIX = Pattern.compile("^(?:body|query|path|header)\\.");
+
+    public RequestVocabulary(Set<String> fieldNames, Set<String> values, Set<String> mutations) {
+        this(fieldNames, values, mutations, mutations.size() == 1);
+    }
 
     public RequestVocabulary(Set<String> fieldNames, Set<String> values) {
         this(fieldNames, values, Set.of());
@@ -63,20 +77,38 @@ public record RequestVocabulary(Set<String> fieldNames, Set<String> values, Set<
      * @return the request vocabulary
      */
     public static RequestVocabulary from(String payload, String url, String contractPath, Collection<String> mutatedFields) {
-        return fromPayload(payload, url, contractPath, parseJson(payload), extractMutatedFieldNames(mutatedFields));
-    }
-
-    private static RequestVocabulary fromPayload(String payload, String url, String contractPath,
-                                                 JsonElement root, Set<String> mutatedNames) {
+        JsonElement root = parseJson(payload);
+        Set<String> mutatedNames = extractMutatedFieldNames(mutatedFields);
         String form = formPayload(payload, root);
-        Set<String> names = Stream.of(names(root, 0), queryParts(url, 0), formParts(form, 0), mutatedNames.stream())
+        XmlEntries xml = xmlPayload(payload, root, form);
+        Set<String> names = Stream.of(mutatedNames.stream(), queryParts(url, 0), names(root, 0), formParts(form, 0), xml.names().stream())
                 .flatMap(Function.identity())
                 .filter(StringUtils::isNotBlank).limit(MAX_ENTRIES).collect(Collectors.toUnmodifiableSet());
-        Set<String> values = Stream.of(values(root, 0), queryParts(url, 1), formParts(form, 1), pathParameterValues(url, contractPath))
+        Set<String> values = Stream.of(mutatedValues(root, mutatedNames, 0), pathParameterValues(url, contractPath), queryParts(url, 1),
+                        values(root, 0), formParts(form, 1), xml.values().stream())
                 .flatMap(Function.identity())
                 .filter(RequestVocabulary::isIdentifyingValue)
                 .limit(MAX_ENTRIES).collect(Collectors.toUnmodifiableSet());
-        return new RequestVocabulary(names, values, mutatedNames);
+        return new RequestVocabulary(names, values, mutatedNames, mutatedFields != null && mutatedFields.size() == 1);
+    }
+
+    /** Only targeted headers can contribute values. The vocabulary is transient, never part of a report. */
+    public static RequestVocabulary fromRequest(CatsRequest request, String path, Collection<String> targets) {
+        RequestVocabulary base = from(request.getPayload(), request.getUrl(), path, targets);
+        if (request.getHeaders() == null || targets == null) {
+            return base;
+        }
+        var names = targets.stream().filter(Objects::nonNull).filter(label -> label.startsWith("header."))
+                .map(label -> label.substring("header.".length()).toLowerCase(Locale.ROOT)).collect(Collectors.toSet());
+        if (names.isEmpty()) {
+            return base;
+        }
+        Stream<String> headers = request.getHeaders().stream().filter(Objects::nonNull)
+                .filter(header -> header.getKey() != null && names.contains(header.getKey().toLowerCase(Locale.ROOT)))
+                .map(header -> header.getValue()).filter(Objects::nonNull).map(Object::toString)
+                .filter(RequestVocabulary::isIdentifyingValue);
+        var combined = Stream.concat(headers, base.values.stream().sorted()).limit(MAX_ENTRIES).collect(Collectors.toUnmodifiableSet());
+        return new RequestVocabulary(base.fieldNames, combined, base.mutatedFieldNames, base.singleMutation);
     }
 
     private static Set<String> extractMutatedFieldNames(Collection<String> mutatedFields) {
@@ -106,13 +138,42 @@ public record RequestVocabulary(Set<String> fieldNames, Set<String> values, Set<
     private static Stream<String> pathParameterValues(String url, String contractPath) {
         String[] templateSegments = StringUtils.split(StringUtils.defaultString(contractPath), '/');
         String[] urlSegments = StringUtils.split(urlPath(url), '/');
-        int offset = urlSegments.length - templateSegments.length;
-        if (offset < 0 || !StringUtils.contains(contractPath, '{')) {
+        if (!StringUtils.contains(contractPath, '{')) {
             return Stream.empty();
         }
-        return IntStream.range(0, templateSegments.length)
+        int offset = pathOffset(templateSegments, urlSegments, StringUtils.contains(url, '?'));
+        if (offset < 0) {
+            return Stream.empty();
+        }
+        return IntStream.range(0, Math.min(templateSegments.length, urlSegments.length - offset))
                 .filter(index -> templateSegments[index].startsWith("{"))
-                .mapToObj(index -> decodeQuietly(urlSegments[offset + index]));
+                .mapToObj(index -> urlSegments[offset + index])
+                .flatMap(RequestVocabulary::pathValues);
+    }
+
+    // Routers may strip matrix parameters. Split before decoding so an encoded semicolon stays part of the value.
+    private static Stream<String> pathValues(String segment) {
+        String full = decodeQuietly(segment);
+        int separator = segment.indexOf(';');
+        return separator > 0 ? Stream.of(full, decodeQuietly(segment.substring(0, separator)).strip()) : Stream.of(full);
+    }
+
+    // A literal '?' in a fuzzed segment can truncate the path. Only trust a matching static prefix.
+    private static int pathOffset(String[] template, String[] path, boolean hasQuery) {
+        int offset = path.length - template.length;
+        if (offset >= 0 && matchesPath(template, path, offset)) {
+            return offset;
+        }
+        if (!hasQuery || template[0].startsWith("{")) {
+            return -1;
+        }
+        return IntStream.range(Math.max(0, offset + 1), path.length)
+                .filter(i -> matchesPath(template, path, i)).findFirst().orElse(-1);
+    }
+
+    private static boolean matchesPath(String[] template, String[] path, int offset) {
+        return IntStream.range(0, path.length - offset)
+                .allMatch(i -> template[i].startsWith("{") || template[i].equals(path[offset + i]));
     }
 
     private static String urlPath(String url) {
@@ -151,6 +212,18 @@ public record RequestVocabulary(Set<String> fieldNames, Set<String> values, Set<
         return children(element).flatMap(child -> values(child, depth + 1));
     }
 
+    // Wide payloads must not push the values a fuzzer changed past the entry cap.
+    private static Stream<String> mutatedValues(JsonElement element, Set<String> mutatedNames, int depth) {
+        if (element == null || mutatedNames.isEmpty() || depth > MAX_DEPTH) {
+            return Stream.empty();
+        }
+        if (element.isJsonObject()) {
+            return element.getAsJsonObject().asMap().entrySet().stream().flatMap(entry -> mutatedNames.contains(entry.getKey())
+                    ? values(entry.getValue(), depth + 1) : mutatedValues(entry.getValue(), mutatedNames, depth + 1));
+        }
+        return children(element).flatMap(child -> mutatedValues(child, mutatedNames, depth + 1));
+    }
+
     private static Stream<JsonElement> children(JsonElement element) {
         if (element.isJsonObject()) {
             return element.getAsJsonObject().asMap().values().stream();
@@ -186,8 +259,54 @@ public record RequestVocabulary(Set<String> fieldNames, Set<String> values, Set<
         }
     }
 
+    private record XmlEntries(List<String> names, List<String> values) {
+        static final XmlEntries EMPTY = new XmlEntries(List.of(), List.of());
+    }
+
+    private static XmlEntries xmlPayload(String payload, JsonElement root, String form) {
+        if (root != null || !form.isEmpty() || !XmlUtils.isParsableXml(payload)) {
+            return XmlEntries.EMPTY;
+        }
+        try {
+            XMLStreamReader reader = XmlUtils.safeReader(payload);
+            try {
+                return readXmlEntries(reader);
+            } finally {
+                reader.close();
+            }
+        } catch (XMLStreamException | IllegalArgumentException | MissingResourceException _) {
+            return XmlEntries.EMPTY;
+        }
+    }
+
+    private static XmlEntries readXmlEntries(XMLStreamReader reader) throws XMLStreamException {
+        List<String> names = new ArrayList<>();
+        List<String> values = new ArrayList<>();
+        StringBuilder text = new StringBuilder();
+        while (reader.hasNext() && names.size() < MAX_ENTRIES && values.size() < MAX_ENTRIES) {
+            switch (reader.next()) {
+                case XMLStreamConstants.START_ELEMENT -> {
+                    names.add(reader.getLocalName());
+                    text.setLength(0);
+                }
+                case XMLStreamConstants.CHARACTERS, XMLStreamConstants.CDATA -> text.append(reader.getText());
+                case XMLStreamConstants.END_ELEMENT -> addValue(values, text);
+                default -> { /* Ignore comments and processing instructions. */ }
+            }
+        }
+        return new XmlEntries(List.copyOf(names), List.copyOf(values));
+    }
+
+    private static void addValue(List<String> values, StringBuilder text) {
+        String value = text.toString().strip();
+        if (!value.isEmpty()) {
+            values.add(value);
+        }
+        text.setLength(0);
+    }
+
     private static boolean isIdentifyingValue(String value) {
-        int length = StringUtils.strip(value).length();
-        return length >= MIN_VALUE_LENGTH && length <= MAX_VALUE_LENGTH && !NON_IDENTIFYING_VALUES.contains(value);
+        return value.length() <= MAX_VALUE_LENGTH && value.strip().length() >= MIN_VALUE_LENGTH
+                && !NON_IDENTIFYING_VALUES.contains(value.strip());
     }
 }

@@ -29,7 +29,11 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.function.Predicate;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Loads, validates against {@code cats-config.schema.json}, and normalizes a {@code cats.yml} / {@code cats.yaml} file
@@ -63,6 +67,8 @@ public final class CatsProjectConfigLoader {
             "urlParam", "urlParams");
 
     private static final Set<String> RESTRICTED_AUTO_DISCOVERY_OPTIONS = Set.of("authrefreshscript", "ars");
+    private static final int MAX_MASK_PATTERN_LENGTH = 500;
+    private static final int MAX_MASK_RULES = 100;
 
     private CatsProjectConfigLoader() {
     }
@@ -89,7 +95,8 @@ public final class CatsProjectConfigLoader {
                 extractProfiles(root.get("profiles")),
                 extractFuzzersConfig(root.get("fuzzersConfig")),
                 extractStringSet(root.get("errorLeaksKeywords")),
-                extractStringList(root.get("pathsRunOrder")));
+                extractStringList(root.get("pathsRunOrder")),
+                extractFingerprinting(root.get("fingerprinting"), normalizedPath));
     }
 
     private static final class SchemaHolder {
@@ -371,5 +378,83 @@ public final class CatsProjectConfigLoader {
         List<String> list = new ArrayList<>();
         node.forEach(item -> list.add(item.asText()));
         return List.copyOf(list);
+    }
+
+    private static FingerprintingConfig extractFingerprinting(JsonNode node, Path configPath) {
+        if (node == null || !node.isObject()) {
+            return FingerprintingConfig.EMPTY;
+        }
+        List<FingerprintingConfig.MaskRule> masks = extractMaskRules(node.get("masks"), configPath);
+        List<String> libraryFrames = extractTrimmedList(node.get("libraryFrames"));
+        Set<String> ignoreFields = extractTrimmedSet(node.get("ignoreFields"));
+        Set<String> genericCodes = extractTrimmedSet(node.get("genericCodes"));
+        return new FingerprintingConfig(masks, libraryFrames, ignoreFields, genericCodes);
+    }
+
+    private static List<FingerprintingConfig.MaskRule> extractMaskRules(JsonNode masksNode, Path configPath) {
+        if (masksNode == null || !masksNode.isArray()) {
+            return List.of();
+        }
+        if (masksNode.size() > MAX_MASK_RULES) {
+            throw new CatsConfigValidationException(
+                    "Invalid CATS configuration in %s: fingerprinting.masks exceeds maximum of %d rules"
+                            .formatted(configPath, MAX_MASK_RULES));
+        }
+        List<FingerprintingConfig.MaskRule> rules = new ArrayList<>(masksNode.size());
+        for (int i = 0; i < masksNode.size(); i++) {
+            rules.add(parseMaskRule(masksNode.get(i), i, configPath));
+        }
+        return List.copyOf(rules);
+    }
+
+    private static FingerprintingConfig.MaskRule parseMaskRule(JsonNode item, int index, Path configPath) {
+        String patternText = item.isTextual() ? item.asText() : item.path("pattern").asText("");
+        String replacement = item.isObject() && item.has("replacement") && !item.get("replacement").isNull()
+                ? item.get("replacement").asText().strip()
+                : FingerprintingConfig.DEFAULT_MASK_REPLACEMENT;
+        Pattern compiled = compileMaskPattern(patternText, index, configPath);
+        return new FingerprintingConfig.MaskRule(patternText, compiled, replacement);
+    }
+
+    private static Pattern compileMaskPattern(String patternText, int index, Path configPath) {
+        if (patternText == null || patternText.isBlank()) {
+            throw new CatsConfigValidationException(
+                    "Invalid CATS configuration in %s: fingerprinting.masks[%d] pattern must not be blank".formatted(configPath, index));
+        }
+        if (patternText.length() > MAX_MASK_PATTERN_LENGTH) {
+            throw new CatsConfigValidationException(
+                    "Invalid CATS configuration in %s: fingerprinting.masks[%d] pattern exceeds %d characters"
+                            .formatted(configPath, index, MAX_MASK_PATTERN_LENGTH));
+        }
+        Pattern compiled;
+        try {
+            compiled = Pattern.compile(patternText);
+        } catch (PatternSyntaxException e) {
+            throw new CatsConfigValidationException(
+                    "Invalid CATS configuration in %s: fingerprinting.masks[%d] has invalid regex '%s': %s"
+                            .formatted(configPath, index, patternText, e.getDescription()), e);
+        }
+        if (matchesZeroLength(compiled)) {
+            throw new CatsConfigValidationException(
+                    "Invalid CATS configuration in %s: fingerprinting.masks[%d] regex '%s' matches an empty string and would corrupt error messages"
+                            .formatted(configPath, index, patternText));
+        }
+        return compiled;
+    }
+
+    private static boolean matchesZeroLength(Pattern compiled) {
+        return Stream.of("", "a", "Z", "0", " ", "_", "-", ".", "foo bar", "exit").anyMatch(probe -> {
+            Matcher matcher = compiled.matcher(probe);
+            return matcher.find() && matcher.start() == matcher.end();
+        });
+    }
+
+    private static List<String> extractTrimmedList(JsonNode node) {
+        return extractStringList(node).stream().map(String::strip).filter(Predicate.not(String::isEmpty)).toList();
+    }
+
+    private static Set<String> extractTrimmedSet(JsonNode node) {
+        return extractStringList(node).stream().map(String::strip).filter(Predicate.not(String::isEmpty))
+                .collect(Collectors.toCollection(LinkedHashSet::new));
     }
 }

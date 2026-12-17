@@ -22,6 +22,7 @@ import com.endava.cats.command.model.PathListEntry;
 import com.endava.cats.command.model.ValidContractEntry;
 import com.endava.cats.config.CatsConfigDiscovery;
 import com.endava.cats.config.CatsProjectConfig;
+import com.endava.cats.config.FingerprintingConfig;
 import com.endava.cats.fuzzer.rules.LintRuleDocument;
 import com.endava.cats.fuzzer.special.mutators.api.CustomMutatorConfig;
 import com.endava.cats.model.CatsRequest;
@@ -50,6 +51,7 @@ import com.endava.cats.model.TimeExecutionDetails;
 import com.endava.cats.command.model.ComparisonResult;
 import com.endava.cats.openapi.diff.SpecDiffModels;
 import com.endava.cats.openapi.overlay.OverlayApplyResult;
+import com.endava.cats.report.ComparisonPolicy;
 import com.endava.cats.report.TestCaseExporter;
 import com.endava.cats.report.har.HarModels;
 import com.endava.cats.report.sarif.SarifModels;
@@ -301,7 +303,8 @@ import java.util.UUID;
         LintRuleDocument.RuleSeverity.class, LintRuleDocument.RuleTarget.class,
         InitCommand.InitResult.class, InitCommand.AgentPlatform.class,
         CatsProjectConfig.class, CatsConfigDiscovery.DiscoveredConfig.class,
-        ComparisonResult.class, OccurrenceKey.class, OccurrenceDelta.class, OccurrenceDelta.State.class, OccurrenceDelta.MatchedBy.class,
+        FingerprintingConfig.class, FingerprintingConfig.MaskRule.class,
+        ComparisonResult.class, ComparisonPolicy.class, OccurrenceKey.class, OccurrenceDelta.class, OccurrenceDelta.State.class, OccurrenceDelta.MatchedBy.class, OccurrenceDelta.NotComparableReason.class,
         TestCaseExporter.ProblemBannerEntry.class,
         TestCaseExporter.ProblemIndexEntry.class,
         ExpectedResponse.class, ExpectedResponse.Outcome.class,
@@ -362,7 +365,8 @@ import java.util.UUID;
         ProcessingError.class, SummaryReportContext.class, SummaryReportContext.StopLimit.class,
         SummaryReportContext.ProcessingErrorEntry.class, SummaryReportContext.ResponseCodeEntry.class,
         SummaryReportContext.FailingPathEntry.class, SummaryReportContext.VolatileFieldEntry.class,
-        Problem.class, Problem.Occurrence.class, Problem.FieldCount.class, Problem.Evidence.class, Problem.Variant.class, ProblemKind.class,
+        Problem.class, Problem.Occurrence.class, Problem.MessageVariant.class, Problem.FieldEvidence.class,
+        Problem.FieldCount.class, Problem.Evidence.class, Problem.Variant.class, ProblemKind.class,
         ProblemPage.class, ProblemPage.TestRow.class, ProblemPage.PivotGroup.class, ProblemPage.PivotEntry.class,
         ProblemCard.class, ProblemCard.OperationRow.class, ProblemCard.TestLink.class, ProblemCard.VariantRow.class, ProblemCard.CrossLink.class,
         ProblemMessage.class, ProblemMessage.Token.class, PathListEntry.class, PathListEntry.PathDetails.class,

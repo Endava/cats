@@ -30,7 +30,7 @@ import java.util.stream.IntStream;
  * extraction and masking per body and template equivalence per stack.
  */
 @QuarkusTest
-class ErrorBodyFixturesTest {
+public class ErrorBodyFixturesTest {
     private static final String ROOT = "/error-bodies/";
     private static final int MIN_STACKS = 10;
     private static final int MIN_CASES_PER_STACK = 6;
@@ -68,7 +68,7 @@ class ErrorBodyFixturesTest {
                 .allSatisfy((stack, stackFixtures) -> Assertions.assertThat(stackFixtures).as(stack).hasSizeGreaterThanOrEqualTo(MIN_CASES_PER_STACK));
     }
 
-    private static Map<String, List<Fixture>> byStack() {
+    public static Map<String, List<Fixture>> byStack() {
         return fixtures().stream().collect(Collectors.groupingBy(Fixture::stack, TreeMap::new, Collectors.toList()));
     }
 
@@ -91,7 +91,7 @@ class ErrorBodyFixturesTest {
         }
     }
 
-    record Fixture(String file, int status, Map<String, String> request, String group, Map<String, String> expect) {
+    public record Fixture(String file, int status, Map<String, String> request, String group, Map<String, String> expect) {
 
         @SuppressWarnings("unchecked")
         static Fixture of(Map<String, Object> entry) {
@@ -103,7 +103,7 @@ class ErrorBodyFixturesTest {
             return file.substring(0, file.indexOf('/'));
         }
 
-        String body() {
+        public String body() {
             return resource(file);
         }
 

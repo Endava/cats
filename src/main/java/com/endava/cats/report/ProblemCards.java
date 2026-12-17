@@ -170,12 +170,19 @@ final class ProblemCards {
             String observation = problem.testCount() == 1 ? "Observed in one test on one operation."
                     : "%d tests share this server-message pattern and HTTP %s across %d %s.".formatted(problem.testCount(), status,
                     problem.occurrences().size(), ProblemPage.plural(problem.occurrences().size(), "operation"));
-            return observation + (problem.kind() == ProblemKind.ERROR_MESSAGE
+            int distinctMessages = messageVariantRows(problem).size();
+            String variants = distinctMessages > 1 ? (" They contain %d distinct server messages; cats compare gates each crash site or error"
+                    + " code once and lists its other messages as new variants, and gates each free-text message on its own.").formatted(distinctMessages) : "";
+            return observation + variants + (problem.kind() == ProblemKind.ERROR_MESSAGE
                     ? " Rejections also stay separate when CATS judged a different kind of finding."
                     : " Different server-message patterns or HTTP statuses are kept separate.");
         }
 
         private static String variantsLabel(Problem problem) {
+            int distinctMessages = messageVariantRows(problem).size();
+            if (distinctMessages > 1) {
+                return "Distinct server messages (%d)".formatted(distinctMessages);
+            }
             if (problem.variants().isEmpty()) {
                 return null;
             }
@@ -184,9 +191,28 @@ final class ProblemCards {
         }
 
         private static List<ProblemCard.VariantRow> variantRows(Problem problem) {
-            return problem.variants().stream()
+            List<ProblemCard.VariantRow> messages = messageVariantRows(problem);
+            return messages.size() > 1 ? messages : problem.variants().stream()
                     .map(variant -> new ProblemCard.VariantRow(StringUtils.defaultIfBlank(variant.text(), "(message not available)"), variant.count()))
                     .toList();
+        }
+
+        /** A shared pattern such as {@code backend <*> failed} can hold distinct failures that compare tracks separately. */
+        private static List<ProblemCard.VariantRow> messageVariantRows(Problem problem) {
+            if (!problem.kind().isIdentifiedByServerMessage()) {
+                return List.of();
+            }
+            return problem.occurrences().stream().flatMap(occurrence -> occurrence.messageVariants().stream())
+                    .collect(Collectors.groupingBy(Context::variantLabel, Collectors.summingInt(variant -> variant.testIds().size())))
+                    .entrySet().stream().sorted(Map.Entry.<String, Integer>comparingByValue().reversed().thenComparing(Map.Entry.comparingByKey()))
+                    .map(entry -> new ProblemCard.VariantRow(entry.getKey(), entry.getValue())).toList();
+        }
+
+        // The same text under another code or crash site is another failure; show what tells them apart.
+        private static String variantLabel(Problem.MessageVariant variant) {
+            String code = variant.code().isEmpty() || variant.message().contains(variant.code()) ? "" : " [" + variant.code() + "]";
+            String frame = variant.frame().isEmpty() || variant.message().contains(variant.frame()) ? "" : " @ " + variant.frame();
+            return variant.message() + code + frame;
         }
     }
 }

@@ -64,6 +64,8 @@ public class CatsTestReport {
     private final Map<String, List<String>> volatileFields;
     /** Operations known to be newly added (from {@code --changedSince}), so findings on them fail baseline gates. */
     private final List<String> addedOperations;
+    /** Operations declared in the OpenAPI contract ({@code METHOD /path}), so comparisons distinguish new endpoints from skipped ones. */
+    private final List<String> contractOperations;
 
     public List<JunitTestSuite> getTestSuites() {
         List<CatsTestCaseSummary> safeCases = safeTestCases();

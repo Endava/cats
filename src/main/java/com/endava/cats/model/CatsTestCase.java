@@ -187,6 +187,16 @@ public class CatsTestCase {
     }
 
     /**
+     * Returns the compact labels of what the fuzzer changed, in presentation order, e.g. {@code body.name} or {@code header.X-Id}.
+     *
+     * @return the mutation target labels, empty when none were recorded
+     */
+    public List<String> mutationTargetLabels() {
+        return Optional.ofNullable(requestProvenance).map(RequestProvenance::getMutationTargets).orElse(List.of()).stream()
+                .sorted(RequestTarget.ordering()).map(RequestTarget::label).toList();
+    }
+
+    /**
      * Returns the HTML report file name of the matching baseline test case (e.g. {@code Test3.html}).
      *
      * @return HTML file name of the baseline test case, or empty string when not set

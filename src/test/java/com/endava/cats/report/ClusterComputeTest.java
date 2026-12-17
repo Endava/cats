@@ -221,11 +221,12 @@ class ClusterComputeTest {
     @Test
     void shouldReadErrorBodiesByFieldNameWithoutContract() {
         List<CatsTestCaseSummary> testCases = List.of(
-                createTestCaseSummaryAt("/orders", "{\"what\":\"Name too long\",\"trackingRef\":\"TR-A7F3\",\"correlationId\":\"c-91x\"}"),
-                createTestCaseSummaryAt("/orders", "{\"what\":\"Name too long\",\"trackingRef\":\"TR-B0C4\",\"correlationId\":\"c-77q\"}"));
+                createTestCaseSummaryAt("/orders", "{\"what\":\"Name too long\",\"trackingRef\":\"TR-A7F3\",\"batchTag\":\"b-91x\"}"),
+                createTestCaseSummaryAt("/orders", "{\"what\":\"Name too long\",\"trackingRef\":\"TR-B0C4\",\"batchTag\":\"b-77q\"}"));
 
         ClusterCompute.assignErrorTemplates(testCases);
 
+        assertThat(testCases.getFirst().getErrorTemplate()).startsWith("what: Name too long");
         assertThat(testCases.getFirst().getErrorTemplateId()).isNotEqualTo(testCases.getLast().getErrorTemplateId());
     }
 

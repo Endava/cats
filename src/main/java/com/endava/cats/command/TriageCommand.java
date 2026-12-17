@@ -6,6 +6,7 @@ import com.endava.cats.command.triage.TriageEngine;
 import com.endava.cats.command.triage.TriageConsoleRenderer;
 import com.endava.cats.command.triage.TriageOptions;
 import com.endava.cats.command.triage.TriageReport;
+import com.endava.cats.config.FingerprintingContext;
 import com.endava.cats.exception.CatsUsageException;
 import com.endava.cats.exception.UnsupportedReportException;
 import com.endava.cats.util.JsonUtils;
@@ -138,7 +139,7 @@ public class TriageCommand implements Runnable, CommandLine.IExitCodeGenerator {
 
     @Override
     public void run() {
-        try {
+        try (var _ = FingerprintingContext.useIfPresent(configOptions != null ? configOptions.getProjectConfig() : null)) {
             Path folder = Paths.get(reportFolder);
             if (!Files.isDirectory(folder)) {
                 throw new IllegalArgumentException("Report directory does not exist: " + folder);

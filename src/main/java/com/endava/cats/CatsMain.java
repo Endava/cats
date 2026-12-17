@@ -9,6 +9,7 @@ import com.endava.cats.config.CatsConfigDiscovery;
 import com.endava.cats.config.CatsConfigValidationException;
 import com.endava.cats.config.CatsProjectConfig;
 import com.endava.cats.config.CatsProjectConfigLoader;
+import com.endava.cats.config.FingerprintingContext;
 import com.endava.cats.util.CatsParamExceptionHandler;
 import com.endava.cats.util.TerminalColorPolicy;
 import com.endava.cats.logging.PrettyLogger;
@@ -84,7 +85,11 @@ public class CatsMain implements QuarkusApplication {
                 return CatsExitCode.RUNTIME_ERROR;
             }
         }
-        return commandLine.execute(normalizedArgs);
+        try {
+            return commandLine.execute(normalizedArgs);
+        } finally {
+            FingerprintingContext.resetProcessDefault();
+        }
     }
 
     private static boolean isHelpVersionOrMetaCommand(String... args) {
@@ -118,10 +123,12 @@ public class CatsMain implements QuarkusApplication {
             configOptions.setResolvedConfigFile(projectConfig.sourcePath());
             configOptions.setProjectConfig(projectConfig);
         }
+        FingerprintingContext.setProcessDefault(projectConfig.fingerprinting());
         commandLine.setDefaultValueProvider(new CatsConfigDefaultProvider(projectConfig));
     }
 
     private void resetConfigOptions() {
+        FingerprintingContext.resetProcessDefault();
         if (configOptions != null) {
             configOptions.setResolvedConfigFile(null);
             configOptions.setProjectConfig(null);

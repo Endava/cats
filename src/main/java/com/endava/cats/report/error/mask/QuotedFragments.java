@@ -1,5 +1,6 @@
 package com.endava.cats.report.error.mask;
 
+import com.endava.cats.config.FingerprintingContext;
 import com.endava.cats.http.HttpMethod;
 
 import java.util.Arrays;
@@ -27,17 +28,39 @@ public final class QuotedFragments {
     static final String MASKED = "STR";
     private static final Pattern SINGLE_QUOTED = Pattern.compile("(?<![\\w'])'([^'\\n]{1,120})'(?![\\w'])");
     private static final Pattern DOUBLE_QUOTED = Pattern.compile("(?<![\\w\"])\"([^\"\\n]{1,200})\"(?![\\w\"])");
-    private static final Pattern QUOTED_TOKEN = Pattern.compile("[^'\"]*(['\"])([^'\"]+)\\1[^'\"]*");
-    private static final Pattern IDENTIFIER_HEAD = Pattern.compile("[A-Za-z_$][\\w$]*|<[\\w$]+>");
+    private static final Pattern QUOTED_TOKEN = Pattern.compile("[^'\"`]*(['\"`])([^'\"`]+)\\1[^'\"`]*");
+    private static final String HEX = "(?i:[a-f0-9]{16}(?:[a-f0-9]{8})?)";
+    private static final Pattern HEX_IDENTIFIER = Pattern.compile(HEX);
+    private static final Pattern EMBEDDED_HEX = Pattern.compile("(\\p{L}\\h+)(['\"])(" + HEX + ")\\2(?=\\h+\\p{L})");
+    private static final Pattern FINAL_HEX = Pattern.compile("(\\p{L}\\h+[\\p{L}\\p{M}]+[:=]?\\h+)(['\"])(" + HEX
+            + ")\\2(?=[.!?…]*\\h*$)");
+    private static final Pattern IDENTIFIER_HEAD = Pattern.compile("[\\p{L}_$][\\p{L}\\p{M}\\p{N}_$-]*|<[\\w$]+>");
     private static final Pattern IDENTIFIER_PART = Pattern.compile("[\\w$]+|<[\\w$]+>");
     private static final Pattern ARGUMENTS = Pattern.compile("\\([\\w$.,\\[\\] ]*\\)");
-    private static final int MIN_IDENTIFIER_LENGTH = 2;
+    private static final int MIN_IDENTIFIER_LENGTH = 1;
     private static final int MAX_IDENTIFIER_LENGTH = 64;
     private static final Set<String> HTTP_METHODS = Arrays.stream(HttpMethod.values()).map(Enum::name)
             .collect(Collectors.toUnmodifiableSet());
-    private static final Set<String> PLACEHOLDERS = Set.of(MASKED, "NUM", "PATH", "URL", "UUID", "HASH", "TIMESTAMP");
+    private static final Set<String> PLACEHOLDERS = Set.of(MASKED, "NUM", "PATH", "URL", "UUID", "HASH", "0xHASH", "IP", "TIMESTAMP");
 
     private QuotedFragments() {
+    }
+
+    /** Keep a terse label plus identifier literal. Two words of context can also precede a final reference. */
+    static String maskEmbeddedReferences(String text) {
+        if (text.indexOf('\'') < 0 && text.indexOf('"') < 0) {
+            return text;
+        }
+        return maskHex(maskHex(text, EMBEDDED_HEX), FINAL_HEX);
+    }
+
+    private static String maskHex(String text, Pattern pattern) {
+        return pattern.matcher(text).replaceAll(match -> isMixedHex(match.group(3))
+                ? match.group(1) + match.group(2) + "HASH" + match.group(2) : match.group());
+    }
+
+    private static boolean isMixedHex(String value) {
+        return value.chars().anyMatch(Character::isDigit) && value.chars().anyMatch(Character::isLetter);
     }
 
     /**
@@ -52,7 +75,7 @@ public final class QuotedFragments {
 
     private static String maskData(String text, Pattern quoted, String quote) {
         return quoted.matcher(text).replaceAll(match -> Matcher.quoteReplacement(
-                isCodeIdentifier(match.group(1)) ? match.group() : quote + MASKED + quote));
+                isCodeIdentifier(match.group(1)) || isPlaceholder(match.group(1)) ? match.group() : quote + MASKED + quote));
     }
 
     /**
@@ -60,11 +83,14 @@ public final class QuotedFragments {
      * placeholders such as {@code '<INPUT>'} or {@code 'NUM'} are not pinned.
      *
      * @param token a masked message token
-     * @return {@code true} if the template miner must never generalize the token unless explicitly unpinned as a
-     * mutated request field
+     * @return {@code true} if the template miner must never generalize the token
      */
     public static boolean isPinned(String token) {
         Matcher matcher = QUOTED_TOKEN.matcher(token);
+        int qualifier = token.indexOf('.');
+        if (ErrorTypeCodes.isHexCode(token) || (qualifier > 0 && qualifier < token.indexOf('(') && isCodeIdentifier(token))) {
+            return true;
+        }
         return matcher.matches() && isCodeIdentifier(matcher.group(2)) && !isPlaceholder(matcher.group(2));
     }
 
@@ -84,19 +110,10 @@ public final class QuotedFragments {
         return quoted.indexOf('.') >= 0 || quoted.indexOf('(') >= 0;
     }
 
-    /**
-     * Tells whether a token wraps its core in single or double quotes, e.g. {@code 'name'}, {@code "id"}, {@code 'key'),}.
-     *
-     * @param token a message token
-     * @return {@code true} if the token contains a quoted segment
-     */
-    public static boolean isQuoted(String token) {
-        return QUOTED_TOKEN.matcher(token).matches();
-    }
-
     private static boolean isCodeIdentifier(String quoted) {
         return quoted.length() >= MIN_IDENTIFIER_LENGTH && quoted.length() <= MAX_IDENTIFIER_LENGTH
-                && !HTTP_METHODS.contains(quoted) && matchesCodeIdentifier(quoted);
+                && !HTTP_METHODS.contains(quoted) && (matchesCodeIdentifier(quoted) || HEX_IDENTIFIER.matcher(quoted).matches()
+                || ErrorTypeCodes.isHexCode(quoted));
     }
 
     private static boolean matchesCodeIdentifier(String quoted) {
@@ -110,7 +127,8 @@ public final class QuotedFragments {
                 && Arrays.stream(parts).skip(1).allMatch(part -> IDENTIFIER_PART.matcher(part).matches());
     }
 
-    private static boolean isPlaceholder(String identifier) {
-        return identifier.startsWith("<") || PLACEHOLDERS.contains(identifier);
+    static boolean isPlaceholder(String identifier) {
+        return identifier.startsWith("<") || PLACEHOLDERS.contains(identifier)
+                || FingerprintingContext.current().isCustomReplacement(identifier);
     }
 }

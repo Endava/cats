@@ -186,6 +186,9 @@ class QualityGateArgumentsTest {
 
         ReflectionTestUtils.setField(qualityGateArguments, "failOn", "error,warn");
         Assertions.assertThat(qualityGateArguments.isFailOnNewWarnings()).isTrue();
+        qualityGateArguments.setFailOnNewVariants(true);
+        Assertions.assertThat(qualityGateArguments.getQualityGateDescription())
+                .isEqualTo("Quality gate: errors<10; Baseline comparison: baseline-report (fail on new errors or warnings, including new variants)");
     }
 
     @Test
@@ -249,5 +252,19 @@ class QualityGateArgumentsTest {
         public void run() {
             //test method
         }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"'',false,false", "'',true,true", "--failOnNewWarnings,false,true", "--no-failOnNewWarnings,true,false",
+            "--failOnNewVariants,false,false", "--no-failOnNewVariants,true,true"})
+    void shouldLetTheCommandLineOverrideConfiguredBaselineGates(String argument, boolean configured, boolean failOnNewWarnings) {
+        QualityGateArguments arguments = new QualityGateArguments();
+        CommandLine commandLine = new CommandLine(arguments);
+        commandLine.setDefaultValueProvider(option -> option instanceof CommandLine.Model.OptionSpec spec
+                && "--failOnNewWarnings".equals(spec.longestName()) ? String.valueOf(configured) : null);
+
+        commandLine.parseArgs(argument.isEmpty() ? new String[0] : new String[]{argument});
+
+        Assertions.assertThat(arguments.isFailOnNewWarnings()).isEqualTo(failOnNewWarnings);
     }
 }

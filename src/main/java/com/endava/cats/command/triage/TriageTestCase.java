@@ -118,17 +118,10 @@ record TriageTestCase(int number, CatsTestCase testCase) {
      * Returns the raw response text, unwrapping JSON string primitives and the report's non-JSON body envelope.
      */
     String rawResponseBody() {
-        String raw = testCase.getResponse().getBody();
-        JsonElement jsonBody = testCase.getResponse().getJsonBody();
-        if (StringUtils.isNotBlank(raw) || jsonBody == null || jsonBody.isJsonNull()) {
-            return raw;
+        if (testCase.getResponse() == null) {
+            return null;
         }
-        if (jsonBody.isJsonObject() && jsonBody.getAsJsonObject().size() == 1) {
-            JsonElement nonJson = jsonBody.getAsJsonObject().get("notAJson");
-            if (nonJson != null && nonJson.isJsonPrimitive()) {
-                return nonJson.getAsString();
-            }
-        }
-        return jsonBody.isJsonPrimitive() ? jsonBody.getAsString() : jsonBody.toString();
+        String body = testCase.getResponse().rawBody();
+        return body.isEmpty() ? null : body;
     }
 }

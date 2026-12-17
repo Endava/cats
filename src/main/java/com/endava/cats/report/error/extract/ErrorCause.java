@@ -1,5 +1,6 @@
 package com.endava.cats.report.error.extract;
 
+import com.endava.cats.report.error.fields.ErrorTypeFields.ErrorType;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.List;
@@ -7,13 +8,11 @@ import java.util.List;
 /**
  * The root cause extracted from an error response body, before any masking.
  *
- * @param errorType         the error type or title, e.g. {@code Bad Request} or {@code NullPointerException}, or empty
- * @param messages          the error messages; validation errors often carry several, e.g. one per invalid field
- * @param stackFrame        the first application stack frame as {@code function@file:line}, or empty
- * @param typeFromCodeField {@code true} when the error type was read from a code or type field and not from free text
- *                          such as a title, so that a code-like value may be kept verbatim
+ * @param type       error type with its structured identity, if available
+ * @param messages   the error messages, including distinct validation rules
+ * @param stackFrame the first application stack frame as {@code function@file:line}, or empty
  */
-public record ErrorCause(String errorType, List<String> messages, String stackFrame, boolean typeFromCodeField) {
+public record ErrorCause(ErrorType type, List<String> messages, String stackFrame) {
     static final ErrorCause EMPTY = new ErrorCause("", List.of(), "");
 
     public ErrorCause {
@@ -21,7 +20,11 @@ public record ErrorCause(String errorType, List<String> messages, String stackFr
     }
 
     public ErrorCause(String errorType, List<String> messages, String stackFrame) {
-        this(errorType, messages, stackFrame, false);
+        this(new ErrorType(errorType, false, "", ""), messages, stackFrame);
+    }
+
+    public String errorType() {
+        return type.value();
     }
 
     static ErrorCause of(String errorType, String message, String stackFrame) {
@@ -29,7 +32,7 @@ public record ErrorCause(String errorType, List<String> messages, String stackFr
     }
 
     boolean isEmpty() {
-        return errorType.isEmpty() && messages.isEmpty();
+        return errorType().isEmpty() && messages.isEmpty();
     }
 
     /**

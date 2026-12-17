@@ -1,22 +1,26 @@
 package com.endava.cats.report.error.mask;
 
+import com.endava.cats.config.FingerprintingContext;
 import com.endava.cats.model.ErrorSignature;
 import com.endava.cats.model.RequestVocabulary;
 import com.endava.cats.report.error.contract.ErrorResponseContract;
 import com.endava.cats.report.error.extract.EmptyBody;
 import com.endava.cats.report.error.extract.ErrorBodyExtraction;
 import com.endava.cats.report.error.extract.ErrorCause;
-import com.endava.cats.util.WordUtils;
+import org.apache.commons.codec.digest.DigestUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
-import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 /**
  * Turns an error response into an {@link ErrorSignature}: extracts the root cause ({@link ErrorBodyExtraction}),
@@ -34,26 +38,16 @@ public final class ErrorSignatureMasker {
     static final String FIELD = "<FIELD>";
     private static final int MAX_TOKENS = 40;
     private static final int MAX_MESSAGES = 5;
-    private static final Pattern GENERIC_PLACEHOLDER = Pattern.compile("NUM|UUID|HASH|URL|PATH|TIMESTAMP");
-    private static final int MIN_FIELD_NAME_LENGTH = 2;
-    /**
-     * Words that are never masked as field names even when a request field has that name. The list is English only:
-     * messages in other languages are still masked correctly, because a token is only masked when it equals a sent
-     * field name, but a field named like a common word of another language (e.g. {@code nombre}, {@code wert}) is
-     * masked inside its messages too.
-     */
-    private static final Set<String> MESSAGE_WORDS = Set.of("a", "an", "and", "are", "as", "at", "be", "by", "can",
-            "for", "from", "has", "if", "in", "into", "is", "it", "no", "not", "of", "on", "or", "the", "to", "was",
-            "with", "value", "values", "type", "field", "fields", "parameter", "request", "input", "string", "number",
-            "object", "array", "null", "error", "message", "body", "data", "length", "size", "format");
+    private static final Pattern GENERIC_PLACEHOLDER = Pattern.compile("NUM|UUID|HASH|0xHASH|IP|URL|PATH|TIMESTAMP");
     private static final int MIN_FRAGMENT_LENGTH = 3;
     private static final Pattern DOUBLE_QUOTED = Pattern.compile("\"([^\"]{1,200})\"");
     private static final Pattern SINGLE_QUOTED = Pattern.compile("'([^']{1,200})'");
+    private static final Pattern CHARACTER_AT_OFFSET = Pattern.compile(
+            "(?i)(['\"])(.)\\1((?:\\h+\\p{L}{1,16})?\\h+(?:position|index|offset)\\h+(\\d{1,6})\\b)");
+    private static final Pattern GO_VALIDATOR = Pattern.compile(
+            "Key: '[^'\\s]+' Error:Field validation for '([^'\\s]+)' failed on the '([^'\\s]+)' tag");
     private static final Pattern BRACKETED = Pattern.compile("\\[[^\\[\\]]{1,200}]");
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
-    private static final Pattern TOKEN_CORE = Pattern.compile("(\\W*)([\\w.]+?)(\\W*)");
-    private static final Pattern QUOTED_REQUEST_FIELD_PREFIX = Pattern.compile(
-            "(?:^| )(?:duplicate key|field validation for)$", Pattern.CASE_INSENSITIVE);
     private static final Comparator<String> LONGEST_FIRST = Comparator.comparingInt(String::length).reversed()
             .thenComparing(Comparator.naturalOrder());
 
@@ -87,13 +81,40 @@ public final class ErrorSignatureMasker {
         RequestVocabulary safeVocabulary = vocabulary == null ? RequestVocabulary.EMPTY : vocabulary;
         if (EmptyBody.isEmpty(responseBody)) {
             List<String> fallbackTokens = tokens(StringUtils.defaultString(fallbackDetails), safeVocabulary);
-            return new ErrorSignature(EMPTY_TYPE, fallbackTokens, "",
-                    unpinnedMutatedFieldPositions(fallbackTokens, safeVocabulary.mutatedFieldNames()));
+            return new ErrorSignature(EMPTY_TYPE, fallbackTokens, "");
         }
         ErrorCause cause = ErrorBodyExtraction.extract(responseBody, contract);
-        List<String> tokens = messageTokens(cause.messages(), safeVocabulary);
-        return new ErrorSignature(maskErrorType(cause, safeVocabulary), tokens, cause.stackFrame(),
-                unpinnedMutatedFieldPositions(tokens, safeVocabulary.mutatedFieldNames()));
+        List<String> tokens = messageTokens(cause.messages(), safeVocabulary, responseBody);
+        boolean withoutFrame = cause.stackFrame().isEmpty();
+        var field = withoutFrame ? RequestFields.candidate(tokens, safeVocabulary) : null;
+        var mentions = withoutFrame ? RequestFields.mentions(tokens, safeVocabulary) : List.<ErrorSignature.Field>of();
+        return new ErrorSignature(maskErrorType(cause, safeVocabulary), tokens, cause.stackFrame(), identityCode(cause, safeVocabulary),
+                field, mentions);
+    }
+
+    /**
+     * The typed identity of an error, which comparison prefers over its free-text message: an exception class or code
+     * read from a code field, an accompanying application code, and a specific problem type. Free text never yields one.
+     */
+    private static String identityCode(ErrorCause cause, RequestVocabulary vocabulary) {
+        String type = isKeptCode(cause, vocabulary) || (cause.type().fromCodeField() && StringUtils.isNumeric(cause.errorType()))
+                ? cause.errorType() : "";
+        String problemType = ErrorTypeCodes.isGenericProblemType(cause.type().problemType()) ? "" : problemTypeId(cause).orElse("");
+        return Stream.of(type, additionalCode(cause, vocabulary), problemType).filter(StringUtils::isNotEmpty)
+                .filter(Predicate.not(ErrorTypeCodes::isGeneric)).collect(Collectors.joining(" "));
+    }
+
+    private static String additionalCode(ErrorCause cause, RequestVocabulary vocabulary) {
+        String code = cause.type().additionalCode();
+        boolean identifying = (ErrorTypeCodes.isCode(code) || StringUtils.isNumeric(code)) && !vocabulary.values().contains(code);
+        return identifying ? code : "";
+    }
+
+    // Never expose arbitrary URLs in a template, even when they identify a distinct problem.
+    private static Optional<String> problemTypeId(ErrorCause cause) {
+        String problemType = cause.type().problemType();
+        return problemType.isEmpty() ? Optional.empty()
+                : Optional.of("type-" + DigestUtils.sha256Hex(GenericMasks.stableTypeUri(problemType)).substring(0, 12));
     }
 
     /**
@@ -103,19 +124,24 @@ public final class ErrorSignatureMasker {
      */
     private static String maskErrorType(ErrorCause cause, RequestVocabulary vocabulary) {
         String errorType = cause.errorType();
-        return StringUtils.isNumeric(errorType) || isKeptCode(cause, vocabulary) ? errorType : maskText(errorType, vocabulary).strip();
+        String masked = StringUtils.isNumeric(errorType) || isKeptCode(cause, vocabulary) ? errorType : maskText(errorType, vocabulary).strip();
+        String type = Stream.of(masked, additionalCode(cause, vocabulary)).filter(StringUtils::isNotEmpty).collect(Collectors.joining(" "));
+        return problemTypeId(cause).map(id -> type + " [" + id + "]").orElse(type);
     }
 
     private static boolean isKeptCode(ErrorCause cause, RequestVocabulary vocabulary) {
-        return cause.typeFromCodeField() && ErrorTypeCodes.isCode(cause.errorType()) && !vocabulary.values().contains(cause.errorType());
+        return cause.type().fromCodeField() && ErrorTypeCodes.isCode(cause.errorType()) && !vocabulary.values().contains(cause.errorType());
     }
 
     /**
      * Masks every message on its own, then keeps at most {@value #MAX_MESSAGES} distinct masked messages in sorted
      * order: the same validation rule gives the same template whatever the order or number of violating fields.
      */
-    private static List<String> messageTokens(List<String> messages, RequestVocabulary vocabulary) {
-        String masked = messages.stream().map(message -> String.join(" ", tokens(message, vocabulary)))
+    private static List<String> messageTokens(List<String> messages, RequestVocabulary vocabulary, String body) {
+        String input = soleInput(vocabulary, body);
+        String masked = messages.stream().flatMap(ErrorSignatureMasker::validatorMessages)
+                .map(message -> maskIndexedCharacters(message, input))
+                .map(message -> String.join(" ", tokens(message, vocabulary)))
                 .filter(StringUtils::isNotEmpty).distinct().sorted().limit(MAX_MESSAGES)
                 .collect(Collectors.joining("; "));
         return WHITESPACE.splitAsStream(masked).filter(StringUtils::isNotEmpty).limit(MAX_TOKENS).toList();
@@ -129,9 +155,10 @@ public final class ErrorSignatureMasker {
      * @return the masked text
      */
     static String maskText(String text, RequestVocabulary vocabulary) {
-        String withoutInput = maskQuotedFragments(maskSentValues(text, vocabulary.values()), vocabulary.values());
+        String withoutInput = maskQuotedFragments(maskSentValues(text, vocabulary), vocabulary.values());
         String normalized = GenericMasks.normalizeForClustering(withoutInput);
-        return BRACKETED.matcher(normalized).replaceAll("[LIST]");
+        return BRACKETED.matcher(normalized).replaceAll(match ->
+                Matcher.quoteReplacement(RequestFields.bracketed(match.group(), vocabulary)));
     }
 
     /**
@@ -145,9 +172,41 @@ public final class ErrorSignatureMasker {
         return maskQuotedFragments(maskQuotedFragments(text, values, DOUBLE_QUOTED, "\""), values, SINGLE_QUOTED, "'");
     }
 
+    // go-playground/validator repeats the field in a struct namespace. Each violation becomes a located message.
+    private static Stream<String> validatorMessages(String message) {
+        List<String> violations = GO_VALIDATOR.matcher(message).results()
+                .map(match -> "%s: Field validation failed on the '%s' tag".formatted(match.group(1), match.group(2))).toList();
+        return violations.isEmpty() ? Stream.of(message) : violations.stream();
+    }
+
+    // Validation items carry their own input. Never second-guess them with an unrelated request value.
+    private static String soleInput(RequestVocabulary vocabulary, String body) {
+        if (vocabulary.values().size() != 1 || vocabulary.fieldNames().size() > 1 || body.contains("\"input\"")) {
+            return "";
+        }
+        return vocabulary.values().iterator().next();
+    }
+
+    private static String maskIndexedCharacters(String message, String input) {
+        if (input.isEmpty()) {
+            return message;
+        }
+        return CHARACTER_AT_OFFSET.matcher(message).replaceAll(match -> Matcher.quoteReplacement(
+                input.startsWith(match.group(2), Integer.parseInt(match.group(4)))
+                        ? match.group(1) + INPUT + match.group(1) + match.group(3) : match.group()));
+    }
+
     private static String maskQuotedFragments(String text, Set<String> values, Pattern quoted, String quote) {
         return quoted.matcher(text).replaceAll(match -> Matcher.quoteReplacement(
-                isSentFragment(match.group(1), values) ? quote + INPUT + quote : match.group()));
+                maskedFragment(match.group(1), text, values, quote)));
+    }
+
+    private static String maskedFragment(String fragment, String text, Set<String> values, String quote) {
+        if (fragment.length() == 1 && values.size() == 1 && values.iterator().next().startsWith(fragment)
+                && text.contains(quote + fragment + quote + ", \"<INPUT>\"")) {
+            return quote + QuotedFragments.MASKED + quote;
+        }
+        return quote + (isSentFragment(fragment, values) ? INPUT : fragment) + quote;
     }
 
     /**
@@ -164,82 +223,7 @@ public final class ErrorSignatureMasker {
                 .filter(StringUtils::isNotEmpty)
                 .limit(MAX_TOKENS)
                 .toList();
-        Set<String> activeFields = resolveActiveFieldNames(rawTokens, vocabulary);
-        Set<String> normalizedActive = normalizeFieldNames(activeFields);
-        boolean hasQuotedField = rawTokens.stream()
-                .anyMatch(token -> QuotedFragments.isQuoted(token) && matchesField(token, activeFields, normalizedActive));
-        return rawTokens.stream()
-                .map(token -> maskFieldName(token, activeFields, hasQuotedField))
-                .toList();
-    }
-
-    private static Set<String> resolveActiveFieldNames(List<String> rawTokens, RequestVocabulary vocabulary) {
-        Set<String> mutated = vocabulary.mutatedFieldNames();
-        if (!mutated.isEmpty()) {
-            Set<String> normalizedMutated = normalizeFieldNames(mutated);
-            if (rawTokens.stream().anyMatch(token -> matchesField(token, mutated, normalizedMutated))) {
-                return mutated;
-            }
-        }
-        return vocabulary.fieldNames();
-    }
-
-    private static boolean matchesField(String token, Set<String> fieldNames, Set<String> normalizedFieldNames) {
-        if (fieldNames.isEmpty() || QuotedFragments.isCodeExpression(token)) {
-            return false;
-        }
-        Matcher matcher = TOKEN_CORE.matcher(token);
-        if (!matcher.matches()) {
-            return false;
-        }
-        String core = matcher.group(2);
-        return QuotedFragments.isQuoted(token)
-                ? isQuotedFieldName(core, fieldNames, normalizedFieldNames)
-                : isFieldName(core, fieldNames);
-    }
-
-    private static Set<Integer> unpinnedMutatedFieldPositions(List<String> tokens, Set<String> mutatedFieldNames) {
-        if (mutatedFieldNames.isEmpty() || tokens.isEmpty()) {
-            return Set.of();
-        }
-        Set<String> normalizedMutated = normalizeFieldNames(mutatedFieldNames);
-        return IntStream.range(0, tokens.size())
-                .filter(index -> hasRequestFieldContext(tokens, index))
-                .filter(index -> isQuotedMutatedField(tokens.get(index), mutatedFieldNames, normalizedMutated))
-                .boxed()
-                .collect(Collectors.toUnmodifiableSet());
-    }
-
-    private static boolean hasRequestFieldContext(List<String> tokens, int index) {
-        if (index == 0) {
-            return tokens.size() > 1 && "must".equalsIgnoreCase(tokens.get(1));
-        }
-        String prefix = String.join(" ", tokens.subList(Math.max(0, index - 3), index));
-        return QUOTED_REQUEST_FIELD_PREFIX.matcher(prefix).find();
-    }
-
-    private static boolean isQuotedMutatedField(String token, Set<String> mutatedFieldNames, Set<String> normalizedMutated) {
-        if (!QuotedFragments.isPinned(token) || QuotedFragments.isCodeExpression(token)) {
-            return false;
-        }
-        Matcher matcher = TOKEN_CORE.matcher(token);
-        return matcher.matches() && isQuotedFieldName(matcher.group(2), mutatedFieldNames, normalizedMutated);
-    }
-
-    private static boolean isQuotedFieldName(String core, Set<String> fieldNames, Set<String> normalizedFieldNames) {
-        if (core.length() < MIN_FIELD_NAME_LENGTH) {
-            return false;
-        }
-        return fieldNames.contains(core)
-                || fieldNames.contains(StringUtils.substringAfterLast(core, "."))
-                || (!normalizedFieldNames.isEmpty() && normalizedFieldNames.contains(WordUtils.normalizeAlphaNumeric(core)));
-    }
-
-    private static Set<String> normalizeFieldNames(Set<String> fieldNames) {
-        return fieldNames.stream()
-                .map(WordUtils::normalizeAlphaNumeric)
-                .filter(StringUtils::isNotEmpty)
-                .collect(Collectors.toSet());
+        return RequestFields.maskLocations(rawTokens, vocabulary);
     }
 
     /**
@@ -247,10 +231,17 @@ public final class ErrorSignatureMasker {
      * UUIDs, timestamps...) are left to them, so the same message gets the same template whether or not the value
      * happened to be sent.
      */
-    private static String maskSentValues(String text, Set<String> values) {
+    private static String maskSentValues(String text, RequestVocabulary vocabulary) {
+        if (vocabulary.values().isEmpty()) {
+            return text;
+        }
+        String first = Strings.CS.removeEnd(StringUtils.substringBefore(text, " "), ":");
+        boolean namesField = vocabulary.fieldNames().contains(first);
         String masked = text;
-        for (String value : values.stream().filter(ErrorSignatureMasker::isFreeText).sorted(LONGEST_FIRST).toList()) {
-            masked = maskValue(masked, value);
+        List<String> values = vocabulary.values().stream().map(String::strip)
+                .filter(value -> isFreeText(value) || repeatedEcho(text, value)).sorted(LONGEST_FIRST).toList();
+        for (String value : values) {
+            masked = maskValue(masked, value, namesField && !value.equals(first));
         }
         return masked;
     }
@@ -261,35 +252,48 @@ public final class ErrorSignatureMasker {
      * partially rewrite, is masked as a whole.
      */
     private static boolean isFreeText(String value) {
-        return !GENERIC_PLACEHOLDER.matcher(GenericMasks.normalizeErrorMessage(value.strip())).matches();
+        if (value.isEmpty()) {
+            return false;
+        }
+        String normalized = GenericMasks.normalizeErrorMessage(value);
+        return !GENERIC_PLACEHOLDER.matcher(normalized).matches()
+                && !FingerprintingContext.current().isCustomReplacement(normalized);
     }
 
-    private static String maskValue(String text, String value) {
+    // A quoted echo and the same value inside an assignment should not become <INPUT> and NUM respectively.
+    private static boolean repeatedEcho(String text, String value) {
+        return value.length() >= MIN_FRAGMENT_LENGTH && text.contains("=" + value)
+                && (text.contains("'" + value + "'") || text.contains("\"" + value + "\""));
+    }
+
+    private static String maskValue(String text, String value, boolean namesField) {
+        // A short lower-case enum can coincide with ordinary prose. Look for a delimiter or a leading request field.
+        boolean ambiguous = !namesField && !text.equals(value) && value.length() <= 8 && value.codePoints().allMatch(Character::isLowerCase);
+        String masked = replaceLiteral(text, value, ambiguous);
+        // A server-side string may end at NUL. Only trust the exact prefix next to an opening quote.
+        int nul = value.indexOf('\0');
+        if (nul >= 2) {
+            String prefix = value.substring(0, nul);
+            return Pattern.compile("(?U)(?<=['\"])" + Pattern.quote(prefix) + "(?!\\w)").matcher(masked).replaceAll(INPUT);
+        }
+        // Only try case conversions for distinctive data. A common word can name an unrelated rule.
+        if (value.length() < 4 || value.codePoints().allMatch(Character::isLetter)) {
+            return masked;
+        }
+        String upper = value.toUpperCase(Locale.ROOT);
+        String lower = value.toLowerCase(Locale.ROOT);
+        if (!upper.equals(value)) {
+            masked = replaceLiteral(masked, upper, false);
+        }
+        return lower.equals(value) ? masked : replaceLiteral(masked, lower, false);
+    }
+
+    private static String replaceLiteral(String text, String value, boolean ambiguous) {
         if (!text.contains(value)) {
             return text;
         }
-        Pattern standalone = Pattern.compile("(?<!\\w)" + Pattern.quote(value) + "(?!\\w)");
+        String boundary = ambiguous ? "(?<=['\"`:=]|[:=] )" : "(?<!\\w)";
+        Pattern standalone = Pattern.compile("(?U)" + boundary + Pattern.quote(value) + "(?!\\w)");
         return standalone.matcher(text).replaceAll(Matcher.quoteReplacement(INPUT));
-    }
-
-    /**
-     * Masks unquoted request field names while leaving quoted tokens intact for Drain to generalize when they vary
-     * across samples. When the message already names a field in quotes (e.g. {@code duplicate key 'key' in object}),
-     * unquoted prose words are left untouched so incidental field-name collisions do not corrupt the server template.
-     */
-    private static String maskFieldName(String token, Set<String> fieldNames, boolean hasQuotedField) {
-        if (hasQuotedField || QuotedFragments.isQuoted(token) || fieldNames.isEmpty()) {
-            return token;
-        }
-        Matcher matcher = TOKEN_CORE.matcher(token);
-        if (!matcher.matches() || !isFieldName(matcher.group(2), fieldNames)) {
-            return token;
-        }
-        return matcher.group(1) + FIELD + matcher.group(3);
-    }
-
-    private static boolean isFieldName(String core, Set<String> fieldNames) {
-        return core.length() >= MIN_FIELD_NAME_LENGTH && !MESSAGE_WORDS.contains(core.toLowerCase(Locale.ROOT))
-                && (fieldNames.contains(core) || fieldNames.contains(StringUtils.substringAfterLast(core, ".")));
     }
 }

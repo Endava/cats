@@ -1,0 +1,48 @@
+{"api": "Vault", "status": 500, "body": "{\"errors\":[\"duplicate key 'token' in object\"]}", "mutationTargets": ["body.token"], "label": "same"}
+{"api": "Vault", "status": 500, "body": "{\"errors\":[\"duplicate key 'nonce' in object\"]}", "mutationTargets": ["body.nonce"], "label": "same"}
+{"api": "inverted", "status": 500, "body": "duplicate 'token' key", "mutationTargets": ["body.token"], "label": "same"}
+{"api": "inverted", "status": 500, "body": "duplicate 'nonce' key", "mutationTargets": ["body.nonce"], "label": "same"}
+{"api": "es", "status": 500, "body": "clave duplicada 'token'", "mutationTargets": ["body.token"], "label": "same"}
+{"api": "es", "status": 500, "body": "clave duplicada 'nonce'", "mutationTargets": ["body.nonce"], "label": "same"}
+{"api": "de", "status": 422, "body": "'token' fehlt", "mutationTargets": ["body.token"], "label": "same"}
+{"api": "de", "status": 422, "body": "'nonce' fehlt", "mutationTargets": ["body.nonce"], "label": "same"}
+{"api": "go", "status": 400, "body": "json: unknown field \"token\"", "mutationTargets": ["body.token"], "label": "same"}
+{"api": "go", "status": 400, "body": "json: unknown field \"nonce\"", "mutationTargets": ["body.nonce"], "label": "same"}
+{"api": "ro", "status": 400, "body": "Câmpul \"token\" lipsește", "mutationTargets": ["body.token"], "label": "same"}
+{"api": "ro", "status": 400, "body": "Câmpul \"nonce\" lipsește", "mutationTargets": ["body.nonce"], "label": "same"}
+{"api": "short", "status": 400, "body": "'token'", "mutationTargets": ["body.token"], "label": "same"}
+{"api": "short", "status": 400, "body": "'nonce'", "mutationTargets": ["body.nonce"], "label": "same"}
+{"api": "ja", "status": 422, "body": "不正な値 '名前' ", "mutationTargets": ["body.名前"], "label": "same"}
+{"api": "ja", "status": 422, "body": "不正な値 '身長' ", "mutationTargets": ["body.身長"], "label": "same"}
+{"api": "alias", "status": 500, "body": "duplicate key 'MaxVersions' in object", "mutationTargets": ["body.max_versions"], "label": "same"}
+{"api": "alias", "status": 500, "body": "duplicate key 'MinVersions' in object", "mutationTargets": ["body.min_versions"], "label": "same"}
+{"api": "no-target", "status": 400, "body": "missing 'token'", "mutationTargets": [], "label": "same"}
+{"api": "no-target", "status": 400, "body": "missing 'nonce'", "mutationTargets": [], "label": "same"}
+{"api": "node", "status": 500, "body": "Cannot read property 'width' on configuration", "mutationTargets": ["body.width"], "label": "0"}
+{"api": "node", "status": 500, "body": "Cannot read property 'height' on configuration", "mutationTargets": ["body.height"], "label": "1"}
+{"api": "python", "status": 500, "body": "KeyError: 'width'", "mutationTargets": ["body.width"], "label": "0"}
+{"api": "python", "status": 500, "body": "KeyError: 'height'", "mutationTargets": ["body.height"], "label": "1"}
+{"api": "short-crash", "status": 500, "body": "KeyError: 'x'", "mutationTargets": ["body.x"], "label": "0"}
+{"api": "short-crash", "status": 500, "body": "KeyError: 'y'", "mutationTargets": ["body.y"], "label": "1"}
+{"api": "unicode-crash", "status": 500, "body": "缺少 '姓名'", "mutationTargets": ["body.姓名"], "label": "0"}
+{"api": "unicode-crash", "status": 500, "body": "缺少 '地址'", "mutationTargets": ["body.地址"], "label": "1"}
+{"api": "generic-code", "status": 500, "body": "{\"code\":\"INTERNAL\",\"message\":\"lookup 'token'\"}", "mutationTargets": ["body.token"], "label": "0"}
+{"api": "generic-code", "status": 500, "body": "{\"code\":\"INTERNAL\",\"message\":\"lookup 'nonce'\"}", "mutationTargets": ["body.nonce"], "label": "1"}
+{"api": "code", "status": 400, "body": "{\"code\":\"BAD_token\",\"message\":\"lookup 'token'\"}", "mutationTargets": ["body.token"], "label": "0"}
+{"api": "code", "status": 400, "body": "{\"code\":\"BAD_nonce\",\"message\":\"lookup 'nonce'\"}", "mutationTargets": ["body.nonce"], "label": "1"}
+{"api": "rfc", "status": 400, "body": "{\"type\":\"https://example.test/token\",\"title\":\"Failure\",\"detail\":\"failed\"}", "mutationTargets": ["body.token"], "label": "0"}
+{"api": "rfc", "status": 400, "body": "{\"type\":\"https://example.test/nonce\",\"title\":\"Failure\",\"detail\":\"failed\"}", "mutationTargets": ["body.nonce"], "label": "1"}
+{"api": "exception", "status": 500, "body": "{\"exception\":\"ParseError\",\"message\":\"duplicate key 'token' in object\",\"trace\":\"at com.shop.token.run(Item.java:10)\"}", "mutationTargets": ["body.token"], "label": "0"}
+{"api": "exception", "status": 500, "body": "{\"exception\":\"ParseError\",\"message\":\"duplicate key 'nonce' in object\",\"trace\":\"at com.shop.nonce.run(Item.java:10)\"}", "mutationTargets": ["body.nonce"], "label": "1"}
+{"api": "qualified", "status": 400, "body": "invalid 'Type.token()'", "mutationTargets": ["body.token"], "label": "0"}
+{"api": "qualified", "status": 400, "body": "invalid 'Type.nonce()'", "mutationTargets": ["body.nonce"], "label": "1"}
+{"api": "ambiguous", "status": 400, "body": "Rule 'token' failed", "mutationTargets": ["body.token"], "label": "0"}
+{"api": "ambiguous", "status": 400, "body": "Rule 'nonce' failed", "mutationTargets": ["body.nonce"], "label": "1"}
+{"api": "structural-crash", "status": 500, "body": "KeyError: 'token'", "mutationTargets": ["body.token"], "label": "0"}
+{"api": "structural-crash", "status": 500, "body": "KeyError: 'nonce'", "mutationTargets": ["body.nonce"], "label": "1"}
+{"api": "unquoted", "status": 500, "body": "backend token failed", "mutationTargets": [], "label": "0"}
+{"api": "unquoted", "status": 500, "body": "backend nonce failed", "mutationTargets": [], "label": "1"}
+{"api": "tag", "status": 422, "body": "Field validation for 'token' failed on the 'required' tag", "mutationTargets": ["body.token"], "label": "same"}
+{"api": "tag", "status": 422, "body": "Field validation for 'nonce' failed on the 'required' tag", "mutationTargets": ["body.nonce"], "label": "same"}
+{"api": "fixture-express-conduit", "status": 500, "body": "\"Cannot read properties of undefined (reading 'email')\"", "mutationTargets": ["body.email"], "label": "reading-email"}
+{"api": "fixture-express-conduit", "status": 500, "body": "\"Cannot read properties of undefined (reading 'title')\"", "mutationTargets": ["body.title"], "label": "reading-title"}

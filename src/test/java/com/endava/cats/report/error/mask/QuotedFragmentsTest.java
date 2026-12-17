@@ -14,7 +14,7 @@ class QuotedFragmentsTest {
             "KeyError: 'name' | KeyError: 'name'",
             "Cannot invoke \"java.util.Map.get(Object)\" because \"map\" is null | Cannot invoke \"java.util.Map.get(Object)\" because \"map\" is null",
             "to required type 'java.lang.Double' | to required type 'java.lang.Double'",
-            "Unexpected token 'a', \"a b\" is not valid JSON | Unexpected token 'STR', \"STR\" is not valid JSON",
+            "Unexpected token 'a', \"a b\" is not valid JSON | Unexpected token 'a', \"STR\" is not valid JSON",
             "Request method 'UNLOCK' not supported | Request method 'STR' not supported",
             "Content type 'application/cats' not supported | Content type 'STR' not supported",
             "Couldn't parse ' OR x | Couldn't parse ' OR x",
@@ -36,7 +36,7 @@ class QuotedFragmentsTest {
             "'NUM', false",
             "'STR', false",
             "reading, false",
-            "'a', false"
+            "'a', true"
     })
     void shouldPinQuotedCodeIdentifiersOnly(String token, boolean pinned) {
         Assertions.assertThat(QuotedFragments.isPinned(token)).isEqualTo(pinned);

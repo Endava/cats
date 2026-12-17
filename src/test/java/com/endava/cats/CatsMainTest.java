@@ -9,7 +9,10 @@ import com.endava.cats.args.util.ProfileLoader;
 import com.endava.cats.command.CatsExitCode;
 import com.endava.cats.command.model.ConfigOptions;
 import com.endava.cats.config.CatsConfigDiscovery;
+import com.endava.cats.config.FingerprintingContext;
 import com.endava.cats.http.HttpMethod;
+import com.endava.cats.report.ComparisonFixtures;
+import com.endava.cats.util.JsonUtils;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import io.quarkus.test.junit.QuarkusTest;
@@ -506,6 +509,51 @@ class CatsMainTest {
                     .isEqualTo(CatsExitCode.USAGE);
             Assertions.assertThat(catsMain.run("info", "--configFile", selfReferencingConfigFile.toString()))
                     .isEqualTo(CatsExitCode.USAGE);
+        } finally {
+            resetSharedSingletons();
+        }
+    }
+
+    @Test
+    void shouldApplyCatsYmlFingerprintingRulesInCompareAndResetContext() throws IOException {
+        Path catsYml = tempDir.resolve("fp-cats.yml");
+        Files.writeString(catsYml, """
+                fingerprinting:
+                  masks:
+                    - "tenant_[a-z]{10}"
+                """);
+        Path baseline = tempDir.resolve("baseline.json");
+        Path target = tempDir.resolve("target.json");
+        Files.writeString(baseline, JsonUtils.GSON.toJson(ComparisonFixtures.report(
+                ComparisonFixtures.typed("p1", "Failed for tenant_abcdefghij", "", ""))));
+        Files.writeString(target, JsonUtils.GSON.toJson(ComparisonFixtures.report(
+                ComparisonFixtures.typed("p2", "Failed for tenant_zyxwvutsrq", "", ""))));
+
+        try {
+            int exitCode = catsMain.run("compare", "--configFile", catsYml.toString(),
+                    "--baseline", baseline.toString(), "--target", target.toString(), "-j");
+
+            Assertions.assertThat(exitCode).isEqualTo(CatsExitCode.OK);
+            Assertions.assertThat(FingerprintingContext.current().isEmpty()).isTrue();
+        } finally {
+            resetSharedSingletons();
+        }
+    }
+
+    @Test
+    void shouldReturnUsageExitCodeWhenCatsYmlHasInvalidFingerprintingRegex() throws IOException {
+        Path badConfig = tempDir.resolve("bad-fp.yml");
+        Files.writeString(badConfig, """
+                fingerprinting:
+                  masks:
+                    - "(unclosed"
+                """);
+        try {
+            int exitCode = catsMain.run("compare", "--configFile", badConfig.toString(),
+                    "--baseline", "a", "--target", "b");
+
+            Assertions.assertThat(exitCode).isEqualTo(CatsExitCode.USAGE);
+            Assertions.assertThat(FingerprintingContext.current().isEmpty()).isTrue();
         } finally {
             resetSharedSingletons();
         }

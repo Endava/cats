@@ -13,7 +13,7 @@ import java.util.stream.Stream;
 
 /**
  * Extracts the root cause of an error response body, whatever the stack that produced it: HTML error pages first,
- * then JSON error objects, then plain text. Used for error templates, WFC fault contexts, HTML report cluster
+ * then JSON objects and XML envelopes, then plain text. Used for error templates, WFC fault contexts, HTML report cluster
  * summaries and triage.
  */
 public final class ErrorBodyExtraction {
@@ -55,7 +55,8 @@ public final class ErrorBodyExtraction {
     }
 
     private static List<ErrorBodyExtractor> extractors(ErrorResponseContract contract) {
-        return List.of(new HtmlErrorExtractor(), new StructuredJsonErrorExtractor(contract), new PlainTextErrorExtractor());
+        return List.of(new HtmlErrorExtractor(), new StructuredJsonErrorExtractor(contract),
+                new XmlErrorExtractor(), new PlainTextErrorExtractor());
     }
 
     /**
