@@ -27,6 +27,7 @@ final class ConsoleProgressRenderer {
     static final String GLOBAL_PATH_KEY = "N/A";
     private static final String DEFAULT_SINGLE_PASS_LABEL = "Fuzzing";
     private static final char DONE_MARK = '✔';
+    private static final char CANCELLED_MARK = '⚠';
     private static final String COLUMN_GAP = "  ";
     private static final int SINGLE_PASS_WIDTH = 12;
     private static final int ERROR_COL_WIDTH = 8;
@@ -65,6 +66,12 @@ final class ConsoleProgressRenderer {
     private boolean liveRowOpen;
     private boolean waveHasActivity;
     private boolean anyRowRendered;
+
+    private record ScopeCounts(long errors, long warns, long success) {
+        long total() {
+            return errors + warns + success;
+        }
+    }
 
     private record WaveSnapshot(int index, int total, String name,
                                 long startErrors, long startWarns, long startSuccess,
@@ -185,7 +192,7 @@ final class ConsoleProgressRenderer {
         }
         boolean includePreseed = waveIndex == 1 && activeWave == null && waveHasActivity;
         if (!includePreseed && waveHasActivity) {
-            finalizeActiveScope(false);
+            finalizeActiveScope(false, false);
         }
         long baseErrors = includePreseed ? 0 : nonGlobalErrors();
         long baseWarns = includePreseed ? 0 : nonGlobalWarns();
@@ -226,6 +233,10 @@ final class ConsoleProgressRenderer {
     }
 
     void finishSession() {
+        finishSession(false);
+    }
+
+    void finishSession(boolean cancelled) {
         if (!reportingArguments.isSummaryInConsole()) {
             stopTicker();
             return;
@@ -237,7 +248,7 @@ final class ConsoleProgressRenderer {
                 renderGlobalRow(true);
                 globalRendered = true;
             } else {
-                finalizeActiveScope(true);
+                finalizeActiveScope(true, cancelled);
             }
         }
         if (hasGlobal && !globalRendered) {
@@ -261,10 +272,11 @@ final class ConsoleProgressRenderer {
         if (executionStatisticsListener.getExecutionsPerPath(GLOBAL_PATH_KEY) <= 0) {
             return;
         }
-        long errors = executionStatisticsListener.getErrorsPerPath(GLOBAL_PATH_KEY);
-        long warns = executionStatisticsListener.getWarnsPerPath(GLOBAL_PATH_KEY);
-        long success = executionStatisticsListener.getSuccessPerPath(GLOBAL_PATH_KEY);
-        ConsoleUtils.renderLine(formatGlobalRow(errors, warns, success));
+        ScopeCounts counts = new ScopeCounts(
+                executionStatisticsListener.getErrorsPerPath(GLOBAL_PATH_KEY),
+                executionStatisticsListener.getWarnsPerPath(GLOBAL_PATH_KEY),
+                executionStatisticsListener.getSuccessPerPath(GLOBAL_PATH_KEY));
+        ConsoleUtils.renderLine(formatGlobalRow(counts));
         ConsoleUtils.emptyLine();
     }
 
@@ -340,10 +352,8 @@ final class ConsoleProgressRenderer {
         }
     }
 
-    private void finalizeActiveScope(boolean sessionEnding) {
-        long waveErrors = currentScopeErrors();
-        long waveWarns = currentScopeWarns();
-        long waveSuccess = currentScopeSuccess();
+    private void finalizeActiveScope(boolean sessionEnding, boolean cancelled) {
+        ScopeCounts counts = new ScopeCounts(currentScopeErrors(), currentScopeWarns(), currentScopeSuccess());
         long startedAt = activeWave == null ? scopeStartNanos : activeWave.startedAtNanos();
         String elapsed = formatDuration(nanoClock.getAsLong() - startedAt);
         int pathCount = activeWave == null ? observedPathIndices.size() : currentWavePaths.size();
@@ -351,7 +361,7 @@ final class ConsoleProgressRenderer {
         synchronized (renderLock) {
             cancelTickerTaskLocked();
             latestLiveState = null;
-            if (waveErrors + waveWarns + waveSuccess == 0L) {
+            if (counts.total() == 0L) {
                 if (reportingArguments.isColor() && liveRowOpen) {
                     ConsoleUtils.renderRawRow("\r", "");
                 }
@@ -361,7 +371,7 @@ final class ConsoleProgressRenderer {
                 waveHasActivity = false;
                 return;
             }
-            String row = formatCompletedRow(pathCount, elapsed, waveErrors, waveWarns, waveSuccess);
+            String row = formatCompletedRow(pathCount, elapsed, counts, cancelled);
             String prefix = reportingArguments.isColor() && liveRowOpen ? "\r" : firstRowPrefix();
             ConsoleUtils.renderRawRow(prefix, row);
             liveRowOpen = false;
@@ -371,13 +381,14 @@ final class ConsoleProgressRenderer {
     }
 
     private void renderGlobalRow(boolean replaceOpenLiveRow) {
-        long errors = executionStatisticsListener.getErrorsPerPath(GLOBAL_PATH_KEY);
-        long warns = executionStatisticsListener.getWarnsPerPath(GLOBAL_PATH_KEY);
-        long success = executionStatisticsListener.getSuccessPerPath(GLOBAL_PATH_KEY);
+        ScopeCounts counts = new ScopeCounts(
+                executionStatisticsListener.getErrorsPerPath(GLOBAL_PATH_KEY),
+                executionStatisticsListener.getWarnsPerPath(GLOBAL_PATH_KEY),
+                executionStatisticsListener.getSuccessPerPath(GLOBAL_PATH_KEY));
         synchronized (renderLock) {
             cancelTickerTaskLocked();
             latestLiveState = null;
-            String row = formatGlobalRow(errors, warns, success);
+            String row = formatGlobalRow(counts);
             String prefix = replaceOpenLiveRow && reportingArguments.isColor() && liveRowOpen ? "\r" : firstRowPrefix();
             ConsoleUtils.renderRawRow(prefix, row);
             liveRowOpen = false;
@@ -512,40 +523,47 @@ final class ConsoleProgressRenderer {
                 currentScopeErrors(), currentScopeWarns(), currentScopeSuccess(), startedAt);
     }
 
-    private String formatCompletedRow(int pathCount, String elapsed, long errors, long warns, long success) {
+    private String formatCompletedRow(int pathCount, String elapsed, ScopeCounts counts, boolean cancelled) {
         String unit = pathCount == 1 ? "path" : "paths";
         String countCol = formatCountColumn(pathCount, unit);
         String elapsedCol = "%6s".formatted(elapsed);
-        return formatFinalRow(formatWaveColumn(activeWave), countCol, elapsedCol, errors, warns, success);
+        return formatFinalRow(formatWaveColumn(activeWave), countCol, elapsedCol, counts,
+                formatStatusMark(counts, cancelled));
     }
 
-    private String formatGlobalRow(long errors, long warns, long success) {
-        long total = errors + warns + success;
+    private String formatGlobalRow(ScopeCounts counts) {
+        long total = counts.total();
         String unit = total == 1 ? "test" : "tests";
         String countCol = formatCountColumn(total, unit);
         String elapsedCol = AnsiUtils.dim("%6s".formatted("—"));
         return formatFinalRow(AnsiUtils.bold(padRight("Global", SINGLE_PASS_WIDTH)),
-                countCol, elapsedCol, errors, warns, success);
+                countCol, elapsedCol, counts, formatStatusMark(counts, false));
     }
 
     private static String formatCountColumn(long count, String unit) {
         return "%4s %-5s".formatted(formatCompactCount(count, 4), unit);
     }
 
+    private static String formatStatusMark(ScopeCounts counts, boolean cancelled) {
+        if (cancelled) {
+            return AnsiUtils.yellow(CANCELLED_MARK);
+        }
+        return counts.errors() == 0 && counts.warns() == 0 ? AnsiUtils.green(DONE_MARK) : AnsiUtils.dim(DONE_MARK);
+    }
+
     private String formatFinalRow(String labelCol, String countCol, String elapsedCol,
-                                  long errors, long warns, long success) {
-        String countersCol = formatTabularCounters(errors, warns, success);
-        String check = errors == 0 && warns == 0 ? AnsiUtils.green(DONE_MARK) : AnsiUtils.dim(DONE_MARK);
+                                  ScopeCounts counts, String statusMark) {
+        String countersCol = formatTabularCounters(counts.errors(), counts.warns(), counts.success());
 
         String core = labelCol
                 + COLUMN_GAP + countCol
                 + COLUMN_GAP + elapsedCol
                 + COLUMN_GAP + countersCol
-                + COLUMN_GAP + check;
+                + COLUMN_GAP + statusMark;
         if (!reportingArguments.isColor()) {
             return core;
         }
-        return progressBar.renderFinalized(errors, warns, success) + COLUMN_GAP + core;
+        return progressBar.renderFinalized(counts.errors(), counts.warns(), counts.success()) + COLUMN_GAP + core;
     }
 
     private String formatLiveRow(LiveFrameState state, long nowNanos) {

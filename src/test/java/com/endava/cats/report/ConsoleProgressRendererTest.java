@@ -3,6 +3,7 @@ package com.endava.cats.report;
 import com.endava.cats.args.ReportingArguments;
 import com.endava.cats.util.AnsiUtils;
 import com.endava.cats.util.ConsoleUtils;
+import com.google.common.base.Splitter;
 import io.quarkus.test.junit.QuarkusTest;
 import org.assertj.core.api.Assertions;
 import org.fusesource.jansi.Ansi;
@@ -14,6 +15,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -65,6 +67,33 @@ class ConsoleProgressRendererTest {
         long doneLines = plain.lines().filter(line -> line.endsWith("✔")).count();
         Assertions.assertThat(doneLines).isEqualTo(2);
         Assertions.assertThat(output).endsWith(System.lineSeparator());
+    }
+
+    @Test
+    void shouldMarkInterruptedActiveWaveWithWarningInsteadOfCheckmark() {
+        ReportingArguments args = parseArgs();
+        ExecutionStatisticsListener stats = new ExecutionStatisticsListener();
+        ConsoleProgressRenderer renderer = new ConsoleProgressRenderer(args, stats, System::nanoTime);
+
+        String output = captureStderr(() -> {
+            renderer.onWaveStarted(1, 4, "Seed");
+            stats.increaseSuccess("/a");
+            renderer.onProgress("/a", "HP", 2);
+
+            renderer.onWaveStarted(2, 4, "Crash");
+            stats.increaseSuccess("/a");
+            renderer.onProgress("/a", "CIISF", 2);
+            renderer.finishSession(true);
+        });
+
+        List<String> lines = ConsoleUtils.stripAnsi(output).lines()
+                .map(line -> line.contains("\r") ? line.substring(line.lastIndexOf('\r') + 1) : line)
+                .filter(line -> !line.isBlank())
+                .toList();
+        Assertions.assertThat(lines)
+                .anyMatch(line -> line.contains("1/4 Seed") && line.endsWith("✔"))
+                .anyMatch(line -> line.contains("2/4 Crash") && line.endsWith("⚠"))
+                .noneMatch(line -> line.contains("2/4 Crash") && line.endsWith("✔"));
     }
 
     @Test
@@ -423,8 +452,7 @@ class ConsoleProgressRendererTest {
                 renderer.finishSession();
             });
 
-            String[] frames = output.split("\r");
-            for (String frame : frames) {
+            for (String frame : Splitter.on('\r').split(output)) {
                 String clean = frame.replace("\n", "");
                 if (!clean.isEmpty()) {
                     Assertions.assertThat(ConsoleUtils.visibleLength(clean)).isLessThanOrEqualTo(92);

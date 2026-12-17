@@ -2214,7 +2214,7 @@ class TestCaseListenerTest {
             testCaseListener.notifySummaryObservers("/a");
             testCaseListener.notifySummaryObservers("/b");
             Mockito.when(executionStatisticsListener.getSuccess()).thenReturn(11L);
-            ReflectionTestUtils.invokeMethod(testCaseListener, "markAllPathsAsDone");
+            ReflectionTestUtils.invokeMethod(testCaseListener, "markAllPathsAsDone", (Object) null);
         } finally {
             System.setErr(originalErr);
         }

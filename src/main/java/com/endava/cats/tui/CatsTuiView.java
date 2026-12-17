@@ -363,8 +363,7 @@ final class CatsTuiView {
                         Span.styled(display(state.status()), statusStyle(state)), Span.raw("    "),
                         Span.styled("Execution Time: ", LABEL_STYLE), Span.styled(state.elapsed(), VALUE_STYLE)),
                 Line.from(Span.styled("Quality gate: ", LABEL_STYLE),
-                        Span.styled(state.summary() == null ? "PENDING" : state.qualityGatePassed() ? "PASSED" : "FAILED",
-                                state.summary() == null ? INFO_STYLE : state.qualityGatePassed() ? SUCCESS_STYLE : ERROR_STYLE),
+                        Span.styled(state.qualityGateStatus(), qualityGateStyle(state)),
                         Span.raw("    "), Span.styled(state.qualityGateDescription(), VALUE_STYLE)),
                 labelledTriplet("Tests reported: ", state.reportedResults(), "    HTTP requests sent: ",
                         state.requestsAttempted(), "    Not reported: ", state.skippedFromReporting()),
@@ -406,6 +405,15 @@ final class CatsTuiView {
             }
             return richLine(Span.styled(line, VALUE_STYLE));
         }).toArray(Element[]::new));
+    }
+
+    private static Style qualityGateStyle(CatsTuiState state) {
+        return switch (state.qualityGateStatus()) {
+            case "PASSED" -> SUCCESS_STYLE;
+            case "FAILED" -> ERROR_STYLE;
+            case "NOT EVALUATED" -> WARNING_STYLE;
+            default -> INFO_STYLE;
+        };
     }
 
     private static Style statusStyle(CatsTuiState state) {

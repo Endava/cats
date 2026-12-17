@@ -38,6 +38,12 @@ public record ExecutionSummary(long requestsAttempted, long reportedResults, lon
         return reportedResults + skippedFromReporting;
     }
 
+    public boolean isQualityGateEvaluated() {
+        return outcome == null
+                || outcome.status() == RunOutcome.Status.COMPLETED
+                || outcome.status() == RunOutcome.Status.LIMIT_REACHED;
+    }
+
     public String throttlingSummary() {
         if (throttledRequests <= 0) {
             return "";

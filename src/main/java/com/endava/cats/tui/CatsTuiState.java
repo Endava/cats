@@ -1083,6 +1083,16 @@ final class CatsTuiState {
         return summary != null && summary.qualityGatePassed();
     }
 
+    String qualityGateStatus() {
+        if (summary == null) {
+            return "PENDING";
+        }
+        if (!summary.isQualityGateEvaluated()) {
+            return "NOT EVALUATED";
+        }
+        return summary.qualityGatePassed() ? "PASSED" : "FAILED";
+    }
+
     String qualityGateDescription() {
         return summary == null ? "Pending until completion" : display(summary.qualityGateDescription());
     }

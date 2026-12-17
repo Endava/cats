@@ -783,15 +783,19 @@ public class TestCaseListener {
     }
 
     private void awaitPendingReportCleanupIfNotCancelled(ExecutionSummary executionSummary) {
-        boolean cancelled = Thread.currentThread().isInterrupted()
-                || (executionSummary != null && executionSummary.outcome().status() == RunOutcome.Status.CANCELLED);
-        if (!cancelled) {
+        if (!Thread.currentThread().isInterrupted() && !isCancelledOutcome(executionSummary)) {
             awaitPendingReportCleanup();
         }
     }
 
-    private void markAllPathsAsDone() {
-        consoleProgressRenderer.finishSession();
+    private void markAllPathsAsDone(ExecutionSummary executionSummary) {
+        consoleProgressRenderer.finishSession(isCancelledOutcome(executionSummary));
+    }
+
+    private static boolean isCancelledOutcome(ExecutionSummary executionSummary) {
+        return executionSummary != null
+                && executionSummary.outcome() != null
+                && executionSummary.outcome().status() == RunOutcome.Status.CANCELLED;
     }
 
     /**
@@ -923,7 +927,7 @@ public class TestCaseListener {
             return executionSummary;
         }
         try {
-            markAllPathsAsDone();
+            markAllPathsAsDone(executionSummary);
             renderGlobalFuzzersStatistics();
             awaitPendingReportCleanupIfNotCancelled(executionSummary);
             reportingArguments.enableAdditionalLoggingIfSummary();

@@ -135,7 +135,7 @@ class TestReportsGeneratorTest {
                     Map.of(100, 1, 200, 7, 302, 1, 404, 1, 500, 1, 600, 1),
                     Map.of("/items", 1L), false, "failed gate", outcome);
             SummaryReportContext ctx = SummaryReportContext.create(failingReport, execSummary, config, true, "macOS", 12.34);
-            assertPopulatedSummaryReportContext(ctx);
+            assertPopulatedSummaryReportContext(ctx, execSummary.isQualityGateEvaluated());
         }
 
         CatsTestReport emptyReport = CatsTestReport.builder()
@@ -169,9 +169,9 @@ class TestReportsGeneratorTest {
                 .containsExactly(new SummaryReportContext.StopLimit("Unavailable", 0L, " (disabled)"));
     }
 
-    private static void assertPopulatedSummaryReportContext(SummaryReportContext ctx) {
-        Assertions.assertThat(ctx.getQualityGateStatus()).isEqualTo("FAILED");
-        Assertions.assertThat(ctx.getQualityGateResult()).isEqualTo("error");
+    private static void assertPopulatedSummaryReportContext(SummaryReportContext ctx, boolean gateEvaluated) {
+        Assertions.assertThat(ctx.getQualityGateStatus()).isEqualTo(gateEvaluated ? "FAILED" : "NOT EVALUATED");
+        Assertions.assertThat(ctx.getQualityGateResult()).isEqualTo(gateEvaluated ? "error" : "warn");
         Assertions.assertThat(ctx.getResourceReuseStatus()).isEqualTo("Enabled");
         Assertions.assertThat(ctx.isHasStopLimits()).isTrue();
         Assertions.assertThat(ctx.getStopLimits()).hasSize(3);

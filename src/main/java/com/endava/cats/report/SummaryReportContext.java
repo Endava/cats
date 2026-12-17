@@ -183,8 +183,8 @@ public final class SummaryReportContext {
                 .runStatus(formatRunStatus(report.getRunStatus()))
                 .runStatusDetails(report.getRunStatusDetails())
                 .runStatusResult(runStatusResult(executionSummary.outcome().status()))
-                .qualityGateStatus(report.isQualityGatePassed() ? "PASSED" : "FAILED")
-                .qualityGateResult(report.isQualityGatePassed() ? "success" : "error")
+                .qualityGateStatus(qualityGateStatus(report, executionSummary))
+                .qualityGateResult(qualityGateResult(report, executionSummary))
                 .qualityGateDescription(report.getQualityGateDescription())
                 .randomSeed(report.getRandomSeed())
                 .resourceReuseStatus(report.isSuccessfulResourceReuseEnabled() ? "Enabled" : "Disabled")
@@ -244,6 +244,20 @@ public final class SummaryReportContext {
             case CANCELLED -> "warn";
             case FAILED -> "error";
         };
+    }
+
+    private static String qualityGateStatus(CatsTestReport report, ExecutionSummary executionSummary) {
+        if (!executionSummary.isQualityGateEvaluated()) {
+            return "NOT EVALUATED";
+        }
+        return report.isQualityGatePassed() ? "PASSED" : "FAILED";
+    }
+
+    private static String qualityGateResult(CatsTestReport report, ExecutionSummary executionSummary) {
+        if (!executionSummary.isQualityGateEvaluated()) {
+            return "warn";
+        }
+        return report.isQualityGatePassed() ? "success" : "error";
     }
 
     private static String formatRunStatus(String runStatus) {

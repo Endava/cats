@@ -183,9 +183,11 @@ public class ExecutionStatisticsListener {
 
     private ExecutionSummary snapshotWithQualityGate(boolean qualityGatePassed, String qualityGateDescription) {
         int reportedEffectiveRpm = resolveReportedEffectiveRpm();
+        boolean gateEvaluated = runOutcome.status() == RunOutcome.Status.COMPLETED
+                || runOutcome.status() == RunOutcome.Status.LIMIT_REACHED;
         return new ExecutionSummary(requestsAttempted, getAll(), getSuccess(), getWarns(), getErrors(),
                 getSkippedFromReporting(), authErrors, ioErrors, getResponseCodeDistribution(),
-                getTopFailingPaths(10), qualityGatePassed && runOutcome.status() != RunOutcome.Status.CANCELLED,
+                getTopFailingPaths(10), qualityGatePassed && gateEvaluated,
                 qualityGateDescription, runOutcome,
                 throttledRequests, throttledRequestsRetried, throttledOperations.size(),
                 reportedEffectiveRpm, configuredRequestsPerMinute, getRateLimitedOperations());

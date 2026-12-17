@@ -91,11 +91,43 @@ class ExecutionSummaryTest {
         Assertions.assertThat(responseCodeDistribution).containsEntry(200, 1).containsEntry(500, 1);
         Assertions.assertThat(topFailingPaths).containsEntry("/pets", 1L);
         Assertions.assertThat(snapshot.qualityGatePassed()).isFalse();
+        Assertions.assertThat(snapshot.isQualityGateEvaluated()).isTrue();
         Assertions.assertThat(snapshot.qualityGateDescription()).isEqualTo("fail on errors");
         Assertions.assertThat(snapshot.outcome()).isEqualTo(RunOutcome.completed());
         Assertions.assertThatThrownBy(() -> responseCodeDistribution.put(201, 1))
                 .isInstanceOf(UnsupportedOperationException.class);
         Assertions.assertThatThrownBy(() -> topFailingPaths.put("/new", 1L))
                 .isInstanceOf(UnsupportedOperationException.class);
+    }
+
+    @Test
+    void shouldMarkQualityGateNotEvaluatedForCancelledAndFailedRunsEvenWithoutErrors() {
+        ExecutionStatisticsListener cancelled = new ExecutionStatisticsListener();
+        cancelled.increaseSuccess("/pets");
+        cancelled.markCancelled("Execution cancelled by user");
+        ExecutionSummary cancelledSnapshot = cancelled.snapshot(true, "Default: fail on any error");
+
+        Assertions.assertThat(cancelledSnapshot.isQualityGateEvaluated()).isFalse();
+        Assertions.assertThat(cancelledSnapshot.qualityGatePassed()).isFalse();
+
+        ExecutionStatisticsListener failed = new ExecutionStatisticsListener();
+        failed.increaseSuccess("/pets");
+        failed.markFailed("Runtime error");
+        ExecutionSummary failedSnapshot = failed.snapshot(true, "Default: fail on any error");
+
+        Assertions.assertThat(failedSnapshot.isQualityGateEvaluated()).isFalse();
+        Assertions.assertThat(failedSnapshot.qualityGatePassed()).isFalse();
+
+        ExecutionStatisticsListener limitReached = new ExecutionStatisticsListener();
+        limitReached.increaseSuccess("/pets");
+        limitReached.markLimitReached("stopAfterTests");
+        ExecutionSummary limitSnapshot = limitReached.snapshot(true, "Default: fail on any error");
+
+        Assertions.assertThat(limitSnapshot.isQualityGateEvaluated()).isTrue();
+        Assertions.assertThat(limitSnapshot.qualityGatePassed()).isTrue();
+
+        ExecutionSummary nullOutcome = new ExecutionSummary(0, 0, 0, 0, 0, 0, 0, 0,
+                Map.of(), Map.of(), true, "Default: fail on any error", null);
+        Assertions.assertThat(nullOutcome.isQualityGateEvaluated()).isTrue();
     }
 }

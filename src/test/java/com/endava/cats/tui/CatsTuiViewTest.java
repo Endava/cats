@@ -35,12 +35,14 @@ class CatsTuiViewTest {
 
         CatsTuiState failed = new CatsTuiState();
         failed.accept(new CatsExecutionEvent.SessionEnded(NOW,
-                summary(true, null, RunOutcome.failed("first line\nsecond line"))));
+                summary(false, null, RunOutcome.failed("first line\nsecond line"))));
+        failed.handleKey(KeyEvent.ofChar('3'));
         assertRenders(failed);
 
         CatsTuiState cancelled = new CatsTuiState();
         cancelled.accept(new CatsExecutionEvent.SessionEnded(NOW,
-                summary(true, null, RunOutcome.cancelled(null))));
+                summary(false, null, RunOutcome.cancelled(null))));
+        cancelled.handleKey(KeyEvent.ofChar('3'));
         assertRenders(cancelled);
     }
 

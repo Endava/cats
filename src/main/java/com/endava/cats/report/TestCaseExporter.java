@@ -15,6 +15,7 @@ import com.endava.cats.model.ExecutionSummary;
 import com.endava.cats.model.Problem;
 import com.endava.cats.model.ProblemKind;
 import com.endava.cats.model.ProcessingError;
+import com.endava.cats.model.RunOutcome;
 import com.endava.cats.model.TimeExecution;
 import com.endava.cats.model.TimeExecutionDetails;
 import com.endava.cats.pool.VolatileFieldRegistry;
@@ -332,8 +333,8 @@ public abstract class TestCaseExporter {
         emptyConsoleLine();
 
         String sep = ConsoleUtils.dotSeparator();
-        logger.noFormat("Finished in %s%s%s reported%s%s sent".formatted(
-                duration, sep,
+        logger.noFormat("%s%s%s reported%s%s sent".formatted(
+                formatCompletionHeader(executionSummary, duration), sep,
                 ConsoleUtils.pluralize(executionSummary.reportedResults(), "test"), sep,
                 ConsoleUtils.pluralize(executionSummary.requestsAttempted(), "request")));
         logger.noFormat(formatFinalResultCounts(executionSummary));
@@ -350,11 +351,32 @@ public abstract class TestCaseExporter {
             logger.noFormat(AnsiUtils.yellow(executionSummary.rateLimitedOperationsHint()));
         }
 
-        String qualityGateStatus = executionSummary.qualityGatePassed()
+        logger.noFormat(formatQualityGateStatus(executionSummary)
+                + " " + AnsiUtils.dim("[" + executionSummary.qualityGateDescription() + "]"));
+        logger.noFormat(AnsiUtils.dim("Report: ") + reportingPath.toUri() + getSummaryReportTitle());
+    }
+
+    private static String formatCompletionHeader(ExecutionSummary executionSummary, String duration) {
+        RunOutcome.Status status = executionSummary.outcome() != null
+                ? executionSummary.outcome().status()
+                : RunOutcome.Status.COMPLETED;
+        return switch (status) {
+            case CANCELLED -> "Cancelled after " + duration;
+            case FAILED -> "Failed after " + duration;
+            case COMPLETED, LIMIT_REACHED -> "Finished in " + duration;
+        };
+    }
+
+    private static String formatQualityGateStatus(ExecutionSummary executionSummary) {
+        if (!executionSummary.isQualityGateEvaluated()) {
+            String reason = executionSummary.outcome().status() == RunOutcome.Status.CANCELLED
+                    ? "run cancelled"
+                    : "run failed";
+            return AnsiUtils.boldYellow("⚠ Quality gate NOT EVALUATED (%s)".formatted(reason));
+        }
+        return executionSummary.qualityGatePassed()
                 ? AnsiUtils.boldGreen("✔ Quality gate PASSED")
                 : AnsiUtils.boldRed("✖ Quality gate FAILED");
-        logger.noFormat(qualityGateStatus + " " + AnsiUtils.dim("[" + executionSummary.qualityGateDescription() + "]"));
-        logger.noFormat(AnsiUtils.dim("Report: ") + reportingPath.toUri() + getSummaryReportTitle());
     }
 
     private static String formatFinalResultCounts(ExecutionSummary summary) {

@@ -69,6 +69,7 @@ class CatsTuiStateTest {
         Assertions.assertThat(state.skippedFromReporting()).isEqualTo(2);
         Assertions.assertThat(state.topFailingPaths()).contains("/pets (5)");
         Assertions.assertThat(state.qualityGatePassed()).isFalse();
+        Assertions.assertThat(state.qualityGateStatus()).isEqualTo("FAILED");
         Assertions.assertThat(state.qualityGateDescription()).isEqualTo("Default: fail on any error");
         Assertions.assertThat(state.elapsed()).isEqualTo("00:00:05");
 
@@ -85,6 +86,7 @@ class CatsTuiStateTest {
 
         Assertions.assertThat(state.running()).isFalse();
         Assertions.assertThat(state.status()).isEqualTo("Failed");
+        Assertions.assertThat(state.qualityGateStatus()).isEqualTo("NOT EVALUATED");
         Assertions.assertThat(state.failureMessage()).isEqualTo("Contract cannot be read");
         Assertions.assertThat(state.requestsAttempted()).isEqualTo(7);
     }
@@ -96,6 +98,7 @@ class CatsTuiStateTest {
 
         Assertions.assertThat(state.running()).isFalse();
         Assertions.assertThat(state.status()).isEqualTo("Failed");
+        Assertions.assertThat(state.qualityGateStatus()).isEqualTo("PENDING");
         Assertions.assertThat(state.failureMessage()).isEqualTo("Worker failed before session completion");
         Assertions.assertThat(state.summary()).isNull();
     }
@@ -105,10 +108,12 @@ class CatsTuiStateTest {
         CatsTuiState state = new CatsTuiState();
         state.accept(new CatsExecutionEvent.SessionEnded(NOW,
                 new ExecutionSummary(5, 4, 3, 1, 0, 1, 0, 0, Map.of(), Map.of(),
-                        true, "cancelled", RunOutcome.cancelled("Execution cancelled by user"))));
+                        false, "Default: fail on any error", RunOutcome.cancelled("Execution cancelled by user"))));
 
         Assertions.assertThat(state.running()).isFalse();
         Assertions.assertThat(state.status()).isEqualTo("Cancelled");
+        Assertions.assertThat(state.qualityGatePassed()).isFalse();
+        Assertions.assertThat(state.qualityGateStatus()).isEqualTo("NOT EVALUATED");
         Assertions.assertThat(state.failureMessage()).isEqualTo("Execution cancelled by user");
         Assertions.assertThat(state.requestsAttempted()).isEqualTo(5);
     }
@@ -122,6 +127,7 @@ class CatsTuiStateTest {
 
         Assertions.assertThat(state.running()).isFalse();
         Assertions.assertThat(state.status()).isEqualTo("Limit reached");
+        Assertions.assertThat(state.qualityGateStatus()).isEqualTo("PASSED");
         Assertions.assertThat(state.failureMessage()).isNull();
         Assertions.assertThat(state.summary().outcome().details()).isEqualTo("Maximum tests reached");
     }

@@ -16,6 +16,7 @@ import com.endava.cats.model.Problem;
 import com.endava.cats.model.ProblemKind;
 import com.endava.cats.model.RedirectHop;
 import com.endava.cats.model.RedirectStopReason;
+import com.endava.cats.model.RunOutcome;
 import com.endava.cats.pool.VolatileFieldRegistry;
 import com.endava.cats.util.ConsoleUtils;
 import com.endava.cats.util.KeyValuePair;
@@ -34,8 +35,10 @@ import org.slf4j.MDC;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -476,8 +479,8 @@ class TestCaseExporterHtmlOnlyTest {
 
         lines.clear();
         ExecutionSummary execSummary = new ExecutionSummary(74_856, 56_061, 0, 641, 55_420, 18_801, 0, 0,
-                java.util.Map.of(), java.util.Map.of(), false, "Default: fail on any error",
-                com.endava.cats.model.RunOutcome.completed());
+                Map.of(), Map.of(), false, "Default: fail on any error",
+                RunOutcome.completed());
         List<Problem> problems = List.of(
                 ComparisonFixtures.problem("p1", ProblemKind.STATUS_CODE, 100),
                 ComparisonFixtures.problem("p2", ProblemKind.SERVER_ERROR, 12_410),
@@ -495,6 +498,57 @@ class TestCaseExporterHtmlOnlyTest {
                 .contains("Total tests executed: 74,862 · omitted from report: 18,801");
         Assertions.assertThat(lines.stream().filter(line -> line.contains("Problem p")).map(line -> line.replaceAll(".*Problem (p\\d).*", "$1")).toList())
                 .as("the preview keeps the catalog rank shared with the HTML report and cats triage").containsExactly("p1", "p2", "p3");
+    }
+
+    @Test
+    void shouldDisplayQualityGateNotEvaluatedInConsoleAndHtmlWhenRunIsCancelledOrFailed() throws Exception {
+        ReportingArguments defaultArgs = new ReportingArguments();
+        TestCaseExporterHtmlOnly exporter = new TestCaseExporterHtmlOnly(defaultArgs,
+                new CatsGlobalContext(), Mockito.mock(ProcessingArguments.class), Mockito.mock(StopArguments.class));
+        exporter.initPath(reportDirectory.toString());
+
+        List<String> lines = new ArrayList<>();
+        PrettyLogger capturingLogger = new PrettyLogger() {
+            @Override
+            protected void log(PrettyLevel level, String message, Object... params) {
+                lines.add(ConsoleUtils.stripAnsi(MessageFormatter.arrayFormat(message, params).getMessage()));
+            }
+        };
+        ReflectionTestUtils.setField(exporter, "logger", capturingLogger);
+
+        ExecutionStatisticsListener cancelledStats = new ExecutionStatisticsListener();
+        cancelledStats.increaseSuccess("/token-owners/{id}");
+        cancelledStats.increaseRequestsAttempted();
+        cancelledStats.markCancelled("Execution cancelled by user");
+        ExecutionSummary cancelledSummary = cancelledStats.snapshot(true, "Default: fail on any error");
+
+        exporter.writeSummary(List.of(summary()), cancelledSummary, List.of());
+        exporter.printExecutionDetails(cancelledSummary, List.of());
+
+        Assertions.assertThat(lines)
+                .anyMatch(line -> line.startsWith("Cancelled after ") && line.contains("1 test reported · 1 request sent"))
+                .contains("✖ 0 errors  ·  ⚠ 0 warnings  ·  ✔ 1 passed")
+                .contains("⚠ Quality gate NOT EVALUATED (run cancelled) [Default: fail on any error]")
+                .noneMatch(line -> line.contains("Quality gate FAILED"))
+                .noneMatch(line -> line.contains("Quality gate PASSED"));
+
+        String html = Files.readString(reportDirectory.resolve("index.html"));
+        Assertions.assertThat(html)
+                .contains("result-warn\">Cancelled</label>")
+                .contains("result-warn\">NOT EVALUATED</label>");
+        String summaryJson = Files.readString(reportDirectory.resolve("cats-summary-report.json"));
+        Assertions.assertThat(summaryJson)
+                .contains("\"runStatus\": \"CANCELLED\"", "\"qualityGatePassed\": false");
+
+        lines.clear();
+        ExecutionStatisticsListener failedStats = new ExecutionStatisticsListener();
+        failedStats.markFailed("Target unreachable");
+        ExecutionSummary failedSummary = failedStats.snapshot(true, "Default: fail on any error");
+        exporter.printExecutionDetails(failedSummary, List.of());
+
+        Assertions.assertThat(lines)
+                .anyMatch(line -> line.startsWith("Failed after "))
+                .contains("⚠ Quality gate NOT EVALUATED (run failed) [Default: fail on any error]");
     }
 
     private static CatsTestCaseSummary errorSummary(String reason) {
