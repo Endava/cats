@@ -325,9 +325,8 @@ public class CatsTestCase {
         if (file == null || !Files.isRegularFile(file)) {
             return Optional.empty();
         }
-        try {
-            String content = Files.readString(file, StandardCharsets.UTF_8);
-            return Optional.ofNullable(JsonUtils.GSON.fromJson(content, CatsTestCase.class));
+        try (var reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+            return Optional.ofNullable(JsonUtils.GSON.fromJson(reader, CatsTestCase.class));
         } catch (IOException | RuntimeException _) {
             return Optional.empty();
         }

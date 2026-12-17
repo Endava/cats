@@ -24,9 +24,6 @@ import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.PathItem;
 import org.apache.commons.lang3.StringUtils;
 
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -89,8 +86,14 @@ public final class WfcReportBuilder {
                 new LinkedHashSet<>(),
                 new LinkedHashSet<>());
 
-        for (CatsTestCaseSummary summary : sortedSummaries) {
-            processSummary(summary, reportingPath, acc);
+        List<PreparedSummary> prepared = sortedSummaries.stream()
+                .map(summary -> prepareSummary(summary, acc))
+                .toList();
+        List<WfcTestFileInspector.TestFileMetadata> fileMetadata = WfcTestFileInspector.inspectAll(
+                prepared.stream().map(PreparedSummary::inspectionRequest).toList(),
+                reportingPath);
+        for (int i = 0; i < prepared.size(); i++) {
+            processPreparedSummary(prepared.get(i), fileMetadata.get(i), acc);
         }
 
         RESTReport restReport = new RESTReport();
@@ -123,25 +126,34 @@ public final class WfcReportBuilder {
         return report;
     }
 
-    private static void processSummary(CatsTestCaseSummary summary, Path reportingPath, BuildAccumulator acc) {
+    private static PreparedSummary prepareSummary(CatsTestCaseSummary summary, BuildAccumulator acc) {
         String testKey = summary.getKey();
         String relativeJsonFile = testKey + ".json";
-        TestFileMetadata fileMeta = inspectTestFile(reportingPath, relativeJsonFile);
-        acc.testFilePaths().add(relativeJsonFile);
-        acc.wfcTestCases().add(buildWfcTestCase(summary, testKey, relativeJsonFile, fileMeta.lineCount()));
-
         String operationId = toOperationId(summary.getHttpMethod(), summary.getPath());
         boolean isDocumented = !acc.hasDocumentedContract() || acc.documentedEndpoints().contains(operationId);
+        String faultOperationId = resolveFaultOperationId(summary, operationId, isDocumented, acc.primaryOperationByPath());
+        String contractPath = StringUtils.defaultIfBlank(summary.getPath(), "/").trim();
+        PathAllowContract allowContract = acc.allowContracts().getOrDefault(contractPath, PathAllowContract.UNKNOWN);
+        boolean loadFullTestCase = faultOperationId != null && WfcFaultClassifier.needsFullTestCase(summary, allowContract);
+        return new PreparedSummary(summary, testKey, relativeJsonFile, operationId, isDocumented, faultOperationId,
+                allowContract, new WfcTestFileInspector.InspectionRequest(relativeJsonFile, loadFullTestCase));
+    }
+
+    private static void processPreparedSummary(PreparedSummary prepared, WfcTestFileInspector.TestFileMetadata fileMeta,
+                                               BuildAccumulator acc) {
+        CatsTestCaseSummary summary = prepared.summary();
+        acc.testFilePaths().add(prepared.relativeJsonFile());
+        acc.wfcTestCases().add(buildWfcTestCase(summary, prepared.testKey(), prepared.relativeJsonFile(), fileMeta.lineCount()));
+
         if (!acc.hasDocumentedContract()) {
-            acc.endpointIds().add(operationId);
+            acc.endpointIds().add(prepared.operationId());
         }
-        if (isDocumented) {
-            recordDocumentedCoverage(summary, operationId, testKey, acc);
+        if (prepared.isDocumented()) {
+            recordDocumentedCoverage(summary, prepared.operationId(), prepared.testKey(), acc);
         }
 
-        String faultOperationId = resolveFaultOperationId(summary, operationId, isDocumented, acc.primaryOperationByPath());
-        if (faultOperationId != null) {
-            recordClassifiedFaults(summary, fileMeta.parsedTestCase(), operationId, faultOperationId, testKey, isDocumented, acc);
+        if (prepared.faultOperationId() != null) {
+            recordClassifiedFaults(prepared, fileMeta.parsedTestCase(), acc);
         }
     }
 
@@ -155,27 +167,24 @@ public final class WfcReportBuilder {
         acc.coveredEndpoints().add(buildCoveredEndpoint(operationId, testKey, statusCode));
     }
 
-    private static void recordClassifiedFaults(CatsTestCaseSummary summary, CatsTestCase parsedTestCase,
-                                               String operationId, String faultOperationId, String testKey,
-                                               boolean isDocumented, BuildAccumulator acc) {
-        OperationAuthContract authContract = isDocumented
-                ? acc.authContracts().getOrDefault(operationId, OperationAuthContract.UNKNOWN)
+    private static void recordClassifiedFaults(PreparedSummary prepared, CatsTestCase parsedTestCase,
+                                               BuildAccumulator acc) {
+        OperationAuthContract authContract = prepared.isDocumented()
+                ? acc.authContracts().getOrDefault(prepared.operationId(), OperationAuthContract.UNKNOWN)
                 : OperationAuthContract.UNKNOWN;
-        String contractPath = StringUtils.defaultIfBlank(summary.getPath(), "/").trim();
-        PathAllowContract allowContract = acc.allowContracts().getOrDefault(contractPath, PathAllowContract.UNKNOWN);
         Set<FaultCategoryId> classifiedFaults = classifyForOperation(
-                summary, parsedTestCase, authContract, allowContract, isDocumented);
+                prepared.summary(), parsedTestCase, authContract, prepared.allowContract(), prepared.isDocumented());
         if (classifiedFaults.isEmpty()) {
             return;
         }
         FoundFault foundFault = new FoundFault();
-        foundFault.setOperationId(faultOperationId);
-        foundFault.setTestCaseId(testKey);
+        foundFault.setOperationId(prepared.faultOperationId());
+        foundFault.setTestCaseId(prepared.testKey());
         foundFault.setFaultCategories(classifiedFaults);
         acc.foundFaults().add(foundFault);
 
         for (FaultCategoryId fc : classifiedFaults) {
-            acc.uniqueFaultKeys().add(faultOperationId + "|" + fc.getCode() + "|" + Optional.ofNullable(fc.getContext()).orElse(""));
+            acc.uniqueFaultKeys().add(prepared.faultOperationId() + "|" + fc.getCode() + "|" + Optional.ofNullable(fc.getContext()).orElse(""));
         }
     }
 
@@ -358,25 +367,15 @@ public final class WfcReportBuilder {
         return warnings;
     }
 
-    private static TestFileMetadata inspectTestFile(Path reportingPath, String relativeJsonFile) {
-        if (reportingPath == null) {
-            return new TestFileMetadata(1, null);
-        }
-        Path file = reportingPath.resolve(relativeJsonFile);
-        if (!Files.isRegularFile(file)) {
-            return new TestFileMetadata(1, null);
-        }
-        try {
-            String content = Files.readString(file, StandardCharsets.UTF_8);
-            int lines = Math.max(1, content.split("\r?\n", -1).length);
-            CatsTestCase parsed = CatsTestCase.readTestCaseFile(file).orElse(null);
-            return new TestFileMetadata(lines, parsed);
-        } catch (IOException | RuntimeException _) {
-            return new TestFileMetadata(1, null);
-        }
-    }
-
-    private record TestFileMetadata(int lineCount, CatsTestCase parsedTestCase) {
+    private record PreparedSummary(
+            CatsTestCaseSummary summary,
+            String testKey,
+            String relativeJsonFile,
+            String operationId,
+            boolean isDocumented,
+            String faultOperationId,
+            PathAllowContract allowContract,
+            WfcTestFileInspector.InspectionRequest inspectionRequest) {
     }
 
     private record BuildAccumulator(

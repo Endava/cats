@@ -109,6 +109,31 @@ public final class WfcFaultClassifier {
     }
 
     /**
+     * Returns {@code true} only when passive protocol or {@code Allow}-header checks may inspect
+     * the full {@link CatsTestCase} (request payload or response headers) for this summary.
+     */
+    static boolean needsFullTestCase(CatsTestCaseSummary summary, PathAllowContract allowContract) {
+        if (summary == null) {
+            return false;
+        }
+        int code = summary.getHttpResponseCode();
+        if (code == ResponseCodeFamily.STATUS_UNAUTHORIZED
+                || code == ResponseCodeFamily.STATUS_METHOD_NOT_ALLOWED
+                || code == ResponseCodeFamily.STATUS_PAYLOAD_TOO_LARGE
+                || code == ResponseCodeFamily.STATUS_UNSUPPORTED_MEDIA_TYPE
+                || code == ResponseCodeFamily.STATUS_UPGRADE_REQUIRED) {
+            return true;
+        }
+        if ((code == ResponseCodeFamily.STATUS_NO_CONTENT || code == ResponseCodeFamily.STATUS_RESET_CONTENT)
+                && EmptyBody.isEmpty(summary.getResponseBody())) {
+            return true;
+        }
+        return allowContract != null && allowContract.known()
+                && ResponseCodeFamily.is2xxCode(code)
+                && HttpMethod.OPTIONS.matches(optionalUpper(summary.getHttpMethod()));
+    }
+
+    /**
      * Classifies a {@link CatsTestCaseSummary} (optionally enriched with its full {@link CatsTestCase} details)
      * into zero or more WFC {@link FaultCategoryId} entries. Findings with {@link FindingConfidence#TENTATIVE}
      * confidence are not mapped through their reason, keeping fault counts comparable with tools that only
