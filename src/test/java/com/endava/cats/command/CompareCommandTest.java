@@ -104,13 +104,14 @@ class CompareCommandTest {
         JsonObject json = JsonParser.parseString(output.getValue()).getAsJsonObject();
         Assertions.assertThat(json.keySet()).containsExactlyInAnyOrder("baseline", "target", "problemKeyVersion", "regression",
                 "newOccurrences", "newVariants", "escalatedOccurrences", "fixedOccurrences", "unchangedOccurrences", "notComparable", "matchedByPattern", "policy");
-        Assertions.assertThat(json.getAsJsonObject("policy").keySet()).containsExactlyInAnyOrder("failOnNewWarnings", "failOnNewVariants");
+        Assertions.assertThat(json.getAsJsonObject("policy").keySet())
+                .containsExactlyInAnyOrder("failOnNewWarnings", "failOnNewVariants", "failOnNotComparable");
         Assertions.assertThat(json.get("regression").getAsBoolean()).isFalse();
         Assertions.assertThat(json.get("problemKeyVersion").getAsInt()).isEqualTo(Problem.KEY_VERSION);
         Assertions.assertThat(json.get("matchedByPattern").getAsInt()).isEqualTo(1);
         JsonObject delta = json.getAsJsonArray("unchangedOccurrences").get(0).getAsJsonObject();
         Assertions.assertThat(delta.keySet()).containsExactlyInAnyOrder("state", "problemId", "kind", "level", "title", "operation", "field",
-                "statuses", "baselineTests", "targetTests", "matchedBy", "fuzzers", "reason", "key");
+                "statuses", "baselineTests", "targetTests", "matchedBy", "fuzzers", "reason", "key", "reasonDetail");
         Assertions.assertThat(delta.get("key").getAsString()).startsWith("SERVER_ERROR|[500]|").contains("frame:Svc.run@Svc.java:");
         Assertions.assertThat(delta.get("matchedBy").getAsString()).isEqualTo("PATTERN");
         Assertions.assertThat(command.getExitCode()).isZero();
@@ -155,6 +156,37 @@ class CompareCommandTest {
         command.failOnNewVariants = true;
         command.run();
         Assertions.assertThat(command.getExitCode()).isEqualTo(1);
+    }
+
+    @Test
+    void shouldFailOnNotComparableTargetOccurrencesOnlyWhenRequestedAndNeverOnBaselineOnlyGaps() throws Exception {
+        var absent = CatsTestReport.builder().problemKeyVersion(Problem.KEY_VERSION).problems(List.of()).testCases(List.of()).build();
+        Problem error = problem("a", ProblemKind.STATUS_CODE, 1);
+        CompareCommand targetGap = command(absent, report(error));
+        targetGap.run();
+        Assertions.assertThat(targetGap.getExitCode()).isZero();
+        targetGap.failOnNotComparable = true;
+        targetGap.run();
+        Assertions.assertThat(targetGap.getExitCode()).isEqualTo(1);
+        Assertions.assertThat(targetGap.getLastResult().notComparableGate()).isTrue();
+
+        // Baseline-only NOT_COMPARABLE (unconfirmed fix absent in target) never fails even with --failOnNotComparable.
+        CompareCommand baselineGap = command(report(error), absent);
+        baselineGap.failOnNotComparable = true;
+        baselineGap.run();
+        Assertions.assertThat(baselineGap.getExitCode()).isZero();
+        Assertions.assertThat(baselineGap.getLastResult().notComparable()).hasSize(1);
+        Assertions.assertThat(baselineGap.getLastResult().notComparableGate()).isFalse();
+
+        // Target-side warning NOT_COMPARABLE requires both --failOnNotComparable and --failOnNewWarnings.
+        Problem warning = error.toBuilder().level("warn").build();
+        CompareCommand warnGap = command(absent, report(warning));
+        warnGap.failOnNotComparable = true;
+        warnGap.run();
+        Assertions.assertThat(warnGap.getExitCode()).isZero();
+        warnGap.failOnNewWarnings = true;
+        warnGap.run();
+        Assertions.assertThat(warnGap.getExitCode()).isEqualTo(1);
     }
 
     @Test

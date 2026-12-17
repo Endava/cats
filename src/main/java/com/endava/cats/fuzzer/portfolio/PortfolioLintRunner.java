@@ -237,6 +237,9 @@ public class PortfolioLintRunner {
         if (currentExitCode > 0) {
             return currentExitCode;
         }
+        if (testCaseListener.isBaselineUsageError()) {
+            return CatsExitCode.USAGE;
+        }
         long errors = executionStatisticsListener.getErrors();
         long warnings = executionStatisticsListener.getWarns();
         return qualityGateArguments.shouldFailBuild(errors, warnings) ? CatsExitCode.FINDINGS : CatsExitCode.OK;
@@ -247,7 +250,8 @@ public class PortfolioLintRunner {
             return;
         }
         CatsRunJsonOutput jsonOutput = CatsRunJsonOutput.from(
-                exitCode, summary, testCaseListener.getReportingPath(), testCaseListener.getLastProblems(), null);
+                        exitCode, summary, testCaseListener.getReportingPath(), testCaseListener.getLastProblems(), null)
+                .withBaselineComparison(testCaseListener.getLastBaselineComparison());
         PrettyLoggerFactory.getConsoleLogger().noFormat(jsonOutput.toJson());
     }
 

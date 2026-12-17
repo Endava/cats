@@ -46,6 +46,24 @@ public record ComparisonResult(String baseline, String target, int problemKeyVer
     }
 
     /**
+     * Tells whether any target-side not-comparable occurrence fails the comparison under the policy.
+     *
+     * @return {@code true} when {@code failOnNotComparable} is enabled and at least one target-side occurrence gates
+     */
+    public boolean notComparableGate() {
+        return notComparable.stream().anyMatch(policy::gatesNotComparable);
+    }
+
+    /**
+     * Tells whether any confirmed regression (new, escalated, or gating new variant) is present.
+     *
+     * @return {@code true} when at least one confirmed regression gates under the policy
+     */
+    public boolean hasConfirmedRegressions() {
+        return newOccurrencesGate() || !escalatedOccurrences.isEmpty() || newVariantsGate();
+    }
+
+    /**
      * Tells whether new warnings are present that the policy lets pass.
      *
      * @return {@code true} when at least one new warning does not gate
@@ -55,7 +73,9 @@ public record ComparisonResult(String baseline, String target, int problemKeyVer
             return false;
         }
         return newOccurrences.stream().anyMatch(Predicate.not(OccurrenceDelta::isError))
-                || (policy.failOnNewVariants() && newVariants.stream().anyMatch(Predicate.not(OccurrenceDelta::isError)));
+                || (policy.failOnNewVariants() && newVariants.stream().anyMatch(Predicate.not(OccurrenceDelta::isError)))
+                || (policy.failOnNotComparable() && notComparable.stream()
+                .anyMatch(delta -> delta.targetTests() > 0 && !delta.isError()));
     }
 
     /**
@@ -65,6 +85,16 @@ public record ComparisonResult(String baseline, String target, int problemKeyVer
      */
     public boolean newVariantsPass() {
         return !policy.failOnNewVariants() && !newVariants.isEmpty();
+    }
+
+    /**
+     * Tells whether target-side not-comparable occurrences are present that the policy lets pass.
+     *
+     * @return {@code true} when unassessed target occurrences would gate if {@code failOnNotComparable} were enabled
+     */
+    public boolean notComparablePass() {
+        return !policy.failOnNotComparable()
+                && notComparable.stream().anyMatch(delta -> delta.targetTests() > 0 && policy.gates(delta));
     }
 
     /**

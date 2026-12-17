@@ -189,6 +189,14 @@ class QualityGateArgumentsTest {
         qualityGateArguments.setFailOnNewVariants(true);
         Assertions.assertThat(qualityGateArguments.getQualityGateDescription())
                 .isEqualTo("Quality gate: errors<10; Baseline comparison: baseline-report (fail on new errors or warnings, including new variants)");
+
+        qualityGateArguments.setFailOnNotComparable(true);
+        Assertions.assertThat(qualityGateArguments.getQualityGateDescription())
+                .isEqualTo("Quality gate: errors<10; Baseline comparison: baseline-report (fail on new errors or warnings, including new variants and not comparable)");
+
+        qualityGateArguments.setFailOnNewVariants(false);
+        Assertions.assertThat(qualityGateArguments.getQualityGateDescription())
+                .isEqualTo("Quality gate: errors<10; Baseline comparison: baseline-report (fail on new errors or warnings, including not comparable)");
     }
 
     @Test
@@ -266,5 +274,18 @@ class QualityGateArgumentsTest {
         commandLine.parseArgs(argument.isEmpty() ? new String[0] : new String[]{argument});
 
         Assertions.assertThat(arguments.isFailOnNewWarnings()).isEqualTo(failOnNewWarnings);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"'',false,false", "'',true,true", "--failOnNotComparable,false,true", "--no-failOnNotComparable,true,false"})
+    void shouldLetTheCommandLineOverrideConfiguredFailOnNotComparable(String argument, boolean configured, boolean expected) {
+        QualityGateArguments arguments = new QualityGateArguments();
+        CommandLine commandLine = new CommandLine(arguments);
+        commandLine.setDefaultValueProvider(option -> option instanceof CommandLine.Model.OptionSpec spec
+                && "--failOnNotComparable".equals(spec.longestName()) ? String.valueOf(configured) : null);
+
+        commandLine.parseArgs(argument.isEmpty() ? new String[0] : new String[]{argument});
+
+        Assertions.assertThat(arguments.isFailOnNotComparable()).isEqualTo(expected);
     }
 }

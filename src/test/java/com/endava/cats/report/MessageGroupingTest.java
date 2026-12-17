@@ -952,16 +952,110 @@ class MessageGroupingTest {
     }
 
     @Test
-    void shouldRequireTheSameRequestWhenTheScenarioGotDifferentStatusesInTheBaseline() {
+    void shouldRequireTheSameRequestOnlyWhenTheBaselineGotDifferentStatusesNotWhenTargetPartiallyRegressed() {
         var target = report(List.of(exchange(500, "/pets/39", "{}", "Ledger write failed")));
         var unstable = report(List.of(exchange(404, "/pets/9091", "{}", ""), exchange(400, "/pets/-1002", "{}", "")));
         assertThat(compare(unstable, target).notComparable()).singleElement()
-                .satisfies(item -> assertThat(item.reason()).isEqualTo(NotComparableReason.UNSTABLE_SCENARIO));
+                .satisfies(item -> {
+                    assertThat(item.reason()).isEqualTo(NotComparableReason.UNSTABLE_SCENARIO);
+                    assertThat(item.reasonDetail()).contains("baseline got mixed HTTP statuses [400, 404] across 2 tests");
+                });
         var resent = report(List.of(exchange(404, "/pets/9091", "{}", ""), exchange(400, "/pets/39", "{}", "")));
         assertThat(compare(resent, target).newOccurrences()).hasSize(1);
-        var collision = report(List.of(exchange(500, "/pets/39", "{}", "Ledger write failed"), exchange(400, "/pets/-5", "{}", "")));
-        assertThat(compare(report(List.of(exchange(400, "/pets/-7", "{}", ""))), collision).notComparable()).singleElement()
-                .satisfies(item -> assertThat(item.reason()).isEqualTo(NotComparableReason.UNSTABLE_SCENARIO));
+        var partialRegression = report(List.of(exchange(500, "/pets/39", "{}", "Ledger write failed"), exchange(400, "/pets/-5", "{}", "")));
+        var diff = compare(report(List.of(exchange(400, "/pets/-7", "{}", ""))), partialRegression);
+        assertThat(diff.regression()).isTrue();
+        assertThat(diff.newOccurrences()).hasSize(1);
+        assertThat(diff.notComparable()).isEmpty();
+    }
+
+    @Test
+    void shouldDetectNewRegressionOnOneOfVariantWithoutMarkingScenarioUnstable() {
+        var baseCard = happyPath(201, "[{\"payload\":{\"type\":\"CARD\",\"number\":\"4111\"}}]", "{}");
+        var baseAddress = happyPath(201, "[{\"payload\":{\"type\":\"ADDRESS\",\"street\":\"Elm\",\"city\":\"Austin\"}}]", "{}");
+        var targetCard = happyPath(201, "[{\"payload\":{\"type\":\"CARD\",\"number\":\"5500\"}}]", "{}");
+        var targetAddress = happyPath(500, "[{\"payload\":{\"type\":\"ADDRESS\",\"street\":\"Oak\",\"city\":\"Boston\"}}]",
+                "{\"error\":\"Address geocoder crashed\"}");
+
+        var diff = compare(report(List.of(baseCard, baseAddress), List.of("payload#type")),
+                report(List.of(targetCard, targetAddress), List.of("payload#type")));
+        assertThat(diff.regression()).isTrue();
+        assertThat(diff.newOccurrences()).hasSize(1);
+        assertThat(diff.notComparable()).isEmpty();
+    }
+
+    @Test
+    void shouldDistinguishIdenticalFieldOneOfVariantsByDeclaredDiscriminator() {
+        var baseDebit = happyPath(201, "{\"payload\":{\"type\":\"DEBIT\",\"number\":\"4111\"}}", "{}");
+        var baseCredit = happyPath(201, "{\"payload\":{\"type\":\"CREDIT\",\"number\":\"4111\"}}", "{}");
+        var targetDebit = happyPath(201, "{\"payload\":{\"type\":\"DEBIT\",\"number\":\"5500\"}}", "{}");
+        var targetCredit = happyPath(500, "{\"payload\":{\"type\":\"CREDIT\",\"number\":\"5500\"}}",
+                "{\"error\":\"Credit processor crashed\"}");
+
+        var diff = compare(report(List.of(baseDebit, baseCredit), List.of("payload#type")),
+                report(List.of(targetDebit, targetCredit), List.of("payload#type")));
+        assertThat(diff.regression()).isTrue();
+        assertThat(diff.newOccurrences()).hasSize(1);
+        assertThat(diff.notComparable()).isEmpty();
+    }
+
+    @Test
+    void shouldDetectNewRegressionWhenNewOneOfVariantFailsWhileBaselineVariantsAllSucceeded() {
+        var baseCard = happyPath(201, "{\"payload\":{\"type\":\"CARD\",\"number\":\"4111\"}}", "{}");
+        var basePerson = happyPath(201, "{\"payload\":{\"type\":\"PERSON\",\"name\":\"Ada\"}}", "{}");
+        var targetCard = happyPath(201, "{\"payload\":{\"type\":\"CARD\",\"number\":\"5500\"}}", "{}");
+        var targetCrypto = happyPath(500, "{\"payload\":{\"type\":\"CRYPTO\",\"wallet\":\"0xabc\"}}",
+                "{\"error\":\"Crypto processor crashed\"}");
+
+        var diff = compare(report(List.of(baseCard, basePerson), List.of("payload#type")),
+                report(List.of(targetCard, targetCrypto), List.of("payload#type")));
+        assertThat(diff.regression()).isTrue();
+        assertThat(diff.newOccurrences()).hasSize(1);
+    }
+
+    @Test
+    void shouldStillMarkBaselineMixedStatusesInSameShapeUnstableWithoutCountingOtherVariants() {
+        var baseCard = happyPath(201, "{\"payload\":{\"type\":\"CARD\",\"number\":\"4111\"}}", "{}");
+        var baseAddressOk = happyPath(201, "{\"payload\":{\"type\":\"ADDRESS\",\"street\":\"Elm\"}}", "{}");
+        var baseAddressBad = happyPath(400, "{\"payload\":{\"type\":\"ADDRESS\",\"street\":\"Maple\"}}", "{}");
+        var targetCard = happyPath(201, "{\"payload\":{\"type\":\"CARD\",\"number\":\"5500\"}}", "{}");
+        var targetAddressConflict = happyPath(409, "{\"payload\":{\"type\":\"ADDRESS\",\"street\":\"Pine\"}}",
+                "{\"error\":\"Address token conflict\"}");
+        targetAddressConflict.setResult("error");
+
+        var diff = compare(report(List.of(baseCard, baseAddressOk, baseAddressBad), List.of("payload#type")),
+                report(List.of(targetCard, targetAddressConflict), List.of("payload#type")));
+        assertThat(diff.regression()).isFalse();
+        assertThat(diff.notComparable()).singleElement()
+                .satisfies(item -> {
+                    assertThat(item.reason()).isEqualTo(NotComparableReason.UNSTABLE_SCENARIO);
+                    assertThat(item.reasonDetail()).contains("baseline got mixed HTTP statuses [201, 400] across 2 tests");
+                });
+    }
+
+    @Test
+    void shouldFailOnPartialTargetFailureWithinSameShapeWhenBaselineWasConsistent() {
+        var baseAddress = happyPath(201, "{\"payload\":{\"type\":\"ADDRESS\",\"street\":\"Elm\"}}", "{}");
+        var targetAddressOk = happyPath(201, "{\"payload\":{\"type\":\"ADDRESS\",\"street\":\"Oak\"}}", "{}");
+        var targetAddressCrash = happyPath(500, "{\"payload\":{\"type\":\"ADDRESS\",\"street\":\"Pine\"}}",
+                "{\"error\":\"Address geocoder crashed\"}");
+
+        var diff = compare(report(List.of(baseAddress), List.of("payload#type")),
+                report(List.of(targetAddressOk, targetAddressCrash), List.of("payload#type")));
+        assertThat(diff.regression()).isTrue();
+        assertThat(diff.newOccurrences()).hasSize(1);
+        assertThat(diff.notComparable()).isEmpty();
+    }
+
+    @Test
+    void shouldFallBackToScenarioMatchingWhenComparingLegacyReportWithoutRequestShapes() {
+        var legacyBase = legacyReport(List.of(happyPath(201, "{\"payload\":{\"type\":\"ADDRESS\",\"street\":\"Elm\"}}", "{}")));
+        var modernTarget = report(List.of(happyPath(500, "{\"payload\":{\"type\":\"ADDRESS\",\"street\":\"Oak\"}}",
+                "{\"error\":\"Address geocoder crashed\"}")), List.of("payload#type"));
+
+        var diff = compare(legacyBase, modernTarget);
+        assertThat(diff.regression()).isTrue();
+        assertThat(diff.newOccurrences()).hasSize(1);
     }
 
     @Test
@@ -1134,13 +1228,36 @@ class MessageGroupingTest {
         return test;
     }
 
+    private static CatsTestCase happyPath(int status, String requestPayload, String responseBody) {
+        CatsTestCase test = exchange(status, "/tokens", requestPayload, responseBody);
+        test.setContractPath("/tokens");
+        test.setFuzzer("HappyPath");
+        test.setScenario("Send a 'happy' flow request with all fields and all headers");
+        return test;
+    }
+
     private static CatsTestReport report(List<CatsTestCase> tests) {
+        return report(tests, List.of());
+    }
+
+    private static CatsTestReport report(List<CatsTestCase> tests, List<String> discriminatorKeys) {
+        return buildReport(tests, discriminatorKeys, true);
+    }
+
+    private static CatsTestReport legacyReport(List<CatsTestCase> tests) {
+        return buildReport(tests, List.of(), false);
+    }
+
+    private static CatsTestReport buildReport(List<CatsTestCase> tests, List<String> discriminatorKeys, boolean attachShape) {
         var summaries = IntStream.range(0, tests.size()).mapToObj(index -> {
             var test = tests.get(index);
             test.setTestId("Test " + (index + 1));
             var summary = CatsTestCaseSummary.fromCatsTestCase(test);
             summary.attachErrorSignature(ErrorSignatureMasker.signatureOf(test.getResponse().getBody(), null, summary.getRequestVocabulary()));
             summary.attachRequestFingerprint(RequestFingerprint.of(test));
+            if (attachShape) {
+                summary.attachRequestShape(RequestShape.of(test, discriminatorKeys));
+            }
             return summary;
         }).toList();
         ClusterCompute.assignErrorTemplates(summaries);

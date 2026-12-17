@@ -37,6 +37,7 @@ public class CatsTestCaseSummary implements Comparable<CatsTestCaseSummary> {
     private String sameErrorAsBaselineTest;
     private String sameErrorAsBaselineFuzzer;
     private String requestFingerprint;
+    private String requestShape;
     // Gson must exclude this in-memory state from every serializer, including plain Gson.
     @SuppressWarnings("java:S2065")
     private transient RequestVocabulary requestVocabulary;
@@ -160,6 +161,16 @@ public class CatsTestCaseSummary implements Comparable<CatsTestCaseSummary> {
      */
     public void attachRequestFingerprint(String fingerprint) {
         this.requestFingerprint = fingerprint;
+    }
+
+    /**
+     * Records the structural shape of the request body (JSON key paths and OpenAPI discriminator values) so baseline
+     * comparison distinguishes {@code oneOf}/{@code anyOf} variants and optional-field subsets sharing a scenario.
+     *
+     * @param shape the structural request shape, or {@code null} when the request has no structured JSON body
+     */
+    public void attachRequestShape(String shape) {
+        this.requestShape = shape;
     }
 
     /**

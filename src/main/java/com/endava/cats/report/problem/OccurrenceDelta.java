@@ -15,16 +15,23 @@ import java.util.Locale;
 public record OccurrenceDelta(State state, String problemId, ProblemKind kind, String level, String title,
                               String operation, String field, List<Integer> statuses,
                               int baselineTests, int targetTests, MatchedBy matchedBy, List<String> fuzzers,
-                              NotComparableReason reason, String key) {
+                              NotComparableReason reason, String key, String reasonDetail) {
     public OccurrenceDelta {
         fuzzers = fuzzers == null ? List.of() : List.copyOf(fuzzers);
         key = key == null ? "" : key;
+        reasonDetail = reasonDetail != null && reasonDetail.isBlank() ? null : reasonDetail;
+    }
+
+    public OccurrenceDelta(State state, String problemId, ProblemKind kind, String level, String title, String operation,
+                           String field, List<Integer> statuses, int baselineTests, int targetTests, MatchedBy matchedBy, List<String> fuzzers,
+                           NotComparableReason reason, String key) {
+        this(state, problemId, kind, level, title, operation, field, statuses, baselineTests, targetTests, matchedBy, fuzzers, reason, key, null);
     }
 
     public OccurrenceDelta(State state, String problemId, ProblemKind kind, String level, String title, String operation,
                            String field, List<Integer> statuses, int baselineTests, int targetTests, MatchedBy matchedBy, List<String> fuzzers,
                            NotComparableReason reason) {
-        this(state, problemId, kind, level, title, operation, field, statuses, baselineTests, targetTests, matchedBy, fuzzers, reason, "");
+        this(state, problemId, kind, level, title, operation, field, statuses, baselineTests, targetTests, matchedBy, fuzzers, reason, "", null);
     }
 
     public OccurrenceDelta(State state, String problemId, ProblemKind kind, String level, String title, String operation,
@@ -56,8 +63,8 @@ public record OccurrenceDelta(State state, String problemId, ProblemKind kind, S
         FUZZER_NOT_RUN("the %s did not run %s on this operation"),
         /** The other run ran the fuzzers on the operation, but not the same scenario. */
         SCENARIO_NOT_RUN("the %s ran %s on this operation, but not the same scenario"),
-        /** Tests of the same scenario got different statuses within a run, so only the same request could confirm it. */
-        UNSTABLE_SCENARIO("the same scenario of %2$s got different statuses within a run, so only the same request in the %1$s can confirm it"),
+        /** The evidence run got different statuses for the same scenario, so only the same request could confirm it. */
+        UNSTABLE_SCENARIO("the %1$s got different statuses for the same scenario of %2$s, so only the same request in the %1$s can confirm it"),
         /** The other run ran the same scenario with another request, which cannot confirm a fix or a transport failure. */
         DIFFERENT_REQUEST("the %s ran the same scenario of %s with a different request; confirming this difference needs the same request"),
         /** The other run's equivalent test was blocked before reaching the endpoint logic (404 on a resource path, 401/403, 429, 503, or 9xx). */

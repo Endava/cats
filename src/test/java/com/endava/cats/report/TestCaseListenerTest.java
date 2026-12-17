@@ -32,6 +32,7 @@ import com.endava.cats.model.ExpectedResponse;
 import com.endava.cats.model.FindingConfidence;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.model.Problem;
+import com.endava.cats.model.ProblemKind;
 import com.endava.cats.model.RedirectHop;
 import com.endava.cats.model.RedirectStopReason;
 import com.endava.cats.model.RequestTarget;
@@ -2461,6 +2462,28 @@ class TestCaseListenerTest {
         Assertions.assertThat(gate.getBaselineRegressionDetected()).isTrue();
         Mockito.verify(logger).fatal(Mockito.eq("Unable to load baseline report from {}: {}"), Mockito.eq(baseline.toFile()),
                 Mockito.contains("re-run it with this CATS version"));
+    }
+
+    @Test
+    void shouldPropagateFailOnNotComparableDuringRuntimeBaselineEvaluation(@TempDir Path directory) throws Exception {
+        Path baselineFile = directory.resolve("baseline.json");
+        Files.writeString(baselineFile, "{\"problemKeyVersion\":" + Problem.KEY_VERSION + ",\"problems\":[],\"testCases\":[]}", StandardCharsets.UTF_8);
+        Problem targetOnly = Problem.builder().id("p1").kind(ProblemKind.SERVER_ERROR).level("error").title("Crash")
+                .occurrences(List.of(new Problem.Occurrence("POST /orders", List.of(), List.of("Test 1"), List.of(500), List.of("HappyPath"))))
+                .build();
+        QualityGateArguments gate = new QualityGateArguments();
+        gate.setBaseline(baselineFile.toFile());
+        Mockito.when(executionSummaryProvider.getQualityGateArguments()).thenReturn(gate);
+
+        ReflectionTestUtils.invokeMethod(testCaseListener, "evaluateBaselineIfConfigured", List.of(targetOnly));
+        Assertions.assertThat(gate.getBaselineRegressionDetected()).isFalse();
+        Assertions.assertThat(testCaseListener.getLastBaselineComparison().policy().failOnNotComparable()).isFalse();
+
+        gate.setFailOnNotComparable(true);
+        ReflectionTestUtils.invokeMethod(testCaseListener, "evaluateBaselineIfConfigured", List.of(targetOnly));
+        Assertions.assertThat(gate.getBaselineRegressionDetected()).isTrue();
+        Assertions.assertThat(testCaseListener.getLastBaselineComparison().policy().failOnNotComparable()).isTrue();
+        Assertions.assertThat(testCaseListener.getLastBaselineComparison().notComparableGate()).isTrue();
     }
 
     @Test

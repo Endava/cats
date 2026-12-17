@@ -78,6 +78,7 @@ class TemplateFuzzCommandTest {
         qualityGateArguments.setBaseline(null);
         qualityGateArguments.setFailOnNewWarnings(false);
         qualityGateArguments.setFailOnNewVariants(false);
+        qualityGateArguments.setFailOnNotComparable(false);
         qualityGateArguments.setBaselineRegressionDetected(null);
     }
 

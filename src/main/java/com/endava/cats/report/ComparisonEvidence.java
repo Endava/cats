@@ -23,10 +23,13 @@ import java.util.stream.Collectors;
 
 /**
  * Which tests a run saved, so a difference counts only when the other run exercised an equivalent test: the same
- * operation, fuzzer and masked scenario. Unseeded runs send different requests for the same scenario, so the request
- * itself ({@link RequestFingerprint}) is only required to confirm a fix, or when the scenario got different statuses
- * within either run, which shows that its outcome depends on the request. An equivalent test that was blocked before
- * reaching the endpoint logic is no evidence, see {@link #blockedBeforeLogic}. Tests whose summary is not saved fall back to the operation and fuzzer.
+ * operation, fuzzer and masked scenario (scoped by {@link RequestShape} when both runs recorded shapes). Unseeded
+ * runs send different requests for the same scenario, so the request itself ({@link RequestFingerprint}) is only
+ * required to confirm a fix, a transport failure, or when the evidence run itself got different statuses for that
+ * scenario, which shows its baseline outcome depended on the exact request. A target run's own partial failure never
+ * excuses itself from being reported as new when the baseline was consistent. An equivalent test that was blocked
+ * before reaching the endpoint logic is no evidence, see {@link #blockedBeforeLogic}. Tests whose summary is not saved
+ * fall back to the operation and fuzzer.
  */
 final class ComparisonEvidence {
     private static final String SEED_ONLY_DIAGNOSTIC_PREFIX = "[SEED_ONLY producer diagnostic]";
@@ -38,14 +41,24 @@ final class ComparisonEvidence {
     private static final Set<String> ABSENCE_CODES = Set.of("404", "405", "410");
     private static final Pattern TRAILING_NUMBER = Pattern.compile("(\\d+)$");
     private static final String SEPARATOR = "\0";
+    private final String side;
     private final Map<String, CatsTestCaseSummary> testsById;
     private final Map<String, List<CatsTestCaseSummary>> testsByScenario;
+    private final Map<String, List<CatsTestCaseSummary>> testsByScenarioAndShape;
+    private final boolean hasRequestShapes;
     private final Set<String> operations;
     private final Set<String> operationFuzzers;
     private final Set<String> unscopedFuzzers;
     private final Set<String> authBlockedOperations;
     private final IdentityHashMap<CatsTestCaseSummary, Integer> testOrder;
     private final Map<String, Integer> lastNonAuthOrderByOperation;
+
+    /** Why an observation could not be confirmed, with an optional concrete diagnostic message. */
+    record Gap(NotComparableReason reason, String detail) {
+        static Gap of(NotComparableReason reason) {
+            return new Gap(reason, null);
+        }
+    }
 
     /** What the other run must show for a difference to count. */
     enum Proof {
@@ -68,12 +81,17 @@ final class ComparisonEvidence {
     record Observation(List<String> testIds, List<String> fuzzers, String operation) {
     }
 
-    private ComparisonEvidence(List<CatsTestCaseSummary> tests) {
+    private ComparisonEvidence(String side, List<CatsTestCaseSummary> tests) {
+        this.side = side;
         this.testsById = tests.stream().filter(test -> test.getId() != null)
                 .collect(Collectors.toMap(CatsTestCaseSummary::getId, Function.identity(), (first, _) -> first));
         List<CatsTestCaseSummary> exercised = tests.stream().filter(test -> test.getFuzzer() != null).filter(test -> !isDiagnostic(test)).toList();
         this.testsByScenario = exercised.stream().filter(test -> operation(test).isPresent())
                 .collect(Collectors.groupingBy(test -> scenarioKey(test).orElseThrow()));
+        this.testsByScenarioAndShape = exercised.stream()
+                .filter(test -> operation(test).isPresent() && test.getRequestShape() != null)
+                .collect(Collectors.groupingBy(test -> shapeKey(scenarioKey(test).orElseThrow(), test.getRequestShape())));
+        this.hasRequestShapes = !this.testsByScenarioAndShape.isEmpty();
         this.operations = exercised.stream().map(ComparisonEvidence::operation).flatMap(Optional::stream).collect(Collectors.toSet());
         this.operationFuzzers = exercised.stream().map(ComparisonEvidence::operationFuzzer).flatMap(Optional::stream).collect(Collectors.toSet());
         this.unscopedFuzzers = exercised.stream().filter(test -> operation(test).isEmpty()).map(CatsTestCaseSummary::getFuzzer)
@@ -115,7 +133,11 @@ final class ComparisonEvidence {
     }
 
     static ComparisonEvidence of(CatsTestReport report) {
-        return new ComparisonEvidence(Optional.ofNullable(report.getTestCases()).orElse(List.of()).stream().filter(Objects::nonNull).toList());
+        return of(report, "run");
+    }
+
+    static ComparisonEvidence of(CatsTestReport report, String side) {
+        return new ComparisonEvidence(side, Optional.ofNullable(report.getTestCases()).orElse(List.of()).stream().filter(Objects::nonNull).toList());
     }
 
     /**
@@ -126,16 +148,17 @@ final class ComparisonEvidence {
      * @param proof       what this run must show
      * @return empty when one of its tests has an equivalent here, otherwise the reason that got furthest
      */
-    Optional<NotComparableReason> gap(Observation observation, ComparisonEvidence other, Proof proof) {
+    Optional<Gap> gap(Observation observation, ComparisonEvidence other, Proof proof) {
         List<CatsTestCaseSummary> observed = Optional.ofNullable(observation.testIds()).orElse(List.of()).stream().filter(Objects::nonNull)
                 .map(other.testsById::get).filter(Objects::nonNull).filter(test -> operation(test).isPresent()).toList();
         if (observed.isEmpty()) {
             return coverageGap(observation);
         }
-        if (observed.stream().anyMatch(test -> gap(test, other, proof).isEmpty())) {
+        List<Optional<Gap>> gaps = observed.stream().map(test -> gap(test, other, proof)).toList();
+        if (gaps.stream().anyMatch(Optional::isEmpty)) {
             return Optional.empty();
         }
-        return observed.stream().map(test -> gap(test, other, proof)).flatMap(Optional::stream).max(Comparator.naturalOrder());
+        return gaps.stream().flatMap(Optional::stream).max(Comparator.comparing(Gap::reason));
     }
 
     /**
@@ -150,27 +173,46 @@ final class ComparisonEvidence {
         return saved.isEmpty() ? Optional.empty() : Optional.of(saved.stream().filter(CatsTestCaseSummary::getError).map(CatsTestCaseSummary::getId).toList());
     }
 
-    private Optional<NotComparableReason> gap(CatsTestCaseSummary observed, ComparisonEvidence other, Proof proof) {
+    private Optional<Gap> gap(CatsTestCaseSummary observed, ComparisonEvidence other, Proof proof) {
         String scenario = scenarioKey(observed).orElseThrow();
-        List<CatsTestCaseSummary> equivalent = testsByScenario.getOrDefault(scenario, List.of());
-        if (equivalent.isEmpty()) {
-            return Optional.of(coverageReason(operation(observed).orElseThrow(), operationFuzzer(observed).orElseThrow()));
+        List<CatsTestCaseSummary> scenarioTests = testsByScenario.getOrDefault(scenario, List.of());
+        if (scenarioTests.isEmpty()) {
+            return Optional.of(Gap.of(coverageReason(operation(observed).orElseThrow(), operationFuzzer(observed).orElseThrow())));
         }
-        boolean needsSameRequest = proof == Proof.SAME_REQUEST || !consistent(equivalent)
-                || !consistent(other.testsByScenario.getOrDefault(scenario, List.of(observed)));
+        boolean useShape = hasRequestShapes && other.hasRequestShapes && observed.getRequestShape() != null;
+        List<CatsTestCaseSummary> shapeMatches = useShape
+                ? testsByScenarioAndShape.getOrDefault(shapeKey(scenario, observed.getRequestShape()), List.of()) : List.of();
+        List<CatsTestCaseSummary> equivalent = shapeMatches.isEmpty() ? scenarioTests : shapeMatches;
+        return evaluateEquivalent(observed, equivalent, proof);
+    }
+
+    private Optional<Gap> evaluateEquivalent(CatsTestCaseSummary observed, List<CatsTestCaseSummary> equivalent, Proof proof) {
+        boolean needsSameRequest = proof == Proof.SAME_REQUEST || !consistent(equivalent);
         List<CatsTestCaseSummary> sent = needsSameRequest
                 ? equivalent.stream().filter(test -> sameRequest(test, observed)).toList() : equivalent;
         if (sent.isEmpty()) {
-            return Optional.of(proof == Proof.SAME_REQUEST ? NotComparableReason.DIFFERENT_REQUEST : NotComparableReason.UNSTABLE_SCENARIO);
+            return Optional.of(proof == Proof.SAME_REQUEST
+                    ? Gap.of(NotComparableReason.DIFFERENT_REQUEST)
+                    : new Gap(NotComparableReason.UNSTABLE_SCENARIO, unstableDetail(observed.getFuzzer(), equivalent)));
         }
         boolean reached = sent.stream().anyMatch(test -> !blockedBeforeLogic(test, observed));
-        return reached ? Optional.empty() : Optional.of(NotComparableReason.PRECONDITION_NOT_MET);
+        return reached ? Optional.empty() : Optional.of(Gap.of(NotComparableReason.PRECONDITION_NOT_MET));
     }
 
-    private Optional<NotComparableReason> coverageGap(Observation observation) {
+    private String unstableDetail(String fuzzer, List<CatsTestCaseSummary> mixed) {
+        List<Integer> statuses = mixed.stream().map(CatsTestCaseSummary::getHttpResponseCode).distinct().sorted().toList();
+        return "%s got mixed HTTP statuses %s across %d tests for the same scenario of %s, so only the same request in the %s can confirm it"
+                .formatted(side, statuses, mixed.size(), fuzzer, side);
+    }
+
+    private static String shapeKey(String scenario, String requestShape) {
+        return scenario + SEPARATOR + requestShape;
+    }
+
+    private Optional<Gap> coverageGap(Observation observation) {
         boolean ran = Optional.ofNullable(observation.fuzzers()).orElse(List.of()).stream()
                 .anyMatch(fuzzer -> unscopedFuzzers.contains(fuzzer) || operationFuzzers.contains(observation.operation() + SEPARATOR + fuzzer));
-        return ran ? Optional.empty() : Optional.of(coverageReason(observation.operation(), ""));
+        return ran ? Optional.empty() : Optional.of(Gap.of(coverageReason(observation.operation(), "")));
     }
 
     private NotComparableReason coverageReason(String operation, String operationFuzzer) {
@@ -180,7 +222,7 @@ final class ComparisonEvidence {
         return operations.contains(operation) ? NotComparableReason.FUZZER_NOT_RUN : NotComparableReason.OPERATION_NOT_RUN;
     }
 
-    // When one scenario gets different statuses within either run, its outcome depends on the request, not the scenario.
+    // When one scenario gets different statuses within the evidence run, its outcome depends on the request, not the scenario.
     private static boolean consistent(List<CatsTestCaseSummary> equivalent) {
         return equivalent.stream().map(CatsTestCaseSummary::getHttpResponseCode).distinct().limit(2).count() == 1;
     }

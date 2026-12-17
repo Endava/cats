@@ -46,6 +46,7 @@ import com.endava.cats.tui.event.CatsExecutionEvent;
 import com.endava.cats.tui.event.CatsExecutionEventPublisher;
 import com.endava.cats.tui.model.TestResultSnapshot;
 import com.endava.cats.util.AnsiUtils;
+import com.endava.cats.util.CatsRandom;
 import com.endava.cats.util.CatsUtil;
 import com.endava.cats.util.ConsoleUtils;
 import com.endava.cats.util.ContentTypeUtils;
@@ -720,10 +721,17 @@ public class TestCaseListener {
     private void keepSummary(CatsTestCase testCase) {
         CatsTestCaseSummary summary = CatsTestCaseSummary.fromCatsTestCase(testCase);
         summary.attachRequestFingerprint(RequestFingerprint.of(testCase));
+        summary.attachRequestShape(RequestShape.of(testCase, discriminatorKeys()));
         if (summary.getError() || summary.getWarning()) {
             summary.attachErrorSignature(errorSignatureOf(testCase, summary, summary.getRequestVocabulary()));
         }
         testCaseSummaryDetails.add(summary);
+    }
+
+    private Set<String> discriminatorKeys() {
+        return Optional.ofNullable(globalContext.getDiscriminatorValues())
+                .map(Map::keySet)
+                .orElse(Set.of());
     }
 
     private ErrorSignature errorSignatureOf(CatsTestCase testCase, CatsTestCaseSummary summary, RequestVocabulary vocabulary) {
@@ -1004,7 +1012,7 @@ public class TestCaseListener {
             lastBaselineReports = new BaselineComparisonEngine.Reports(qg.getBaseline().toString(), "current run",
                     BaselineComparisonEngine.loadReport(qg.getBaseline().toPath()), currentReport(problems, null));
             lastBaselineComparison = BaselineComparisonEngine.compare(lastBaselineReports,
-                    new ComparisonPolicy(qg.isFailOnNewWarnings(), qg.isFailOnNewVariants()));
+                    new ComparisonPolicy(qg.isFailOnNewWarnings(), qg.isFailOnNewVariants(), qg.isFailOnNotComparable()));
             qg.setBaselineRegressionDetected(lastBaselineComparison.regression());
         } catch (IOException | RuntimeException e) {
             reportBaselineUsageError(qg.getBaseline(), e);
@@ -1030,6 +1038,7 @@ public class TestCaseListener {
         List<String> contractOps = TestCaseExporter.contractOperations(globalContext.getOpenAPI());
         CatsTestReport.CatsTestReportBuilder report = CatsTestReport.builder().problemKeyVersion(Problem.KEY_VERSION)
                 .profile(resolveProfile())
+                .randomSeed(CatsRandom.getStoredSeed())
                 .problems(problems).testCases(testCaseSummaryDetails).addedOperations(addedOperations)
                 .contractOperations(contractOps.isEmpty() ? null : contractOps);
         Optional.ofNullable(totals).ifPresent(summary -> report.errors(summary.errors()).warnings(summary.warnings())

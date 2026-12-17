@@ -306,6 +306,70 @@ class ComparisonConsoleRendererTest {
                 .noneMatch(line -> line.startsWith("New variants do not fail"));
     }
 
+    @Test
+    void shouldExplainAndGateTargetNotComparableOccurrencesAccordingToPolicy() {
+        var targetGap = new OccurrenceDelta(State.NOT_COMPARABLE, "p1", ProblemKind.SERVER_ERROR, "error", "Crash",
+                "POST /orders", "", List.of(500), 0, 2, null, List.of("HappyPath"), NotComparableReason.OPERATION_NOT_RUN);
+        var baselineOnlyGap = new OccurrenceDelta(State.NOT_COMPARABLE, "p2", ProblemKind.SERVER_ERROR, "error", "Old crash",
+                "POST /orders", "", List.of(500), 2, 0, null, List.of("HappyPath"), NotComparableReason.DIFFERENT_REQUEST);
+
+        CapturingLogger defaultLogger = new CapturingLogger();
+        var defaultResult = new ComparisonResult("baseline", "target", 1, false, List.of(), List.of(), List.of(),
+                List.of(), List.of(), List.of(targetGap), 0, ComparisonPolicy.ERRORS_ONLY);
+        BaselineComparisonEngine.renderToConsole(defaultLogger, defaultResult);
+        Assertions.assertThat(defaultLogger.rawLines().get(3)).contains(AnsiUtils.boldColor("1 not comparable", Ansi.Color.YELLOW));
+        Assertions.assertThat(defaultLogger.plainLines())
+                .contains("Unassessed target occurrences do not fail this comparison unless --failOnNotComparable is enabled.");
+
+        CapturingLogger baselineOnlyLogger = new CapturingLogger();
+        var baselineOnlyResult = new ComparisonResult("baseline", "target", 1, false, List.of(), List.of(), List.of(),
+                List.of(), List.of(), List.of(baselineOnlyGap), 0, ComparisonPolicy.ERRORS_ONLY);
+        BaselineComparisonEngine.renderToConsole(baselineOnlyLogger, baselineOnlyResult);
+        Assertions.assertThat(baselineOnlyLogger.plainLines())
+                .noneMatch(line -> line.contains("--failOnNotComparable"));
+
+        CapturingLogger strictLogger = new CapturingLogger();
+        var strictResult = new ComparisonResult("baseline", "target", 1, true, List.of(), List.of(), List.of(),
+                List.of(), List.of(), List.of(targetGap), 0, new ComparisonPolicy(false, false, true));
+        BaselineComparisonEngine.renderToConsole(strictLogger, strictResult);
+        Assertions.assertThat(strictLogger.rawLines().get(3)).contains(AnsiUtils.boldColor("1 not comparable", Ansi.Color.RED));
+        Assertions.assertThat(strictLogger.plainLines())
+                .contains("✖ Unassessed target occurrences failed the comparison (--failOnNotComparable).")
+                .noneMatch(line -> line.contains("New regressions detected"));
+    }
+
+    @Test
+    void shouldExplainUnstableScenariosWithDetailedBreakdownAndDifferentRandomSeeds() {
+        var baseline = CatsTestReport.builder().problems(List.of()).randomSeed(-2015888703084546990L).build();
+        var target = CatsTestReport.builder().problems(List.of()).randomSeed(7184672758337227324L).build();
+        var reports = new BaselineComparisonEngine.Reports("quick-2", "quick-1", baseline, target);
+        var unstable = new OccurrenceDelta(State.NOT_COMPARABLE, "p", ProblemKind.STATUS_CODE, "error", "Supplied token null",
+                "POST /tokens/batch", "", List.of(400), 0, 6, null, List.of("OnlyRequiredFields"),
+                NotComparableReason.UNSTABLE_SCENARIO, "p",
+                "baseline got mixed HTTP statuses [201, 400] across 4 tests for the same scenario of OnlyRequiredFields, so only the same request in the baseline can confirm it");
+        var comparison = result(List.of(), List.of(), List.of(), List.of(unstable));
+
+        CapturingLogger summaryLogger = new CapturingLogger();
+        ComparisonConsoleRenderer.render(summaryLogger, comparison, reports, false);
+        Assertions.assertThat(summaryLogger.plainLines())
+                .contains("Why not comparable: 1 unstable scenario.")
+                .contains("Unstable scenarios returned different HTTP status codes in the baseline, so CATS requires matching requests; using the same --seed for both runs makes that likelier.")
+                .contains("Runs used different random seeds (baseline: -2015888703084546990, target: 7184672758337227324); re-run with the same --seed to compare identical requests.");
+
+        CapturingLogger verboseLogger = new CapturingLogger();
+        ComparisonConsoleRenderer.render(verboseLogger, comparison, reports, true);
+        Assertions.assertThat(verboseLogger.plainLines())
+                .contains("    Coverage: baseline got mixed HTTP statuses [201, 400] across 4 tests for the same scenario of OnlyRequiredFields, so only the same request in the baseline can confirm it.");
+
+        var sameSeedReports = new BaselineComparisonEngine.Reports("a", "b",
+                CatsTestReport.builder().problems(List.of()).randomSeed(42L).build(),
+                CatsTestReport.builder().problems(List.of()).randomSeed(42L).build());
+        CapturingLogger sameSeedLogger = new CapturingLogger();
+        ComparisonConsoleRenderer.render(sameSeedLogger, comparison, sameSeedReports, false);
+        Assertions.assertThat(sameSeedLogger.plainLines())
+                .noneMatch(line -> line.contains("Runs used different random seeds"));
+    }
+
     private static ComparisonResult result(List<OccurrenceDelta> added, List<OccurrenceDelta> fixed,
                                            List<OccurrenceDelta> unchanged, List<OccurrenceDelta> incomparable) {
         return new ComparisonResult("baseline", "target", 1, added.stream().anyMatch(OccurrenceDelta::isError),

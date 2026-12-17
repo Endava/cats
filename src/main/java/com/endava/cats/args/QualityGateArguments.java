@@ -14,9 +14,12 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Holds arguments related to quality gates and exit code behavior.
@@ -58,6 +61,11 @@ public class QualityGateArguments {
             description = "When --baseline is supplied, also fail the build on new server messages inside occurrences the baseline already had. Default: @|bold,underline ${DEFAULT-VALUE}|@")
     @Setter
     private boolean failOnNewVariants;
+
+    @CommandLine.Option(names = {"--failOnNotComparable"}, negatable = true, defaultValue = "false", fallbackValue = "true",
+            description = "When --baseline is supplied, also fail the build on target occurrences that could not be assessed against the baseline. Default: @|bold,underline ${DEFAULT-VALUE}|@")
+    @Setter
+    private boolean failOnNotComparable;
 
     @Setter
     private Boolean baselineRegressionDetected;
@@ -126,7 +134,12 @@ public class QualityGateArguments {
 
     private String baselineGateDescription() {
         String findings = isFailOnNewWarnings() ? "new errors or warnings" : "new errors";
-        return " (fail on %s%s)".formatted(findings, failOnNewVariants ? ", including new variants" : "");
+        String extras = Stream.of(
+                        failOnNewVariants ? "new variants" : null,
+                        failOnNotComparable ? "not comparable" : null)
+                .filter(Objects::nonNull)
+                .collect(Collectors.joining(" and "));
+        return " (fail on %s%s)".formatted(findings, extras.isEmpty() ? "" : ", including " + extras);
     }
 
     private boolean isFailOnWarningsConfigured() {

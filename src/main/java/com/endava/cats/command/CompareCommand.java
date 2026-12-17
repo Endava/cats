@@ -34,7 +34,7 @@ import java.nio.file.Path;
         abbreviateSynopsis = true,
         exitCodeListHeading = "%n@|bold,underline Exit Codes:|@%n",
         exitCodeList = {"@|bold 0|@:No new regressions detected compared to baseline",
-                "@|bold 1|@:New or escalated error occurrences (or warnings with --failOnNewWarnings, new variants with --failOnNewVariants)",
+                "@|bold 1|@:New or escalated error occurrences (or warnings with --failOnNewWarnings, new variants with --failOnNewVariants, unassessed target occurrences with --failOnNotComparable)",
                 "@|bold 2|@:Usage error: missing, invalid or incompatible report",
                 "@|bold 3|@:Runtime error: a report could not be read or an internal execution error occurred"},
         footerHeading = "%n@|bold,underline Examples:|@%n",
@@ -68,6 +68,10 @@ public class CompareCommand implements Runnable, CommandLine.IExitCodeGenerator 
     @CommandLine.Option(names = {"--failOnNewVariants"}, negatable = true, defaultValue = "false", fallbackValue = "true",
             description = "Also exit with code 1 on new server messages inside occurrences the baseline already had. Default: @|bold,underline ${DEFAULT-VALUE}|@")
     boolean failOnNewVariants;
+
+    @CommandLine.Option(names = {"--failOnNotComparable"}, negatable = true, defaultValue = "false", fallbackValue = "true",
+            description = "Also exit with code 1 on target occurrences that could not be assessed against the baseline. Default: @|bold,underline ${DEFAULT-VALUE}|@")
+    boolean failOnNotComparable;
 
     @CommandLine.Option(names = {"-v", "--verbose"},
             description = "Show full per-occurrence details, coverage explanations, and unchanged count changes.")
@@ -117,7 +121,8 @@ public class CompareCommand implements Runnable, CommandLine.IExitCodeGenerator 
         try (var _ = FingerprintingContext.useIfPresent(configOptions != null ? configOptions.getProjectConfig() : null)) {
             var reports = new BaselineComparisonEngine.Reports(baseline.toString(), target.toString(),
                     BaselineComparisonEngine.loadReport(baseline.toPath()), BaselineComparisonEngine.loadReport(target.toPath()));
-            lastResult = BaselineComparisonEngine.compare(reports, new ComparisonPolicy(failOnNewWarnings, failOnNewVariants));
+            lastResult = BaselineComparisonEngine.compare(reports,
+                    new ComparisonPolicy(failOnNewWarnings, failOnNewVariants, failOnNotComparable));
             String renderedMarkdown = (markdown || markdownOut != null)
                     ? BaselineComparisonEngine.renderToMarkdown(lastResult, reports)
                     : null;

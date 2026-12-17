@@ -219,6 +219,9 @@
         },
         "failOnNewVariants": {
           "type": "boolean"
+        },
+        "failOnNotComparable": {
+          "type": "boolean"
         }
       }
     },

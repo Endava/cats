@@ -86,8 +86,9 @@ final class ComparisonConsoleRenderer {
                     : AnsiUtils.boldColor(newCount + " new", Ansi.Color.YELLOW));
             String fixedText = fixedCount == 0 ? AnsiUtils.dim("0 fixed") : AnsiUtils.green(fixedCount + " fixed");
             String unchangedText = unchangedCount == 0 ? AnsiUtils.dim("0 unchanged") : unchangedCount + " unchanged";
+            Ansi.Color notCompColor = result.notComparableGate() ? Ansi.Color.RED : Ansi.Color.YELLOW;
             String notCompText = notCompCount == 0 ? AnsiUtils.dim("0 not comparable")
-                    : AnsiUtils.boldColor(notCompCount + " not comparable", Ansi.Color.YELLOW);
+                    : AnsiUtils.boldColor(notCompCount + " not comparable", notCompColor);
             Ansi.Color variantColor = result.newVariantsGate() ? Ansi.Color.RED : Ansi.Color.YELLOW;
             String optional = whenPresent(result.newVariants().size(), "new variants", variantColor)
                     + whenPresent(result.escalatedOccurrences().size(), "escalated", Ansi.Color.RED);
@@ -177,6 +178,9 @@ final class ComparisonConsoleRenderer {
         }
 
         private static String notComparableExplanation(OccurrenceDelta delta) {
+            if (delta.reasonDetail() != null && !delta.reasonDetail().isBlank()) {
+                return delta.reasonDetail();
+            }
             String side = delta.baselineTests() == 0 ? "baseline" : "target";
             String fuzzers = delta.fuzzers().isEmpty() ? "this occurrence's fuzzers" : String.join(", ", delta.fuzzers());
             return Optional.ofNullable(delta.reason()).map(reason -> reason.explain(side, fuzzers))
@@ -203,6 +207,9 @@ final class ComparisonConsoleRenderer {
             }
             if (result.newVariantsPass()) {
                 logger.noFormat(AnsiUtils.dim("New variants do not fail this comparison unless --failOnNewVariants is enabled."));
+            }
+            if (result.notComparablePass()) {
+                logger.noFormat(AnsiUtils.dim("Unassessed target occurrences do not fail this comparison unless --failOnNotComparable is enabled."));
             }
             renderNotComparableNote();
             renderTargetFindings();
@@ -232,7 +239,9 @@ final class ComparisonConsoleRenderer {
         // Occurrences that could not be assessed must never read as a clean pass.
         private String verdict() {
             if (result.regression()) {
-                return AnsiUtils.boldRed("✖ New regressions detected.");
+                return result.hasConfirmedRegressions()
+                        ? AnsiUtils.boldRed("✖ New regressions detected.")
+                        : AnsiUtils.boldRed("✖ Unassessed target occurrences failed the comparison (--failOnNotComparable).");
             }
             int notComparable = result.notComparable().size();
             return notComparable == 0 ? AnsiUtils.boldGreen("✔ No new regressions detected.")
@@ -247,11 +256,26 @@ final class ComparisonConsoleRenderer {
                         .map(entry -> ConsoleUtils.formatNumber(entry.getValue()) + " " + entry.getKey().label())
                         .collect(Collectors.joining(ConsoleUtils.dotSeparator())) + "."));
             }
-            if (reasons.containsKey(NotComparableReason.DIFFERENT_REQUEST)) {
+            boolean needsSameRequest = reasons.containsKey(NotComparableReason.DIFFERENT_REQUEST);
+            boolean hasUnstable = reasons.containsKey(NotComparableReason.UNSTABLE_SCENARIO);
+            if (needsSameRequest) {
                 logger.noFormat(AnsiUtils.dim("Fixes and new transport failures need the same request in both runs; the same --seed for both runs makes that likelier."));
+            }
+            if (hasUnstable) {
+                logger.noFormat(AnsiUtils.dim("Unstable scenarios returned different HTTP status codes in the baseline, so CATS requires matching requests; using the same --seed for both runs makes that likelier."));
+            }
+            if (needsSameRequest || hasUnstable) {
+                renderDifferentSeedNote();
             }
             if (!result.notComparable().isEmpty()) {
                 renderFilteringNote();
+            }
+        }
+
+        private void renderDifferentSeedNote() {
+            if (reports != null && reports.hasDifferentSeeds()) {
+                logger.noFormat(AnsiUtils.dim("Runs used different random seeds (baseline: %d, target: %d); re-run with the same --seed to compare identical requests."
+                        .formatted(reports.baseline().getRandomSeed(), reports.target().getRandomSeed())));
             }
         }
 

@@ -186,7 +186,7 @@ cats random -c <spec> -s <url> -p /orders -X POST --stopAfterTimeInSec 60 --seed
 
 ## Step 5: Fuzzing Without an OpenAPI Spec (`cats template`)
 
-When no OpenAPI contract exists, fuzz any HTTP endpoint directly from a request template. The full endpoint URL is a required **positional** argument (include query params for non-body requests). Supports `-j`/`--json` and quality gates (`--failOn`, `--qualityGate`, `--baseline`, `--failOnNewWarnings`, `--failOnNewVariants`), returning exit code `1` when findings violate the gate:
+When no OpenAPI contract exists, fuzz any HTTP endpoint directly from a request template. The full endpoint URL is a required **positional** argument (include query params for non-body requests). Supports `-j`/`--json` and quality gates (`--failOn`, `--qualityGate`, `--baseline`, `--failOnNewWarnings`, `--failOnNewVariants`, `--failOnNotComparable`), returning exit code `1` when findings violate the gate:
 ```bash
 cats template \
   -X POST \

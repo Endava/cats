@@ -37,6 +37,12 @@ public final class ComparisonMarkdownRenderer {
             appendProblemTable(md, "New Variants", "new variant", result.newVariants());
         }
         appendProblemTable(md, "Escalated To Error", "escalated", result.escalatedOccurrences());
+        if (result.notComparableGate()) {
+            List<OccurrenceDelta> gatingNotComparable = result.notComparable().stream()
+                    .filter(result.policy()::gatesNotComparable)
+                    .toList();
+            appendProblemTable(md, "Not Comparable (Target)", "not comparable target", gatingNotComparable);
+        }
         appendFooter(md, result, reports);
         return enforceByteCap(md.toString());
     }
@@ -63,7 +69,9 @@ public final class ComparisonMarkdownRenderer {
     // Occurrences that could not be assessed must never read as a clean pass.
     private static String verdict(ComparisonResult result) {
         if (result.regression()) {
-            return "**FAILED** — New regressions detected";
+            return result.hasConfirmedRegressions()
+                    ? "**FAILED** — New regressions detected"
+                    : "**FAILED** — Unassessed target occurrences failed the comparison (`--failOnNotComparable`)";
         }
         int notComparable = result.notComparable().size();
         return notComparable == 0 ? "**PASSED** — No new regressions detected"
@@ -119,8 +127,19 @@ public final class ComparisonMarkdownRenderer {
             md.append("\n> ").append(result.notComparable().size())
                     .append(" occurrence(s) could not be assessed: ").append(reasons(result)).append(".\n");
         }
-        if (result.notComparableByReason().containsKey(NotComparableReason.DIFFERENT_REQUEST)) {
+        var reasonMap = result.notComparableByReason();
+        boolean needsSameRequest = reasonMap.containsKey(NotComparableReason.DIFFERENT_REQUEST);
+        boolean hasUnstable = reasonMap.containsKey(NotComparableReason.UNSTABLE_SCENARIO);
+        if (needsSameRequest) {
             md.append("\n> Fixes and new transport failures need the same request in both runs; the same `--seed` for both runs makes that likelier.\n");
+        }
+        if (hasUnstable) {
+            md.append("\n> Unstable scenarios returned different HTTP status codes in the baseline, so CATS requires matching requests; using the same `--seed` for both runs makes that likelier.\n");
+        }
+        if ((needsSameRequest || hasUnstable) && reports != null && reports.hasDifferentSeeds()) {
+            md.append("\n> Runs used different random seeds (baseline: `").append(reports.baseline().getRandomSeed())
+                    .append("`, target: `").append(reports.target().getRandomSeed())
+                    .append("`); re-run with the same `--seed` to compare identical requests.\n");
         }
         if (result.newWarningsPass()) {
             md.append("\n> New warnings do not fail this comparison unless `--failOnNewWarnings` is enabled.\n");
@@ -128,6 +147,9 @@ public final class ComparisonMarkdownRenderer {
         if (result.newVariantsPass()) {
             md.append("\n> ").append(result.newVariants().size())
                     .append(" new variant(s) of unchanged occurrences do not fail this comparison unless `--failOnNewVariants` is enabled.\n");
+        }
+        if (result.notComparablePass()) {
+            md.append("\n> Unassessed target occurrences do not fail this comparison unless `--failOnNotComparable` is enabled.\n");
         }
         if (reports != null && reports.target() != null) {
             md.append("\n_Target run totals: ")

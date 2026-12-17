@@ -56,6 +56,8 @@ class KebabCaseOptionNormalizerTest {
             "diff,--fail-on-new-warnings,--failOnNewWarnings",
             "compare,--fail-on-new-variants,--failOnNewVariants",
             "compare,--no-fail-on-new-variants,--no-failOnNewVariants",
+            "compare,--fail-on-not-comparable,--failOnNotComparable",
+            "compare,--no-fail-on-not-comparable,--no-failOnNotComparable",
             "tr,--include-warnings,--includeWarnings",
             "list,--fields-fuzzing-strategies,--fieldsFuzzingStrategies"
     })

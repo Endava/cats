@@ -127,6 +127,40 @@ class ComparisonMarkdownRendererTest {
     }
 
     @Test
+    void shouldExplainUnstableScenariosAndDifferentSeedsInMarkdownFooter() {
+        var baseline = CatsTestReport.builder().problems(List.of()).randomSeed(1001L).build();
+        var target = CatsTestReport.builder().problems(List.of()).randomSeed(2002L).build();
+        var reports = new BaselineComparisonEngine.Reports("base", "pr", baseline, target);
+        var result = new ComparisonResult("base", "pr", 1, false, List.of(), List.of(), List.of(), List.of(), List.of(),
+                List.of(incomparable(NotComparableReason.UNSTABLE_SCENARIO)), 0, null);
+
+        Assertions.assertThat(ComparisonMarkdownRenderer.render(result, reports))
+                .contains("1 occurrence(s) could not be assessed: 1 unstable scenario.")
+                .contains("Unstable scenarios returned different HTTP status codes in the baseline")
+                .contains("Runs used different random seeds (baseline: `1001`, target: `2002`)")
+                .contains("Unassessed target occurrences do not fail this comparison unless `--failOnNotComparable` is enabled.");
+    }
+
+    @Test
+    void shouldFailAndListOnlyTargetGatingOccurrencesWhenFailOnNotComparableTriggers() {
+        var targetGap = new OccurrenceDelta(State.NOT_COMPARABLE, "t1", ProblemKind.SERVER_ERROR, "error", "Unhandled crash",
+                "POST /orders", "", List.of(500), 0, 3, null, List.of("HappyPath"), NotComparableReason.OPERATION_NOT_RUN);
+        var baselineOnlyGap = new OccurrenceDelta(State.NOT_COMPARABLE, "b1", ProblemKind.SERVER_ERROR, "error", "Baseline crash",
+                "GET /legacy", "", List.of(500), 2, 0, null, List.of("HappyPath"), NotComparableReason.DIFFERENT_REQUEST);
+        var result = new ComparisonResult("base", "pr", 1, true, List.of(), List.of(), List.of(), List.of(), List.of(),
+                List.of(targetGap, baselineOnlyGap), 0, new ComparisonPolicy(false, false, true));
+
+        String md = ComparisonMarkdownRenderer.render(result);
+
+        Assertions.assertThat(md)
+                .contains("**FAILED** — Unassessed target occurrences failed the comparison (`--failOnNotComparable`)")
+                .contains("### Not Comparable (Target)")
+                .contains("| `t1` | ERROR | `POST /orders` | Unhandled crash | 3 |")
+                .doesNotContain("| `b1` |")
+                .doesNotContain("unless `--failOnNotComparable` is enabled");
+    }
+
+    @Test
     void shouldEnforceStrictSixtyKilobyteUtf8Cap() {
         String huge = "é".repeat(45_000);
         String capped = ComparisonMarkdownRenderer.enforceByteCap(huge);

@@ -6,10 +6,10 @@ import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.model.CatsTestReport;
 import com.endava.cats.model.Problem;
 import com.endava.cats.model.ProblemKind;
+import com.endava.cats.report.ComparisonEvidence.Gap;
 import com.endava.cats.report.ComparisonEvidence.Proof;
 import com.endava.cats.report.problem.OccurrenceDelta;
 import com.endava.cats.report.problem.OccurrenceDelta.MatchedBy;
-import com.endava.cats.report.problem.OccurrenceDelta.NotComparableReason;
 import com.endava.cats.report.problem.OccurrenceDelta.State;
 import com.endava.cats.report.problem.OccurrenceKey;
 import com.endava.cats.util.JsonUtils;
@@ -111,10 +111,12 @@ public final class BaselineComparisonEngine {
         List<OccurrenceDelta> added = inState(deltas, State.NEW);
         List<OccurrenceDelta> variants = inState(deltas, State.NEW_VARIANT);
         List<OccurrenceDelta> escalated = inState(deltas, State.ESCALATED);
+        List<OccurrenceDelta> incomparable = inState(deltas, State.NOT_COMPARABLE);
         boolean regression = added.stream().anyMatch(policy::gates) || !escalated.isEmpty()
-                || (policy.failOnNewVariants() && variants.stream().anyMatch(policy::gates));
+                || (policy.failOnNewVariants() && variants.stream().anyMatch(policy::gates))
+                || incomparable.stream().anyMatch(policy::gatesNotComparable);
         return new ComparisonResult(reports.baselineName(), reports.targetName(), Problem.KEY_VERSION, regression, added, variants, escalated,
-                inState(deltas, State.FIXED), inState(deltas, State.UNCHANGED), inState(deltas, State.NOT_COMPARABLE),
+                inState(deltas, State.FIXED), inState(deltas, State.UNCHANGED), incomparable,
                 (int) deltas.stream().filter(delta -> delta.matchedBy() == MatchedBy.PATTERN).count(), policy);
     }
 
@@ -149,13 +151,14 @@ public final class BaselineComparisonEngine {
         return delta(state, new Sides(baseline, target), matchedBy, null);
     }
 
-    private static OccurrenceDelta delta(State state, Sides sides, MatchedBy matchedBy, NotComparableReason reason) {
+    private static OccurrenceDelta delta(State state, Sides sides, MatchedBy matchedBy, Gap gap) {
         ComparisonUnit shown = sides.shown();
         ComparisonUnit.Variant representative = shown.representative();
         Problem problem = representative.problem();
         return new OccurrenceDelta(state, problem.id(), problem.kind(), shown.level(), problem.title(), shown.key().operation(),
                 shown.key().field(), representative.occurrence().statuses(), sides.tests(sides.baseline()),
-                sides.tests(sides.target()), matchedBy, shown.fuzzers(), reason, shown.key().problemId());
+                sides.tests(sides.target()), matchedBy, shown.fuzzers(),
+                gap == null ? null : gap.reason(), shown.key().problemId(), gap == null ? null : gap.detail());
     }
 
     private static OccurrenceDelta variantDelta(ComparisonUnit.Variant variant) {
@@ -207,7 +210,7 @@ public final class BaselineComparisonEngine {
         private static final Pattern PATH_PARAM = Pattern.compile("\\{[^}]+}");
 
         static Evidence of(Reports reports) {
-            return new Evidence(ComparisonEvidence.of(reports.baseline()), ComparisonEvidence.of(reports.target()),
+            return new Evidence(ComparisonEvidence.of(reports.baseline(), "baseline"), ComparisonEvidence.of(reports.target(), "target"),
                     Set.copyOf(Optional.ofNullable(reports.target().getAddedOperations()).orElse(List.of())),
                     normalizeOperations(reports.baseline().getContractOperations()),
                     normalizeOperations(reports.target().getContractOperations()));
@@ -243,7 +246,7 @@ public final class BaselineComparisonEngine {
         }
 
         OccurrenceDelta newOrIncomparable(ComparisonUnit unit) {
-            Optional<NotComparableReason> gap = isNewOperation(unit) ? Optional.empty()
+            Optional<Gap> gap = isNewOperation(unit) ? Optional.empty()
                     : baseline.gap(observation(unit), target, newProof(unit));
             return delta(gap.isEmpty() ? State.NEW : State.NOT_COMPARABLE, new Sides(null, unit), null, gap.orElse(null));
         }
@@ -269,7 +272,7 @@ public final class BaselineComparisonEngine {
         }
 
         OccurrenceDelta fixedOrIncomparable(ComparisonUnit unit) {
-            Optional<NotComparableReason> gap = target.gap(observation(unit), baseline, Proof.SAME_REQUEST);
+            Optional<Gap> gap = target.gap(observation(unit), baseline, Proof.SAME_REQUEST);
             return delta(gap.isEmpty() ? State.FIXED : State.NOT_COMPARABLE, new Sides(unit, null), null, gap.orElse(null));
         }
 
@@ -300,5 +303,13 @@ public final class BaselineComparisonEngine {
 
     /** Named inputs also appear verbatim in the JSON result. */
     public record Reports(String baselineName, String targetName, CatsTestReport baseline, CatsTestReport target) {
+        boolean hasDifferentSeeds() {
+            if (baseline == null || target == null) {
+                return false;
+            }
+            long baseSeed = baseline.getRandomSeed();
+            long targetSeed = target.getRandomSeed();
+            return baseSeed != 0 && targetSeed != 0 && baseSeed != targetSeed;
+        }
     }
 }
