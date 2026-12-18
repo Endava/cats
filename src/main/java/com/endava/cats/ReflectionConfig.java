@@ -52,6 +52,7 @@ import com.endava.cats.model.TimeExecutionDetails;
 import com.endava.cats.command.model.ComparisonResult;
 import com.endava.cats.openapi.diff.SpecDiffModels;
 import com.endava.cats.openapi.overlay.OverlayApplyResult;
+import com.endava.cats.openapi.stats.StatsSection;
 import com.endava.cats.report.ComparisonPolicy;
 import com.endava.cats.report.TestCaseExporter;
 import com.endava.cats.report.har.HarModels;
@@ -375,7 +376,7 @@ import java.util.UUID;
         ProblemMessage.class, ProblemMessage.Token.class, PathListEntry.class, PathListEntry.PathDetails.class,
         com.endava.cats.http.HttpMethod.class, CustomMutatorConfig.Type.class, CatsWfcFaultCategory.class,
         FuzzingData.SetFuzzingStrategy.class,
-        InfoCommand.CatsInfo.class, StatsCommand.Stats.class, PathDetailsEntry.class, PathDetailsEntry.OperationDetails.class,
+        InfoCommand.CatsInfo.class, StatsCommand.Stats.class, StatsSection.class, PathDetailsEntry.class, PathDetailsEntry.OperationDetails.class,
         ValidContractEntry.class, MutatorEntry.class, JavaTimeModule.class
 })
 public class ReflectionConfig {

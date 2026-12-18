@@ -58,11 +58,24 @@ Key fields in the JSON output:
 
 ## 3. Compute Contract Statistics (`cats stats`)
 
-Get high-level counts and schema reusability metrics:
+Use the text summary for a first look at a contract. Add `-v` for short breakdowns of methods, tags, OAuth scopes, and schema reuse. Use `-vv` (or `--detailed`) to show all the supporting operations, declarations, and component names.
+
 ```bash
+cats stats -c <spec>
+cats stats -c <spec> -v
+cats stats -c <spec> -vv
 cats stats -c <spec> -j
 ```
-Reports total paths, operations, schemas, headers, parameters, response codes, content types, and schema reuse ratios.
+
+JSON includes the declared OpenAPI version, diagnostics, and an `overview` with these sections:
+
+- `inventory` counts methods, tags, webhooks, callbacks, and components and shows effective parameters, servers, and media types.
+- `access` distinguishes required, optional, explicitly anonymous, and unspecified security and preserves documented alternatives and scopes.
+- `completeness` summarizes success schemas, examples, bodyless responses, and explicit error responses and `default` fallbacks.
+- `schemas` traces request and response references to authored schemas and identifies partial graphs.
+- `pagination` and `operational` show evidence for pagination, retries, conditional requests, streaming, polling, and monitoring candidates.
+
+The results describe the contract as published, including clearly labeled inferences from naming and protocol conventions.
 
 ---
 
