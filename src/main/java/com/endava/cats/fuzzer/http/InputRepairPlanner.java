@@ -20,9 +20,11 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 final class InputRepairPlanner {
     private static final int MAX_FIELDS_TO_SCAN = 40;
@@ -33,51 +35,52 @@ final class InputRepairPlanner {
 
     static Map<String, String> extractSentPrimitiveFields(String payload) {
         Map<String, String> fields = new LinkedHashMap<>();
-        JsonElement root = JsonUtils.parseAsJsonElement(payload);
-        if (root != null && root.isJsonObject()) {
-            collectPrimitiveFields(root.getAsJsonObject(), "", 0, fields);
-        }
+        parseJsonObject(payload).ifPresent(obj -> collectPrimitiveFields(obj, "", 0, fields));
         return fields;
     }
 
     static Optional<String> applyDomainRepair(String payload, FuzzingData data, String fieldPath,
                                               RepairHint hint, int attemptIndex) {
-        if (isImmutableContractField(data, fieldPath)) {
+        if (StringUtils.isEmpty(fieldPath) || isImmutableContractField(data, fieldPath)) {
             return Optional.empty();
         }
         Object replacement = buildReplacementValue(data, fieldPath, hint, attemptIndex);
         if (replacement == null) {
             return Optional.empty();
         }
-        try {
-            String updated = CatsUtil.justReplaceField(payload, fieldPath, replacement).json();
-            return updated.equals(payload) ? Optional.empty() : Optional.of(updated);
-        } catch (RuntimeException _) {
-            return Optional.empty();
-        }
+        return parseJsonObject(payload)
+                .filter(obj -> replaceFieldByPath(obj, fieldPath, toJsonPrimitive(replacement)))
+                .map(JsonObject::toString)
+                .filter(updated -> !updated.equals(payload));
     }
 
     static List<String> buildSimultaneousStringProjections(String payload, FuzzingData data) {
-        List<String> unconstrainedStrings = findUnconstrainedStringFields(payload, data);
+        return parseJsonObject(payload)
+                .map(root -> buildSimultaneousStringProjections(root, payload, data))
+                .orElse(List.of());
+    }
+
+    static List<String> buildOptionalFieldDdminSubsets(String payload, FuzzingData data) {
+        return parseJsonObject(payload)
+                .map(root -> buildOptionalFieldDdminSubsets(root, payload, data))
+                .orElse(List.of());
+    }
+
+    private static List<String> buildSimultaneousStringProjections(JsonObject root, String payload, FuzzingData data) {
+        List<FieldTarget> unconstrainedStrings = findUnconstrainedStringFields(root, data);
         if (unconstrainedStrings.size() < 2) {
             return List.of();
         }
-        List<String> projections = new ArrayList<>();
+        Set<String> projections = new LinkedHashSet<>();
         for (String token : List.of("1", "0")) {
-            String candidate = applyTokenToFields(payload, data, unconstrainedStrings, token);
-            if (!candidate.equals(payload) && !projections.contains(candidate)) {
-                projections.add(candidate);
-            }
+            applyTokenToFields(root, data, unconstrainedStrings, token)
+                    .filter(candidate -> !candidate.equals(payload))
+                    .ifPresent(projections::add);
         }
         return List.copyOf(projections);
     }
 
-    static List<String> buildOptionalFieldDdminSubsets(String payload, FuzzingData data) {
-        JsonElement root = JsonUtils.parseAsJsonElement(payload);
-        if (root == null || !root.isJsonObject()) {
-            return List.of();
-        }
-        JsonObject obj = root.getAsJsonObject();
+    private static List<String> buildOptionalFieldDdminSubsets(JsonObject obj, String payload, FuzzingData data) {
         List<String> optionalFields = extractTopLevelOptionalFields(obj, data);
         if (optionalFields.size() < 2) {
             return List.of();
@@ -90,6 +93,11 @@ final class InputRepairPlanner {
             addPairRetentionSubsets(obj, optionalFields, payload, subsets);
         }
         return List.copyOf(subsets);
+    }
+
+    private static Optional<JsonObject> parseJsonObject(String payload) {
+        JsonElement root = JsonUtils.parseAsJsonElement(payload);
+        return root != null && root.isJsonObject() ? Optional.of(root.getAsJsonObject()) : Optional.empty();
     }
 
     private static void collectPrimitiveFields(JsonObject obj, String prefix, int depth, Map<String, String> fields) {
@@ -110,21 +118,46 @@ final class InputRepairPlanner {
         }
     }
 
-    private static List<String> findUnconstrainedStringFields(String payload, FuzzingData data) {
-        Map<String, String> sentFields = extractSentPrimitiveFields(payload);
+    private static void collectFieldTargets(JsonObject obj, List<String> prefix, int depth, List<FieldTarget> targets) {
+        if (depth > MAX_DEPTH || targets.size() >= MAX_FIELDS_TO_SCAN) {
+            return;
+        }
+        for (Map.Entry<String, JsonElement> entry : obj.entrySet()) {
+            if (targets.size() >= MAX_FIELDS_TO_SCAN) {
+                return;
+            }
+            List<String> segments = appendSegment(prefix, entry.getKey());
+            JsonElement val = entry.getValue();
+            if (val != null && val.isJsonPrimitive()) {
+                targets.add(new FieldTarget(String.join("#", segments), segments));
+            } else if (val != null && val.isJsonObject()) {
+                collectFieldTargets(val.getAsJsonObject(), segments, depth + 1, targets);
+            }
+        }
+    }
+
+    private static List<String> appendSegment(List<String> prefix, String key) {
+        List<String> next = new ArrayList<>(prefix.size() + 1);
+        next.addAll(prefix);
+        next.add(key);
+        return List.copyOf(next);
+    }
+
+    private static List<FieldTarget> findUnconstrainedStringFields(JsonObject root, FuzzingData data) {
+        List<FieldTarget> allTargets = new ArrayList<>();
+        collectFieldTargets(root, List.of(), 0, allTargets);
         Set<String> pathVars = safePathVariables(data);
-        JsonElement root = JsonUtils.parseAsJsonElement(payload);
-        return sentFields.keySet().stream()
-                .filter(field -> !pathVars.contains(field))
-                .filter(field -> isUnconstrainedStringField(data, root, field))
+        return allTargets.stream()
+                .filter(target -> !pathVars.contains(target.lookupKey()))
+                .filter(target -> isUnconstrainedStringField(data, root, target))
                 .toList();
     }
 
-    private static boolean isUnconstrainedStringField(FuzzingData data, JsonElement root, String fieldPath) {
-        if (isImmutableContractField(data, fieldPath)) {
+    private static boolean isUnconstrainedStringField(FuzzingData data, JsonObject root, FieldTarget target) {
+        if (isImmutableContractField(data, target.lookupKey())) {
             return false;
         }
-        Schema<?> schema = lookupSchema(data, fieldPath);
+        Schema<?> schema = lookupSchema(data, target.lookupKey());
         if (schema != null) {
             return CatsModelUtils.isStringSchema(schema)
                     && CatsUtil.isEmpty(schema.getEnum())
@@ -132,26 +165,74 @@ final class InputRepairPlanner {
                     && StringUtils.isBlank(schema.getFormat())
                     && StringUtils.isBlank(schema.getPattern());
         }
-        return isJsonStringAt(root, fieldPath);
+        return isTopLevelJsonString(root, target);
     }
 
-    private static boolean isJsonStringAt(JsonElement root, String fieldPath) {
-        if (root == null || !root.isJsonObject() || fieldPath.contains("#")) {
+    private static boolean isTopLevelJsonString(JsonObject root, FieldTarget target) {
+        if (target.segments().size() != 1) {
             return false;
         }
-        JsonElement el = root.getAsJsonObject().get(fieldPath);
+        JsonElement el = root.get(target.segments().getFirst());
         return el instanceof JsonPrimitive primitive && primitive.isString();
     }
 
-    private static String applyTokenToFields(String payload, FuzzingData data, List<String> fields, String token) {
-        String updated = payload;
-        for (String field : fields) {
-            String sized = fitStringLength(token, lookupSchema(data, field));
-            if (sized != null) {
-                updated = CatsUtil.justReplaceField(updated, field, sized).json();
+    private static Optional<String> applyTokenToFields(JsonObject root, FuzzingData data,
+                                                       List<FieldTarget> fields, String token) {
+        JsonObject copy = root.deepCopy();
+        boolean changed = false;
+        for (FieldTarget target : fields) {
+            String sized = fitStringLength(token, lookupSchema(data, target.lookupKey()));
+            if (sized != null && replaceFieldBySegments(copy, target.segments(), new JsonPrimitive(sized))) {
+                changed = true;
             }
         }
-        return updated;
+        return changed ? Optional.of(copy.toString()) : Optional.empty();
+    }
+
+    private static boolean replaceFieldByPath(JsonObject root, String fieldPath, JsonPrimitive value) {
+        if (value == null || StringUtils.isEmpty(fieldPath)) {
+            return false;
+        }
+        if (root.has(fieldPath)) {
+            return updateLeaf(root, fieldPath, value);
+        }
+        return replaceFieldBySegments(root, List.of(fieldPath.split("#", -1)), value);
+    }
+
+    private static boolean replaceFieldBySegments(JsonObject root, List<String> segments, JsonPrimitive value) {
+        if (segments.isEmpty()) {
+            return false;
+        }
+        JsonObject current = root;
+        for (int i = 0; i < segments.size() - 1; i++) {
+            JsonElement child = current.get(segments.get(i));
+            if (child == null || !child.isJsonObject()) {
+                return false;
+            }
+            current = child.getAsJsonObject();
+        }
+        return updateLeaf(current, segments.getLast(), value);
+    }
+
+    private static boolean updateLeaf(JsonObject parent, String key, JsonPrimitive value) {
+        JsonElement existing = parent.get(key);
+        if (existing == null || !existing.isJsonPrimitive() || value.equals(existing)) {
+            return false;
+        }
+        parent.add(key, value);
+        return true;
+    }
+
+    private static JsonPrimitive toJsonPrimitive(Object value) {
+        return switch (value) {
+            case String s -> new JsonPrimitive(s);
+            case Number n -> new JsonPrimitive(n);
+            case Boolean b -> new JsonPrimitive(b);
+            default -> new JsonPrimitive(String.valueOf(value));
+        };
+    }
+
+    private record FieldTarget(String lookupKey, List<String> segments) {
     }
 
     private static Object buildReplacementValue(FuzzingData data, String fieldPath, RepairHint hint, int attemptIndex) {
@@ -208,7 +289,9 @@ final class InputRepairPlanner {
     }
 
     private static List<String> extractTopLevelOptionalFields(JsonObject obj, FuzzingData data) {
-        Set<String> required = Set.copyOf(safeRequiredFields(data));
+        Set<String> required = safeRequiredFields(data).stream()
+                .filter(Objects::nonNull)
+                .collect(Collectors.toUnmodifiableSet());
         Set<String> pathVars = safePathVariables(data);
         return obj.keySet().stream()
                 .filter(key -> !required.contains(key) && !pathVars.contains(key))

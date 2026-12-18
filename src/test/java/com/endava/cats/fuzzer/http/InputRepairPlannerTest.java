@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -190,5 +191,70 @@ class InputRepairPlannerTest {
         Assertions.assertThat(subsets)
                 .hasSize(2)
                 .allSatisfy(s -> Assertions.assertThat(s).contains("\"req\":\"must\"").contains("\"id\":\"1\""));
+    }
+
+    @Test
+    void shouldHandleSpecialCharactersInFieldNamesWithoutJsonPathFailures() {
+        Schema<?> plainStr = new Schema<>().type("string");
+        FuzzingData data = FuzzingData.builder()
+                .path("/special")
+                .method(HttpMethod.POST)
+                .requestPropertyTypes(Map.of(
+                        "push.recipient", plainStr,
+                        "1_property", plainStr,
+                        "1_property.value", plainStr,
+                        "employee[email]", plainStr,
+                        "Get access token#client_id", plainStr))
+                .build();
+
+        String payload = "{\"push.recipient\":\"abc\",\"1_property\":\"x\",\"1_property.value\":\"y\","
+                + "\"employee[email]\":\"a@b.com\",\"Get access token\":{\"client_id\":\"cid\"}}";
+
+        List<String> projections = InputRepairPlanner.buildSimultaneousStringProjections(payload, data);
+        Assertions.assertThat(projections).hasSize(2);
+        Assertions.assertThat(projections.getFirst())
+                .contains("\"push.recipient\":\"1\"")
+                .contains("\"1_property\":\"1\"")
+                .contains("\"1_property.value\":\"1\"")
+                .contains("\"employee[email]\":\"1\"")
+                .contains("\"Get access token\":{\"client_id\":\"1\"}");
+
+        Assertions.assertThat(InputRepairPlanner.applyDomainRepair(payload, data, "employee[email]",
+                        new RepairHint(List.of("employee[email]"), ValueDomain.INTEGER, List.of()), 0))
+                .isPresent()
+                .get()
+                .asString()
+                .contains("\"employee[email]\":\"1\"");
+        Assertions.assertThat(InputRepairPlanner.applyDomainRepair(payload, data, "Get access token#client_id",
+                        new RepairHint(List.of("Get access token#client_id"), ValueDomain.INTEGER, List.of()), 0))
+                .isPresent()
+                .get()
+                .asString()
+                .contains("\"Get access token\":{\"client_id\":\"1\"}");
+    }
+
+    @Test
+    void shouldHandleNullRequiredEntriesNonPrimitiveTargetsAndNoOpPrettyPrintedProjections() {
+        List<String> requiredWithNull = new ArrayList<>();
+        requiredWithNull.add(null);
+        requiredWithNull.add("req");
+        FuzzingData withNullRequired = FuzzingData.builder()
+                .path("/items")
+                .method(HttpMethod.POST)
+                .allRequiredFields(requiredWithNull)
+                .build();
+        Assertions.assertThat(InputRepairPlanner.buildOptionalFieldDdminSubsets(
+                        "{\"req\":\"keep\",\"opt1\":1,\"opt2\":2}", withNullRequired))
+                .hasSize(2)
+                .allSatisfy(s -> Assertions.assertThat(s).contains("\"req\":\"keep\""));
+
+        Assertions.assertThat(InputRepairPlanner.applyDomainRepair("{\"obj\":{\"nested\":1}}", withNullRequired, "obj",
+                new RepairHint(List.of("obj"), ValueDomain.INTEGER, List.of()), 0)).isEmpty();
+        Assertions.assertThat(InputRepairPlanner.applyDomainRepair("{\"a\":\"x\"}", withNullRequired, null,
+                new RepairHint(List.of("a"), ValueDomain.INTEGER, List.of()), 0)).isEmpty();
+
+        FuzzingData schemaless = FuzzingData.builder().path("/items").method(HttpMethod.POST).build();
+        Assertions.assertThat(InputRepairPlanner.buildSimultaneousStringProjections("{\n  \"a\": \"1\",\n  \"b\": \"1\"\n}", schemaless))
+                .containsExactly("{\"a\":\"0\",\"b\":\"0\"}");
     }
 }
