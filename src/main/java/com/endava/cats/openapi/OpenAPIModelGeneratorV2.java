@@ -12,8 +12,11 @@ import com.endava.cats.util.WordUtils;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.NullNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import io.swagger.v3.core.util.Json;
 import io.swagger.v3.oas.models.media.Discriminator;
 import io.swagger.v3.oas.models.media.Schema;
 import lombok.Getter;
@@ -28,6 +31,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
@@ -62,6 +66,7 @@ public class OpenAPIModelGeneratorV2 {
     private static final DateTimeFormatter DATE_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd");
     private static final BigDecimal MAX = new BigDecimal("99999999999");
     public static final int LIMIT_OF_EXAMPLES = 500;
+    private static final int MAX_PATTERN_PROPERTIES_ENTRIES = 20;
     public static final int REQUEST_TOTAL_DEPTH = 200;
     public static final int RESPONSE_TOTAL_DEPTH = 50;
     private static final int MAX_DISTINCT_ARRAY_ITEM_ATTEMPTS = 20;
@@ -109,6 +114,9 @@ public class OpenAPIModelGeneratorV2 {
     private boolean bypassDeclaredExamples;
     private int arrayItemVariantDepth;
     private int maxExamples;
+    private final ExampleValueValidator exampleValidator;
+    private final ExampleValueValidator.Direction exampleValidationDirection;
+    private final AdditionalPropertiesPruner additionalPropertiesPruner;
 
     /**
      * Constructs an OpenAPIModelGeneratorV2 with the specified configuration.
@@ -151,6 +159,9 @@ public class OpenAPIModelGeneratorV2 {
 
         this.resolveAnyOfAsMultipleSchema = true;
         this.totalDepth = REQUEST_TOTAL_DEPTH;
+        this.exampleValidator = ExampleValueValidator.strict(catsGlobalContext.getSchemaMap(), catsGlobalContext::getSchemaFromReference);
+        this.exampleValidationDirection = ExampleValueValidator.Direction.REQUEST;
+        this.additionalPropertiesPruner = new AdditionalPropertiesPruner(catsGlobalContext::getSchemaFromReference, exampleValidator, exampleValidationDirection);
     }
 
     public OpenAPIModelGeneratorV2 withMaxExamples(int customMaxExamples) {
@@ -198,6 +209,9 @@ public class OpenAPIModelGeneratorV2 {
         this.discriminatorCasing = discriminatorCasing;
         this.totalDepth = RESPONSE_TOTAL_DEPTH;
         this.maxExamples = LIMIT_OF_EXAMPLES;
+        this.exampleValidator = ExampleValueValidator.strict(catsGlobalContext.getSchemaMap(), catsGlobalContext::getSchemaFromReference);
+        this.exampleValidationDirection = ExampleValueValidator.Direction.RESPONSE;
+        this.additionalPropertiesPruner = new AdditionalPropertiesPruner(catsGlobalContext::getSchemaFromReference, exampleValidator, exampleValidationDirection);
     }
 
     private void addExampleAndKeepDepth(String propertyName, Schema<?> propertySchema, GeneratedExample propertyExample,
@@ -206,6 +220,7 @@ public class OpenAPIModelGeneratorV2 {
         logger.trace("addExampleAndKeepDepth for property {}", propertyName);
         switch (propertyExample.value()) {
             case Map map when map.get(null) != null -> newExample.put(propertyName, map.values().iterator().next());
+            case SyntheticWrapper wrapper when wrapper.containsKey(propertyName) -> newExample.put(propertyName, wrapper.get(propertyName));
             case Map map when shouldUnwrapPropertyMap(map, propertySchema, propertyName) ->
                     newExample.put(propertyName, map.get(propertyName));
             case null, default -> newExample.put(propertyName, propertyExample.value());
@@ -219,10 +234,7 @@ public class OpenAPIModelGeneratorV2 {
         if (nested == null || !isNotCyclingReference(propertyName)) {
             return false;
         }
-        if (map.size() == 1) {
-            return !propertyDeclaresOwnField(propertySchema, propertyName);
-        }
-        return nested instanceof Map<?, ?>;
+        return (map.size() == 1 || nested instanceof Map<?, ?>) && !propertyDeclaresOwnField(propertySchema, propertyName);
     }
 
     private boolean propertyDeclaresOwnField(Schema<?> propertySchema, String propertyName) {
@@ -268,6 +280,16 @@ public class OpenAPIModelGeneratorV2 {
     }
 
 
+    private boolean isExplicitNullSchema(Schema<?> schema) {
+        Schema<?> resolved = schema != null && schema.get$ref() != null ? globalContext.getSchemaFromReference(schema.get$ref()) : schema;
+        if (resolved == null) {
+            return false;
+        }
+        Set<String> types = CatsUtil.isEmpty(resolved.getTypes()) ? Collections.singleton(resolved.getType()) : resolved.getTypes();
+        return Set.of("null").equals(types) || resolved.getConst() instanceof NullNode
+                || (!CatsUtil.isEmpty(resolved.getEnum()) && resolved.getEnum().stream().allMatch(Objects::isNull));
+    }
+
     public List<String> generate(String modelName) {
         return generateWithMetadata(modelName).stream().map(GeneratedPayload::payload).toList();
     }
@@ -293,7 +315,7 @@ public class OpenAPIModelGeneratorV2 {
             if (examples.size() >= maxExamples) {
                 break;
             }
-            String example = this.transformInJson(modelName, generatedExample.value());
+            String example = this.transformInJson(modelName, schema, generatedExample.value());
             if (example != null) {
                 examples.add(new GeneratedPayload(example, List.copyOf(generatedExample.requiredFields())));
             }
@@ -301,12 +323,13 @@ public class OpenAPIModelGeneratorV2 {
         return examples.isEmpty() ? List.of(new GeneratedPayload("{}", List.of())) : examples;
     }
 
-    private @Nullable String transformInJson(String modelName, Object generatedExample) {
+    private @Nullable String transformInJson(String modelName, Schema<?> schema, Object generatedExample) {
         if (generatedExample instanceof Map map && map.get(null) != null) {
             generatedExample = map.get(null);
         }
 
-        if (generatedExample instanceof Map map && map.get(modelName) != null) {
+        if (generatedExample instanceof Map map && map.get(modelName) != null
+                && (map instanceof SyntheticWrapper || !propertyDeclaresOwnField(schema, modelName))) {
             // If the generated example is a map of size 1, and it contains the model name as a key, we return the value of that key
             // If it has a bigger size, we merge the properties of the model with the additional properties. This happens when model uses allOf with one of the schemes
             // having additionalProperties i.e. MapSchema
@@ -433,7 +456,8 @@ public class OpenAPIModelGeneratorV2 {
             return fromCacheOrExample;
         }
 
-        if (schema.get$ref() != null) {
+        boolean resolvedFromRef = schema.get$ref() != null;
+        if (resolvedFromRef) {
             schema = globalContext.getSchemaFromReference(schema.get$ref());
         }
 
@@ -456,6 +480,9 @@ public class OpenAPIModelGeneratorV2 {
             return List.of();
         }
 
+        if (resolvedFromRef && CatsModelUtils.isPrimitiveSchema(schema)) {
+            schema = CatsModelUtils.copySchema(schema);
+        }
         recordRequestSchema(currentProperty, schema);
 
         List<GeneratedExample> examples;
@@ -503,7 +530,35 @@ public class OpenAPIModelGeneratorV2 {
     private List<GeneratedExample> resolveAllOfExamples(String name, Schema schema, List<GeneratedExample> examples) {
         List<GeneratedExample> allOfExamples = scalarAllOfConstraints(schema).isEmpty()
                 ? resolveAllOfSchemaProperties(schema, name) : defaultExampleFor(name, schema);
-        return applySharedAllOfPropertyConstraints(schema, combineExampleLists(examples, allOfExamples));
+        return pruneDisallowedAdditionalProperties(null, schema, applySharedAllOfPropertyConstraints(schema, combineExampleLists(examples, allOfExamples)));
+    }
+
+    private List<GeneratedExample> pruneDisallowedAdditionalProperties(String propertyName, Schema<?> schema, List<GeneratedExample> examples) {
+        return examples.stream().map(example -> pruneDisallowedAdditionalProperties(propertyName, schema, example)).toList();
+    }
+
+    @SuppressWarnings("unchecked")
+    private GeneratedExample pruneDisallowedAdditionalProperties(String propertyName, Schema<?> schema, GeneratedExample example) {
+        if (!(example.value() instanceof Map<?, ?> map)) {
+            return example;
+        }
+        Set<String> requiredKeys = example.requiredFields().stream()
+                .map(path -> path.substring(path.lastIndexOf('#') + 1))
+                .collect(Collectors.toSet());
+        if (isPropertyCarrier(propertyName, schema, map) && map.get(propertyName) instanceof Map<?, ?> carried) {
+            Map<?, ?> prunedCarried = additionalPropertiesPruner.prune(schema, carried, requiredKeys);
+            Map<String, Object> carrier = map instanceof SyntheticWrapper ? new SyntheticWrapper() : new HashMap<>();
+            carrier.putAll((Map<String, Object>) map);
+            carrier.put(propertyName, prunedCarried);
+            return prunedCarried == carried ? example : new GeneratedExample(carrier, example.requiredFields());
+        }
+        Map<?, ?> pruned = additionalPropertiesPruner.prune(schema, map, requiredKeys);
+        return pruned == map ? example : new GeneratedExample(pruned, example.requiredFields());
+    }
+
+    private boolean isPropertyCarrier(String propertyName, Schema<?> schema, Map<?, ?> map) {
+        return propertyName != null && map.containsKey(propertyName)
+                && (map instanceof SyntheticWrapper || shouldUnwrapPropertyMap(map, schema, propertyName));
     }
 
     private List<GeneratedExample> defaultExampleFor(String name, Schema schema) {
@@ -515,10 +570,8 @@ public class OpenAPIModelGeneratorV2 {
     }
 
     private static GeneratedExample namedExample(String name, Object value) {
-        Map<String, Object> defaultExample = new HashMap<>();
         String key = name != null && name.endsWith(".items") ? name.substring(0, name.lastIndexOf('.')) : name;
-        defaultExample.put(key, value);
-        return GeneratedExample.of(defaultExample);
+        return GeneratedExample.of(new SyntheticWrapper(key, value));
     }
 
     /**
@@ -581,12 +634,32 @@ public class OpenAPIModelGeneratorV2 {
     }
 
     private Map formatExampleAsMap(Object fromExample) {
-        if (!(fromExample instanceof Map)) {
+        if (!(fromExample instanceof Map) && !(fromExample instanceof ObjectNode)) {
             Map<String, Object> example = new HashMap<>();
             example.put(null, fromExample);
             return example;
         }
-        return JsonUtils.getSimpleObjectMapper().convertValue(fromExample, Map.class);
+        return (Map) preserveExplicitNulls(fromExample);
+    }
+
+    /**
+     * Deep-copies an example into plain maps/lists, keeping explicit JSON {@code null} values as {@link NullNode}
+     * so they are neither dropped during serialization nor mistaken for absent keys during validation.
+     */
+    private static Object preserveExplicitNulls(Object value) {
+        return switch (value) {
+            case null -> NullNode.getInstance();
+            case JsonNode node when node.isNull() -> NullNode.getInstance();
+            case JsonNode node when node.isContainerNode() ->
+                    preserveExplicitNulls(JsonUtils.getSimpleObjectMapper().convertValue(node, Object.class));
+            case Map<?, ?> map -> {
+                Map<Object, Object> copy = new LinkedHashMap<>();
+                map.forEach((key, item) -> copy.put(key, preserveExplicitNulls(item)));
+                yield copy;
+            }
+            case Collection<?> collection -> collection.stream().map(OpenAPIModelGeneratorV2::preserveExplicitNulls).toList();
+            default -> value;
+        };
     }
 
     private List<GeneratedExample> traverseSchemaProperties(Schema schema, String currentSchemaName) {
@@ -880,9 +953,13 @@ public class OpenAPIModelGeneratorV2 {
         List<GeneratedExample> examples = new ArrayList<>();
         boolean pushedUnionContext = false;
         try {
+            List<Schema> branches = CatsModelUtils.getInterfaces(schema);
             List<Schema> schemas = CatsModelUtils.filterPolymorphicBaseSchemas(
-                    CatsModelUtils.getInterfaces(schema).stream().filter(iteratingSchema -> !isNullSchema(iteratingSchema)).toList(),
+                    branches.stream().filter(iteratingSchema -> !isNullSchema(iteratingSchema)).toList(),
                     globalContext::getSchemaFromReference);
+            if (schemas.isEmpty() && branches.stream().anyMatch(this::isExplicitNullSchema)) {
+                examples.add(namedExample(propertyName, NullNode.getInstance()));
+            }
             List<String> siblingNames = extractRefSimpleNames(schemas);
             if (!siblingNames.isEmpty()) {
                 activeUnionContexts.push(new ActiveUnionContext(schema, siblingNames));
@@ -929,9 +1006,10 @@ public class OpenAPIModelGeneratorV2 {
                     if (examples.size() >= maxExamples) {
                         return;
                     }
-                    Map<String, Object> wrappedExample = new HashMap<>();
+                    Map<String, Object> wrappedExample = new SyntheticWrapper();
                     Map<String, Object> variantValue = asMap(variantExample);
-                    wrappedExample.put(propertyName, variantValue.getOrDefault(schemaName, variantValue));
+                    boolean unwrap = variantValue instanceof SyntheticWrapper || !propertyDeclaresOwnField(resolved, schemaName);
+                    wrappedExample.put(propertyName, unwrap ? variantValue.getOrDefault(schemaName, variantValue) : variantValue);
                     examples.add(new GeneratedExample(wrappedExample, variantExample.requiredFields()));
                 }
             }
@@ -962,7 +1040,7 @@ public class OpenAPIModelGeneratorV2 {
                 item -> unwrapArrayItem(propertyName, item, itemSchema), Boolean.TRUE.equals(schema.getUniqueItems()));
 
         for (GeneratedExample arrayExample : arrayExamples) {
-            Map<String, Object> newExample = new HashMap<>();
+            Map<String, Object> newExample = new SyntheticWrapper();
             newExample.put(propertyName, arrayExample.value());
             examples.add(new GeneratedExample(newExample, arrayExample.requiredFields()));
         }
@@ -1073,7 +1151,7 @@ public class OpenAPIModelGeneratorV2 {
             examples.addAll(generateExamplesForSchema(propertyName, property));
         } else if ((CatsModelUtils.isAllOf(property) || CatsModelUtils.isAllOfWithProperties(property)) && scalarAllOfConstraints(property).isEmpty()) {
             List<GeneratedExample> allOfExamples = resolveAllOfSchemaProperties(property, propertyName);
-            examples.addAll(applySharedAllOfPropertyConstraints(property, allOfExamples));
+            examples.addAll(pruneDisallowedAdditionalProperties(propertyName, property, applySharedAllOfPropertyConstraints(property, allOfExamples)));
         } else if (CatsModelUtils.isOneOf(property) || CatsModelUtils.isAnyOf(property)) {
             examples.addAll(resolveAnyOfOneOfSchemaProperties(propertyName, property));
         } else {
@@ -1562,9 +1640,27 @@ public class OpenAPIModelGeneratorV2 {
                     && !matchesDeclaredPattern(str, schema.getPattern())) {
                 return null;
             }
-            return formatted;
+            Object preserved = formatted == null ? null : preserveExplicitNulls(formatted);
+            return isExampleConformingToSchema(schema, preserved) ? preserved : null;
         }
         return null;
+    }
+
+    private boolean isExampleConformingToSchema(Schema<?> schema, Object example) {
+        if (example == null) {
+            return false;
+        }
+        if (example instanceof byte[]) {
+            return true;
+        }
+        if (example instanceof String && CatsModelUtils.isEmptyObjectSchema(schema) && !CatsModelUtils.isMapSchema(schema)) {
+            return true;
+        }
+        try {
+            return exampleValidator.acceptsExample(Json.mapper().valueToTree(example), schema, exampleValidationDirection);
+        } catch (IllegalArgumentException _) {
+            return true;
+        }
     }
 
     private static boolean matchesDeclaredPattern(String value, String regex) {
@@ -1576,7 +1672,8 @@ public class OpenAPIModelGeneratorV2 {
     }
 
     private <T> Object generateStringValue(String propertyName, Schema<T> propertySchema) {
-        if (propertyName == null || !CatsModelUtils.isStringSchema(propertySchema)) {
+        if (propertyName == null || !CatsModelUtils.isStringSchema(propertySchema)
+                || Integer.valueOf(0).equals(propertySchema.getMaxLength())) {
             return null;
         }
         if (syntheticSchema(propertyName)) {
@@ -1588,7 +1685,17 @@ public class OpenAPIModelGeneratorV2 {
         }
 
         String propertyForGeneration = currentProperty.endsWith(propertyName) ? currentProperty : currentProperty + "#" + propertyName;
-        return validDataFormat.generate(propertySchema, propertyForGeneration);
+        Object generated = validDataFormat.generate(propertySchema, propertyForGeneration);
+        if (generated instanceof String str && propertySchema.getFormat() == null && !isWithinLengthBounds(str, propertySchema)) {
+            return null;
+        }
+        return generated;
+    }
+
+    private static boolean isWithinLengthBounds(String value, Schema<?> schema) {
+        int length = value.codePointCount(0, value.length());
+        return (schema.getMinLength() == null || length >= schema.getMinLength())
+                && (schema.getMaxLength() == null || length <= schema.getMaxLength());
     }
 
     private static String inferUnformattedTemporalValue(String propertyName, Schema<?> propertySchema) {
@@ -1677,12 +1784,12 @@ public class OpenAPIModelGeneratorV2 {
         }
         example = typed;
         if (CatsModelUtils.isDateSchema(property)) {
-            Date date = JsonUtils.getSimpleObjectMapper().convertValue(example, Date.class);
-            return DATE_FORMATTER.format(LocalDate.ofInstant(date.toInstant(), ZoneId.systemDefault()));
+            return formatTemporalExample(property, example,
+                    value -> DATE_FORMATTER.format(LocalDate.ofInstant(convertExample(value, Date.class).toInstant(), ZoneId.systemDefault())));
         }
         if (CatsModelUtils.isDateTimeSchema(property)) {
-            OffsetDateTime dateTime = JsonUtils.getSimpleObjectMapper().convertValue(example, OffsetDateTime.class);
-            return dateTime.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
+            return formatTemporalExample(property, example,
+                    value -> convertExample(value, OffsetDateTime.class).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME));
         }
         if (CatsModelUtils.isBinarySchema(property) || CatsModelUtils.isByteArraySchema(property)) {
             try {
@@ -1696,6 +1803,21 @@ public class OpenAPIModelGeneratorV2 {
             return s.replace("\n", "");
         }
         return example;
+    }
+
+    private static Object formatTemporalExample(Schema<?> property, Object example, Function<Object, String> formatter) {
+        if (example instanceof String str && !CatsModelUtils.isValueMatchingFormat(property, str)) {
+            return null;
+        }
+        try {
+            return formatter.apply(example);
+        } catch (IllegalArgumentException _) {
+            return null;
+        }
+    }
+
+    private static <T> T convertExample(Object example, Class<T> type) {
+        return JsonUtils.getSimpleObjectMapper().convertValue(example, type);
     }
 
     private static Object coerceExampleToSchemaType(Schema<?> property, Object example) {
@@ -1810,6 +1932,9 @@ public class OpenAPIModelGeneratorV2 {
         Object enumOrDefault = this.getEnumOrDefault(propertySchema);
         if (enumOrDefault != null) {
             return enumOrDefault;
+        }
+        if (isExplicitNullSchema(propertySchema)) {
+            return NullNode.getInstance();
         }
 
         Object generatedValueFromFormat = this.generateStringValue(propertyName, propertySchema);
@@ -1946,7 +2071,7 @@ public class OpenAPIModelGeneratorV2 {
                 }
             }
             // Branch examples may also be stored in the generator cache.
-            Map<String, Object> updated = new HashMap<>(previous);
+            Map<String, Object> updated = previous instanceof SyntheticWrapper ? new SyntheticWrapper(previous) : new HashMap<>(previous);
             updated.put(name, replacement);
             examples.set(index, new GeneratedExample(updated, example.requiredFields()));
         }
@@ -2386,7 +2511,39 @@ public class OpenAPIModelGeneratorV2 {
         if (example != null) {
             return example;
         }
-        return CatsModelUtils.isEmptyObjectSchema(property) ? buildFreeFormObjectExample(property) : null;
+        if (CatsModelUtils.isEmptyObjectSchema(property)) {
+            return buildFreeFormObjectExample(property);
+        }
+        return isPatternPropertiesOnlyObject(property) ? buildPatternPropertiesObjectExample(property) : null;
+    }
+
+    private static boolean isPatternPropertiesOnlyObject(Schema<?> property) {
+        return CatsUtil.isEmpty(property.getProperties()) && !CatsUtil.isEmpty(property.getPatternProperties())
+                && !CatsModelUtils.isComposedSchema(property) && property.get$ref() == null;
+    }
+
+    private Map<String, Object> buildPatternPropertiesObjectExample(Schema<?> property) {
+        int minProperties = Math.min(Optional.ofNullable(property.getMinProperties()).orElse(0), MAX_PATTERN_PROPERTIES_ENTRIES);
+        Map.Entry<String, Schema> firstPattern = property.getPatternProperties().entrySet().iterator().next();
+        Map<String, Object> result = new LinkedHashMap<>();
+        for (int i = 0; i < minProperties; i++) {
+            String key = generatePatternPropertyKey(firstPattern.getKey(), result, i);
+            result.put(key, Optional.ofNullable(resolvePropertyToExample(key, firstPattern.getValue())).orElse("value"));
+        }
+        return result;
+    }
+
+    private static String generatePatternPropertyKey(String pattern, Map<String, Object> existing, int index) {
+        String candidate = generateFromPatternOrNull(pattern);
+        return candidate != null && !existing.containsKey(candidate) ? candidate : "key" + (index + 1);
+    }
+
+    private static String generateFromPatternOrNull(String pattern) {
+        try {
+            return StringGenerator.generate(pattern, 1, 8);
+        } catch (IllegalArgumentException _) {
+            return null;
+        }
     }
 
     private static Map<String, Object> buildFreeFormObjectExample(Schema<?> property) {
@@ -2865,6 +3022,24 @@ public class OpenAPIModelGeneratorV2 {
         } catch (Exception _) {
             globalContext.recordError("A valid string could not be generated for the property '" + propertyName + "' using the pattern '" + pattern + "'. Please consider either changing the pattern or simplifying it.");
             return DEFAULT_STRING_WHEN_GENERATION_FAILS;
+        }
+    }
+
+    /**
+     * Marks a {@code {name: value}} map created only to carry a generated value up to its parent property, so it can be
+     * told apart from a real object example that happens to declare a property with the same name.
+     */
+    private static final class SyntheticWrapper extends HashMap<String, Object> {
+        private SyntheticWrapper() {
+            super();
+        }
+
+        private SyntheticWrapper(String key, Object value) {
+            put(key, value);
+        }
+
+        private SyntheticWrapper(Map<String, Object> entries) {
+            super(entries);
         }
     }
 

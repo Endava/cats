@@ -421,10 +421,9 @@ final class RequestUrlBuilder {
             return List.copyOf(parameters);
         }
         if (QueryParameterSerialization.FORM.equals(serialization.style()) && serialization.explode()) {
-            return value.entrySet().stream()
-                    .filter(entry -> !entry.getValue().isJsonNull())
-                    .map(entry -> new KeyValuePair<>(entry.getKey(), queryParameterValue(entry.getValue())))
-                    .toList();
+            List<KeyValuePair<String, String>> parameters = new ArrayList<>();
+            value.entrySet().forEach(entry -> addFormExplodedObjectProperty(entry.getKey(), entry.getValue(), parameters));
+            return List.copyOf(parameters);
         }
         List<String> values = new ArrayList<>();
         value.entrySet().stream()
@@ -444,6 +443,18 @@ final class RequestUrlBuilder {
             case "pipeDelimited" -> "|";
             default -> ",";
         };
+    }
+
+    private static void addFormExplodedObjectProperty(String propertyName, JsonElement propertyValue,
+                                                      List<KeyValuePair<String, String>> parameters) {
+        if (propertyValue == null || propertyValue.isJsonNull()) {
+            return;
+        }
+        if (propertyValue instanceof JsonArray array) {
+            queryParameterValues(array).forEach(item -> parameters.add(new KeyValuePair<>(propertyName, item)));
+            return;
+        }
+        parameters.add(new KeyValuePair<>(propertyName, queryParameterValue(propertyValue)));
     }
 
     private void addDeepObjectQueryParameters(String name, JsonElement value,

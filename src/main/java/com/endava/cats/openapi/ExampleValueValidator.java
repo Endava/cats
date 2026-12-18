@@ -1,6 +1,5 @@
-package com.endava.cats.fuzzer.contract.util;
+package com.endava.cats.openapi;
 
-import com.endava.cats.openapi.DiscriminatorValueInference;
 import com.endava.cats.openapi.DiscriminatorValueInference.DiscriminatorContext;
 import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.CatsUtil;
@@ -25,6 +24,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
@@ -70,12 +71,56 @@ public final class ExampleValueValidator {
 
     @SuppressWarnings("rawtypes")
     private final Map<String, Schema> componentSchemas;
-    private final DiscriminatorValueInference discriminatorInference;
+    private final Function<String, Schema<?>> referenceResolver;
+    private DiscriminatorValueInference discriminatorInference;
+    private final boolean strict;
 
     @SuppressWarnings("rawtypes")
     public ExampleValueValidator(Map<String, Schema> componentSchemas) {
+        this(componentSchemas, null, false);
+    }
+
+    @SuppressWarnings("rawtypes")
+    private ExampleValueValidator(Map<String, Schema> componentSchemas,
+                                  Function<String, Schema<?>> referenceResolver,
+                                  boolean strict) {
         this.componentSchemas = componentSchemas == null ? Map.of() : componentSchemas;
-        this.discriminatorInference = new DiscriminatorValueInference(this.componentSchemas);
+        this.referenceResolver = referenceResolver;
+        this.strict = strict;
+    }
+
+    private DiscriminatorValueInference discriminatorInference() {
+        if (discriminatorInference == null) {
+            discriminatorInference = new DiscriminatorValueInference(componentSchemas);
+        }
+        return discriminatorInference;
+    }
+
+    @SuppressWarnings("rawtypes")
+    public static ExampleValueValidator strict(Map<String, Schema> componentSchemas) {
+        return new ExampleValueValidator(componentSchemas, null, true);
+    }
+
+    @SuppressWarnings("rawtypes")
+    public static ExampleValueValidator strict(Map<String, Schema> componentSchemas,
+                                               Function<String, Schema<?>> referenceResolver) {
+        return new ExampleValueValidator(componentSchemas, referenceResolver, true);
+    }
+
+    private Schema<?> resolveSchema(Schema<?> rawSchema) {
+        Schema<?> current = CatsModelUtils.resolveSchema(rawSchema, componentSchemas);
+        if (current == null || current.get$ref() == null || referenceResolver == null) {
+            return current;
+        }
+        Set<String> visited = new HashSet<>();
+        while (current != null && current.get$ref() != null && visited.add(current.get$ref())) {
+            Schema<?> next = referenceResolver.apply(current.get$ref());
+            if (next == null) {
+                break;
+            }
+            current = CatsModelUtils.resolveSchema(next, componentSchemas);
+        }
+        return current;
     }
 
     /**
@@ -93,6 +138,47 @@ public final class ExampleValueValidator {
         return List.copyOf(new LinkedHashSet<>(session.problems));
     }
 
+    /**
+     * Checks whether a declared example is acceptable as a payload: it must validate against {@code schema} and must not be
+     * a degenerate empty object for a schema that declares writable properties (unless {@code maxProperties: 0}).
+     *
+     * @param value     JSON value of the declared example
+     * @param schema    target OpenAPI schema
+     * @param direction request or response context
+     * @return true when the example can be used as-is
+     */
+    public boolean acceptsExample(JsonNode value, Schema<?> schema, Direction direction) {
+        return !isDegenerateEmptyObject(value, schema) && validate(value, schema, direction, true).isEmpty();
+    }
+
+    private boolean isDegenerateEmptyObject(JsonNode value, Schema<?> schema) {
+        return value.isObject() && value.isEmpty()
+                && !anyInAllOfChain(schema, candidate -> Integer.valueOf(0).equals(candidate.getMaxProperties()))
+                && anyInAllOfChain(schema, this::declaresWritableProperty);
+    }
+
+    private boolean declaresWritableProperty(Schema<?> schema) {
+        return schema.getProperties() != null && schema.getProperties().values().stream().anyMatch(this::isWritableProperty);
+    }
+
+    private boolean isWritableProperty(Schema<?> property) {
+        Schema<?> target = property.get$ref() != null ? resolveSchemaByRef(property.get$ref()) : null;
+        return !Boolean.TRUE.equals(property.getReadOnly()) && (target == null || !Boolean.TRUE.equals(target.getReadOnly()));
+    }
+
+    private boolean anyInAllOfChain(Schema<?> schema, Predicate<Schema<?>> predicate) {
+        return anyInAllOfChain(schema, predicate, Collections.newSetFromMap(new IdentityHashMap<>()));
+    }
+
+    private boolean anyInAllOfChain(Schema<?> schema, Predicate<Schema<?>> predicate, Set<Schema<?>> visited) {
+        if (schema == null || !visited.add(schema)) {
+            return false;
+        }
+        return predicate.test(schema)
+                || (schema.get$ref() != null && anyInAllOfChain(resolveSchemaByRef(schema.get$ref()), predicate, visited))
+                || (schema.getAllOf() != null && schema.getAllOf().stream().anyMatch(branch -> anyInAllOfChain(branch, predicate, visited)));
+    }
+
     private final class ValidationSession {
         private final Direction direction;
         private final List<String> problems = new ArrayList<>();
@@ -102,10 +188,47 @@ public final class ExampleValueValidator {
         }
 
         private void validateNode(JsonNode value, Schema<?> rawSchema, ValidationState state) {
-            Schema<?> schema = CatsModelUtils.resolveSchema(rawSchema, componentSchemas);
-            if (value == null || schema == null || schema.get$ref() != null || state.depth() > MAX_DEPTH) {
+            validateNode(value, rawSchema, state, Set.of());
+        }
+
+        private void validateNode(JsonNode value, Schema<?> rawSchema, ValidationState state, Set<String> activeRefs) {
+            if (value == null || rawSchema == null || state.depth() > MAX_DEPTH) {
                 return;
             }
+            if (rawSchema.get$ref() != null) {
+                validateRefSchema(value, rawSchema, state, activeRefs);
+                return;
+            }
+            validateWithoutRef(value, rawSchema, state);
+        }
+
+        private void validateRefSchema(JsonNode value, Schema<?> refSchema, ValidationState state, Set<String> activeRefs) {
+            String ref = refSchema.get$ref();
+            Schema<?> target = activeRefs.contains(ref) ? null : resolveSchemaByRef(ref);
+            if (target == null) {
+                return;
+            }
+            if (value.isNull() && Boolean.TRUE.equals(refSchema.getNullable())) {
+                validateNullableRefWithNull(value, refSchema, target, state);
+                return;
+            }
+            Set<String> nextRefs = new HashSet<>(activeRefs);
+            nextRefs.add(ref);
+            validateNode(value, target, state, nextRefs);
+        }
+
+        private void validateNullableRefWithNull(JsonNode value, Schema<?> refSchema, Schema<?> target, ValidationState state) {
+            Schema<?> resolvedTarget = resolveSchema(target);
+            if (strict && resolvedTarget != null
+                    && (CatsModelUtils.hasOneOf(resolvedTarget) || CatsModelUtils.hasAnyOf(resolvedTarget))) {
+                validateStrictNullChoice(value, resolvedTarget, state.nextBranch(), true);
+            }
+            if (hasDirectNullConstraints(refSchema)) {
+                validateWithoutRef(value, refSchema, state);
+            }
+        }
+
+        private void validateWithoutRef(JsonNode value, Schema<?> schema, ValidationState state) {
             if (Boolean.FALSE.equals(schema.getBooleanSchemaValue())) {
                 problems.add("%sis disallowed by boolean false schema".formatted(at(state.path())));
                 return;
@@ -114,31 +237,75 @@ public final class ExampleValueValidator {
                 return;
             }
             if (value.isNull()) {
-                validateNullValue(schema, state.path());
+                validateNullValue(value, schema, state);
                 return;
             }
-            if (CatsModelUtils.hasOneOf(schema) || CatsModelUtils.hasAnyOf(schema)) {
+            boolean hasChoice = CatsModelUtils.hasOneOf(schema) || CatsModelUtils.hasAnyOf(schema);
+            boolean hasAllOf = CatsModelUtils.isAllOf(schema) || CatsModelUtils.isAllOfWithProperties(schema);
+            if (!hasChoice && !hasAllOf) {
+                validateConcreteSchema(value, schema, state);
+                return;
+            }
+            ValidationState effectiveState = hasAllOf ? validateAllOfBranches(value, schema, state) : state;
+            if (hasChoice) {
+                validateChoiceSchema(value, schema, effectiveState);
+            }
+            if (hasDirectConstraints(schema)) {
+                validateConcreteSchema(value, schema, effectiveState);
+            }
+        }
+
+        private void validateNullValue(JsonNode value, Schema<?> schema, ValidationState state) {
+            if (!strict) {
+                if (!isNullableSchema(schema, Collections.newSetFromMap(new IdentityHashMap<>()))) {
+                    problems.add("%sis null but schema is not nullable".formatted(at(state.path())));
+                }
+                return;
+            }
+            validateStrictNullValue(value, schema, state);
+        }
+
+        private void validateStrictNullValue(JsonNode value, Schema<?> schema, ValidationState state) {
+            boolean hasChoice = CatsModelUtils.hasOneOf(schema) || CatsModelUtils.hasAnyOf(schema);
+            boolean hasAllOf = CatsModelUtils.isAllOf(schema) || CatsModelUtils.isAllOfWithProperties(schema);
+            boolean outerNullable = Boolean.TRUE.equals(schema.getNullable());
+            if (hasAllOf && !outerNullable) {
+                validateAllOfBranches(value, schema, state);
+            }
+            if (hasChoice) {
+                validateStrictNullChoice(value, schema, state, outerNullable);
+            }
+            boolean checkDirect = (!hasChoice && !hasAllOf) || hasDirectNullConstraints(schema);
+            if (!checkDirect) {
+                return;
+            }
+            if (!isDirectlyNullable(schema)) {
+                problems.add("%sis null but schema is not nullable".formatted(at(state.path())));
+                return;
+            }
+            checkConst(value, schema, state.path());
+            if (state.checkEnum() || state.depth() > 0) {
+                checkEnum(value, schema, state.path());
+            }
+        }
+
+        private void validateStrictNullChoice(JsonNode value, Schema<?> schema, ValidationState state, boolean outerNullable) {
+            if (!outerNullable) {
                 validateChoiceSchema(value, schema, state);
                 return;
             }
-            if (CatsModelUtils.isAllOf(schema) || CatsModelUtils.isAllOfWithProperties(schema)) {
-                validateAllOfSchema(value, schema, state);
-                return;
-            }
-            validateConcreteSchema(value, schema, state);
-        }
-
-        private void validateNullValue(Schema<?> schema, String path) {
-            if (!isNullableSchema(schema, Collections.newSetFromMap(new IdentityHashMap<>()))) {
-                problems.add("%sis null but schema is not nullable".formatted(at(path)));
-            }
+            ValidationSession probe = new ValidationSession(direction);
+            probe.validateChoiceSchema(value, schema, state);
+            probe.problems.stream()
+                    .filter(msg -> msg.contains("must match exactly 1"))
+                    .forEach(problems::add);
         }
 
         private void validateConcreteSchema(JsonNode value, Schema<?> schema, ValidationState state) {
             Set<String> types = declaredTypes(schema);
-            JsonNode node = expectsContainer(schema, types) ? parseEmbeddedJson(value) : value;
+            JsonNode node = !strict && expectsContainer(schema, types) ? parseEmbeddedJson(value) : value;
             String actualType = jsonType(node);
-            if (isCoercibleScalar(node, types)) {
+            if (!strict && isCoercibleScalar(node, types)) {
                 return;
             }
             if (!types.isEmpty() && !isTypeAccepted(actualType, types)) {
@@ -165,35 +332,38 @@ public final class ExampleValueValidator {
         }
 
         @SuppressWarnings("rawtypes")
-        private void validateAllOfSchema(JsonNode value, Schema<?> schema, ValidationState state) {
+        private ValidationState validateAllOfBranches(JsonNode value, Schema<?> schema, ValidationState state) {
             Map<String, Schema<?>> mergedProperties = new LinkedHashMap<>(state.inheritedProperties());
             collectAllOfProperties(schema, mergedProperties, Collections.newSetFromMap(new IdentityHashMap<>()));
             ValidationState branchState = state.withAllOfProperties(mergedProperties);
-
-            if (hasDirectConstraints(schema)) {
-                validateConcreteSchema(value, schema, branchState);
-            }
             for (Schema<?> branch : schema.getAllOf()) {
                 validateNode(value, branch, branchState.nextBranch());
             }
+            return branchState;
         }
 
         @SuppressWarnings("rawtypes")
         private void validateChoiceSchema(JsonNode value, Schema<?> schema, ValidationState state) {
-            boolean isOneOf = CatsModelUtils.hasOneOf(schema);
-            List<Schema> rawBranches = isOneOf ? schema.getOneOf() : schema.getAnyOf();
-            List<Schema> branches = CatsModelUtils.filterPolymorphicBaseSchemas(rawBranches, this::resolveSchemaByRef)
-                    .stream()
-                    .filter(branch -> !isNullOnlySchema(branch))
-                    .toList();
+            if (CatsModelUtils.hasOneOf(schema)) {
+                validateChoiceBranches(value, schema, schema.getOneOf(), "oneOf", state);
+            }
+            if (CatsModelUtils.hasAnyOf(schema)) {
+                validateChoiceBranches(value, schema, schema.getAnyOf(), "anyOf", state);
+            }
+        }
+
+        @SuppressWarnings("rawtypes")
+        private void validateChoiceBranches(JsonNode value, Schema<?> schema, List<Schema> rawBranches,
+                                            String keyword, ValidationState state) {
+            List<Schema> branches = CatsModelUtils.filterPolymorphicBaseSchemas(rawBranches, ExampleValueValidator.this::resolveSchemaByRef);
             if (branches.isEmpty()) {
                 return;
             }
-            JsonNode node = parseEmbeddedJson(value);
+            JsonNode node = strict ? value : parseEmbeddedJson(value);
             if (node.isObject() && tryValidateViaDiscriminator(node, schema, branches, state)) {
                 return;
             }
-            validateBranchesWithoutDiscriminator(node, branches, isOneOf ? "oneOf" : "anyOf", state);
+            validateBranchesWithoutDiscriminator(node, branches, keyword, state);
         }
 
         @SuppressWarnings("rawtypes")
@@ -216,7 +386,7 @@ public final class ExampleValueValidator {
                 validateNode(node, matchedBranch.get(), state.nextBranch());
                 return true;
             }
-            if (hasExplicitDiscriminatorMapping(holder.discriminator()) || allBranchesAreNamedRefs(branches)) {
+            if (hasExplicitDiscriminatorMapping(holder.discriminator()) || allNonNullBranchesAreNamedRefs(branches)) {
                 problems.add("%sdiscriminator '%s' value '%s' does not match any variant"
                         .formatted(at(state.path()), propName, discValue));
                 return true;
@@ -228,13 +398,25 @@ public final class ExampleValueValidator {
         private void validateBranchesWithoutDiscriminator(JsonNode node, List<Schema> branches,
                                                           String keyword, ValidationState state) {
             List<List<String>> branchFailures = new ArrayList<>();
+            int matchedCount = 0;
             for (Schema<?> branch : branches) {
                 ValidationSession probe = new ValidationSession(direction);
                 probe.validateNode(node, branch, state.nextBranch());
                 if (probe.problems.isEmpty()) {
-                    return;
+                    matchedCount++;
+                    if (!strict || !"oneOf".equals(keyword)) {
+                        return;
+                    }
+                    continue;
                 }
                 branchFailures.add(List.copyOf(new LinkedHashSet<>(probe.problems)));
+            }
+            if (matchedCount == 1) {
+                return;
+            }
+            if (matchedCount > 1) {
+                problems.add("%smatches %d %s variants (must match exactly 1)".formatted(at(state.path()), matchedCount, keyword));
+                return;
             }
             List<String> closest = branchFailures.stream()
                     .min(Comparator.comparingInt(List::size))
@@ -248,7 +430,28 @@ public final class ExampleValueValidator {
             checkRequiredProperties(node, schema, declaredProperties, state.path());
             checkPropertyCountBounds(node, schema, state.path());
             checkDeclaredPropertyValues(node, schema, state);
-            checkAdditionalProperties(node, schema, declaredProperties.keySet(), state);
+            checkPatternPropertyValues(node, schema, state);
+            Set<String> allowedNames = strict ? ownDeclaredPropertyNames(schema) : declaredProperties.keySet();
+            checkAdditionalProperties(node, schema, allowedNames, state);
+        }
+
+        private void checkPatternPropertyValues(JsonNode node, Schema<?> schema, ValidationState state) {
+            if (schema.getPatternProperties() == null || schema.getPatternProperties().isEmpty()) {
+                return;
+            }
+            node.properties().forEach(entry -> {
+                String key = entry.getKey();
+                String propertyPath = state.path().isEmpty() ? key : state.path() + "." + key;
+                schema.getPatternProperties().forEach((pattern, patternSchema) -> {
+                    if (matchesPattern(pattern, key)) {
+                        validateNode(entry.getValue(), patternSchema, state.child(propertyPath));
+                    }
+                });
+            });
+        }
+
+        private static Set<String> ownDeclaredPropertyNames(Schema<?> schema) {
+            return schema.getProperties() == null ? Set.of() : schema.getProperties().keySet();
         }
 
         private void checkRequiredProperties(JsonNode node, Schema<?> schema,
@@ -260,8 +463,9 @@ public final class ExampleValueValidator {
                 if (node.has(requiredProp)) {
                     continue;
                 }
-                Schema<?> propSchema = CatsModelUtils.resolveSchema(declaredProperties.get(requiredProp), componentSchemas);
-                if (!shouldIgnoreRequiredProperty(propSchema, direction)) {
+                Schema<?> rawPropSchema = declaredProperties.get(requiredProp);
+                Schema<?> propSchema = resolveSchema(rawPropSchema);
+                if (!shouldIgnoreRequiredProperty(rawPropSchema, direction) && !shouldIgnoreRequiredProperty(propSchema, direction)) {
                     problems.add("%smissing required property '%s'".formatted(at(path), requiredProp));
                 }
             }
@@ -299,7 +503,7 @@ public final class ExampleValueValidator {
             boolean forbidden = isAdditionalPropertiesFalse(additional);
             node.properties().forEach(entry -> {
                 String key = entry.getKey();
-                if (declaredNames.contains(key)) {
+                if (declaredNames.contains(key) || matchesPatternProperties(key, schema)) {
                     return;
                 }
                 if (forbidden) {
@@ -310,6 +514,11 @@ public final class ExampleValueValidator {
                     validateNode(entry.getValue(), additionalSchema, state.child(propertyPath));
                 }
             });
+        }
+
+        private static boolean matchesPatternProperties(String key, Schema<?> schema) {
+            return schema.getPatternProperties() != null && schema.getPatternProperties().keySet().stream()
+                    .anyMatch(pattern -> matchesPattern(pattern, key));
         }
 
         private void checkArray(JsonNode node, Schema<?> schema, ValidationState state) {
@@ -391,16 +600,18 @@ public final class ExampleValueValidator {
         }
 
         private void checkConst(JsonNode node, Schema<?> schema, String path) {
-            if (schema.getConst() == null || !node.isValueNode()) {
+            if (schema.getConst() == null) {
                 return;
             }
             if (!isSameValue(node, schema.getConst())) {
-                problems.add("%s%s does not match const '%s'".formatted(at(path), node, schema.getConst()));
+                String expectedLabel = schema.getConst() instanceof JsonNode c && c.isNull()
+                        ? "null" : String.valueOf(schema.getConst());
+                problems.add("%s%s does not match const '%s'".formatted(at(path), node, expectedLabel));
             }
         }
 
         private void checkEnum(JsonNode node, Schema<?> schema, String path) {
-            if (CatsUtil.isEmpty(schema.getEnum()) || !node.isValueNode()) {
+            if (CatsUtil.isEmpty(schema.getEnum())) {
                 return;
             }
             boolean allowed = schema.getEnum().stream().anyMatch(enumValue -> isSameValue(node, enumValue));
@@ -426,7 +637,7 @@ public final class ExampleValueValidator {
         }
 
         private Optional<DiscriminatorHolder> findDiscriminatorInAllOf(Schema<?> schema, Set<Schema<?>> visited) {
-            Schema<?> resolved = CatsModelUtils.resolveSchema(schema, componentSchemas);
+            Schema<?> resolved = resolveSchema(schema);
             if (resolved == null || !visited.add(resolved)) {
                 return Optional.empty();
             }
@@ -474,7 +685,7 @@ public final class ExampleValueValidator {
 
         private boolean branchMatchesDiscriminatorValue(Schema<?> branch, String discValue,
                                                         String propName, DiscriminatorContext inferCtx) {
-            Schema<?> resolved = CatsModelUtils.resolveSchema(branch, componentSchemas);
+            Schema<?> resolved = resolveSchema(branch);
             if (resolved != null && propertyAllowsLiteral(resolved, propName, discValue)) {
                 return true;
             }
@@ -482,7 +693,7 @@ public final class ExampleValueValidator {
                 return false;
             }
             String simpleName = CatsModelUtils.getSimpleRef(branch.get$ref());
-            Optional<String> inferred = discriminatorInference.inferValue(simpleName, inferCtx);
+            Optional<String> inferred = discriminatorInference().inferValue(simpleName, inferCtx);
             if (inferred.isPresent() && inferred.get().equals(discValue)) {
                 return true;
             }
@@ -494,7 +705,7 @@ public final class ExampleValueValidator {
         private boolean propertyAllowsLiteral(Schema<?> schema, String propName, String literal) {
             Map<String, Schema<?>> props = new LinkedHashMap<>();
             collectAllOfProperties(schema, props, Collections.newSetFromMap(new IdentityHashMap<>()));
-            Schema<?> resolved = CatsModelUtils.resolveSchema(props.get(propName), componentSchemas);
+            Schema<?> resolved = resolveSchema(props.get(propName));
             if (resolved == null) {
                 return false;
             }
@@ -515,7 +726,7 @@ public final class ExampleValueValidator {
 
         @SuppressWarnings("rawtypes")
         private void collectAllOfProperties(Schema<?> schema, Map<String, Schema<?>> target, Set<Schema<?>> visited) {
-            Schema<?> resolved = CatsModelUtils.resolveSchema(schema, componentSchemas);
+            Schema<?> resolved = resolveSchema(schema);
             if (resolved == null || !visited.add(resolved)) {
                 return;
             }
@@ -536,7 +747,7 @@ public final class ExampleValueValidator {
         }
 
         private boolean isNullOnlySchema(Schema<?> rawSchema) {
-            Schema<?> resolved = CatsModelUtils.resolveSchema(rawSchema, componentSchemas);
+            Schema<?> resolved = resolveSchema(rawSchema);
             if (resolved == null) {
                 return false;
             }
@@ -549,13 +760,23 @@ public final class ExampleValueValidator {
         }
 
         @SuppressWarnings("rawtypes")
-        private Schema resolveSchemaByRef(String ref) {
-            if (ref == null) {
-                return null;
-            }
-            Schema direct = componentSchemas.get(ref);
-            return direct != null ? direct : componentSchemas.get(CatsModelUtils.getSimpleRef(ref));
+        private boolean allNonNullBranchesAreNamedRefs(List<Schema> branches) {
+            List<Schema> nonNull = branches.stream().filter(branch -> !isNullOnlySchema(branch)).toList();
+            return !nonNull.isEmpty() && nonNull.stream().allMatch(branch -> StringUtils.isNotBlank(branch.get$ref()));
         }
+    }
+
+    @SuppressWarnings("rawtypes")
+    private Schema resolveSchemaByRef(String ref) {
+        if (ref == null) {
+            return null;
+        }
+        Schema direct = componentSchemas.get(ref);
+        if (direct != null) {
+            return direct;
+        }
+        Schema simple = componentSchemas.get(CatsModelUtils.getSimpleRef(ref));
+        return simple != null || referenceResolver == null ? simple : referenceResolver.apply(ref);
     }
 
     @SuppressWarnings("rawtypes")
@@ -572,7 +793,7 @@ public final class ExampleValueValidator {
     }
 
     private boolean isNullableSchema(Schema<?> schema, Set<Schema<?>> visited) {
-        Schema<?> resolved = CatsModelUtils.resolveSchema(schema, componentSchemas);
+        Schema<?> resolved = resolveSchema(schema);
         if (resolved == null || !visited.add(resolved)) {
             return true;
         }
@@ -616,9 +837,28 @@ public final class ExampleValueValidator {
                 || (additional instanceof Schema<?> schema && Boolean.TRUE.equals(schema.getBooleanSchemaValue()));
     }
 
+    private static boolean hasDirectNullConstraints(Schema<?> schema) {
+        return !declaredTypes(schema).isEmpty()
+                || schema.getConst() != null
+                || !CatsUtil.isEmpty(schema.getEnum());
+    }
+
+    private static boolean isDirectlyNullable(Schema<?> schema) {
+        if (Boolean.TRUE.equals(schema.getNullable()) || "null".equals(schema.getType())) {
+            return true;
+        }
+        if (!CatsUtil.isEmpty(schema.getTypes()) && schema.getTypes().contains("null")) {
+            return true;
+        }
+        return declaredTypes(schema).isEmpty();
+    }
+
     private static boolean isSameValue(JsonNode node, Object expected) {
-        if (expected == null) {
-            return false;
+        if (expected == null || (expected instanceof JsonNode expectedNode && expectedNode.isNull())) {
+            return node.isNull();
+        }
+        if (expected instanceof JsonNode expectedNode) {
+            return isSameJsonNode(node, expectedNode);
         }
         if (expected instanceof Number number) {
             return node.isNumber() && node.decimalValue().compareTo(new BigDecimal(number.toString())) == 0;
@@ -627,6 +867,13 @@ public final class ExampleValueValidator {
             return node.isBoolean() && node.asBoolean() == bool;
         }
         return node.isTextual() && node.asText().equals(String.valueOf(expected));
+    }
+
+    private static boolean isSameJsonNode(JsonNode actual, JsonNode expected) {
+        if (actual.isNumber() && expected.isNumber()) {
+            return actual.decimalValue().compareTo(expected.decimalValue()) == 0;
+        }
+        return actual.equals(expected);
     }
 
     private static boolean matchesPattern(String pattern, String value) {
@@ -645,7 +892,24 @@ public final class ExampleValueValidator {
                 || schema.getMinProperties() != null
                 || schema.getMaxProperties() != null
                 || schema.getConst() != null
-                || !CatsUtil.isEmpty(schema.getEnum());
+                || !CatsUtil.isEmpty(schema.getEnum())
+                || hasDirectScalarOrArrayConstraints(schema);
+    }
+
+    private static boolean hasDirectScalarOrArrayConstraints(Schema<?> schema) {
+        return schema.getMinLength() != null
+                || schema.getMaxLength() != null
+                || StringUtils.isNotBlank(schema.getPattern())
+                || StringUtils.isNotBlank(schema.getFormat())
+                || schema.getMinimum() != null
+                || schema.getMaximum() != null
+                || schema.getExclusiveMinimumValue() != null
+                || schema.getExclusiveMaximumValue() != null
+                || schema.getMultipleOf() != null
+                || schema.getItems() != null
+                || schema.getMinItems() != null
+                || schema.getMaxItems() != null
+                || Boolean.TRUE.equals(schema.getUniqueItems());
     }
 
     private static boolean expectsContainer(Schema<?> schema, Set<String> types) {
@@ -668,11 +932,9 @@ public final class ExampleValueValidator {
     }
 
     private static Set<String> declaredTypes(Schema<?> schema) {
-        Set<String> types = CatsUtil.isEmpty(schema.getTypes())
-                ? new LinkedHashSet<>(schema.getType() != null ? Set.of(schema.getType()) : Set.of())
-                : new LinkedHashSet<>(schema.getTypes());
-        types.remove("null");
-        return types;
+        return CatsUtil.isEmpty(schema.getTypes())
+                ? (schema.getType() != null ? Set.of(schema.getType()) : Set.of())
+                : Set.copyOf(schema.getTypes());
     }
 
     private static boolean isCoercibleScalar(JsonNode node, Set<String> types) {
@@ -680,7 +942,7 @@ public final class ExampleValueValidator {
     }
 
     private static String jsonType(JsonNode node) {
-        if (node.isTextual()) {
+        if (node.isTextual() || node.isBinary()) {
             return STRING;
         }
         if (node.isNumber()) {
@@ -698,11 +960,6 @@ public final class ExampleValueValidator {
 
     private static boolean hasExplicitDiscriminatorMapping(Discriminator discriminator) {
         return discriminator != null && !CatsUtil.isEmpty(discriminator.getMapping());
-    }
-
-    @SuppressWarnings("rawtypes")
-    private static boolean allBranchesAreNamedRefs(List<Schema> branches) {
-        return !branches.isEmpty() && branches.stream().allMatch(branch -> StringUtils.isNotBlank(branch.get$ref()));
     }
 
     private static String at(String path) {

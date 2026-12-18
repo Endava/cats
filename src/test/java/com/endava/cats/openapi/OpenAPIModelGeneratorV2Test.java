@@ -33,16 +33,20 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.function.Predicate;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 @QuarkusTest
 class OpenAPIModelGeneratorV2Test {
@@ -398,8 +402,8 @@ class OpenAPIModelGeneratorV2Test {
         List<String> example = generator.generate("CyclicPet");
         String exampleJson = example.getFirst();
 
-        Assertions.assertThat(JsonUtils.getVariableFromJson(exampleJson, "$#parent#parent#code")).isNotEqualTo("NOT_SET");
-        Assertions.assertThat(JsonUtils.getVariableFromJson(exampleJson, "$#parent#parent#parent#code")).isEqualTo("NOT_SET");
+        Assertions.assertThat(JsonUtils.getVariableFromJson(exampleJson, "$#parent#parent#parent#code")).isNotEqualTo("NOT_SET");
+        Assertions.assertThat(JsonUtils.getVariableFromJson(exampleJson, "$#parent#parent#parent#parent#code")).isEqualTo("NOT_SET");
     }
 
     @Test
@@ -1648,6 +1652,810 @@ class OpenAPIModelGeneratorV2Test {
         Assertions.assertThat(fedExMode).isEqualTo("FEDEX");
         Assertions.assertThat(airMailMode).isEqualTo("AIR_MAIL");
         Assertions.assertThat(mappedBoxTypes).containsExactlyInAnyOrder("alpha-custom", "beta-box");
+    }
+
+    @Test
+    void shouldFallbackWhenObjectSchemaExampleHasInvalidNestedFieldsOrAdditionalProperties() {
+        String openApiJson = """
+                {
+                  "openapi": "3.0.3",
+                  "info": { "title": "Example Validation", "version": "1.0" },
+                  "paths": {},
+                  "components": {
+                    "schemas": {
+                      "TimeEntry": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["activityNumber", "date", "employeeNumber"],
+                        "properties": {
+                          "activityNumber": { "type": "integer" },
+                          "date": { "type": "string", "format": "date" },
+                          "employeeNumber": { "type": "integer" }
+                        },
+                        "example": {
+                          "Description": "stale pascal case example",
+                          "Id": 42
+                        }
+                      },
+                      "ZuoraJob": {
+                        "type": "object",
+                        "required": ["contractEffectiveDate", "effectiveStartDate", "orgIds"],
+                        "properties": {
+                          "contractEffectiveDate": { "type": "string", "format": "date" },
+                          "effectiveStartDate": { "type": "string", "format": "date-time" },
+                          "orgIds": {
+                            "type": "array",
+                            "items": { "type": "string", "format": "uuid", "minLength": 36 }
+                          }
+                        },
+                        "example": {
+                          "contractEffectiveDate": "2013-1-15",
+                          "effectiveStartDate": "2024-01-01 00:00:00",
+                          "orgIds": ["402891a25a02e11c015a02f3c6100003"]
+                        }
+                      },
+                      "ValidEntry": {
+                        "type": "object",
+                        "required": ["code"],
+                        "properties": {
+                          "code": { "type": "string" }
+                        },
+                        "example": { "code": "OK-123" }
+                      }
+                    }
+                  }
+                }
+                """;
+        OpenAPI openAPI = new OpenAPIParser().readContents(openApiJson, null, null).getOpenAPI();
+        globalContext.getSchemaMap().putAll(OpenApiUtils.getSchemas(openAPI, List.of("application/json")));
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+
+        String timeEntry = generator.generate("TimeEntry").getFirst();
+        Assertions.assertThat(timeEntry)
+                .doesNotContain("Description")
+                .contains("activityNumber")
+                .contains("employeeNumber");
+
+        String zuoraJob = generator.generate("ZuoraJob").getFirst();
+        Assertions.assertThat(zuoraJob)
+                .doesNotContain("2013-1-15")
+                .doesNotContain("2024-01-01 00:00:00")
+                .doesNotContain("402891a25a02e11c015a02f3c6100003");
+        String effectiveDate = JsonUtils.getVariableFromJson(zuoraJob, "$.contractEffectiveDate").toString();
+        String startDate = JsonUtils.getVariableFromJson(zuoraJob, "$.effectiveStartDate").toString();
+        String firstOrgId = JsonUtils.getVariableFromJson(zuoraJob, "$.orgIds[0]").toString();
+        Assertions.assertThat(effectiveDate).matches("\\d{4}-\\d{2}-\\d{2}");
+        Assertions.assertThat(startDate).contains("T");
+        Assertions.assertThat(firstOrgId).hasSize(36).contains("-");
+
+        String validEntry = generator.generate("ValidEntry").getFirst();
+        Assertions.assertThat(JsonUtils.getVariableFromJson(validEntry, "$.code")).hasToString("OK-123");
+    }
+
+    @Test
+    void shouldRespectCaseSensitivePatternOnFormattedUuid() {
+        String openApiJson = """
+                {
+                  "openapi": "3.0.3",
+                  "info": { "title": "Pattern + Format", "version": "1.0" },
+                  "paths": {},
+                  "components": {
+                    "schemas": {
+                      "LoketAnnouncement": {
+                        "type": "object",
+                        "required": ["id"],
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "example": "b14acd0d-75d7-4fc8-8b22-4a3924585cab",
+                            "pattern": "^[{(]?[0-9A-F]{8}[-]?([0-9A-F]{4}[-]?){3}[0-9A-F]{12}[)}]?$"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+                """;
+        OpenAPI openAPI = new OpenAPIParser().readContents(openApiJson, null, null).getOpenAPI();
+        globalContext.getSchemaMap().putAll(OpenApiUtils.getSchemas(openAPI, List.of("application/json")));
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+
+        String announcement = generator.generate("LoketAnnouncement").getFirst();
+        String id = JsonUtils.getVariableFromJson(announcement, "$.id").toString();
+        Assertions.assertThat(id)
+                .matches("^[{(]?[0-9A-F]{8}[-]?([0-9A-F]{4}[-]?){3}[0-9A-F]{12}[)}]?$");
+        Assertions.assertThatCode(() -> UUID.fromString(id)).doesNotThrowAnyException();
+    }
+
+    @Test
+    void shouldPreservePrimitiveTypesInAnyOfAndRespectMaxLengthZeroOnTemporalFieldNames() {
+        String openApiJson = """
+                {
+                  "openapi": "3.0.3",
+                  "info": { "title": "AnyOf Primitives", "version": "1.0" },
+                  "paths": {},
+                  "components": {
+                    "schemas": {
+                      "StripeSubscriptionUpdate": {
+                        "type": "object",
+                        "properties": {
+                          "billing_thresholds": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "amount_gte": { "type": "integer" },
+                                  "reset_billing_cycle_anchor": { "type": "boolean" }
+                                }
+                              },
+                              { "type": "string", "enum": [""] }
+                            ]
+                          },
+                          "cancel_at": {
+                            "anyOf": [
+                              { "type": "integer" },
+                              { "type": "string", "enum": [""] }
+                            ]
+                          }
+                        }
+                      },
+                      "RadixProfile": {
+                        "type": "object",
+                        "required": ["expiration_datetime"],
+                        "properties": {
+                          "expiration_datetime": {
+                            "anyOf": [
+                              { "type": "string", "format": "date-time" },
+                              { "type": "string", "maxLength": 0 }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+                """;
+        OpenAPI openAPI = new OpenAPIParser().readContents(openApiJson, null, null).getOpenAPI();
+        globalContext.getSchemaMap().putAll(OpenApiUtils.getSchemas(openAPI, List.of("application/json")));
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+
+        List<String> stripePayloads = generator.generate("StripeSubscriptionUpdate");
+        Assertions.assertThat(stripePayloads).isNotEmpty();
+        for (String payload : stripePayloads) {
+            JsonObject root = JsonParser.parseString(payload).getAsJsonObject();
+            JsonElement bt = root.get("billing_thresholds");
+            if (bt.isJsonObject()) {
+                JsonObject btObj = bt.getAsJsonObject();
+                Assertions.assertThat(btObj.get("amount_gte").getAsJsonPrimitive().isNumber()).isTrue();
+                Assertions.assertThat(btObj.get("reset_billing_cycle_anchor").getAsJsonPrimitive().isBoolean()).isTrue();
+            } else {
+                Assertions.assertThat(bt.getAsString()).isEmpty();
+            }
+            JsonElement cancelAt = root.get("cancel_at");
+            Assertions.assertThat(cancelAt.getAsJsonPrimitive().isNumber() || cancelAt.getAsString().isEmpty()).isTrue();
+        }
+
+        List<String> radixPayloads = generator.generate("RadixProfile");
+        Assertions.assertThat(radixPayloads).isNotEmpty();
+        for (String payload : radixPayloads) {
+            String exp = JsonParser.parseString(payload).getAsJsonObject().get("expiration_datetime").getAsString();
+            Assertions.assertThat(exp.isEmpty() || CatsModelUtils.isValueMatchingFormat(
+                    new Schema<>().type("string").format("date-time"), exp))
+                    .as("Expected empty string or valid ISO date-time, got: %s", exp)
+                    .isTrue();
+        }
+    }
+
+    @Test
+    void shouldNotEmitDegenerateEmptyObjectsForUnionExamplesOrEmptySchemaExamples() {
+        String openApiJson = """
+                {
+                  "openapi": "3.0.3",
+                  "info": { "title": "Non-Empty HappyPath", "version": "1.0" },
+                  "paths": {},
+                  "components": {
+                    "schemas": {
+                      "MatrixRequest": {
+                        "properties": {
+                          "vehicle": { "type": "string" },
+                          "from_points": { "type": "array", "items": { "type": "string" } }
+                        },
+                        "example": {
+                          "vehicle": "car",
+                          "from_points": ["A", "B"]
+                        }
+                      },
+                      "SymMatrixRequest": {
+                        "properties": {
+                          "vehicle": { "type": "string" },
+                          "points": { "type": "array", "items": { "type": "string" } }
+                        },
+                        "example": {
+                          "vehicle": "bike",
+                          "points": ["X", "Y"]
+                        }
+                      },
+                      "MatrixUnion": {
+                        "oneOf": [
+                          { "$ref": "#/components/schemas/MatrixRequest" },
+                          { "$ref": "#/components/schemas/SymMatrixRequest" }
+                        ]
+                      },
+                      "MatrixList": {
+                        "type": "array",
+                        "items": { "$ref": "#/components/schemas/MatrixRequest" }
+                      },
+                      "UpdateSubscription": {
+                        "type": "object",
+                        "example": {},
+                        "properties": {
+                          "status": { "type": "string", "enum": ["active", "disabled"] }
+                        }
+                      },
+                      "FreeFormPatch": {
+                        "type": "object",
+                        "example": {}
+                      }
+                    }
+                  }
+                }
+                """;
+        OpenAPI openAPI = new OpenAPIParser().readContents(openApiJson, null, null).getOpenAPI();
+        globalContext.getSchemaMap().putAll(OpenApiUtils.getSchemas(openAPI, List.of("application/json")));
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(true, true, true, true), 5, true, 2);
+
+        List<String> unionPayloads = generator.generate("MatrixUnion");
+        Assertions.assertThat(unionPayloads).hasSize(2);
+        Assertions.assertThat(unionPayloads).noneMatch(p -> p.equals("{}"));
+        Assertions.assertThat(unionPayloads.get(0)).contains("\"vehicle\":\"car\"");
+        Assertions.assertThat(unionPayloads.get(1)).contains("\"vehicle\":\"bike\"");
+
+        String listPayload = generator.generate("MatrixList").getFirst();
+        Assertions.assertThat(listPayload).isNotEqualTo("{}").contains("\"vehicle\":\"car\"");
+
+        String subPayload = generator.generate("UpdateSubscription").getFirst();
+        Assertions.assertThat(subPayload).isNotEqualTo("{}").contains("\"status\"");
+
+        String freeForm = generator.generate("FreeFormPatch").getFirst();
+        Assertions.assertThat(freeForm).isEqualTo("{}");
+    }
+
+    @Test
+    void shouldRecordEffectiveScalarConstraintsInRequestDataTypesForUntypedAllOfWrapper() {
+        String openApiJson = """
+                {
+                  "openapi": "3.0.3",
+                  "info": { "title": "AWS AllOf Wrapper", "version": "1.0" },
+                  "paths": {},
+                  "components": {
+                    "schemas": {
+                      "DirectoryId": {
+                        "type": "string",
+                        "pattern": "^d-[0-9a-f]{8,63}$",
+                        "minLength": 10,
+                        "maxLength": 65
+                      },
+                      "CreateConnectClientAddInRequest": {
+                        "type": "object",
+                        "required": ["ResourceId"],
+                        "properties": {
+                          "ResourceId": {
+                            "allOf": [
+                              { "$ref": "#/components/schemas/DirectoryId" },
+                              { "description": "The directory identifier." }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+                """;
+        OpenAPI openAPI = new OpenAPIParser().readContents(openApiJson, null, null).getOpenAPI();
+        globalContext.getSchemaMap().putAll(OpenApiUtils.getSchemas(openAPI, List.of("application/json")));
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(true, true, true, true), 5, true, 2);
+
+        String payload = generator.generate("CreateConnectClientAddInRequest").getFirst();
+        Assertions.assertThat(payload).containsPattern("\"ResourceId\":\"d-[0-9a-f]{8,63}\"");
+
+        Schema<?> recorded = generator.getRequestDataTypes().get("ResourceId");
+        Assertions.assertThat(recorded).isNotNull();
+        Assertions.assertThat(recorded.getType()).isEqualTo("string");
+        Assertions.assertThat(recorded.getPattern()).isEqualTo("^d-[0-9a-f]{8,63}$");
+        Assertions.assertThat(recorded.getMinLength()).isEqualTo(10);
+        Assertions.assertThat(recorded.getMaxLength()).isEqualTo(65);
+    }
+
+    @Test
+    void shouldPreserveExplicitNullValuesInValidObjectNodeSchemaExamples() {
+        String openApiJson = """
+                {
+                  "openapi": "3.0.3",
+                  "info": { "title": "Nullable Required Example", "version": "1.0" },
+                  "paths": {},
+                  "components": {
+                    "schemas": {
+                      "Matcher": {
+                        "type": "object",
+                        "required": ["MatcherId", "UpdatesNotificationEndpoint"],
+                        "properties": {
+                          "MatcherId": { "type": "string" },
+                          "UpdatesNotificationEndpoint": { "type": "string", "nullable": true }
+                        }
+                      },
+                      "SaveConfigRequest": {
+                        "type": "object",
+                        "properties": {
+                          "Matchers": {
+                            "type": "array",
+                            "items": { "$ref": "#/components/schemas/Matcher" }
+                          }
+                        },
+                        "example": {
+                          "Matchers": [
+                            {
+                              "MatcherId": "vtex-matcher",
+                              "UpdatesNotificationEndpoint": null
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+                """;
+        OpenAPI openAPI = new OpenAPIParser().readContents(openApiJson, null, null).getOpenAPI();
+        globalContext.getSchemaMap().putAll(OpenApiUtils.getSchemas(openAPI, List.of("application/json")));
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(true, true, true, true), 5, true, 2);
+
+        String payload = generator.generate("SaveConfigRequest").getFirst();
+        Assertions.assertThat(payload).contains("\"UpdatesNotificationEndpoint\":null");
+    }
+
+    @Test
+    void shouldNotUnwrapValidObjectExampleWhenPropertyMatchesSchemaName() {
+        String openApiJson = """
+                {
+                  "openapi": "3.0.3",
+                  "info": { "title": "Record Schema", "version": "1.0" },
+                  "paths": {},
+                  "components": {
+                    "schemas": {
+                      "record": {
+                        "type": "object",
+                        "properties": {
+                          "record": { "type": "string" }
+                        },
+                        "example": {
+                          "record": "sample"
+                        }
+                      },
+                      "generatedRecord": {
+                        "type": "object",
+                        "properties": {
+                          "generatedRecord": { "type": "string" }
+                        }
+                      }
+                    }
+                  }
+                }
+                """;
+        OpenAPI openAPI = new OpenAPIParser().readContents(openApiJson, null, null).getOpenAPI();
+        globalContext.getSchemaMap().putAll(OpenApiUtils.getSchemas(openAPI, List.of("application/json")));
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(true, true, true, true), 5, true, 2);
+
+        String recordPayload = generator.generate("record").getFirst();
+        Assertions.assertThat(JsonUtils.parseAsJsonElement(recordPayload).isJsonObject()).isTrue();
+        Assertions.assertThat(recordPayload).isEqualTo("{\"record\":\"sample\"}");
+
+
+        String generatedPayload = generator.generate("generatedRecord").getFirst();
+        Assertions.assertThat(JsonUtils.parseAsJsonElement(generatedPayload).isJsonObject()).isTrue();
+        Assertions.assertThat(JsonUtils.parseAsJsonElement(generatedPayload).getAsJsonObject().has("generatedRecord")).isTrue();
+    }
+
+    @Test
+    void shouldPreserveEmptyObjectSchemaExampleWhenMaxPropertiesIsZero() {
+        String openApiJson = """
+                {
+                  "openapi": "3.0.3",
+                  "info": { "title": "Empty Only Schema", "version": "1.0" },
+                  "paths": {},
+                  "components": {
+                    "schemas": {
+                      "EmptyOnly": {
+                        "type": "object",
+                        "maxProperties": 0,
+                        "properties": {
+                          "note": { "type": "string" }
+                        },
+                        "example": {}
+                      }
+                    }
+                  }
+                }
+                """;
+        OpenAPI openAPI = new OpenAPIParser().readContents(openApiJson, null, null).getOpenAPI();
+        globalContext.getSchemaMap().putAll(OpenApiUtils.getSchemas(openAPI, List.of("application/json")));
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(true, true, true, true), 5, true, 2);
+
+        Assertions.assertThat(generator.generate("EmptyOnly").getFirst()).isEqualTo("{}");
+    }
+
+    @Test
+    void shouldPreserveExplicitNullValuesInArrayMapSchemaExamples() {
+        Schema<?> itemSchema = new Schema<>().type("object")
+                .required(List.of("x"))
+                .addProperty("x", new Schema<>().type("string").nullable(true));
+        Map<String, Object> itemWithNull = new HashMap<>();
+        itemWithNull.put("x", null);
+        Schema<?> arraySchema = new Schema<>().type("array")
+                .items(itemSchema)
+                .example(List.of(itemWithNull));
+        globalContext.getSchemaMap().put("NullableArrayItems", arraySchema);
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(true, true, true, true), 5, true, 2);
+
+        String payload = generator.generate("NullableArrayItems").getFirst();
+        Assertions.assertThat(payload).isEqualTo("[{\"x\":null}]");
+    }
+
+    @Test
+    void shouldPreserveObjectShapeForReferencedOneOfBranchWhosePropertyMatchesSchemaName() {
+        String openApiJson = """
+                {
+                  "openapi": "3.0.3",
+                  "info": { "title": "OneOf Record Branch", "version": "1.0" },
+                  "paths": {},
+                  "components": {
+                    "schemas": {
+                      "Record": {
+                        "type": "object",
+                        "properties": {
+                          "Record": { "type": "string" },
+                          "version": { "type": "integer" }
+                        },
+                        "example": {
+                          "Record": "sample",
+                          "version": 1
+                        }
+                      },
+                      "Wrapper": {
+                        "type": "object",
+                        "properties": {
+                          "selection": {
+                            "oneOf": [
+                              { "$ref": "#/components/schemas/Record" }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+                """;
+        OpenAPI openAPI = new OpenAPIParser().readContents(openApiJson, null, null).getOpenAPI();
+        globalContext.getSchemaMap().putAll(OpenApiUtils.getSchemas(openAPI, List.of("application/json")));
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(true, true, true, true), 5, true, 2);
+
+        String payload = generator.generate("Wrapper").getFirst();
+        JsonObject root = JsonUtils.parseAsJsonElement(payload).getAsJsonObject();
+        Assertions.assertThat(root.get("selection").isJsonObject()).isTrue();
+        Assertions.assertThat(root.getAsJsonObject("selection").get("Record").getAsString()).isEqualTo("sample");
+        Assertions.assertThat(root.getAsJsonObject("selection").get("version").getAsInt()).isEqualTo(1);
+    }
+
+    @Test
+    void shouldPreserveRequiredSiblingsWhenNestedObjectHasPropertyMatchingItsOwnName() {
+        String openApiJson = """
+                {
+                  "openapi": "3.0.3",
+                  "info": { "title": "Nested Same Name", "version": "1.0" },
+                  "paths": {},
+                  "components": {
+                    "schemas": {
+                      "Container": {
+                        "type": "object",
+                        "required": ["label"],
+                        "properties": {
+                          "label": {
+                            "type": "object",
+                            "required": ["label", "enabled"],
+                            "properties": {
+                              "label": {
+                                "type": "object",
+                                "required": ["text"],
+                                "properties": {
+                                  "text": { "type": "string" }
+                                }
+                              },
+                              "enabled": { "type": "boolean" }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+                """;
+        OpenAPI openAPI = new OpenAPIParser().readContents(openApiJson, null, null).getOpenAPI();
+        globalContext.getSchemaMap().putAll(OpenApiUtils.getSchemas(openAPI, List.of("application/json")));
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(true, true, true, true), 5, true, 2);
+
+        String payload = generator.generate("Container").getFirst();
+        JsonObject root = JsonUtils.parseAsJsonElement(payload).getAsJsonObject();
+        Assertions.assertThat(root.has("label")).isTrue();
+        JsonObject outerLabel = root.getAsJsonObject("label");
+        Assertions.assertThat(outerLabel.has("enabled")).isTrue();
+        Assertions.assertThat(outerLabel.has("label")).isTrue();
+        Assertions.assertThat(outerLabel.getAsJsonObject("label").has("text")).isTrue();
+    }
+
+    @Test
+    void shouldPreserveTargetAndSiblingPropertyConstraintsOnObjectRef() {
+        Schema<?> targetCode = new Schema<>().type("string")._enum(List.of("AB"));
+        Schema<?> targetExtra = new Schema<>().type("string")._enum(List.of("keep"));
+        Schema<?> entryBase = new Schema<>().type("object")
+                .properties(Map.of("code", targetCode, "extra", targetExtra))
+                .required(List.of("code", "extra"));
+
+        Schema<?> siblingCode = new Schema<>().minLength(1);
+        Schema<?> entryRefWithSibling = new Schema<>()
+                .$ref("#/components/schemas/EntryBase")
+                .properties(Map.of("code", siblingCode));
+
+        Schema<?> wrapper = new Schema<>().type("object")
+                .properties(Map.of("entry", entryRefWithSibling))
+                .required(List.of("entry"))
+                .example(Map.of("entry", Map.of("code", "A", "extra", "keep")));
+
+        globalContext.getSchemaMap().put("EntryBase", entryBase);
+        globalContext.getSchemaMap().put("Wrapper", wrapper);
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+
+        List<String> payloads = generator.generate("Wrapper");
+
+        Assertions.assertThat(payloads).isNotEmpty();
+        Assertions.assertThat(JsonUtils.getVariableFromJson(payloads.getFirst(), "$.entry.code")).isEqualTo("AB");
+        Assertions.assertThat(JsonUtils.getVariableFromJson(payloads.getFirst(), "$.entry.extra")).isEqualTo("keep");
+    }
+
+    @Test
+    void shouldPreserveYamlConstNullAndObjectRefSiblingConstraintsViaReadLocation() throws IOException {
+        String yaml = """
+                openapi: 3.1.0
+                info:
+                  title: File-backed OAS 3.1 Constraints
+                  version: 1.0.0
+                paths:
+                  /items:
+                    post:
+                      requestBody:
+                        required: true
+                        content:
+                          application/json:
+                            schema:
+                              $ref: '#/components/schemas/Payload'
+                      responses:
+                        '200':
+                          description: ok
+                components:
+                  schemas:
+                    MarkerBox:
+                      type: object
+                      required: [marker]
+                      properties:
+                        marker:
+                          type: ['null', string]
+                          const: null
+                    EntryBase:
+                      type: object
+                      required: [code, extra]
+                      properties:
+                        code:
+                          type: string
+                          enum: [AB]
+                        extra:
+                          type: string
+                          enum: [keep]
+                    Payload:
+                      type: object
+                      required: [box, entry]
+                      example:
+                        box:
+                          marker: wrong
+                        entry:
+                          code: A
+                          extra: keep
+                      properties:
+                        box:
+                          $ref: '#/components/schemas/MarkerBox'
+                        entry:
+                          $ref: '#/components/schemas/EntryBase'
+                          properties:
+                            code:
+                              minLength: 1
+                """;
+        Path specFile = Files.createTempFile("cats-oas31-yaml-constraints", ".yaml");
+        try {
+            Files.writeString(specFile, yaml);
+            ParseOptions options = new ParseOptions();
+            options.setResolve(true);
+            options.setFlatten(true);
+            OpenAPI openAPI = new OpenAPIParser().readLocation(specFile.toAbsolutePath().toString(), null, options).getOpenAPI();
+            globalContext.getSchemaMap().putAll(OpenApiUtils.getSchemas(openAPI, List.of("application/json")));
+
+            OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                    globalContext, validDataFormat,
+                    new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+
+            List<String> payloads = generator.generate("Payload");
+
+            Assertions.assertThat(payloads).isNotEmpty();
+            Assertions.assertThat(JsonUtils.getVariableFromJson(payloads.getFirst(), "$.box.marker")).isNull();
+            Assertions.assertThat(JsonUtils.getVariableFromJson(payloads.getFirst(), "$.entry.code")).isEqualTo("AB");
+            Assertions.assertThat(JsonUtils.getVariableFromJson(payloads.getFirst(), "$.entry.extra")).isEqualTo("keep");
+        } finally {
+            Files.deleteIfExists(specFile);
+        }
+    }
+
+    @Test
+    void shouldNotShareMutableFieldMetadataAcrossPrimitiveRefProperties() {
+        Schema<?> sharedText = new Schema<>().type("string").pattern("^https?://.*").minLength(5).maxLength(50);
+        Map<String, Schema> props = new LinkedHashMap<>();
+        props.put("primaryUrl", new Schema<>().$ref("#/components/schemas/SharedText"));
+        props.put("secondaryValue", new Schema<>().$ref("#/components/schemas/SharedText"));
+        Schema<?> container = new Schema<>().type("object")
+                .properties(props)
+                .required(List.of("primaryUrl", "secondaryValue"));
+
+        globalContext.getSchemaMap().put("SharedText", sharedText);
+        globalContext.getSchemaMap().put("Container", container);
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+
+        List<String> payloads = generator.generate("Container");
+
+        Assertions.assertThat(payloads).isNotEmpty();
+        Schema<?> primarySchema = generator.getRequestDataTypes().get("primaryUrl");
+        Schema<?> secondarySchema = generator.getRequestDataTypes().get("secondaryValue");
+        Assertions.assertThat(primarySchema).isNotSameAs(secondarySchema).isNotSameAs(sharedText);
+        Assertions.assertThat(primarySchema.getExtensions())
+                .containsEntry(CatsModelUtils.X_CATS_FIELD_NAME, "primaryUrl");
+        Assertions.assertThat(secondarySchema.getExtensions())
+                .containsEntry(CatsModelUtils.X_CATS_FIELD_NAME, "secondaryValue");
+        Assertions.assertThat(sharedText.getExtensions()).isNullOrEmpty();
+        Assertions.assertThat(CatsModelUtils.isComplexRegex(primarySchema)).isTrue();
+        Assertions.assertThat(CatsModelUtils.isComplexRegex(secondarySchema)).isFalse();
+    }
+
+    @Test
+    void shouldEnforceRequiredWriteOnlyFieldsInRequestSchemaExamplesButAllowOmissionInResponses() {
+        Schema<?> mode = new Schema<>().type("string")._enum(List.of("sample"));
+        Schema<?> entryCode = new Schema<>().type("string").writeOnly(true)._enum(List.of("SECRET-1"));
+        Schema<?> requestSchema = new Schema<>().type("object")
+                .properties(Map.of("mode", mode, "entryCode", entryCode))
+                .required(List.of("mode", "entryCode"))
+                .example(Map.of("mode", "sample"));
+
+        globalContext.getSchemaMap().put("WriteOnlyBody", requestSchema);
+
+        OpenAPIModelGeneratorV2 requestGenerator = new OpenAPIModelGeneratorV2(
+                globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+        List<String> requestPayloads = requestGenerator.generate("WriteOnlyBody");
+
+        Assertions.assertThat(requestPayloads).isNotEmpty();
+        Assertions.assertThat(JsonUtils.getVariableFromJson(requestPayloads.getFirst(), "$.mode")).isEqualTo("sample");
+        Assertions.assertThat(JsonUtils.getVariableFromJson(requestPayloads.getFirst(), "$.entryCode")).isEqualTo("SECRET-1");
+
+        OpenAPIModelGeneratorV2 responseGenerator = new OpenAPIModelGeneratorV2(
+                globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2, false);
+        List<String> responsePayloads = responseGenerator.generate("WriteOnlyBody");
+
+        Assertions.assertThat(responsePayloads).isNotEmpty();
+        Assertions.assertThat(JsonUtils.getVariableFromJson(responsePayloads.getFirst(), "$.mode")).isEqualTo("sample");
+        Assertions.assertThat(JsonUtils.getVariableFromJson(responsePayloads.getFirst(), "$.entryCode")).isEqualTo("NOT_SET");
+    }
+
+    @Test
+    void shouldOmitDisallowedSiblingPropertiesInClosedAllOfBranch() {
+        Schema<?> closedBranch = new Schema<>().type("object")
+                .properties(Map.of("code", new Schema<>().type("string")._enum(List.of("OK"))))
+                .required(List.of("code"))
+                .additionalProperties(false);
+        Schema<?> optionalFlagBranch = new Schema<>().type("object")
+                .properties(Map.of("flag", new Schema<>().type("boolean")));
+        Schema<?> composedWithExample = new Schema<>()
+                .allOf(List.of(closedBranch, optionalFlagBranch))
+                .example(Map.of("code", "OK", "flag", true));
+
+        globalContext.getSchemaMap().put("ClosedAllOf", composedWithExample);
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+
+        List<String> payloads = generator.generate("ClosedAllOf");
+
+        Assertions.assertThat(payloads).isNotEmpty();
+        Assertions.assertThat(JsonUtils.getVariableFromJson(payloads.getFirst(), "$.code")).isEqualTo("OK");
+        Assertions.assertThat(JsonUtils.getVariableFromJson(payloads.getFirst(), "$.flag")).isEqualTo("NOT_SET");
+    }
+
+    @Test
+    void shouldPruneOptionalAllOfBranchPropertyWhenEnclosingSchemaIsClosed() {
+        Schema<?> optionalFlagBranch = new Schema<>().type("object")
+                .properties(Map.of("flag", new Schema<>().type("boolean")));
+        Schema<?> enclosingClosed = new Schema<>().type("object")
+                .properties(Map.of("code", new Schema<>().type("string")._enum(List.of("OK"))))
+                .required(List.of("code"))
+                .additionalProperties(false)
+                .allOf(List.of(optionalFlagBranch))
+                .example(Map.of("code", "OK", "flag", true));
+
+        globalContext.getSchemaMap().put("ClosedEnclosingAllOf", enclosingClosed);
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+
+        List<String> payloads = generator.generate("ClosedEnclosingAllOf");
+
+        Assertions.assertThat(payloads).isNotEmpty();
+        Assertions.assertThat(JsonUtils.getVariableFromJson(payloads.getFirst(), "$.code")).isEqualTo("OK");
+        Assertions.assertThat(JsonUtils.getVariableFromJson(payloads.getFirst(), "$.flag")).isEqualTo("NOT_SET");
+    }
+
+    @Test
+    void shouldRejectInvalidPatternPropertyExample() {
+        Schema<?> options = new Schema<>().type("object")
+                .patternProperties(Map.of("^x-", new Schema<>().type("integer")))
+                .additionalProperties(false);
+        Schema<?> root = new Schema<>().type("object")
+                .properties(Map.of("options", options))
+                .required(List.of("options"))
+                .example(Map.of("options", Map.of("x-count", "wrong")));
+
+        globalContext.getSchemaMap().put("PatternPropsBody", root);
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+
+        List<String> payloads = generator.generate("PatternPropsBody");
+
+        Assertions.assertThat(payloads).isNotEmpty();
+        Assertions.assertThat(JsonUtils.getVariableFromJson(payloads.getFirst(), "$.options.x-count")).isEqualTo("NOT_SET");
     }
 
     private OpenAPIModelGeneratorV2 generatorFor(String testResource) throws IOException {

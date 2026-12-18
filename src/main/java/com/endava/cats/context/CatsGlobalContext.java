@@ -4,6 +4,7 @@ import com.endava.cats.http.HttpMethod;
 import com.endava.cats.model.CatsConfiguration;
 import com.endava.cats.model.NoMediaType;
 import com.endava.cats.model.ProcessingError;
+import com.endava.cats.openapi.OpenApiRefSiblingNormalizer;
 import com.endava.cats.openapi.raw.RawOpenApiDocument;
 import com.endava.cats.openapi.raw.RawOpenApiLoader;
 import com.endava.cats.util.AnsiUtils;
@@ -11,6 +12,7 @@ import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.CatsUtil;
 import com.endava.cats.util.ConsoleUtils;
 import com.endava.cats.util.OpenApiUtils;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.endava.cats.logging.PrettyLogger;
@@ -19,6 +21,7 @@ import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.Operation;
 import io.swagger.v3.oas.models.PathItem;
+import io.swagger.v3.oas.models.SpecVersion;
 import io.swagger.v3.oas.models.examples.Example;
 import io.swagger.v3.oas.models.media.Discriminator;
 import io.swagger.v3.oas.models.media.MediaType;
@@ -26,6 +29,7 @@ import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.parameters.Parameter;
 import io.swagger.v3.oas.models.parameters.RequestBody;
 import io.swagger.v3.oas.models.responses.ApiResponse;
+import io.swagger.v3.parser.util.OpenAPIDeserializer;
 import jakarta.inject.Singleton;
 import lombok.Getter;
 import lombok.Setter;
@@ -120,10 +124,11 @@ public class CatsGlobalContext {
         this.cachedRawDocument = null;
         this.rawDocumentLoaded = false;
 
+        OpenApiRefSiblingNormalizer.normalize(openAPI);
         Map<String, Schema> allSchemasFromOpenApi = OpenApiUtils.getSchemas(openAPI, contentType);
 
         this.getSchemaMap().putAll(allSchemasFromOpenApi);
-        this.getSchemaMap().put(NoMediaType.EMPTY_BODY, NoMediaType.EMPTY_BODY_SCHEMA);
+        this.getSchemaMap().putIfAbsent(NoMediaType.EMPTY_BODY, NoMediaType.EMPTY_BODY_SCHEMA);
         this.getExampleMap().putAll(OpenApiUtils.getExamples(openAPI));
         this.getFuzzersConfiguration().putAll(fuzzersConfiguration);
 
@@ -241,16 +246,25 @@ public class CatsGlobalContext {
         }
 
         Schema<?> result = switch (resolvedObject) {
-            case Parameter parameter -> parameter.getSchema();
+            case Parameter parameter -> Optional.ofNullable(resolveParameterRef(parameter, new HashSet<>()))
+                    .map(Parameter::getSchema)
+                    .orElse(null);
             case Schema<?> schema -> schema;
             case null, default -> null;
         };
 
-        if (result != null && result.get$ref() != null && !result.get$ref().endsWith(NoMediaType.EMPTY_BODY) && !result.get$ref().equals(reference)) {
+        if (result == null && (reference.contains("/definitions/") || reference.contains("/$defs/"))) {
+            result = resolveSchemaFromRawDocument(reference);
+        }
+
+        if (result != null && result.get$ref() != null && result != NoMediaType.EMPTY_BODY_SCHEMA
+                && !result.get$ref().equals(reference)) {
             result = getSchemaFromReference(result.get$ref());
         }
 
-        this.schemaMap.putIfAbsent(reference, result);
+        if (result != null) {
+            this.schemaMap.putIfAbsent(reference, result);
+        }
         return result;
     }
 
@@ -308,29 +322,32 @@ public class CatsGlobalContext {
      */
     public Object getObjectFromPathsReference(String reference) {
         logger.trace("Getting object from reference {}", reference);
+        if (reference == null || !reference.startsWith("#/")) {
+            return null;
+        }
         String jsonPointer = reference.substring(2);
         String[] parts = jsonPointer.split("/", -1);
 
         Object resolvedDefinition = openAPI;
 
         for (String part : parts) {
-            part = URLDecoder.decode(part.replace("~1", "/"), StandardCharsets.UTF_8);
+            part = decodePointerSegment(part);
             String finalPart = part;
             resolvedDefinition = switch (resolvedDefinition) {
                 case Map<?, ?> map -> map.get(finalPart);
                 case OpenAPI _ when finalPart.equals("paths") -> openAPI.getPaths();
                 case PathItem item when finalPart.equalsIgnoreCase("parameters") -> extractParameters(item);
-                case PathItem item ->
-                        item.readOperationsMap().get(PathItem.HttpMethod.valueOf(finalPart.toUpperCase(Locale.ROOT)));
+                case PathItem item -> extractOperationFromPathItem(finalPart, item);
                 case Operation operation -> extractFromOperation(finalPart, operation, resolvedDefinition);
+                case Parameter parameter -> extractFromParameter(finalPart, parameter);
                 case RequestBody requestBody when finalPart.equals("content") -> requestBody.getContent();
                 case ApiResponse apiResponse -> extractFromApiResponse(finalPart, apiResponse, resolvedDefinition);
                 case MediaType mediaType when "schema".equals(finalPart) -> mediaType.getSchema();
                 case MediaType mediaType when "examples".equals(finalPart) -> mediaType.getExamples();
                 case Schema<?> schema when "example".equals(finalPart) -> schema.getExample();
                 case Schema<?> schema when "examples".equals(finalPart) -> schema.getExamples();
-                case Schema<?> schema -> extractFromSchema(finalPart, schema, resolvedDefinition);
-                case List<?> asList -> asList.get(Integer.parseInt(finalPart));
+                case Schema<?> schema -> extractFromSchema(finalPart, schema);
+                case List<?> asList -> extractFromList(asList, finalPart);
                 case Object _ when "components".equals(finalPart) -> openAPI.getComponents();
                 case Components components when "schemas".equals(finalPart) -> components.getSchemas();
                 case Components components when "parameters".equalsIgnoreCase(finalPart) -> components.getParameters();
@@ -341,7 +358,7 @@ public class CatsGlobalContext {
                 case Components components when "examples".equalsIgnoreCase(finalPart) -> components.getExamples();
                 case Example example -> example.getValue();
                 case ObjectNode node -> node.get(finalPart);
-                case ArrayNode arrayNode -> arrayNode.get(Integer.parseInt(finalPart));
+                case ArrayNode arrayNode -> extractFromArrayNode(arrayNode, finalPart);
                 default -> null;
             };
 
@@ -349,6 +366,54 @@ public class CatsGlobalContext {
         }
 
         return resolvedDefinition;
+    }
+
+    private Object extractFromParameter(String part, Parameter parameter) {
+        Parameter resolved = resolveParameterRef(parameter, new HashSet<>());
+        if (resolved == null) {
+            return null;
+        }
+        return switch (part) {
+            case "schema" -> resolved.getSchema();
+            case "content" -> resolved.getContent();
+            case "example" -> resolved.getExample();
+            case "examples" -> resolved.getExamples();
+            default -> null;
+        };
+    }
+
+    private Parameter resolveParameterRef(Parameter parameter, Set<String> visited) {
+        Parameter current = parameter;
+        while (current != null && current.get$ref() != null && visited.add(current.get$ref())) {
+            current = getObjectFromPathsReference(current.get$ref()) instanceof Parameter refParam ? refParam : null;
+        }
+        return current;
+    }
+
+    private static Operation extractOperationFromPathItem(String method, PathItem item) {
+        try {
+            return item.readOperationsMap().get(PathItem.HttpMethod.valueOf(method.toUpperCase(Locale.ROOT)));
+        } catch (IllegalArgumentException _) {
+            return null;
+        }
+    }
+
+    private static Object extractFromList(List<?> list, String indexPart) {
+        try {
+            int index = Integer.parseInt(indexPart);
+            return index >= 0 && index < list.size() ? list.get(index) : null;
+        } catch (NumberFormatException _) {
+            return null;
+        }
+    }
+
+    private static Object extractFromArrayNode(ArrayNode arrayNode, String indexPart) {
+        try {
+            int index = Integer.parseInt(indexPart);
+            return index >= 0 && index < arrayNode.size() ? arrayNode.get(index) : null;
+        } catch (NumberFormatException _) {
+            return null;
+        }
     }
 
     private static List<Parameter> extractParameters(PathItem item) {
@@ -379,41 +444,82 @@ public class CatsGlobalContext {
         return resolvedDefinition;
     }
 
-    private Object extractFromSchema(String part, Schema<?> schema, Object resolvedDefinition) {
+    private Object extractFromSchema(String part, Schema<?> schema) {
         String initialSchemaRef = schema.get$ref();
         if (initialSchemaRef != null) {
             schema = getSchemaFromReference(initialSchemaRef);
         }
         if (schema == null) {
-            return resolvedDefinition;
+            return null;
         }
+        return switch (part.toLowerCase(Locale.ROOT)) {
+            case "properties" -> schema.getProperties();
+            case "items" -> schema.getItems();
+            case "allof", "anyof", "oneof" -> extractComposedBranches(part, schema, initialSchemaRef);
+            default -> null;
+        };
+    }
 
-        List<String> ofs = List.of("allof", "oneof", "anyof");
-
-        if ("properties".equals(part)) {
-            resolvedDefinition = schema.getProperties();
-        } else if ("items".equalsIgnoreCase(part)) {
-            resolvedDefinition = schema.getItems();
+    private Object extractComposedBranches(String part, Schema<?> schema, String initialSchemaRef) {
+        Schema<?> target = !CatsModelUtils.isComposedSchema(schema) && initialSchemaRef != null
+                ? getSchemaFromReference(initialSchemaRef + ORIGINAL)
+                : schema;
+        if (target == null) {
+            return null;
         }
+        return switch (part.toLowerCase(Locale.ROOT)) {
+            case "allof" -> target.getAllOf();
+            case "anyof" -> target.getAnyOf();
+            case "oneof" -> target.getOneOf();
+            default -> null;
+        };
+    }
 
-        if (ofs.contains(part.toLowerCase(Locale.ROOT))) {
-            if (!CatsModelUtils.isComposedSchema(schema) && initialSchemaRef != null) {
-                schema = getSchemaFromReference(initialSchemaRef + ORIGINAL);
-            }
-            if (schema == null) {
-                return resolvedDefinition;
-            }
-
-            if ("allof".equalsIgnoreCase(part)) {
-                resolvedDefinition = schema.getAllOf();
-            } else if ("anyof".equalsIgnoreCase(part)) {
-                resolvedDefinition = schema.getAnyOf();
-            } else if ("oneof".equalsIgnoreCase(part)) {
-                resolvedDefinition = schema.getOneOf();
-            }
+    private Schema<?> resolveSchemaFromRawDocument(String reference) {
+        int hashIndex = reference.indexOf('#');
+        if (hashIndex < 0) {
+            return null;
         }
+        String pointer = reference.substring(hashIndex + 1);
+        return getRawOpenApiDocument()
+                .map(rawDoc -> resolveRawPointerFollowingRefs(rawDoc.root(), pointer, new HashSet<>()))
+                .filter(node -> node.isObject() || node.isBoolean())
+                .map(node -> new OpenAPIDeserializer().getSchema(node, "", new OpenAPIDeserializer.ParseResult().openapi31(isOpenApi31())))
+                .orElse(null);
+    }
 
-        return resolvedDefinition;
+    private boolean isOpenApi31() {
+        return openAPI != null && openAPI.getSpecVersion() == SpecVersion.V31;
+    }
+
+    /**
+     * Resolves a JSON pointer against the raw document, following local {@code $ref}s met along the way
+     * (e.g. {@code #/paths/.../schema/definitions/x} where {@code schema} is itself a {@code $ref}).
+     */
+    private static JsonNode resolveRawPointerFollowingRefs(JsonNode root, String pointer, Set<String> visitedRefs) {
+        JsonNode current = root;
+        for (String token : pointer.substring(pointer.startsWith("/") ? 1 : 0).split("/", -1)) {
+            JsonNode next = current == null ? null : RawOpenApiDocument.resolvePointer(current, "/" + token);
+            if (next == null && current != null && current.path("$ref").isTextual()) {
+                String ref = current.get("$ref").asText();
+                JsonNode target = ref.startsWith("#/") && visitedRefs.add(ref) ? resolveRawPointerFollowingRefs(root, ref.substring(1), visitedRefs) : null;
+                next = target == null ? null : RawOpenApiDocument.resolvePointer(target, "/" + token);
+            }
+            current = next;
+        }
+        return current;
+    }
+
+    private static String decodePointerSegment(String rawSegment) {
+        String unescaped = rawSegment.replace("~1", "/").replace("~0", "~");
+        if (!unescaped.contains("%")) {
+            return unescaped;
+        }
+        try {
+            return URLDecoder.decode(unescaped.replace("+", "%2B"), StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException _) {
+            return unescaped;
+        }
     }
 
     private Schema getSchemaFromSimpleReferenceName(String reference) {

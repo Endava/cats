@@ -6,16 +6,21 @@ import com.endava.cats.openapi.raw.RawOpenApiLoader;
 import io.quarkus.test.junit.QuarkusTest;
 import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.OpenAPI;
+import io.swagger.v3.oas.models.Operation;
+import io.swagger.v3.oas.models.PathItem;
+import io.swagger.v3.oas.models.Paths;
 import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.headers.Header;
 import io.swagger.v3.oas.models.parameters.Parameter;
 import io.swagger.v3.oas.models.responses.ApiResponse;
+import io.swagger.v3.parser.OpenAPIV3Parser;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mockito;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -139,5 +144,114 @@ class CatsGlobalContextTest {
         context.init(new OpenAPI(), List.of("application/json"), new Properties(),
                 new CatsConfiguration("1", "https://example.com/api.yaml", "http://localhost", List.of(), 1, 1, 0, 0), Set.of(), Set.of());
         Assertions.assertThat(context.getRawOpenApiDocument()).isEmpty();
+    }
+
+    @Test
+    void shouldResolveCrossPathParameterSchemaReference() {
+        CatsGlobalContext context = new CatsGlobalContext();
+        Schema<?> pageSchema = new Schema<>().type("object")
+                .addProperty("limit", new Schema<>().type("integer"))
+                .addProperty("offset", new Schema<>().type("integer"));
+        Parameter pageParam = new Parameter().name("page").in("query").schema(pageSchema);
+        Parameter refPageParam = new Parameter().$ref("#/components/parameters/SharedPage");
+        OpenAPI openAPI = new OpenAPI()
+                .components(new Components().addParameters("SharedPage", pageParam))
+                .paths(new Paths().addPathItem("/cards",
+                        new PathItem().get(new Operation()
+                                .addParametersItem(pageParam)
+                                .addParametersItem(refPageParam))));
+        context.init(openAPI, List.of("application/json"), new Properties(),
+                new CatsConfiguration("1", "2", "3", List.of(), 4, 4, 5, 6), Set.of(), Set.of());
+
+        Assertions.assertThat(context.getSchemaFromReference("#/paths/~1cards/get/parameters/0/schema")).isSameAs(pageSchema);
+        Assertions.assertThat(context.getSchemaFromReference("#/paths/~1cards/get/parameters/1/schema")).isSameAs(pageSchema);
+        Assertions.assertThat(context.getSchemaFromReference("#/paths/~1cards/get/parameters/99/schema")).isNull();
+        Assertions.assertThat(context.getSchemaFromReference("#/paths/~1cards/unknown/parameters/0/schema")).isNull();
+    }
+
+    @Test
+    void shouldResolveDefinitionsReferenceFromRawOpenApiDocument() {
+        String yaml = """
+                openapi: 3.0.3
+                info:
+                  title: Unit StopPayment
+                  version: 1.0.0
+                paths:
+                  /stop-payments:
+                    post:
+                      requestBody:
+                        required: true
+                        content:
+                          application/json:
+                            schema:
+                              $ref: '#/components/schemas/StopPaymentCreateRequest'
+                components:
+                  schemas:
+                    StopPaymentCreateRequest:
+                      definitions:
+                        stopPayment:
+                          type: object
+                          required:
+                            - type
+                            - amount
+                          properties:
+                            type:
+                              type: string
+                              default: stopPayment
+                            amount:
+                              type: integer
+                              minimum: 1
+                      type: object
+                      required:
+                        - data
+                      properties:
+                        data:
+                          $ref: '#/paths/~1stop-payments/post/requestBody/content/application~1json/schema/definitions/stopPayment'
+                """;
+        OpenAPI openAPI = new OpenAPIV3Parser().readContents(yaml, null, null).getOpenAPI();
+        CatsGlobalContext context = new CatsGlobalContext();
+        context.init(openAPI, List.of("application/json"), new Properties(),
+                new CatsConfiguration("1", "2", "3", List.of(), 4, 4, 5, 6), Set.of(), Set.of());
+        context.setRawOpenApiDocument(RawOpenApiLoader.loadFromContent(yaml).orElseThrow());
+
+        Schema<?> resolved = context.getSchemaFromReference(
+                "#/paths/~1stop-payments/post/requestBody/content/application~1json/schema/definitions/stopPayment");
+        Assertions.assertThat(resolved).isNotNull();
+        Assertions.assertThat(resolved.getProperties()).containsKeys("type", "amount");
+        Assertions.assertThat(resolved.getRequired()).containsExactlyInAnyOrder("type", "amount");
+    }
+
+    @Test
+    void shouldPreserveOpenApi31ConstraintsWhenResolvingLocalDefsFromRawDocument() {
+        String yaml = """
+                openapi: 3.1.0
+                info:
+                  title: OAS 3.1 Defs API
+                  version: '1.0'
+                paths: {}
+                components:
+                  schemas:
+                    Box:
+                      type: object
+                      $defs:
+                        positiveOrNull:
+                          type:
+                            - integer
+                            - "null"
+                          exclusiveMinimum: 12
+                      properties:
+                        size:
+                          $ref: '#/components/schemas/Box/$defs/positiveOrNull'
+                """;
+        OpenAPI openAPI = new OpenAPIV3Parser().readContents(yaml, null, null).getOpenAPI();
+        CatsGlobalContext context = new CatsGlobalContext();
+        context.init(openAPI, List.of("application/json"), new Properties(),
+                new CatsConfiguration("1", "2", "3", List.of(), 4, 4, 5, 6), Set.of(), Set.of());
+        context.setRawOpenApiDocument(RawOpenApiLoader.loadFromContent(yaml).orElseThrow());
+
+        Schema<?> resolved = context.getSchemaFromReference("#/components/schemas/Box/$defs/positiveOrNull");
+        Assertions.assertThat(resolved).isNotNull();
+        Assertions.assertThat(resolved.getTypes()).containsExactlyInAnyOrder("integer", "null");
+        Assertions.assertThat(resolved.getExclusiveMinimumValue()).isEqualByComparingTo(BigDecimal.valueOf(12));
     }
 }

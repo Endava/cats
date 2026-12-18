@@ -5,6 +5,7 @@ import jakarta.enterprise.inject.Instance;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.regex.PatternSyntaxException;
 
 /**
  * An abstract class that represents a data format.
@@ -49,12 +50,24 @@ public abstract class DataFormat<T extends DataFormatGenerator> {
     }
 
     public static Object matchesPatternOrNull(Schema<?> schema, Object generated) {
-        if ((schema.getPattern() == null || (schema.getPattern() != null && String.valueOf(generated).matches(schema.getPattern())))
-                && (schema.getMaxLength() == null || (String.valueOf(generated).length() <= schema.getMaxLength()))) {
+        String text = String.valueOf(generated);
+        if (matchesDeclaredPattern(schema.getPattern(), text)
+                && (schema.getMaxLength() == null || text.length() <= schema.getMaxLength())) {
             return generated;
         }
 
         return null;
+    }
+
+    private static boolean matchesDeclaredPattern(String pattern, String value) {
+        if (pattern == null) {
+            return true;
+        }
+        try {
+            return value.matches(pattern);
+        } catch (PatternSyntaxException _) {
+            return true;
+        }
     }
 
     public static Object matchesPatternOrNullWithCombinations(Schema<?> schema, String generated) {

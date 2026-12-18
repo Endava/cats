@@ -3,6 +3,8 @@ package com.endava.cats.model;
 import io.swagger.v3.oas.models.media.MediaType;
 import io.swagger.v3.oas.models.media.Schema;
 
+import java.util.Map;
+
 /**
  * Represents a custom media type indicating an empty body.
  * Extends {@link MediaType MediaType}.
@@ -21,7 +23,7 @@ public class NoMediaType extends MediaType {
     static {
         EMPTY_BODY_SCHEMA = new Schema<>();
         EMPTY_BODY_SCHEMA.set$ref(EMPTY_BODY);
-        EMPTY_BODY_SCHEMA.setExample("{}");
+        EMPTY_BODY_SCHEMA.setExample(Map.of());
     }
 
     @Override

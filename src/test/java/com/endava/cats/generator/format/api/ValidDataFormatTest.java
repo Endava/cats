@@ -13,6 +13,7 @@ import org.mockito.Mockito;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.stream.Stream;
 
 @QuarkusTest
@@ -157,6 +158,26 @@ class ValidDataFormatTest {
     }
 
     @Test
+    void shouldAdaptCasingWhenFormatGeneratedValueFailsCaseSensitivePattern() {
+        Schema<String> uppercaseUuid = new Schema<>();
+        uppercaseUuid.setType("string");
+        uppercaseUuid.setFormat("uuid");
+        uppercaseUuid.setPattern("^[{(]?[0-9A-F]{8}[-]?([0-9A-F]{4}[-]?){3}[0-9A-F]{12}[)}]?$");
+
+        Object generated = validDataFormat.generate(uppercaseUuid, "id");
+        Assertions.assertThat(generated).isInstanceOf(String.class);
+        Assertions.assertThat(generated.toString())
+                .matches("^[{(]?[0-9A-F]{8}[-]?([0-9A-F]{4}[-]?){3}[0-9A-F]{12}[)}]?$");
+        Assertions.assertThatCode(() -> UUID.fromString(generated.toString())).doesNotThrowAnyException();
+
+        Schema<String> incompatibleUuidPattern = new Schema<>();
+        incompatibleUuidPattern.setType("string");
+        incompatibleUuidPattern.setFormat("uuid");
+        incompatibleUuidPattern.setPattern("^[0-9]+$");
+        Assertions.assertThat(validDataFormat.generate(incompatibleUuidPattern, "id")).isNull();
+    }
+
+    @Test
     void shouldGenerateExactLengthUsingRegisteredFormatGenerators() {
         Schema<String> currencySchema = new Schema<>();
         currencySchema.setPattern("^[A-Z]{3}$");
@@ -278,5 +299,16 @@ class ValidDataFormatTest {
         Assertions.assertThat(customFormat.generateByFormatName("rawbytes")).contains("cmF3");
         Assertions.assertThat(customFormat.generateByFormatName("alwaysnull")).isEmpty();
         Assertions.assertThat(customFormat.getRegisteredShorthandFormats()).contains("rawbytes", "alwaysnull");
+    }
+
+    @Test
+    void shouldNotCrashWhenPropertyGeneratorReceivesUnsupportedJavaRegexPattern() {
+        Schema<String> pcreSchema = new Schema<>();
+        pcreSchema.setType("string");
+        pcreSchema.setPattern("^[A-Za-z \\p{Han}\\p{Katakana}\\p{Hiragana}\\p{Hangul}-]*$");
+
+        Assertions.assertThatCode(() -> validDataFormat.generate(pcreSchema, "firstName"))
+                .doesNotThrowAnyException();
+        Assertions.assertThat(DataFormat.matchesPatternOrNull(pcreSchema, "Alice")).isEqualTo("Alice");
     }
 }

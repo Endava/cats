@@ -451,16 +451,50 @@ public abstract class CatsModelUtils {
         if (schema == null) {
             return false;
         }
-        boolean isObject = "object".equalsIgnoreCase(schema.getType()) || (schema.getType() == null && schema.getProperties() != null);
+        boolean isObject = isObjectSchema(schema)
+                || (schema.getType() == null && CatsUtil.isEmpty(schema.getTypes()) && schema.getProperties() != null);
         boolean hasProps = schema.getProperties() != null && !schema.getProperties().isEmpty();
-        boolean hasAdditionalProps = schema.getAdditionalProperties() instanceof Schema<?>
-                || Boolean.TRUE.equals(schema.getAdditionalProperties());
+        boolean hasPatternProps = schema.getPatternProperties() != null && !schema.getPatternProperties().isEmpty();
+        boolean hasAdditionalProps = Boolean.TRUE.equals(schema.getAdditionalProperties())
+                || (schema.getAdditionalProperties() instanceof Schema<?> additionalSchema
+                        && !Boolean.FALSE.equals(additionalSchema.getBooleanSchemaValue()));
         boolean hasRef = schema.get$ref() != null;
         boolean hasComposition = (schema.getAllOf() != null && !schema.getAllOf().isEmpty())
                 || (schema.getAnyOf() != null && !schema.getAnyOf().isEmpty())
                 || (schema.getOneOf() != null && !schema.getOneOf().isEmpty());
 
-        return isObject && !hasProps && !hasAdditionalProps && !hasRef && !hasComposition;
+        return isObject && !hasProps && !hasPatternProps && !hasAdditionalProps && !hasRef && !hasComposition;
+    }
+
+    /**
+     * Checks whether a {@code $ref} schema also carries OpenAPI 3.1 sibling assertion keywords (type, bounds, enum,
+     * properties, composition, ...) that constrain values in addition to the referenced target.
+     * Annotation-only siblings such as {@code description}, {@code example} or {@code nullable} are ignored.
+     *
+     * @param schema the schema to check
+     * @return true if the schema carries assertion keywords beyond {@code $ref}
+     */
+    public static boolean hasRefAssertionSiblings(Schema<?> schema) {
+        return schema != null && (hasScalarAssertions(schema) || hasStructureAssertions(schema));
+    }
+
+    private static boolean hasScalarAssertions(Schema<?> schema) {
+        return schema.getType() != null || !CatsUtil.isEmpty(schema.getTypes())
+                || schema.getMinimum() != null || schema.getMaximum() != null
+                || schema.getExclusiveMinimumValue() != null || schema.getExclusiveMaximumValue() != null
+                || schema.getMultipleOf() != null || schema.getMinLength() != null || schema.getMaxLength() != null
+                || StringUtils.isNotBlank(schema.getPattern()) || StringUtils.isNotBlank(schema.getFormat())
+                || schema.getConst() != null || !CatsUtil.isEmpty(schema.getEnum());
+    }
+
+    private static boolean hasStructureAssertions(Schema<?> schema) {
+        return schema.getMinItems() != null || schema.getMaxItems() != null
+                || Boolean.TRUE.equals(schema.getUniqueItems())
+                || schema.getMinProperties() != null || schema.getMaxProperties() != null
+                || !CatsUtil.isEmpty(schema.getRequired()) || !CatsUtil.isEmpty(schema.getProperties())
+                || !CatsUtil.isEmpty(schema.getPatternProperties()) || schema.getAdditionalProperties() != null
+                || schema.getItems() != null || schema.getNot() != null
+                || hasOneOf(schema) || hasAnyOf(schema) || isAllOf(schema);
     }
 
     /**
@@ -627,6 +661,9 @@ public abstract class CatsModelUtils {
         }
         if (original.getDefault() != null && copy.getDefault() == null) {
             copy.setDefault(original.getDefault());
+        }
+        if (original.getConst() != null && copy.getConst() == null) {
+            copy.setConst(original.getConst());
         }
     }
 

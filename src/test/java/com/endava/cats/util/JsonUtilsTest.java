@@ -266,7 +266,8 @@ class JsonUtilsTest {
     @ParameterizedTest
     @CsvSource({
             "children#children.items#children#children.items#children#children.items",
-            "sub_items#sub_items.items#sub_items#sub_items.items#sub_items#sub_items.items"})
+            "sub_items#sub_items.items#sub_items#sub_items.items#sub_items#sub_items.items",
+            "filters#filters.items#filters.items#filters.items"})
     void shouldStillReturnCyclicForSelfReferencingArrays(String properties) {
         Assertions.assertThat(JsonUtils.isCyclicReference(properties, 2)).isTrue();
     }

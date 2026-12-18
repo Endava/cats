@@ -14,6 +14,7 @@ import com.endava.cats.model.FuzzingData;
 import com.endava.cats.model.NoMediaType;
 import com.endava.cats.model.PayloadFormat;
 import com.endava.cats.model.QueryParameterSerialization;
+import com.endava.cats.openapi.ExampleValueValidator;
 import com.endava.cats.openapi.OpenAPIModelGeneratorV2;
 import com.endava.cats.openapi.OpenAPIModelGeneratorV2.GeneratedPayload;
 import com.endava.cats.util.CatsDSLWords;
@@ -24,11 +25,14 @@ import com.endava.cats.util.ContentTypeUtils;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.KeyValuePair;
 import com.endava.cats.util.OpenApiUtils;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
+import io.swagger.v3.core.util.Json;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.Operation;
 import io.swagger.v3.oas.models.PathItem;
@@ -460,7 +464,9 @@ public class FuzzingDataFactory {
                                 .allRequiredFields(mergeCorrelationRequiredFields(
                                         path, method, generatedPayload.payload(), generatedPayload.requiredFields(), correlationRules))
                                 .responseCodes(operation.getResponses().keySet())
-                                .reqSchema(Optional.ofNullable(globalContext.getSchemaFromReference(reqSchemaName)).orElseGet(Schema::new))
+                                .reqSchema(mediaType instanceof NoMediaType
+                                        ? NoMediaType.EMPTY_BODY_SCHEMA
+                                        : Optional.ofNullable(globalContext.getSchemaFromReference(reqSchemaName)).orElseGet(Schema::new))
                                 .pathItem(item).responseContentTypes(responsesContentTypes)
                                 .requestContentTypes(requestContentTypes)
                                 .selectedRequestContentType(selectedMediaType.contentType())
@@ -888,6 +894,9 @@ public class FuzzingDataFactory {
      * @return a list of request scheme names from the current media type
      */
     private List<String> getCurrentRequestSchemaName(MediaType mediaType) {
+        if (mediaType instanceof NoMediaType) {
+            return List.of(NoMediaType.EMPTY_BODY);
+        }
         List<String> reqSchemas = new ArrayList<>();
         Schema<?> schema = mediaType.getSchema();
         if (schema != null) {
@@ -1007,6 +1016,9 @@ public class FuzzingDataFactory {
     }
 
     private GenerationResult getRequestPayloadsSamples(MediaType mediaType, String reqSchemaName) {
+        if (mediaType instanceof NoMediaType) {
+            return new GenerationResult(List.of(new GeneratedPayload("{}", List.of())), Map.of());
+        }
         OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat, processingArguments.examplesFlags(),
                 processingArguments.getSelfReferenceDepth(), processingArguments.isUseDefaults(), REQUEST_ARRAY_SIZE,
                 processingArguments.getDiscriminatorCasing()).withMaxExamples(processingArguments.getLimitXxxOfCombinations());
@@ -1062,10 +1074,24 @@ public class FuzzingDataFactory {
         if (example instanceof String str && (CatsModelUtils.isArraySchema(rootSchema) || CatsModelUtils.isObjectSchema(rootSchema))) {
             String trimmed = str.trim();
             if ((trimmed.startsWith("[") || trimmed.startsWith("{")) && JsonUtils.isValidJson(trimmed)) {
-                return trimmed;
+                return unwrapSingleArrayWrapperIfNeeded(trimmed, rootSchema);
             }
         }
-        return JsonUtils.serialize(example);
+        return unwrapSingleArrayWrapperIfNeeded(JsonUtils.serialize(example), rootSchema);
+    }
+
+    private static String unwrapSingleArrayWrapperIfNeeded(String json, Schema<?> rootSchema) {
+        if (rootSchema == null || !CatsModelUtils.isArraySchema(rootSchema) || !JsonUtils.isValidJson(json)) {
+            return json;
+        }
+        JsonElement element = JsonUtils.parseAsJsonElement(json);
+        if (element.isJsonObject() && element.getAsJsonObject().size() == 1) {
+            JsonElement soleValue = element.getAsJsonObject().entrySet().iterator().next().getValue();
+            if (soleValue.isJsonArray()) {
+                return JsonUtils.GSON_NO_PRETTY_PRINTING.toJson(soleValue);
+            }
+        }
+        return json;
     }
 
     private static String normalizeExampleDateFields(String json, Map<String, Schema> requestDataTypes) {
@@ -1124,38 +1150,24 @@ public class FuzzingDataFactory {
         if (rootSchema == null || StringUtils.isBlank(json)) {
             return true;
         }
-        JsonElement parsed;
+        JsonNode node;
         try {
-            parsed = JsonUtils.parseAsJsonElement(json);
-        } catch (RuntimeException _) {
+            node = Json.mapper().readTree(json);
+        } catch (JsonProcessingException _) {
             return false;
         }
-        if (CatsModelUtils.isArraySchema(rootSchema)) {
-            return !parsed.isJsonPrimitive();
-        }
-        boolean expectsObject = CatsModelUtils.isObjectSchema(rootSchema)
-                || !CatsUtil.isEmpty(rootSchema.getProperties())
-                || CatsModelUtils.isAllOf(rootSchema);
-        if (!expectsObject) {
-            return true;
-        }
-        if (parsed.isJsonPrimitive()) {
+        if (node.isObject() && node.size() == 1 && node.has("$ref")) {
             return false;
         }
-        if (CatsModelUtils.isComposedSchema(rootSchema)) {
-            return true;
-        }
-        if (!parsed.isJsonObject()) {
+        if (node.isObject() && !CatsModelUtils.isComposedSchema(rootSchema)
+                && !hasAllWritableTopLevelRequired(node, rootSchema, requiredFields, requestDataTypes)) {
             return false;
         }
-        JsonObject obj = parsed.getAsJsonObject();
-        if (obj.size() == 1 && obj.has("$ref")) {
-            return false;
-        }
-        return hasAllWritableTopLevelRequired(obj, rootSchema, requiredFields, requestDataTypes);
+        return ExampleValueValidator.strict(globalContext.getSchemaMap(), globalContext::getSchemaFromReference)
+                .acceptsExample(node, rootSchema, ExampleValueValidator.Direction.REQUEST);
     }
 
-    private boolean hasAllWritableTopLevelRequired(JsonObject obj, Schema<?> rootSchema, List<String> requiredFields,
+    private boolean hasAllWritableTopLevelRequired(JsonNode obj, Schema<?> rootSchema, List<String> requiredFields,
                                                    Map<String, Schema> requestDataTypes) {
         if (requiredFields == null) {
             return true;

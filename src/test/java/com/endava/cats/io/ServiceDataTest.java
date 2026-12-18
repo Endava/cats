@@ -48,6 +48,38 @@ class ServiceDataTest {
     }
 
     @Test
+    @SuppressWarnings("rawtypes")
+    void shouldConstrainMapEntriesWithTheMapValueSchemaButKeepDeclaredPropertySchemas() {
+        Map<String, Schema> components = Map.of(
+                "BatchJobParametersMap", new Schema<>().type("object")
+                        .additionalProperties(new Schema<>().$ref("#/components/schemas/BatchParamValue")),
+                "BatchParamValue", new Schema<>().type("string").maxLength(44));
+        Schema<?> awsStyleMap = new Schema<>().allOf(List.of(
+                new Schema<>().$ref("#/components/schemas/BatchJobParametersMap"),
+                new Schema<>().description("job parameters")));
+        Schema<?> mapWithDeclaredKey = new Schema<>().type("object")
+                .addProperty("mode", new Schema<>().type("string"))
+                .addProperty("code", new Schema<>().type("string"))
+                .additionalProperties(new Schema<>().type("string").maxLength(2));
+        ServiceData data = ServiceData.builder()
+                .requestPropertyTypes(Map.of(
+                        "jobParams", awsStyleMap,
+                        "settings", mapWithDeclaredKey,
+                        "settings#code", new Schema<>().type("string").maxLength(5)))
+                .schemaMap(components)
+                .build();
+
+        Assertions.assertThat(data.isAllowedFieldValue("jobParams#key", "K".repeat(44))).isTrue();
+        Assertions.assertThat(data.isAllowedFieldValue("jobParams#key", "K".repeat(45))).isFalse();
+        Assertions.assertThat(data.isAllowedFieldValue("jobParams#anyOtherKey", "K".repeat(89))).isFalse();
+        Assertions.assertThat(data.isAllowedFieldValue("settings#extra", "abc")).isFalse();
+        Assertions.assertThat(data.isAllowedFieldValue("settings#mode", "declared, not map-constrained")).isTrue();
+        Assertions.assertThat(data.isAllowedFieldValue("settings#code", "abcde")).isTrue();
+        Assertions.assertThat(data.isAllowedFieldValue("settings#code", "abcdef")).isFalse();
+        Assertions.assertThat(data.isAllowedFieldValue("unknown#key", "K".repeat(89))).isTrue();
+    }
+
+    @Test
     void shouldPreferTheParameterSchemaForPathAndQueryValues() {
         ServiceData data = ServiceData.builder()
                 .requestPropertyTypes(Map.of("code", new Schema<>().type("string").maxLength(4)))

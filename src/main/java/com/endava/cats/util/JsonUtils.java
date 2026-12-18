@@ -761,6 +761,7 @@ public abstract class JsonUtils {
 
         List<String> levels = new ArrayList<>();
         String previousLevel = null;
+        boolean previousWasItems = false;
 
         for (String rawSegment : currentProperty.split("#", -1)) {
             if (StringUtils.isBlank(rawSegment)) {
@@ -771,12 +772,15 @@ public abstract class JsonUtils {
             String level = isItems ? segment.substring(0, segment.length() - ITEMS_SUFFIX.length()) : segment;
 
             /* an array contributes both "name" and "name.items" to the path;
-               that is a single nesting level, not two */
-            if (isItems && level.equals(previousLevel)) {
+               that is a single nesting level, not two — but repeated "name.items"
+               segments indicate recursive array nesting and must count as levels */
+            if (isItems && !previousWasItems && level.equals(previousLevel)) {
+                previousWasItems = true;
                 continue;
             }
             levels.add(level);
             previousLevel = level;
+            previousWasItems = isItems;
         }
 
         if (levels.size() < depth) {

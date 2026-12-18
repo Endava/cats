@@ -14,12 +14,14 @@ import java.util.Base64;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
 
 /**
  * A subclass of {@link DataFormat} that represents a valid data format.
@@ -66,16 +68,30 @@ public class ValidDataFormat extends DataFormat<ValidDataFormatGenerator> {
                 .findFirst()
                 .orElse(new VoidGenerator())
                 .generate(schema);
-        if (generated != null && schema != null && schema.getPattern() != null) {
-            try {
-                if (!compilePattern(schema.getPattern()).matcher(String.valueOf(generated)).find()) {
-                    return null;
-                }
-            } catch (RuntimeException _) {
-                // ignore invalid regex
-            }
+        return adaptValueToPattern(schema, generated);
+    }
+
+    private Object adaptValueToPattern(Schema<?> schema, Object generated) {
+        if (generated == null || schema == null || schema.getPattern() == null) {
+            return generated;
         }
-        return generated;
+        try {
+            Pattern compiled = compilePattern(schema.getPattern());
+            String text = String.valueOf(generated);
+            if (compiled.matcher(text).find()) {
+                return generated;
+            }
+            if (generated instanceof String str) {
+                for (String candidate : List.of(str.toUpperCase(Locale.ROOT), str.toLowerCase(Locale.ROOT))) {
+                    if (compiled.matcher(candidate).find() && CatsModelUtils.isValueMatchingFormat(schema, candidate)) {
+                        return candidate;
+                    }
+                }
+            }
+            return null;
+        } catch (PatternSyntaxException _) {
+            return generated;
+        }
     }
 
     /**

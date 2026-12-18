@@ -3447,6 +3447,32 @@ class RuntimeResourcePoolTest {
                 .doesNotContain("507f1f77bcf86cd799439011");
     }
 
+    @ParameterizedTest
+    @CsvSource({"44,true", "45,false", "89,false"})
+    void shouldOnlyReplaceGeneratedMapEntryWhenPooledValueSatisfiesMapValueSchema(int pooledLength, boolean replaced) {
+        enableResourceReuse();
+        String pooledKey = "K".repeat(pooledLength);
+        resourcePool.observe(postData("/applications/{applicationId}/batch-job", "{}"),
+                request("POST", "/applications/app-1/batch-job", "{}"),
+                response(201, "{\"key\":\"" + pooledKey + "\"}"));
+        Schema<?> jobParams = new Schema<>().type("object")
+                .additionalProperties(new Schema<>().type("string").maxLength(44));
+        String generated = "{\"jobParams\":{\"key\":\"GENERATED\"}}";
+        ServiceData startJob = ServiceData.builder()
+                .relativePath("/applications/{applicationId}/batch-job")
+                .contractPath("/applications/{applicationId}/batch-job")
+                .httpMethod(HttpMethod.POST)
+                .contentType("application/json")
+                .payload(generated)
+                .originalPayload(generated)
+                .requestPropertyTypes(Map.of("jobParams", jobParams))
+                .build();
+
+        RuntimeResourcePool.ResolvedRequest resolved = resourcePool.enrich(startJob, startJob.getPayload());
+
+        Assertions.assertThat(resolved.payload()).contains(replaced ? "\"key\":\"" + pooledKey + "\"" : "\"key\":\"GENERATED\"");
+    }
+
     private void enableResourceReuse() {
         ReflectionTestUtils.setField(processingArguments, "reuseSuccessfulResources", true);
     }

@@ -220,4 +220,20 @@ class RequestUrlBuilderTest {
 
         Assertions.assertThat(url).isEqualTo("http://localhost:8080/api/items/47");
     }
+
+    @Test
+    void shouldExplodeArrayPropertiesInsideFormExplodedObjectQueryParameter() {
+        ServiceData data = ServiceData.builder()
+                .relativePath("/spot")
+                .httpMethod(HttpMethod.GET)
+                .queryParams(Set.of("LaunchSpecification"))
+                .queryParameterSerializations(Map.of("LaunchSpecification", QueryParameterSerialization.defaults()))
+                .build();
+        String payload = "{\"LaunchSpecification\":{\"SecurityGroupIds\":[\"sg-1\",\"sg-2\"],\"EbsOptimized\":true}}";
+
+        String url = urlBuilder.constructUrl(data, payload, null, UnaryOperator.identity());
+
+        Assertions.assertThat(url)
+                .isEqualTo("http://localhost:8080/api/spot?SecurityGroupIds=sg-1&SecurityGroupIds=sg-2&EbsOptimized=true");
+    }
 }

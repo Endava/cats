@@ -20,13 +20,17 @@ import java.math.BigInteger;
 import java.net.URI;
 import java.util.Base64;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.function.Function;
 
 /**
  * DTO holding all data needed to do a call to a service.
@@ -222,7 +226,57 @@ public class ServiceData {
         if (requestPropertyTypes != null && requestPropertyTypes.containsKey(fieldPath)) {
             return requestPropertyTypes.get(fieldPath);
         }
-        return parameterPropertyTypes != null ? parameterPropertyTypes.get(fieldPath) : null;
+        Schema<?> parameterSchema = parameterPropertyTypes != null ? parameterPropertyTypes.get(fieldPath) : null;
+        return parameterSchema != null ? parameterSchema : lookupMapValueSchema(fieldPath, location);
+    }
+
+    /**
+     * Map entries are recorded once under a synthetic name, while runtime targets use the actual entry key
+     * (e.g. {@code jobParams#key}). When the parent is a map and the key is not a declared property,
+     * the entry is constrained by the map's {@code additionalProperties} schema.
+     */
+    private Schema<?> lookupMapValueSchema(String fieldPath, RequestTarget.Location location) {
+        int separator = fieldPath.lastIndexOf('#');
+        if (separator <= 0) {
+            return null;
+        }
+        Schema<?> parent = lookupFieldSchema(fieldPath.substring(0, separator), location);
+        String key = fieldPath.substring(separator + 1);
+        if (parent == null || findInAllOfChain(parent, schema -> mayDeclareKey(schema, key), identitySet()) != null) {
+            return null;
+        }
+        return findInAllOfChain(parent, ServiceData::additionalPropertiesSchema, identitySet());
+    }
+
+    private <T> T findInAllOfChain(Schema<?> schema, Function<Schema<?>, T> extractor, Set<Schema<?>> visited) {
+        Schema<?> resolved = CatsModelUtils.resolveSchema(schema, schemaMap);
+        if (resolved == null || !visited.add(resolved)) {
+            return null;
+        }
+        T found = extractor.apply(resolved);
+        if (found != null || resolved.getAllOf() == null) {
+            return found;
+        }
+        return resolved.getAllOf().stream()
+                .map(branch -> findInAllOfChain(branch, extractor, visited))
+                .filter(Objects::nonNull)
+                .findFirst()
+                .orElse(null);
+    }
+
+    private static Set<Schema<?>> identitySet() {
+        return Collections.newSetFromMap(new IdentityHashMap<>());
+    }
+
+    private static Boolean mayDeclareKey(Schema<?> schema, String key) {
+        boolean declared = (schema.getProperties() != null && schema.getProperties().containsKey(key))
+                || (schema.getPatternProperties() != null && !schema.getPatternProperties().isEmpty());
+        return declared ? Boolean.TRUE : null;
+    }
+
+    private static Schema<?> additionalPropertiesSchema(Schema<?> schema) {
+        return schema.getAdditionalProperties() instanceof Schema<?> valueSchema && valueSchema.getBooleanSchemaValue() == null
+                ? valueSchema : null;
     }
 
     public boolean isUniqueItemsArrayField(String fieldPath, RequestTarget.Location location) {

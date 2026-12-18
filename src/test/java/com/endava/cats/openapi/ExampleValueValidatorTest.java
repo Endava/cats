@@ -1,6 +1,6 @@
-package com.endava.cats.fuzzer.contract.util;
+package com.endava.cats.openapi;
 
-import com.endava.cats.fuzzer.contract.util.ExampleValueValidator.Direction;
+import com.endava.cats.openapi.ExampleValueValidator.Direction;
 import com.endava.cats.util.OpenApiUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.quarkus.test.junit.QuarkusTest;
@@ -12,8 +12,10 @@ import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 @QuarkusTest
 class ExampleValueValidatorTest {
@@ -434,5 +436,145 @@ class ExampleValueValidatorTest {
                 schemas.get("NullableByEnum"), Direction.REQUEST, true)).isEmpty();
         Assertions.assertThat(validator.validate(Json.mapper().readTree("null"),
                 schemas.get("NullableByOneOf"), Direction.REQUEST, true)).isEmpty();
+    }
+
+    @Test
+    void shouldRejectCoercibleScalarsAndAmbiguousOneOfInStrictMode() throws Exception {
+        Schema<?> stringProp = new Schema<>().type("string");
+        ExampleValueValidator lenient = new ExampleValueValidator(Map.of());
+        ExampleValueValidator strict = ExampleValueValidator.strict(Map.of());
+
+        JsonNode numericNode = Json.mapper().readTree("866");
+        Assertions.assertThat(lenient.validate(numericNode, stringProp, Direction.REQUEST, true)).isEmpty();
+        Assertions.assertThat(strict.validate(numericNode, stringProp, Direction.REQUEST, true))
+                .anySatisfy(p -> Assertions.assertThat(p).contains("is integer but schema type is [string]"));
+
+        Schema<?> overlappingOneOf = new Schema<>().oneOf(List.of(
+                new Schema<>().type("object").addProperty("name", new Schema<>().type("string")),
+                new Schema<>().type("object").addProperty("name", new Schema<>().type("string"))));
+        JsonNode ambiguous = Json.mapper().readTree("{\"name\":\"tag\"}");
+        Assertions.assertThat(lenient.validate(ambiguous, overlappingOneOf, Direction.REQUEST, true)).isEmpty();
+        Assertions.assertThat(strict.validate(ambiguous, overlappingOneOf, Direction.REQUEST, true))
+                .anySatisfy(p -> Assertions.assertThat(p).contains("matches 2 oneOf variants"));
+    }
+
+    @Test
+    void shouldRejectEmbeddedJsonStringsAndValidateSiblingKeywordsAlongsideUnionsInStrictMode() throws Exception {
+        ExampleValueValidator strict = ExampleValueValidator.strict(Map.of());
+
+        Schema<?> optionsSchema = new Schema<>().type("object")
+                .addProperty("options", new Schema<>().type("object")
+                        .addProperty("count", new Schema<>().type("integer")));
+        JsonNode stringifiedOptions = Json.mapper().readTree("{\"options\":\"{\\\"count\\\":12}\"}");
+        Assertions.assertThat(strict.validate(stringifiedOptions, optionsSchema, Direction.REQUEST, true))
+                .anySatisfy(p -> Assertions.assertThat(p).contains("is string but schema type is [object]"));
+
+        Schema<?> unionWithSiblingRequired = new Schema<>()
+                .type("object")
+                .required(List.of("common"))
+                .addProperty("common", new Schema<>().type("string"))
+                .oneOf(List.of(
+                        new Schema<>().type("object").required(List.of("a"))
+                                .addProperty("a", new Schema<>().type("string")),
+                        new Schema<>().type("object").required(List.of("b"))
+                                .addProperty("b", new Schema<>().type("integer"))));
+        JsonNode missingSibling = Json.mapper().readTree("{\"a\":\"ok\"}");
+        Assertions.assertThat(strict.validate(missingSibling, unionWithSiblingRequired, Direction.REQUEST, true))
+                .anySatisfy(p -> Assertions.assertThat(p).contains("missing required property 'common'"));
+
+        JsonNode withSibling = Json.mapper().readTree("{\"common\":\"yes\",\"a\":\"ok\"}");
+        Assertions.assertThat(strict.validate(withSibling, unionWithSiblingRequired, Direction.REQUEST, true)).isEmpty();
+    }
+
+    @Test
+    void shouldEnforceStrictOneOfCardinalityAndEnumChecksForExplicitNull() throws Exception {
+        ExampleValueValidator strict = ExampleValueValidator.strict(Map.of());
+        JsonNode nullNode = Json.mapper().readTree("null");
+
+        Schema<?> nullableString = new Schema<>();
+        nullableString.setTypes(Set.of("string", "null"));
+        Schema<?> nullOnly = new Schema<>();
+        nullOnly.setTypes(Set.of("null"));
+        Schema<?> ambiguousNullOneOf = new Schema<>().oneOf(List.of(nullableString, nullOnly));
+        Assertions.assertThat(strict.validate(nullNode, ambiguousNullOneOf, Direction.REQUEST, true))
+                .anySatisfy(p -> Assertions.assertThat(p).contains("matches 2 oneOf variants"));
+
+        Schema<?> unambiguousNullOneOf = new Schema<>().oneOf(List.of(nullableString, new Schema<>().type("integer")));
+        Assertions.assertThat(strict.validate(nullNode, unambiguousNullOneOf, Direction.REQUEST, true)).isEmpty();
+
+        Schema<String> enumExcludingNull = new Schema<>();
+        enumExcludingNull.setTypes(Set.of("string", "null"));
+        enumExcludingNull.setEnum(List.of("a", "b"));
+        Assertions.assertThat(strict.validate(nullNode, enumExcludingNull, Direction.REQUEST, true))
+                .anySatisfy(p -> Assertions.assertThat(p).contains("is not one of"));
+
+        Schema<String> enumIncludingNull = new Schema<>();
+        enumIncludingNull.setTypes(Set.of("string", "null"));
+        enumIncludingNull.setEnum(Arrays.asList("a", null));
+        Assertions.assertThat(strict.validate(nullNode, enumIncludingNull, Direction.REQUEST, true)).isEmpty();
+    }
+
+    @Test
+    void shouldValidateNormalizedRefSiblingConstraintsNullOnlyOneOfAndConstNullInStrictMode() throws Exception {
+        Schema<?> minOne = new Schema<>().type("integer").minimum(BigDecimal.ONE);
+        Schema<?> refWithSiblingMin = new Schema<>().allOf(List.of(new Schema<>().$ref("#/components/schemas/MinOne")))
+                .minimum(BigDecimal.valueOf(12));
+        ExampleValueValidator strict = ExampleValueValidator.strict(Map.of("MinOne", minOne));
+
+        Assertions.assertThat(strict.validate(Json.mapper().readTree("2"), refWithSiblingMin, Direction.REQUEST, true))
+                .anySatisfy(p -> Assertions.assertThat(p).contains("minimum 12"));
+        Assertions.assertThat(strict.validate(Json.mapper().readTree("12"), refWithSiblingMin, Direction.REQUEST, true))
+                .isEmpty();
+
+        Schema<?> nullOnlyBranch = new Schema<>();
+        nullOnlyBranch.setTypes(Set.of("null"));
+        Schema<?> nullOnlyOneOf = new Schema<>().oneOf(List.of(nullOnlyBranch));
+        Assertions.assertThat(strict.validate(Json.mapper().readTree("12"), nullOnlyOneOf, Direction.REQUEST, true))
+                .isNotEmpty();
+        Assertions.assertThat(strict.validate(Json.mapper().readTree("null"), nullOnlyOneOf, Direction.REQUEST, true))
+                .isEmpty();
+
+        Schema<?> constNull = new Schema<>();
+        constNull.setConst(Json.mapper().nullNode());
+        Assertions.assertThat(strict.validate(Json.mapper().readTree("\"wrong\""), constNull, Direction.REQUEST, true))
+                .anySatisfy(p -> Assertions.assertThat(p).contains("does not match const"));
+        Assertions.assertThat(strict.validate(Json.mapper().readTree("\"null\""), constNull, Direction.REQUEST, true))
+                .anySatisfy(p -> Assertions.assertThat(p).contains("does not match const"));
+        Assertions.assertThat(strict.validate(Json.mapper().readTree("{}"), constNull, Direction.REQUEST, true))
+                .anySatisfy(p -> Assertions.assertThat(p).contains("does not match const"));
+        Assertions.assertThat(strict.validate(Json.mapper().readTree("null"), constNull, Direction.REQUEST, true))
+                .isEmpty();
+    }
+
+    @Test
+    void shouldRejectSiblingAllOfPropertiesOnClosedBranchInStrictMode() throws Exception {
+        Schema<?> closedBranch = new Schema<>().type("object")
+                .properties(Map.of("code", new Schema<>().type("string")))
+                .required(List.of("code"))
+                .additionalProperties(false);
+        Schema<?> optionalFlagBranch = new Schema<>().type("object")
+                .properties(Map.of("flag", new Schema<>().type("boolean")));
+        Schema<?> composed = new Schema<>().allOf(List.of(closedBranch, optionalFlagBranch));
+
+        ExampleValueValidator strict = ExampleValueValidator.strict(Map.of());
+        Assertions.assertThat(strict.validate(Json.mapper().readTree("{\"code\":\"ok\",\"flag\":true}"), composed, Direction.REQUEST, true))
+                .anySatisfy(p -> Assertions.assertThat(p).contains("property 'flag' is not allowed"));
+        Assertions.assertThat(strict.validate(Json.mapper().readTree("{\"code\":\"ok\"}"), composed, Direction.REQUEST, true))
+                .isEmpty();
+    }
+
+    @Test
+    void shouldValidatePatternPropertiesValueSchemas() throws Exception {
+        Schema<?> options = new Schema<>().type("object")
+                .patternProperties(Map.of("^x-", new Schema<>().type("integer")))
+                .additionalProperties(false);
+
+        ExampleValueValidator strict = ExampleValueValidator.strict(Map.of());
+        Assertions.assertThat(strict.validate(Json.mapper().readTree("{\"x-count\":\"wrong\"}"), options, Direction.REQUEST, true))
+                .anySatisfy(p -> Assertions.assertThat(p).contains("x-count"));
+        Assertions.assertThat(strict.validate(Json.mapper().readTree("{\"x-count\":42}"), options, Direction.REQUEST, true))
+                .isEmpty();
+        Assertions.assertThat(strict.validate(Json.mapper().readTree("{\"other\":1}"), options, Direction.REQUEST, true))
+                .anySatisfy(p -> Assertions.assertThat(p).contains("property 'other' is not allowed"));
     }
 }

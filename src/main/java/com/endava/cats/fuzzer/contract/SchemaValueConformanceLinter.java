@@ -2,8 +2,8 @@ package com.endava.cats.fuzzer.contract;
 
 import com.endava.cats.annotations.Linter;
 import com.endava.cats.fuzzer.contract.base.BaseLinter;
-import com.endava.cats.fuzzer.contract.util.ExampleValueValidator;
-import com.endava.cats.fuzzer.contract.util.ExampleValueValidator.Direction;
+import com.endava.cats.openapi.ExampleValueValidator;
+import com.endava.cats.openapi.ExampleValueValidator.Direction;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
 import com.endava.cats.model.FuzzingData;

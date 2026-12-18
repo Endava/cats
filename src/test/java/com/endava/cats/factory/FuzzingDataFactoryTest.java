@@ -6,6 +6,7 @@ import com.endava.cats.args.ProcessingArguments;
 import com.endava.cats.context.CatsGlobalContext;
 import com.endava.cats.generator.format.api.ValidDataFormat;
 import com.endava.cats.http.HttpMethod;
+import com.endava.cats.model.CatsConfiguration;
 import com.endava.cats.model.CatsField;
 import com.endava.cats.model.CatsHeader;
 import com.endava.cats.model.FuzzingData;
@@ -13,6 +14,7 @@ import com.endava.cats.model.NoMediaType;
 import com.endava.cats.model.PayloadFormat;
 import com.endava.cats.model.QueryParameterSerialization;
 import com.endava.cats.openapi.OpenAPIModelGeneratorV2;
+import com.endava.cats.openapi.raw.RawOpenApiLoader;
 import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.CatsRandom;
 import com.endava.cats.util.JsonUtils;
@@ -20,6 +22,8 @@ import com.endava.cats.util.OpenApiUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import io.quarkus.test.junit.QuarkusTest;
 import io.swagger.parser.OpenAPIParser;
@@ -48,6 +52,7 @@ import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.HashSet;
+import java.util.Properties;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -2148,5 +2153,570 @@ class FuzzingDataFactoryTest {
         Assertions.assertThat(batchResults).hasSize(1);
         Assertions.assertThat(batchResults.getFirst().getAllRequiredFields())
                 .containsExactlyInAnyOrder("contact", "contact#kind", "contact#email");
+    }
+
+    @Test
+    void shouldFallbackWhenMediaTypeExampleViolatesSchemaTypesFormatsOrOneOf() {
+        Mockito.when(filesArguments.isNotUrlParam(Mockito.anyString())).thenReturn(true);
+        Mockito.when(processingArguments.isUseRequestBodyExamples()).thenReturn(true);
+        OpenAPI openAPI = new OpenAPI();
+
+        Schema<?> ticketSchema = new Schema<>().type("object")
+                .required(List.of("ticket_type_id", "contacts"))
+                .addProperty("ticket_type_id", new Schema<>().type("string"))
+                .addProperty("contacts", new Schema<>().type("array").items(
+                        new Schema<>().type("object")
+                                .required(List.of("listid"))
+                                .addProperty("listid", new Schema<>().type("string"))));
+        catsGlobalContext.getSchemaMap().put("TicketReq", ticketSchema);
+
+        MediaType badTypedMedia = new MediaType()
+                .schema(new Schema<>().$ref("#/components/schemas/TicketReq"))
+                .example(Map.of(
+                        "ticket_type_id", 866,
+                        "contacts", List.of(Map.of("listid", 1))));
+        Operation ticketOp = new Operation()
+                .requestBody(new RequestBody().required(true)
+                        .content(new Content().addMediaType("application/json", badTypedMedia)))
+                .responses(new ApiResponses().addApiResponse("200", new ApiResponse()));
+
+        List<FuzzingData> ticketResults = fuzzingDataFactory.fromPathItem("/tickets", new PathItem().post(ticketOp), openAPI);
+        Assertions.assertThat(ticketResults).hasSize(1);
+        String ticketPayload = ticketResults.getFirst().getPayload();
+        Assertions.assertThat(JsonUtils.parseAsJsonElement(ticketPayload).getAsJsonObject()
+                .get("ticket_type_id").getAsJsonPrimitive().isString()).isTrue();
+        Assertions.assertThat(JsonUtils.parseAsJsonElement(ticketPayload).getAsJsonObject()
+                .getAsJsonArray("contacts").get(0).getAsJsonObject()
+                .get("listid").getAsJsonPrimitive().isString()).isTrue();
+
+        Schema<?> partRedact = new Schema<>().type("object")
+                .required(List.of("type", "conversation_id"))
+                .addProperty("type", new Schema<>().type("string")._enum(List.of("conversation_part")))
+                .addProperty("conversation_id", new Schema<>().type("string"));
+        Schema<?> sourceRedact = new Schema<>().type("object")
+                .required(List.of("type", "source_id"))
+                .addProperty("type", new Schema<>().type("string")._enum(List.of("source")))
+                .addProperty("source_id", new Schema<>().type("string"));
+        Schema<?> redactOneOf = new Schema<>().oneOf(List.of(
+                new Schema<>().$ref("#/components/schemas/PartRedact"),
+                new Schema<>().$ref("#/components/schemas/SourceRedact")));
+        catsGlobalContext.getSchemaMap().put("PartRedact", partRedact);
+        catsGlobalContext.getSchemaMap().put("SourceRedact", sourceRedact);
+        catsGlobalContext.getSchemaMap().put("RedactReq", redactOneOf);
+
+        MediaType badOneOfMedia = new MediaType()
+                .schema(new Schema<>().$ref("#/components/schemas/RedactReq"))
+                .example(Map.of("type", "conversation_part", "conversation_id", 4737));
+        Operation redactOp = new Operation()
+                .requestBody(new RequestBody().required(true)
+                        .content(new Content().addMediaType("application/json", badOneOfMedia)))
+                .responses(new ApiResponses().addApiResponse("200", new ApiResponse()));
+
+        List<FuzzingData> redactResults = fuzzingDataFactory.fromPathItem("/conversations/redact", new PathItem().post(redactOp), openAPI);
+        Assertions.assertThat(redactResults).isNotEmpty();
+        Assertions.assertThat(redactResults)
+                .noneMatch(d -> d.getPayload().contains("4737"));
+
+        MediaType validMedia = new MediaType()
+                .schema(new Schema<>().$ref("#/components/schemas/TicketReq"))
+                .example(Map.of(
+                        "ticket_type_id", "866",
+                        "contacts", List.of(Map.of("listid", "1"))));
+        Operation validOp = new Operation()
+                .requestBody(new RequestBody().required(true)
+                        .content(new Content().addMediaType("application/json", validMedia)))
+                .responses(new ApiResponses().addApiResponse("200", new ApiResponse()));
+
+        List<FuzzingData> validResults = fuzzingDataFactory.fromPathItem("/tickets/valid", new PathItem().post(validOp), openAPI);
+        Assertions.assertThat(validResults).hasSize(1);
+        Assertions.assertThat(JsonUtils.getVariableFromJson(validResults.getFirst().getPayload(), "$.ticket_type_id"))
+                .hasToString("866");
+    }
+
+    @Test
+    void shouldResolveCrossPathObjectQueryParameterSchemaAndOneOfQueryParam() {
+        Mockito.when(filesArguments.isNotUrlParam(Mockito.anyString())).thenReturn(true);
+        Schema<?> pageSchema = new Schema<>().type("object")
+                .addProperty("limit", new Schema<>().type("integer")._default(100))
+                .addProperty("offset", new Schema<>().type("integer")._default(0));
+        Parameter cardsPage = new Parameter().name("page").in("query").schema(pageSchema);
+        Parameter eventsPage = new Parameter().name("page").in("query")
+                .schema(new Schema<>().$ref("#/paths/~1cards/get/parameters/0/schema"));
+        PathItem cardsPath = new PathItem().get(new Operation()
+                .addParametersItem(cardsPage)
+                .responses(new ApiResponses().addApiResponse("200", new ApiResponse())));
+        PathItem eventsPath = new PathItem().get(new Operation()
+                .addParametersItem(eventsPage)
+                .responses(new ApiResponses().addApiResponse("200", new ApiResponse())));
+        OpenAPI openAPI = new OpenAPI()
+                .path("/cards", cardsPath)
+                .path("/events", eventsPath);
+        catsGlobalContext.init(openAPI, List.of("application/json"), new Properties(),
+                new CatsConfiguration("1", "2", "3", List.of(), 4, 4, 5, 6), Set.of(), Set.of());
+
+        List<FuzzingData> eventsResults = fuzzingDataFactory.fromPathItem("/events", eventsPath, openAPI);
+        Assertions.assertThat(eventsResults).hasSize(1);
+        JsonObject eventsPayload = JsonUtils.parseAsJsonElement(eventsResults.getFirst().getPayload()).getAsJsonObject();
+        Assertions.assertThat(eventsPayload.get("page").isJsonObject()).isTrue();
+        Assertions.assertThat(eventsPayload.getAsJsonObject("page").has("limit")).isTrue();
+        Assertions.assertThat(eventsPayload.getAsJsonObject("page").has("offset")).isTrue();
+    }
+
+    @Test
+    void shouldRejectDegenerateEmptyMediaTypeExampleWhenSchemaDeclaresWritableProperties() {
+        OpenAPI openAPI = new OpenAPI();
+        Schema<?> floorPlan = new Schema<>().type("object")
+                .addProperty("name", new Schema<>().type("string"))
+                .addProperty("height", new Schema<>().type("number"));
+        catsGlobalContext.getSchemaMap().put("FloorPlan", floorPlan);
+
+        MediaType emptyExampleMedia = new MediaType()
+                .schema(new Schema<>().$ref("#/components/schemas/FloorPlan"))
+                .example("{}");
+        Operation op = new Operation()
+                .requestBody(new RequestBody().required(true)
+                        .content(new Content().addMediaType("application/json", emptyExampleMedia)))
+                .responses(new ApiResponses().addApiResponse("200", new ApiResponse()));
+
+        List<FuzzingData> results = fuzzingDataFactory.fromPathItem("/floorPlans", new PathItem().post(op), openAPI);
+        Assertions.assertThat(results).hasSize(1);
+        Assertions.assertThat(results.getFirst().getPayload())
+                .isNotEqualTo("{}")
+                .contains("\"name\"");
+    }
+
+    @Test
+    void shouldPreserveEmptyMediaTypeExampleWhenSchemaHasMaxPropertiesZero() {
+        Mockito.when(filesArguments.isNotUrlParam(Mockito.anyString())).thenReturn(true);
+        Mockito.when(processingArguments.isUseRequestBodyExamples()).thenReturn(true);
+        OpenAPI openAPI = new OpenAPI();
+        Schema<?> emptyOnly = new Schema<>().type("object")
+                .maxProperties(0)
+                .addProperty("note", new Schema<>().type("string"));
+        catsGlobalContext.getSchemaMap().put("EmptyOnly", emptyOnly);
+
+        MediaType emptyExampleMedia = new MediaType()
+                .schema(new Schema<>().$ref("#/components/schemas/EmptyOnly"))
+                .example("{}");
+        Operation op = new Operation()
+                .requestBody(new RequestBody().required(true)
+                        .content(new Content().addMediaType("application/json", emptyExampleMedia)))
+                .responses(new ApiResponses().addApiResponse("200", new ApiResponse()));
+
+        List<FuzzingData> results = fuzzingDataFactory.fromPathItem("/emptyOnly", new PathItem().post(op), openAPI);
+        Assertions.assertThat(results).hasSize(1);
+        Assertions.assertThat(results.getFirst().getPayload()).isEqualTo("{}");
+    }
+
+    @Test
+    void shouldFallbackWhenMediaTypeExampleContainsEmbeddedJsonStringForObjectField() {
+        Mockito.when(filesArguments.isNotUrlParam(Mockito.anyString())).thenReturn(true);
+        Mockito.when(processingArguments.isUseRequestBodyExamples()).thenReturn(true);
+        OpenAPI openAPI = new OpenAPI();
+        Schema<?> schema = new Schema<>().type("object")
+                .required(List.of("options"))
+                .addProperty("options", new Schema<>().type("object")
+                        .required(List.of("count"))
+                        .addProperty("count", new Schema<>().type("integer")));
+        catsGlobalContext.getSchemaMap().put("EmbeddedJsonReq", schema);
+
+        MediaType media = new MediaType()
+                .schema(new Schema<>().$ref("#/components/schemas/EmbeddedJsonReq"))
+                .example(Map.of("options", "{\"count\":12}"));
+        Operation op = new Operation()
+                .requestBody(new RequestBody().required(true)
+                        .content(new Content().addMediaType("application/json", media)))
+                .responses(new ApiResponses().addApiResponse("200", new ApiResponse()));
+
+        List<FuzzingData> results = fuzzingDataFactory.fromPathItem("/embedded", new PathItem().post(op), openAPI);
+        Assertions.assertThat(results).hasSize(1);
+        JsonObject payload = JsonUtils.parseAsJsonElement(results.getFirst().getPayload()).getAsJsonObject();
+        Assertions.assertThat(payload.get("options").isJsonObject()).isTrue();
+    }
+
+    @Test
+    void shouldEmitEmptyJsonObjectRatherThanJsonStringForInlineOpenApi31EmptyExample() {
+        Mockito.when(filesArguments.isNotUrlParam(Mockito.anyString())).thenReturn(true);
+        Mockito.when(processingArguments.examplesFlags()).thenReturn(new ProcessingArguments.ExamplesFlags(true, true, true, true));
+        Mockito.when(processingArguments.isUseRequestBodyExamples()).thenReturn(true);
+        String yaml = """
+                openapi: 3.1.0
+                info:
+                  title: Empty 3.1
+                  version: "1.0"
+                paths:
+                  /empty:
+                    post:
+                      requestBody:
+                        required: true
+                        content:
+                          application/json:
+                            schema:
+                              type: object
+                              maxProperties: 0
+                              properties:
+                                note:
+                                  type: string
+                              example: {}
+                      responses:
+                        "200":
+                          description: ok
+                """;
+        OpenAPI openAPI = OpenApiUtils.readOpenApiFromContents(yaml);
+        catsGlobalContext.init(openAPI, List.of("application/json"), new Properties(),
+                new CatsConfiguration("1", "2", "3", List.of(), 4, 4, 5, 6), Set.of(), Set.of());
+
+        List<FuzzingData> results = fuzzingDataFactory.fromPathItem("/empty", openAPI.getPaths().get("/empty"), openAPI);
+        Assertions.assertThat(results).hasSize(1);
+        Assertions.assertThat(results.getFirst().getPayload()).isEqualTo("{}");
+    }
+
+    @Test
+    void shouldRejectMediaTypeExampleViolatingNestedDefsConstraint() {
+        Mockito.when(filesArguments.isNotUrlParam(Mockito.anyString())).thenReturn(true);
+        Mockito.when(processingArguments.isUseRequestBodyExamples()).thenReturn(true);
+        String yaml = """
+                openapi: 3.1.0
+                info:
+                  title: Defs Strict Validation
+                  version: "1.0"
+                paths:
+                  /boxes:
+                    post:
+                      requestBody:
+                        required: true
+                        content:
+                          application/json:
+                            schema:
+                              $ref: '#/components/schemas/Box'
+                            example:
+                              count: 1
+                      responses:
+                        "200":
+                          description: ok
+                components:
+                  schemas:
+                    Box:
+                      type: object
+                      required:
+                        - count
+                      $defs:
+                        min12:
+                          type: integer
+                          minimum: 12
+                      properties:
+                        count:
+                          $ref: '#/components/schemas/Box/$defs/min12'
+                """;
+        OpenAPI openAPI = new OpenAPIV3Parser().readContents(yaml, null, null).getOpenAPI();
+        catsGlobalContext.init(openAPI, List.of("application/json"), new Properties(),
+                new CatsConfiguration("1", "2", "3", List.of(), 4, 4, 5, 6), Set.of(), Set.of());
+        catsGlobalContext.setRawOpenApiDocument(RawOpenApiLoader.loadFromContent(yaml).orElseThrow());
+
+        List<FuzzingData> results = fuzzingDataFactory.fromPathItem("/boxes", openAPI.getPaths().get("/boxes"), openAPI);
+        Assertions.assertThat(results).hasSize(1);
+        int count = JsonUtils.parseAsJsonElement(results.getFirst().getPayload()).getAsJsonObject().get("count").getAsInt();
+        Assertions.assertThat(count).isGreaterThanOrEqualTo(12);
+    }
+
+    @Test
+    void shouldNotOverwriteContractSchemasWhenBodylessOperationRunsWithReservedSchemaNames() {
+        String yaml = """
+                openapi: 3.1.0
+                info:
+                  title: Reserved Schema Names
+                  version: "1.0"
+                paths:
+                  /reserved:
+                    post:
+                      requestBody:
+                        required: true
+                        content:
+                          application/json:
+                            schema:
+                              $ref: '#/components/schemas/__cats_empty_body__'
+                      responses:
+                        "200":
+                          description: ok
+                  /bodyless:
+                    post:
+                      responses:
+                        "200":
+                          description: ok
+                components:
+                  schemas:
+                    empty_body:
+                      type: object
+                      properties:
+                        first:
+                          type: string
+                          example: ok
+                    __cats_empty_body__:
+                      type: object
+                      required: [reserved]
+                      properties:
+                        reserved:
+                          type: string
+                          example: valid
+                """;
+        OpenAPI openAPI = OpenApiUtils.readOpenApiFromContents(yaml);
+        catsGlobalContext.init(openAPI, List.of("application/json"), new Properties(),
+                new CatsConfiguration("1", "2", "3", List.of(), 4, 4, 5, 6), Set.of(), Set.of());
+
+        List<FuzzingData> first = fuzzingDataFactory.fromPathItem("/reserved", openAPI.getPaths().get("/reserved"), openAPI);
+        List<FuzzingData> bodyless = fuzzingDataFactory.fromPathItem("/bodyless", openAPI.getPaths().get("/bodyless"), openAPI);
+        List<FuzzingData> second = fuzzingDataFactory.fromPathItem("/reserved", openAPI.getPaths().get("/reserved"), openAPI);
+
+        Assertions.assertThat(first.getFirst().getPayload()).isEqualTo("{\"reserved\":\"valid\"}");
+        Assertions.assertThat(bodyless.getFirst().getPayload()).isEqualTo("{}");
+        Assertions.assertThat(second.getFirst().getPayload()).isEqualTo("{\"reserved\":\"valid\"}");
+    }
+
+    @Test
+    void shouldEnforceOpenApi31RefSiblingConstraintsAndNullOnlySchemasInStrictValidation() {
+        String yaml = """
+                openapi: 3.1.0
+                info:
+                  title: Sibling And Null Only
+                  version: "1.0"
+                paths:
+                  /sibling:
+                    post:
+                      requestBody:
+                        required: true
+                        content:
+                          application/json:
+                            example:
+                              count: 2
+                            schema:
+                              type: object
+                              required: [count]
+                              properties:
+                                count:
+                                  $ref: '#/components/schemas/MinOne'
+                                  minimum: 12
+                      responses:
+                        "200":
+                          description: ok
+                  /null-oneof:
+                    post:
+                      requestBody:
+                        required: true
+                        content:
+                          application/json:
+                            example:
+                              status: 12
+                            schema:
+                              type: object
+                              required: [status]
+                              properties:
+                                status:
+                                  oneOf:
+                                    - type: "null"
+                      responses:
+                        "200":
+                          description: ok
+                  /const-null:
+                    post:
+                      requestBody:
+                        required: true
+                        content:
+                          application/json:
+                            example:
+                              status: "wrong"
+                            schema:
+                              $ref: '#/components/schemas/ConstNullPayload'
+                      responses:
+                        "200":
+                          description: ok
+                components:
+                  schemas:
+                    MinOne:
+                      type: integer
+                      minimum: 1
+                    ConstNullPayload:
+                      type: object
+                      required: [status]
+                      properties:
+                        status:
+                          const: null
+                """;
+        OpenAPI openAPI = OpenApiUtils.readOpenApiFromContents(yaml);
+        catsGlobalContext.init(openAPI, List.of("application/json"), new Properties(),
+                new CatsConfiguration("1", "2", "3", List.of(), 4, 4, 5, 6), Set.of(), Set.of());
+
+        List<FuzzingData> sibling = fuzzingDataFactory.fromPathItem("/sibling", openAPI.getPaths().get("/sibling"), openAPI);
+        int count = JsonUtils.parseAsJsonElement(sibling.getFirst().getPayload()).getAsJsonObject().get("count").getAsInt();
+        Assertions.assertThat(count).isGreaterThanOrEqualTo(12);
+
+        List<FuzzingData> nullOneOf = fuzzingDataFactory.fromPathItem("/null-oneof", openAPI.getPaths().get("/null-oneof"), openAPI);
+        JsonElement oneOfStatus = JsonUtils.parseAsJsonElement(nullOneOf.getFirst().getPayload()).getAsJsonObject().get("status");
+        Assertions.assertThat(oneOfStatus).isNotNull();
+        Assertions.assertThat(oneOfStatus.isJsonNull()).isTrue();
+
+        List<FuzzingData> constNull = fuzzingDataFactory.fromPathItem("/const-null", openAPI.getPaths().get("/const-null"), openAPI);
+        JsonElement constStatus = JsonUtils.parseAsJsonElement(constNull.getFirst().getPayload()).getAsJsonObject().get("status");
+        Assertions.assertThat(constStatus).isNotNull();
+        Assertions.assertThat(constStatus.isJsonNull()).isTrue();
+    }
+
+    @Test
+    void shouldEnforceRefSiblingClosureTypedAdditionalEnclosingClosureAndPatternProperties() {
+        String yaml = """
+                openapi: 3.1.0
+                info:
+                  title: Closure And Pattern Props
+                  version: "1.0"
+                paths:
+                  /ref-sibling-closure:
+                    post:
+                      requestBody:
+                        required: true
+                        content:
+                          application/json:
+                            example:
+                              extra: invalid-extra
+                            schema:
+                              $ref: '#/components/schemas/ExtraTarget'
+                              properties:
+                                count:
+                                  type: integer
+                              additionalProperties: false
+                      responses:
+                        "200":
+                          description: ok
+                  /ref-sibling-closure-nested:
+                    post:
+                      requestBody:
+                        required: true
+                        content:
+                          application/json:
+                            example:
+                              item:
+                                extra: invalid-extra
+                            schema:
+                              type: object
+                              required: [item]
+                              properties:
+                                item:
+                                  $ref: '#/components/schemas/ExtraTarget'
+                                  properties:
+                                    count:
+                                      type: integer
+                                  additionalProperties: false
+                      responses:
+                        "200":
+                          description: ok
+                  /ref-typed-additional:
+                    post:
+                      requestBody:
+                        required: true
+                        content:
+                          application/json:
+                            example:
+                              b: wrong-string
+                            schema:
+                              $ref: '#/components/schemas/TypedAdditionalTarget'
+                              properties:
+                                b:
+                                  type: string
+                      responses:
+                        "200":
+                          description: ok
+                  /enclosing-closed-allof:
+                    post:
+                      requestBody:
+                        required: true
+                        content:
+                          application/json:
+                            example:
+                              code: OK
+                              flag: true
+                            schema:
+                              type: object
+                              required: [code]
+                              properties:
+                                code:
+                                  type: string
+                                  enum: [OK]
+                              additionalProperties: false
+                              allOf:
+                                - type: object
+                                  properties:
+                                    flag:
+                                      type: boolean
+                      responses:
+                        "200":
+                          description: ok
+                  /pattern-props:
+                    post:
+                      requestBody:
+                        required: true
+                        content:
+                          application/json:
+                            example:
+                              options:
+                                x-count: wrong
+                            schema:
+                              type: object
+                              required: [options]
+                              properties:
+                                options:
+                                  type: object
+                                  patternProperties:
+                                    '^x-':
+                                      type: integer
+                                  additionalProperties: false
+                      responses:
+                        "200":
+                          description: ok
+                components:
+                  schemas:
+                    ExtraTarget:
+                      type: object
+                      properties:
+                        extra:
+                          type: string
+                    TypedAdditionalTarget:
+                      type: object
+                      properties:
+                        a:
+                          type: string
+                      additionalProperties:
+                        type: integer
+                """;
+        OpenAPI openAPI = OpenApiUtils.readOpenApiFromContents(yaml);
+        catsGlobalContext.init(openAPI, List.of("application/json"), new Properties(),
+                new CatsConfiguration("1", "2", "3", List.of(), 4, 4, 5, 6), Set.of(), Set.of());
+
+        JsonObject topClosure = JsonUtils.parseAsJsonElement(
+                fuzzingDataFactory.fromPathItem("/ref-sibling-closure", openAPI.getPaths().get("/ref-sibling-closure"), openAPI)
+                        .getFirst().getPayload()).getAsJsonObject();
+        Assertions.assertThat(topClosure.has("extra")).isFalse();
+        Assertions.assertThat(topClosure.has("count")).isTrue();
+
+        JsonObject nestedClosure = JsonUtils.parseAsJsonElement(
+                fuzzingDataFactory.fromPathItem("/ref-sibling-closure-nested", openAPI.getPaths().get("/ref-sibling-closure-nested"), openAPI)
+                        .getFirst().getPayload()).getAsJsonObject().getAsJsonObject("item");
+        Assertions.assertThat(nestedClosure.has("extra")).isFalse();
+        Assertions.assertThat(nestedClosure.has("count")).isTrue();
+
+        JsonObject typedAdd = JsonUtils.parseAsJsonElement(
+                fuzzingDataFactory.fromPathItem("/ref-typed-additional", openAPI.getPaths().get("/ref-typed-additional"), openAPI)
+                        .getFirst().getPayload()).getAsJsonObject();
+        Assertions.assertThat(typedAdd.has("b")).isFalse();
+
+        JsonObject enclosingClosed = JsonUtils.parseAsJsonElement(
+                fuzzingDataFactory.fromPathItem("/enclosing-closed-allof", openAPI.getPaths().get("/enclosing-closed-allof"), openAPI)
+                        .getFirst().getPayload()).getAsJsonObject();
+        Assertions.assertThat(enclosingClosed.has("flag")).isFalse();
+        Assertions.assertThat(enclosingClosed.get("code").getAsString()).isEqualTo("OK");
+
+        JsonObject patternProps = JsonUtils.parseAsJsonElement(
+                fuzzingDataFactory.fromPathItem("/pattern-props", openAPI.getPaths().get("/pattern-props"), openAPI)
+                        .getFirst().getPayload()).getAsJsonObject();
+        Assertions.assertThat(patternProps.has("options")).isTrue();
+        Assertions.assertThat(patternProps.get("options").isJsonObject()).isTrue();
+        Assertions.assertThat(patternProps.getAsJsonObject("options").has("x-count")).isFalse();
     }
 }
