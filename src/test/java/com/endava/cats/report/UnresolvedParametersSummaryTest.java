@@ -3,6 +3,7 @@ package com.endava.cats.report;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.pool.RuntimeResourcePool;
 import com.endava.cats.model.RequestTarget;
+import com.endava.cats.util.ConsoleUtils;
 import io.quarkus.test.junit.QuarkusTest;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -32,10 +33,12 @@ class UnresolvedParametersSummaryTest {
                 List.of(new RuntimeResourcePool.UnresolvedParameter(RequestTarget.body("owner#accountId"),
                         RuntimeResourcePool.UnresolvedReason.CAPTURED_VALUES_NOT_FOUND, null)));
 
-        List<String> lines = UnresolvedParametersSummary.render(List.of(getCustomer, createOrder));
+        List<String> lines = UnresolvedParametersSummary.render(List.of(getCustomer, createOrder)).stream()
+                .map(ConsoleUtils::stripAnsi)
+                .toList();
 
         Assertions.assertThat(lines).containsExactly(
-                "2 operation(s) never succeeded with unmodified requests and depend on identifiers CATS could not resolve at runtime:",
+                "⚠ 2 operation(s) never succeeded with unmodified requests and depend on identifiers CATS could not resolve at runtime:",
                 "  GET /customers/{customerId} (0/4 successful, responses: 404x4)",
                 "    - customerId [path]: no matching value was captured from earlier successful responses; producer POST /customers: 0/3 successful, responses: 400x3",
                 "  POST /orders (0/2 successful, responses: 422x2)",
@@ -56,7 +59,9 @@ class UnresolvedParametersSummaryTest {
                                 RuntimeResourcePool.UnresolvedReason.NO_VALUE_CAPTURED, null))))
                 .toList();
 
-        List<String> lines = UnresolvedParametersSummary.render(operations);
+        List<String> lines = UnresolvedParametersSummary.render(operations).stream()
+                .map(ConsoleUtils::stripAnsi)
+                .toList();
 
         Assertions.assertThat(lines).contains("  ... and 2 more operation(s)");
         Assertions.assertThat(lines).filteredOn(line -> line.startsWith("  GET ")).hasSize(UnresolvedParametersSummary.MAX_OPERATIONS);

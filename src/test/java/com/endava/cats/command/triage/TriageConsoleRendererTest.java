@@ -26,7 +26,7 @@ class TriageConsoleRendererTest {
                 .noneMatch(line -> line.contains("Signal-to-Noise"))
                 .noneMatch(line -> line.contains("========"))
                 .contains("Reproducers: add --showReproducers or --exportReproducers <file>.")
-                .contains("      Sample Tests  Test 1")
+                .contains("    │   Sample Tests  Test 1")
                 .anyMatch(line -> line.contains("% reduction"))
                 .anyMatch(line -> line.contains("1 test · 1 operation"));
     }
@@ -38,7 +38,7 @@ class TriageConsoleRendererTest {
         TriageConsoleRenderer.render(logger, report(), true);
 
         Assertions.assertThat(logger.plainLines())
-                .contains("      Reproducer    curl -i http://localhost/items")
+                .contains("    │   Reproducer    curl -i http://localhost/items")
                 .noneMatch(line -> line.contains("add --showReproducers"));
     }
 
@@ -53,10 +53,10 @@ class TriageConsoleRendererTest {
         TriageConsoleRenderer.render(logger, report(occurrence), false);
 
         Assertions.assertThat(logger.plainLines())
-                .contains("      Sample        Test 1 — expected 4XX; received HTTP 200")
-                .contains("      Confidence    TENTATIVE (recorded by the detector)")
-                .contains("      Evidence      Payload was reflected")
-                .contains("      Fuzzers       One, Two, Three, Four (+1 more; see JSON)");
+                .contains("    │   Sample        Test 1 — expected 4XX; received HTTP 200")
+                .contains("    │   Confidence    TENTATIVE (recorded by the detector)")
+                .contains("    │   Evidence      Payload was reflected")
+                .contains("    │   Fuzzers       One, Two, Three, Four (+1 more; see JSON)");
     }
 
     @Test

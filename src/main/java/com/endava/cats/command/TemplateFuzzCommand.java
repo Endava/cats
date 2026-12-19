@@ -27,6 +27,7 @@ import com.endava.cats.model.RunOutcome;
 import com.endava.cats.report.ExecutionStatisticsListener;
 import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.util.AnsiUtils;
+import com.endava.cats.util.ConsoleStyleUtils;
 import com.endava.cats.util.CatsRandom;
 import com.endava.cats.util.ConsoleUtils;
 import com.endava.cats.util.HttpHeaders;
@@ -286,7 +287,7 @@ public class TemplateFuzzCommand implements Runnable, CommandLine.IExitCodeGener
         authArguments.getEnvironmentVariables();
         logger.config("Environment file: {}", authArguments.getEnvironmentFileStatus());
         if (qualityGateArguments != null) {
-            logger.config("Quality gate: {}", AnsiUtils.blue(qualityGateArguments.getQualityGateDescription()));
+            logger.config("Quality gate: {}", AnsiUtils.bold(qualityGateArguments.getQualityGateDescription()));
         }
         ConsoleUtils.initTerminalWidth(spec);
         validateRequiredFields();
@@ -303,8 +304,8 @@ public class TemplateFuzzCommand implements Runnable, CommandLine.IExitCodeGener
         int fieldCount = fuzzingData.getTargetFields().size();
         String fieldsLabel = fieldCount == 1 ? "1 target field" : fieldCount + " target fields";
         String mode = random ? sep + "random" : "";
-        ConsoleUtils.renderLine("%s%s%s%s %s".formatted(AnsiUtils.bold("CATS"), version, sep, httpMethod, url));
-        ConsoleUtils.renderLine("template%s%s%sseed %d%s".formatted(sep, fieldsLabel, sep, CatsRandom.getStoredSeed(), mode));
+        ConsoleUtils.renderLine("%s%s%s%s %s".formatted(ConsoleStyleUtils.brand("CATS"), version, sep, ConsoleStyleUtils.httpMethod(String.valueOf(httpMethod)), url));
+        ConsoleUtils.renderLine("template%s%s%s%s%s".formatted(sep, fieldsLabel, sep, AnsiUtils.dim("seed " + CatsRandom.getStoredSeed()), mode));
     }
 
     private void initCatsGlobalContext() {

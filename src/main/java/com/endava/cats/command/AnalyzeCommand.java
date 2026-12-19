@@ -4,6 +4,7 @@ import com.endava.cats.command.model.ConfigOptions;
 import com.endava.cats.exception.CatsUsageException;
 import com.endava.cats.openapi.diff.SpecDiffModels.SpecDiffSummary;
 import com.endava.cats.util.AnsiUtils;
+import com.endava.cats.util.ConsoleStyleUtils;
 import com.endava.cats.util.ConsoleUtils;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.OpenApiUtils;
@@ -58,6 +59,9 @@ import java.util.stream.Collectors;
         versionProvider = VersionProvider.class)
 @Unremovable
 public class AnalyzeCommand implements Runnable, CommandLine.IExitCodeGenerator {
+    private static final int MAX_SCORE = 100;
+    private static final int TOTAL_GAUGE_CELLS = 30;
+    private static final int ROW_GAUGE_CELLS = 16;
     private final PrettyLogger logger = PrettyLoggerFactory.getConsoleLogger();
 
     @CommandLine.Mixin
@@ -316,10 +320,9 @@ public class AnalyzeCommand implements Runnable, CommandLine.IExitCodeGenerator 
             logger.noFormat(JsonUtils.GSON.toJson(report));
             return;
         }
-        String sep = ConsoleUtils.dotSeparator();
-        logger.noFormat("{}{}{}", AnsiUtils.bold("CATS Analyze"), sep, report.contract());
-        logger.noFormat("{}{}{}", ConsoleUtils.pluralize(report.totalPaths(), "path"), sep,
-                ConsoleUtils.pluralize(report.totalOperations(), "operation"));
+        logger.noFormat(ConsoleStyleUtils.commandTitle("CATS Analyze", report.contract()));
+        logger.noFormat("{}{}{}", ConsoleStyleUtils.count(report.totalPaths(), "path"), ConsoleUtils.dotSeparator(),
+                ConsoleStyleUtils.count(report.totalOperations(), "operation"));
         renderScoreSection(report);
         renderDependencyTree(report.producerConsumerChains());
         renderOrphanParameters(report.orphanPathParameters());
@@ -330,10 +333,11 @@ public class AnalyzeCommand implements Runnable, CommandLine.IExitCodeGenerator 
 
     private void renderScoreSection(BlueprintReport report) {
         ScoreBreakdown s = report.scoreBreakdown();
-        String gauge = ConsoleUtils.scoreBar(report.fuzzabilityScore(), 100, 8);
-        String scoreText = colorizeScore(report.fuzzabilityScore(), report.fuzzabilityScore() + "/100");
+        int score = report.fuzzabilityScore();
+        Ansi.Color color = ConsoleUtils.scoreColor(score, MAX_SCORE);
         logger.noFormat("");
-        logger.noFormat("{}  {}  {} {}", gauge, scoreText, AnsiUtils.dim("Grade"), AnsiUtils.bold(report.grade()));
+        logger.noFormat("  {}  {}{}  {}", AnsiUtils.badge(report.grade(), color),
+                AnsiUtils.boldColor(score, color), AnsiUtils.dim("/" + MAX_SCORE), ConsoleUtils.scoreBar(score, MAX_SCORE, TOTAL_GAUGE_CELLS));
         renderBreakdownRow("Resource correlation", s.correlationScore(), 30);
         renderBreakdownRow("Schema constraints", s.constraintScore(), 25);
         renderBreakdownRow("Examples & defaults", s.exampleScore(), 15);
@@ -342,14 +346,8 @@ public class AnalyzeCommand implements Runnable, CommandLine.IExitCodeGenerator 
     }
 
     private void renderBreakdownRow(String label, int score, int max) {
-        logger.noFormat("  {}  {}{}", AnsiUtils.dim("%-22s".formatted(label)), "%2d".formatted(score), AnsiUtils.dim("/" + max));
-    }
-
-    private static String colorizeScore(int score, String text) {
-        if (score >= 70) {
-            return AnsiUtils.boldGreen(text);
-        }
-        return score >= 55 ? AnsiUtils.boldColor(text, Ansi.Color.YELLOW) : AnsiUtils.boldRed(text);
+        logger.noFormat("  {}  {}  {}{}", AnsiUtils.dim("%-22s".formatted(label)), ConsoleUtils.scoreBar(score, max, ROW_GAUGE_CELLS),
+                ConsoleStyleUtils.padVisibleLeft(AnsiUtils.bold(String.valueOf(score)), 2), AnsiUtils.dim("/" + max));
     }
 
     private void renderDependencyTree(List<ProducerConsumerChain> chains) {
@@ -357,13 +355,13 @@ public class AnalyzeCommand implements Runnable, CommandLine.IExitCodeGenerator 
             return;
         }
         logger.noFormat("");
-        logger.noFormat(AnsiUtils.bold("Dependency tree"));
+        logger.noFormat(ConsoleStyleUtils.sectionTitle("Dependency tree"));
         for (ProducerConsumerChain chain : chains) {
             logger.noFormat("  {}", formatProducerLabel(chain.producer()));
             List<String> consumers = chain.consumers();
             for (int i = 0; i < consumers.size(); i++) {
                 String branch = AnsiUtils.dim(i == consumers.size() - 1 ? "└── " : "├── ");
-                logger.noFormat("    {}{}", branch, consumers.get(i));
+                logger.noFormat("    {}{}", branch, ConsoleStyleUtils.operation(consumers.get(i)));
             }
         }
     }
@@ -371,9 +369,9 @@ public class AnalyzeCommand implements Runnable, CommandLine.IExitCodeGenerator 
     private static String formatProducerLabel(String producer) {
         int producesIdx = producer.indexOf("  (produces ");
         if (producesIdx < 0) {
-            return AnsiUtils.bold(producer);
+            return ConsoleStyleUtils.operation(producer);
         }
-        return AnsiUtils.bold(producer.substring(0, producesIdx)) + " " + AnsiUtils.dim(producer.substring(producesIdx + 2));
+        return ConsoleStyleUtils.operation(producer.substring(0, producesIdx)) + " " + AnsiUtils.dim(producer.substring(producesIdx + 2));
     }
 
     private void renderOrphanParameters(List<String> orphans) {
@@ -381,14 +379,22 @@ public class AnalyzeCommand implements Runnable, CommandLine.IExitCodeGenerator 
             return;
         }
         logger.noFormat("");
-        logger.noFormat(AnsiUtils.boldColor("Orphan path parameters", Ansi.Color.YELLOW) + " " + AnsiUtils.dim("(no POST/collection producer)"));
-        orphans.forEach(o -> logger.noFormat("  {} {}", AnsiUtils.yellow("⚠"), o));
+        logger.noFormat(ConsoleStyleUtils.sectionTitle("Orphan path parameters", "(no POST/collection producer)"));
+        orphans.forEach(o -> logger.noFormat("  {} {}", AnsiUtils.yellow("⚠"), formatOrphan(o)));
+    }
+
+    private static String formatOrphan(String orphan) {
+        int separator = orphan.indexOf(" in ");
+        if (separator < 0) {
+            return ConsoleStyleUtils.routesIn(orphan);
+        }
+        return ConsoleStyleUtils.pathTemplate(orphan.substring(0, separator)) + ConsoleStyleUtils.routesIn(orphan.substring(separator));
     }
 
     private void renderRecommendations(List<String> recommendations) {
         logger.noFormat("");
-        logger.noFormat(AnsiUtils.bold("Recommendations"));
-        recommendations.forEach(r -> logger.noFormat("  {} {}", AnsiUtils.dim("·"), r));
+        logger.noFormat(ConsoleStyleUtils.sectionTitle("Recommendations"));
+        recommendations.forEach(r -> logger.noFormat("  {} {}", AnsiUtils.dim("·"), ConsoleStyleUtils.commandHintsIn(ConsoleStyleUtils.routesIn(r))));
     }
 
     private void renderMermaidSection(BlueprintReport report) {
@@ -396,7 +402,7 @@ public class AnalyzeCommand implements Runnable, CommandLine.IExitCodeGenerator 
             return;
         }
         logger.noFormat("");
-        logger.noFormat(AnsiUtils.bold("Mermaid dependency graph"));
+        logger.noFormat(ConsoleStyleUtils.sectionTitle("Mermaid dependency graph"));
         logger.noFormat("```mermaid");
         logger.noFormat(report.mermaidDiagram());
         logger.noFormat("```");
@@ -408,7 +414,7 @@ public class AnalyzeCommand implements Runnable, CommandLine.IExitCodeGenerator 
         }
         String sep = ConsoleUtils.dotSeparator();
         logger.noFormat("");
-        logger.noFormat("{}{}{}", AnsiUtils.bold("Spec diff"), sep, AnsiUtils.dim("vs " + specDiff.base()));
+        logger.noFormat(ConsoleStyleUtils.sectionTitle("Spec diff", "vs " + specDiff.base()));
         logger.noFormat("  {} changed  {} added{}{} modified{}{} removed",
                 AnsiUtils.bold(String.valueOf(specDiff.changedOperations())),
                 specDiff.added().size(), sep, specDiff.modified().size(), sep, specDiff.removed().size());
@@ -418,14 +424,16 @@ public class AnalyzeCommand implements Runnable, CommandLine.IExitCodeGenerator 
         renderDiffList("Seed-only", specDiff.seedOnlyProducers());
         if (!specDiff.breakingChanges().isEmpty()) {
             logger.noFormat("  {}", AnsiUtils.boldColor("⚠ " + ConsoleUtils.pluralize(specDiff.breakingChanges().size(), "breaking change"), Ansi.Color.YELLOW));
-            specDiff.breakingChanges().forEach(bc -> logger.noFormat("    {} {} {} {}  {}",
-                    AnsiUtils.yellow("·"), AnsiUtils.dim("[" + bc.category() + "]"), bc.method(), bc.path(), bc.description()));
+            specDiff.breakingChanges().forEach(bc -> logger.noFormat("    {} {} {}  {}",
+                    AnsiUtils.yellow("·"), AnsiUtils.dim("[" + bc.category() + "]"), ConsoleStyleUtils.operation("%s %s".formatted(bc.method(), bc.path())),
+                    bc.description()));
         }
     }
 
     private void renderDiffList(String label, List<String> items) {
         if (!items.isEmpty()) {
-            logger.noFormat("  {}  {}", AnsiUtils.dim("%-10s".formatted(label)), String.join(", ", items));
+            logger.noFormat("  {}  {}", AnsiUtils.dim("%-10s".formatted(label)),
+                    items.stream().map(ConsoleStyleUtils::operation).collect(Collectors.joining(AnsiUtils.dim(", "))));
         }
     }
 

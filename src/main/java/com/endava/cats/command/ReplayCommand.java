@@ -22,6 +22,7 @@ import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.report.har.HarArchiveBuilder;
 import com.endava.cats.report.har.HarModels.HarArchive;
 import com.endava.cats.util.AnsiUtils;
+import com.endava.cats.util.ConsoleStyleUtils;
 import com.endava.cats.util.CatsUtil;
 import com.endava.cats.util.ConsoleUtils;
 import com.endava.cats.util.JsonUtils;
@@ -36,7 +37,6 @@ import io.quarkus.runtime.annotations.RegisterForReflection;
 import jakarta.inject.Inject;
 import org.apache.commons.lang3.StringUtils;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
-import org.fusesource.jansi.Ansi;
 import picocli.CommandLine;
 
 import java.io.File;
@@ -304,7 +304,7 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
             executeStatefulProducersAndSubstitute(testCase, producers);
         }
         logger.start("{}  {} {}", AnsiUtils.bold(testCaseFileName),
-                AnsiUtils.dim(StringUtils.defaultIfBlank(testCase.getRequest().getHttpMethod(), "")),
+                ConsoleStyleUtils.httpMethod(StringUtils.defaultIfBlank(testCase.getRequest().getHttpMethod(), "")),
                 testCase.getRequest().effectiveUrl());
 
         CatsResponse response = invokeWithRecordedRedirectPolicy(testCase);
@@ -641,7 +641,7 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
     void showResponseCodesDifferences(CatsTestCase catsTestCase, CatsResponse response) {
         int oldCode = catsTestCase.getResponse() != null ? catsTestCase.getResponse().getResponseCode() : 0;
         int newCode = response != null ? response.getResponseCode() : 0;
-        logger.noFormat("  {} {} {}", colorizeCode(oldCode), AnsiUtils.dim("→"), colorizeCode(newCode));
+        logger.noFormat("  {} {} {}", ConsoleStyleUtils.statusCode(oldCode), AnsiUtils.dim("→"), ConsoleStyleUtils.statusCode(newCode));
         logRedirectSummary("Old", catsTestCase.getResponse());
         logRedirectSummary("New", response);
 
@@ -650,20 +650,6 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
                     catsTestCase.getResponse() != null ? catsTestCase.getResponse().getJsonBody() : "");
             logger.noFormat("  {}  {}", AnsiUtils.dim("New body"), response != null ? response.getJsonBody() : "");
         }
-    }
-
-    private static String colorizeCode(int code) {
-        String text = String.valueOf(code);
-        if (ResponseCodeFamily.is2xxCode(code)) {
-            return AnsiUtils.green(text);
-        }
-        if (ResponseCodeFamily.is3xxCode(code)) {
-            return AnsiUtils.color(text, Ansi.Color.CYAN);
-        }
-        if (ResponseCodeFamily.is4xxCode(code)) {
-            return AnsiUtils.boldColor(text, Ansi.Color.YELLOW);
-        }
-        return AnsiUtils.boldRed(text);
     }
 
     private void logRedirectSummary(String label, CatsResponse response) {
@@ -952,8 +938,7 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
         String regressed = stats.regressed > 0 ? AnsiUtils.boldRed("✖ " + stats.regressed + " regressed") : AnsiUtils.dim("✖ 0 regressed");
 
         logger.noFormat("");
-        logger.noFormat("{}{}{}", AnsiUtils.bold("Replay summary"), sep,
-                AnsiUtils.dim(totalReplayed + (totalReplayed == 1 ? " test" : " tests")));
+        logger.noFormat(ConsoleStyleUtils.sectionTitle("Replay summary", ConsoleUtils.pluralize(totalReplayed, "test")));
         logger.noFormat(AnsiUtils.dim("Initial report: %s · %s".formatted(
                 ConsoleUtils.pluralize(stats.initialErrors, "error"),
                 ConsoleUtils.pluralize(stats.initialWarnings, "warning"))));

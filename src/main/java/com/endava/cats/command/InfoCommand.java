@@ -2,6 +2,8 @@ package com.endava.cats.command;
 
 import com.endava.cats.command.model.ConfigOptions;
 import com.endava.cats.util.AnsiUtils;
+import com.endava.cats.util.TerminalHyperlinkPolicy;
+import com.endava.cats.util.ConsoleStyleUtils;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.ConsoleUtils;
 import com.endava.cats.util.VersionProvider;
@@ -11,6 +13,7 @@ import io.quarkus.arc.Unremovable;
 import io.quarkus.bootstrap.graal.ImageInfo;
 import lombok.Getter;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
+import org.fusesource.jansi.Ansi;
 import picocli.CommandLine;
 
 /**
@@ -79,7 +82,7 @@ public class InfoCommand implements Runnable {
     void displayText(CatsInfo catsInfo) {
         String sep = ConsoleUtils.dotSeparator();
         logger.noFormat("{} {}{}{}{}{}",
-                AnsiUtils.bold("CATS"), AnsiUtils.dim(catsInfo.version),
+                ConsoleStyleUtils.brand("CATS"), AnsiUtils.dim(catsInfo.version),
                 sep, AnsiUtils.dim(catsInfo.imageType),
                 sep, AnsiUtils.dim("built " + catsInfo.buildTime));
         logger.noFormat("  {}  {} {} {}",
@@ -91,6 +94,13 @@ public class InfoCommand implements Runnable {
         logger.noFormat("  {}  {}",
                 AnsiUtils.dim("%-10s".formatted("Shell")),
                 catsInfo.shell);
+        logger.noFormat("  {}  {}{}{}",
+                AnsiUtils.dim("%-10s".formatted("Styling")),
+                capability("colors", Ansi.isEnabled()), sep, capability("hyperlinks", Ansi.isEnabled() && TerminalHyperlinkPolicy.isSupported()));
+    }
+
+    private static String capability(String name, boolean enabled) {
+        return enabled ? AnsiUtils.green("✔") + " " + name : AnsiUtils.dim("✖ " + name);
     }
 
     /**

@@ -9,12 +9,14 @@ import com.endava.cats.openapi.diff.SpecDiffModels.OperationKey;
 import com.endava.cats.openapi.diff.SpecDiffModels.SpecDiffResult;
 import com.endava.cats.openapi.diff.SpecDiffModels.SpecDiffSummary;
 import com.endava.cats.util.AnsiUtils;
+import com.endava.cats.util.ConsoleStyleUtils;
 import com.endava.cats.util.ConsoleUtils;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.PathItem;
 
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.stream.Collectors;
 import java.util.Set;
 
 /**
@@ -100,16 +102,16 @@ record SpecDiffScope(
                 summary.removed().size(), sep,
                 summary.seedOnlyProducers().size());
         if (!summary.added().isEmpty()) {
-            logger.info("  {}  {}", AnsiUtils.dim("Added"), String.join(", ", summary.added()));
+            logger.info("  {}  {}", AnsiUtils.dim("Added"), joinOperations(summary.added()));
         }
         if (!summary.modified().isEmpty()) {
-            logger.info("  {}  {}", AnsiUtils.dim("Modified"), String.join(", ", summary.modified()));
+            logger.info("  {}  {}", AnsiUtils.dim("Modified"), joinOperations(summary.modified()));
         }
         if (!summary.removed().isEmpty()) {
-            logger.warning("  {}  {}", AnsiUtils.dim("Removed"), String.join(", ", summary.removed()));
+            logger.warning("  {}  {}", AnsiUtils.dim("Removed"), joinOperations(summary.removed()));
         }
         if (!summary.seedOnlyProducers().isEmpty()) {
-            logger.info("  {}  {}", AnsiUtils.dim("Seed-only"), String.join(", ", summary.seedOnlyProducers()));
+            logger.info("  {}  {}", AnsiUtils.dim("Seed-only"), joinOperations(summary.seedOnlyProducers()));
         }
         logBreakingChanges(logger, summary.breakingChanges());
     }
@@ -120,7 +122,12 @@ record SpecDiffScope(
         }
         logger.warning("Detected {} potential breaking contract {}:",
                 breakingChanges.size(), breakingChanges.size() == 1 ? "change" : "changes");
-        breakingChanges.forEach(bc -> logger.warning("  {} {} {}  {}",
-                AnsiUtils.dim("[" + bc.category() + "]"), bc.method(), bc.path(), bc.description()));
+        breakingChanges.forEach(bc -> logger.warning("  {} {}  {}",
+                AnsiUtils.dim("[" + bc.category() + "]"), ConsoleStyleUtils.operation("%s %s".formatted(bc.method(), bc.path())),
+                bc.description()));
+    }
+
+    private static String joinOperations(List<String> operations) {
+        return operations.stream().map(ConsoleStyleUtils::operation).collect(Collectors.joining(AnsiUtils.dim(", ")));
     }
 }

@@ -628,7 +628,7 @@ class ReplayCommandTest {
         Assertions.assertThat(replayCommand.getExitCode()).isEqualTo(CommandLine.ExitCode.OK);
 
         Mockito.verify(serviceCaller, Mockito.times(3)).callService(Mockito.any(), Mockito.anySet());
-        Mockito.verify(replayLog).noFormat(Mockito.eq("{}{}{}"), Mockito.contains("Replay summary"), Mockito.any(), Mockito.contains("3 tests"));
+        Mockito.verify(replayLog).noFormat(Mockito.<String>argThat(msg -> msg.contains("Replay summary") && msg.contains("3 tests")));
         Mockito.verify(replayLog).noFormat(Mockito.argThat(msg -> msg.contains("1 improved") && msg.contains("1 unchanged") && msg.contains("1 regressed")));
     }
 

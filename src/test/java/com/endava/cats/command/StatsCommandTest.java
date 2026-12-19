@@ -82,7 +82,7 @@ class StatsCommandTest {
                 "--detailed", "--skip", skipped + ",TITLE,VERSION,OPENAPI_VERSION");
 
         Assertions.assertThat(exitCode).isEqualTo(CatsExitCode.OK);
-        Mockito.verify(logger).noFormat(Mockito.matches("[0-9,]+ " + visibleCount + "s?"));
+        Mockito.verify(logger).noFormat(Mockito.<String>argThat(line -> ConsoleUtils.stripAnsi(line).matches("[0-9,]+ " + visibleCount + "s?")));
         Mockito.verify(logger, Mockito.atLeastOnce()).noFormat(Mockito.eq("  {}  {}  {}"), Mockito.contains("schemas"),
                 Mockito.anyString(), Mockito.anyString());
     }

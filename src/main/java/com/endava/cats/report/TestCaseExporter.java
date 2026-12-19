@@ -21,6 +21,7 @@ import com.endava.cats.model.TimeExecutionDetails;
 import com.endava.cats.pool.VolatileFieldRegistry;
 import com.endava.cats.util.AnsiUtils;
 import com.endava.cats.util.CatsRandom;
+import com.endava.cats.util.ConsoleStyleUtils;
 import com.endava.cats.util.ConsoleUtils;
 import com.github.mustachejava.DefaultMustacheFactory;
 import com.github.mustachejava.Mustache;
@@ -85,6 +86,8 @@ public abstract class TestCaseExporter {
     private static final Mustache TEST_CASE_MUSTACHE = mustacheFactory.compile("test-case.mustache");
     private static final int MAX_DISTINCT_PROBLEMS_PREVIEW = 3;
     private static final int MAX_PROBLEM_TITLE_PREVIEW = 68;
+    private static final int REASON_BAR_WIDTH = 14;
+    private static final int RESULT_BAR_WIDTH = 48;
     private final PrettyLogger logger = PrettyLoggerFactory.getLogger(TestCaseExporter.class);
 
     final ReportingArguments reportingArguments;
@@ -214,14 +217,14 @@ public abstract class TestCaseExporter {
         if (sortedReasons.isEmpty()) {
             return;
         }
-        int countWidth = ConsoleUtils.formatNumber(sortedReasons.getFirst().getValue()).length();
-        String redCross = AnsiUtils.red("✖");
+        long maxCount = sortedReasons.getFirst().getValue();
+        int countWidth = ConsoleUtils.formatNumber(maxCount).length();
         emptyConsoleLine();
-        logger.noFormat(AnsiUtils.bold("Errors by reason"));
+        logger.noFormat(ConsoleStyleUtils.sectionTitle("Errors by reason"));
         sortedReasons.forEach(entry -> logger.noFormat("  {}  {}  {}",
-                redCross,
-                AnsiUtils.dim(("%" + countWidth + "s").formatted(ConsoleUtils.formatNumber(entry.getValue()))),
-                entry.getKey()));
+                ConsoleStyleUtils.padVisibleLeft(AnsiUtils.bold(ConsoleUtils.formatNumber(entry.getValue())), countWidth),
+                ConsoleStyleUtils.countBar(entry.getValue(), maxCount, REASON_BAR_WIDTH, Ansi.Color.RED),
+                ConsoleStyleUtils.statusCodesIn(entry.getKey())));
     }
 
     /**
@@ -236,7 +239,7 @@ public abstract class TestCaseExporter {
 
             if (!executionDetails.isEmpty() && !reportingArguments.isConsoleOutputSuppressed()) {
                 emptyConsoleLine();
-                logger.noFormat(AnsiUtils.bold("Execution time details"));
+                logger.noFormat(ConsoleStyleUtils.sectionTitle("Execution time details"));
             }
             List<TimeExecutionDetails> allDetails = new ArrayList<>();
             executionDetails.forEach((key, value) ->
@@ -290,7 +293,7 @@ public abstract class TestCaseExporter {
             String avg = NumberFormat.getInstance().format(timeExecutionDetails.getAverage()) + "ms";
             String sep = ConsoleUtils.dotSeparator();
             logger.noFormat("  {}  {} {}{}{} {}{}{} {}",
-                    AnsiUtils.bold(timeExecutionDetails.getPath()),
+                    ConsoleStyleUtils.operation(timeExecutionDetails.getPath()),
                     AnsiUtils.dim("avg"), avg, sep,
                     AnsiUtils.dim("best"), AnsiUtils.green(timeExecutionDetails.getBestCase().executionTimeString()), sep,
                     AnsiUtils.dim("worst"), AnsiUtils.red(timeExecutionDetails.getWorstCase().executionTimeString()));
@@ -338,6 +341,7 @@ public abstract class TestCaseExporter {
                 formatCompletionHeader(executionSummary, duration), sep,
                 ConsoleUtils.pluralize(executionSummary.reportedResults(), "test"), sep,
                 ConsoleUtils.pluralize(executionSummary.requestsAttempted(), "request")));
+        printResultBar(executionSummary);
         logger.noFormat(formatFinalResultCounts(executionSummary));
         printDistinctProblemsSummary(problems);
         if (executionSummary.skippedFromReporting() > 0) {
@@ -352,9 +356,23 @@ public abstract class TestCaseExporter {
             logger.noFormat(AnsiUtils.yellow(executionSummary.rateLimitedOperationsHint()));
         }
 
+        emptyConsoleLine();
         logger.noFormat(formatQualityGateStatus(executionSummary)
-                + " " + AnsiUtils.dim("[" + executionSummary.qualityGateDescription() + "]"));
-        logger.noFormat(AnsiUtils.dim("Report: ") + reportingPath.toUri() + getSummaryReportTitle());
+                + AnsiUtils.dim(" · " + executionSummary.qualityGateDescription()));
+        logger.noFormat(AnsiUtils.dim("Report") + "  " + formatReportLink());
+    }
+
+    private void printResultBar(ExecutionSummary summary) {
+        if (!Ansi.isEnabled() || summary.errors() + summary.warnings() + summary.success() == 0) {
+            return;
+        }
+        int width = Math.min(RESULT_BAR_WIDTH, Math.max(ConsoleUtils.getTerminalWidth() - 2, 3));
+        logger.noFormat(ConsoleStyleUtils.resultBar(width, summary.errors(), summary.warnings(), summary.success()));
+    }
+
+    private String formatReportLink() {
+        String reportUri = reportingPath.toUri() + getSummaryReportTitle();
+        return ConsoleStyleUtils.hyperlink(reportUri, AnsiUtils.cyan(reportingPath.resolve(getSummaryReportTitle()).toString()) + " " + AnsiUtils.dim("↗"));
     }
 
     private static String formatCompletionHeader(ExecutionSummary executionSummary, String duration) {
@@ -373,11 +391,11 @@ public abstract class TestCaseExporter {
             String reason = executionSummary.outcome().status() == RunOutcome.Status.CANCELLED
                     ? "run cancelled"
                     : "run failed";
-            return AnsiUtils.boldYellow("⚠ Quality gate NOT EVALUATED (%s)".formatted(reason));
+            return AnsiUtils.badge("NOT EVALUATED", Ansi.Color.YELLOW) + "  " + AnsiUtils.bold("Quality gate") + " " + AnsiUtils.yellow("(" + reason + ")");
         }
         return executionSummary.qualityGatePassed()
-                ? AnsiUtils.boldGreen("✔ Quality gate PASSED")
-                : AnsiUtils.boldRed("✖ Quality gate FAILED");
+                ? AnsiUtils.badge("PASS", Ansi.Color.GREEN) + "  " + AnsiUtils.bold("Quality gate passed")
+                : AnsiUtils.badge("FAIL", Ansi.Color.RED) + "  " + AnsiUtils.bold("Quality gate failed");
     }
 
     private static String formatFinalResultCounts(ExecutionSummary summary) {
@@ -427,9 +445,9 @@ public abstract class TestCaseExporter {
                 .max().orElse(1);
         for (Problem problem : preview) {
             String mark = problem.isError() ? AnsiUtils.red("✖") : AnsiUtils.yellow("⚠");
-            String testsCol = AnsiUtils.dim(("%" + countWidth + "s").formatted(ConsoleUtils.formatNumber(problem.testCount())));
+            String testsCol = ConsoleStyleUtils.padVisibleLeft(AnsiUtils.bold(ConsoleUtils.formatNumber(problem.testCount())), countWidth);
             String rawTitle = Objects.toString(problem.title(), "").replaceAll("\\s+", " ").strip();
-            String title = StringUtils.abbreviate(rawTitle, MAX_PROBLEM_TITLE_PREVIEW);
+            String title = ConsoleStyleUtils.statusCodesIn(StringUtils.abbreviate(rawTitle, MAX_PROBLEM_TITLE_PREVIEW));
             String opsSuffix = formatProblemScopeSuffix(problem);
             logger.noFormat("  {}  {}  {}{}", mark, testsCol, title, opsSuffix);
         }
@@ -446,7 +464,7 @@ public abstract class TestCaseExporter {
         }
         if (occurrences.size() == 1) {
             String op = occurrences.getFirst().operation();
-            return StringUtils.isBlank(op) ? "" : "  " + AnsiUtils.dim(op);
+            return StringUtils.isBlank(op) ? "" : "  " + ConsoleStyleUtils.operation(op);
         }
         return "  " + AnsiUtils.dim("(%d ops)".formatted(occurrences.size()));
     }
@@ -711,10 +729,12 @@ public abstract class TestCaseExporter {
         }
         int countWidth = ConsoleUtils.formatNumber(topFuzzers.getFirst().getValue()).length();
         emptyConsoleLine();
-        logger.noFormat(AnsiUtils.bold("Top 5 fuzzers with most errors"));
+        long maxCount = topFuzzers.getFirst().getValue();
+        logger.noFormat(ConsoleStyleUtils.sectionTitle("Top 5 fuzzers with most errors"));
         for (Map.Entry<String, Long> fuzzer : topFuzzers) {
-            logger.noFormat("  {}  {}  {}", AnsiUtils.dim("·"),
-                    AnsiUtils.dim(("%" + countWidth + "s").formatted(ConsoleUtils.formatNumber(fuzzer.getValue()))),
+            logger.noFormat("  {}  {}  {}",
+                    ConsoleStyleUtils.padVisibleLeft(AnsiUtils.bold(ConsoleUtils.formatNumber(fuzzer.getValue())), countWidth),
+                    ConsoleStyleUtils.countBar(fuzzer.getValue(), maxCount, REASON_BAR_WIDTH, Ansi.Color.RED),
                     fuzzer.getKey());
         }
     }

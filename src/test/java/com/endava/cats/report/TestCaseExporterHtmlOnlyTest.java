@@ -494,10 +494,10 @@ class TestCaseExporterHtmlOnlyTest {
         exporter.writeErrorsByReason(errorSummaries);
 
         Assertions.assertThat(lines).containsSubsequence(
-                "Errors by reason",
-                "  ✖  1,200  Unexpected behaviour 503",
-                "  ✖     15  Server error",
-                "  ✖      1  Read timeout");
+                "▌Errors by reason",
+                "  1,200  ━━━━━━━━━━━━━━  Unexpected behaviour 503",
+                "     15  ━               Server error",
+                "      1  ━               Read timeout");
 
         lines.clear();
         ExecutionSummary execSummary = new ExecutionSummary(74_856, 56_061, 0, 641, 55_420, 18_801, 0, 0,
@@ -550,9 +550,9 @@ class TestCaseExporterHtmlOnlyTest {
         Assertions.assertThat(lines)
                 .anyMatch(line -> line.startsWith("Cancelled after ") && line.contains("1 test reported · 1 request sent"))
                 .contains("✖ 0 errors  ·  ⚠ 0 warnings  ·  ✔ 1 passed")
-                .contains("⚠ Quality gate NOT EVALUATED (run cancelled) [Default: fail on any error]")
-                .noneMatch(line -> line.contains("Quality gate FAILED"))
-                .noneMatch(line -> line.contains("Quality gate PASSED"));
+                .contains(" NOT EVALUATED   Quality gate (run cancelled) · Default: fail on any error")
+                .noneMatch(line -> line.contains("Quality gate failed"))
+                .noneMatch(line -> line.contains("Quality gate passed"));
 
         String html = Files.readString(reportDirectory.resolve("index.html"));
         Assertions.assertThat(html)
@@ -570,7 +570,7 @@ class TestCaseExporterHtmlOnlyTest {
 
         Assertions.assertThat(lines)
                 .anyMatch(line -> line.startsWith("Failed after "))
-                .contains("⚠ Quality gate NOT EVALUATED (run failed) [Default: fail on any error]");
+                .contains(" NOT EVALUATED   Quality gate (run failed) · Default: fail on any error");
     }
 
     @Test

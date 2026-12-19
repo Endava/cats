@@ -13,6 +13,7 @@ import com.endava.cats.openapi.stats.StatsSchemaUsage;
 import com.endava.cats.openapi.stats.StatsSection;
 import com.endava.cats.openapi.stats.StatsSource;
 import com.endava.cats.util.AnsiUtils;
+import com.endava.cats.util.ConsoleStyleUtils;
 import com.endava.cats.util.ConsoleUtils;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.OpenApiUtils;
@@ -39,6 +40,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.UnaryOperator;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -68,6 +71,8 @@ import java.util.stream.Stream;
 @Unremovable
 public class StatsCommand implements Runnable, CommandLine.IExitCodeGenerator {
     private static final int PREVIEW_ITEMS = 5;
+    private static final int SUMMARY_LINE_WIDTH = 84;
+    private static final Pattern ATTENTION_FACT = Pattern.compile("\\b(without|missing|duplicate|no|unspecified|undeclared|unused|inconsistent|orphan|deprecated)\\b");
     private static final int PREVIEW_TEXT_WIDTH = 160;
 
     private final PrettyLogger logger = PrettyLoggerFactory.getConsoleLogger();
@@ -320,7 +325,7 @@ public class StatsCommand implements Runnable, CommandLine.IExitCodeGenerator {
 
     private void renderComponents(Stats stats) {
         logger.noFormat("");
-        logger.noFormat(AnsiUtils.bold("Components"));
+        logger.noFormat(ConsoleStyleUtils.sectionTitle("Components"));
         renderComponentSection("requestBodies", stats.requestBodies);
         renderComponentSection("responses", stats.responses);
         renderComponentSection("parameters", stats.parameters);
@@ -411,7 +416,7 @@ public class StatsCommand implements Runnable, CommandLine.IExitCodeGenerator {
         String separator = ConsoleUtils.dotSeparator();
         var line = new StringBuilder();
         for (String fact : facts) {
-            if (!line.isEmpty() && line.length() + fact.length() + separator.length() > 84) {
+            if (!line.isEmpty() && ConsoleUtils.visibleLength(line + separator + fact) > SUMMARY_LINE_WIDTH) {
                 logger.noFormat("  {}  {}", heading, line.toString());
                 heading = " ".repeat(24);
                 line.setLength(0);
@@ -423,7 +428,15 @@ public class StatsCommand implements Runnable, CommandLine.IExitCodeGenerator {
 
     private String summaryFact(Map.Entry<String, ?> entry) {
         String key = humanize(entry.getKey());
-        return entry.getValue() instanceof Number ? key + " " + entry.getValue() : formatDetailValue(entry.getValue(), false);
+        if (entry.getValue() instanceof Number number) {
+            return AnsiUtils.dim(key) + " " + styleFactValue(key, number);
+        }
+        return formatDetailValue(entry.getValue(), false);
+    }
+
+    private static String styleFactValue(String key, Number value) {
+        boolean attention = value.longValue() > 0 && ATTENTION_FACT.matcher(key).find();
+        return attention ? AnsiUtils.boldYellow(String.valueOf(value)) : AnsiUtils.bold(String.valueOf(value));
     }
 
     private void renderEvidence(String key, Object value) {
@@ -444,11 +457,11 @@ public class StatsCommand implements Runnable, CommandLine.IExitCodeGenerator {
         boolean showPaths = !skip.contains(Details.PATHS);
         boolean showOps = !skip.contains(Details.OPERATIONS);
         if (showPaths && showOps) {
-            logger.noFormat("{}{}{}", ConsoleUtils.pluralize(stats.pathSize, "path"), sep, ConsoleUtils.pluralize(stats.operationSize, "operation"));
+            logger.noFormat("{}{}{}", ConsoleStyleUtils.count(stats.pathSize, "path"), sep, ConsoleStyleUtils.count(stats.operationSize, "operation"));
         } else if (showPaths) {
-            logger.noFormat(ConsoleUtils.pluralize(stats.pathSize, "path"));
+            logger.noFormat(ConsoleStyleUtils.count(stats.pathSize, "path"));
         } else if (showOps) {
-            logger.noFormat(ConsoleUtils.pluralize(stats.operationSize, "operation"));
+            logger.noFormat(ConsoleStyleUtils.count(stats.operationSize, "operation"));
         }
     }
 
@@ -457,8 +470,23 @@ public class StatsCommand implements Runnable, CommandLine.IExitCodeGenerator {
             return;
         }
         String label = AnsiUtils.dim("%-22s".formatted(details.label));
-        String formatted = formatDetailValue(value, details.showCount);
+        String formatted = switch (details) {
+            case HTTP_METHODS -> styleItems(value, ConsoleStyleUtils::httpMethod);
+            case RESPONSE_CODES -> styleItems(value, ConsoleStyleUtils::statusCode);
+            default -> formatDetailValue(value, details.showCount);
+        };
         logger.noFormat("  {}  {}", label, formatted);
+    }
+
+    private String styleItems(Object value, UnaryOperator<String> style) {
+        if (!(value instanceof Collection<?> items) || items.isEmpty()) {
+            return formatDetailValue(value, false);
+        }
+        int limit = fullDetails() ? items.size() : PREVIEW_ITEMS;
+        String styled = items.stream().limit(limit)
+                .map(item -> style.apply(consoleText(String.valueOf(item))))
+                .collect(Collectors.joining(AnsiUtils.dim(", ")));
+        return items.size() > limit ? styled + " " + AnsiUtils.dim(omittedItems(items.size() - limit)) : styled;
     }
 
     private String formatDetailValue(Object value, boolean showCount) {
@@ -502,7 +530,7 @@ public class StatsCommand implements Runnable, CommandLine.IExitCodeGenerator {
         String label = AnsiUtils.dim("%-16s".formatted(textToPrint));
         String count = componentsSection.isEmpty()
                 ? AnsiUtils.dim("0")
-                : String.valueOf(componentsSection.size());
+                : AnsiUtils.bold(String.valueOf(componentsSection.size()));
         if (fullDetails() && !componentsSection.isEmpty()) {
             String names = displayValues(componentsSection.stream());
             logger.noFormat("  {}  {}  {}", label, count, AnsiUtils.dim(names));

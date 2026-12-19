@@ -12,6 +12,7 @@ import com.endava.cats.http.ResponseCodeFamily;
 import com.endava.cats.tui.event.CatsExecutionEvent;
 import com.endava.cats.tui.model.TestResultSnapshot;
 import com.endava.cats.util.AnsiUtils;
+import com.endava.cats.util.ConsoleStyleUtils;
 import com.endava.cats.util.ConsoleUtils;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.VersionProvider;
@@ -277,7 +278,7 @@ public class SmokeCommand implements Runnable, CommandLine.IExitCodeGenerator {
             return;
         }
         logger.noFormat("");
-        logger.noFormat(AnsiUtils.bold("Smoke check"));
+        logger.noFormat(ConsoleStyleUtils.sectionTitle("Smoke check"));
         if (!report.operations().isEmpty()) {
             logger.noFormat(AnsiUtils.dim("%-7s  %-44s  %-6s  %7s  %s".formatted("METHOD", "PATH", "STATUS", "LATENCY", "DIAGNOSIS")));
             logger.noFormat(ConsoleUtils.hairline(Math.min(ConsoleUtils.getTerminalWidth(), 92)));
@@ -287,18 +288,20 @@ public class SmokeCommand implements Runnable, CommandLine.IExitCodeGenerator {
         logger.noFormat(formatSummaryLine(report));
         logger.noFormat(formatVerdict(report.verdict()));
         if (report.redirects3xx() > 0) {
-            logger.noFormat(AnsiUtils.dim("Note: CATS does not follow redirects by default; inspect 3XX Location targets or pass --followRedirects."));
+            logger.noFormat(ConsoleStyleUtils.commandHintsIn("Note: CATS does not follow redirects by default; inspect 3XX Location targets or pass --followRedirects.", AnsiUtils::dim));
         }
         if (!report.unresolvedParameters().isEmpty()) {
             logger.noFormat("");
-            logger.noFormat(AnsiUtils.bold("Unresolved operations") + " " + AnsiUtils.dim("(consider --urlParams or cats init)"));
-            report.unresolvedParameters().forEach(line -> logger.noFormat("  {} {}", AnsiUtils.dim("·"), line));
+            logger.noFormat(ConsoleStyleUtils.sectionTitle("Unresolved operations") + " "
+                    + ConsoleStyleUtils.commandHintsIn("(consider --urlParams or cats init)", AnsiUtils::dim));
+            report.unresolvedParameters().forEach(line -> logger.noFormat("  {} {}", AnsiUtils.dim("·"), ConsoleStyleUtils.routesIn(line)));
         }
     }
 
     private void renderProbeRow(OperationProbe probe) {
-        String methodAndPath = "%-7s  %-44s".formatted(probe.method(), truncate(probe.path(), 44));
-        String status = colorizeStatus(probe.statusCode(), "%-6d".formatted(probe.statusCode()));
+        String methodAndPath = ConsoleStyleUtils.httpMethod(probe.method(), 7) + "  "
+                + ConsoleStyleUtils.padVisible(ConsoleStyleUtils.pathTemplate(truncate(probe.path(), 44)), 44);
+        String status = ConsoleStyleUtils.padVisible(ConsoleStyleUtils.statusCode(probe.statusCode()), 6);
         String latency = AnsiUtils.dim("%7s".formatted(probe.responseTimeMs() + "ms"));
         String diagnosis = colorizeStatus(probe.statusCode(), probe.diagnosis());
         logger.noFormat("{}  {}  {}  {}", methodAndPath, status, latency, diagnosis);
@@ -345,12 +348,13 @@ public class SmokeCommand implements Runnable, CommandLine.IExitCodeGenerator {
     }
 
     private static String formatVerdict(String verdict) {
-        return switch (verdict) {
-            case "READY" -> AnsiUtils.boldGreen("✔ " + verdict);
+        Ansi.Color color = switch (verdict) {
+            case "READY" -> Ansi.Color.GREEN;
             case "SERVER_CRASHES_DETECTED", "UNREACHABLE_SERVER",
-                 "AUTH_FAILURE_ALL_ENDPOINTS", "REDIRECT_LOOPS_DETECTED" -> AnsiUtils.boldRed("✖ " + verdict);
-            default -> AnsiUtils.boldColor("⚠ " + verdict, Ansi.Color.YELLOW);
+                 "AUTH_FAILURE_ALL_ENDPOINTS", "REDIRECT_LOOPS_DETECTED" -> Ansi.Color.RED;
+            default -> Ansi.Color.YELLOW;
         };
+        return AnsiUtils.badge(verdict, color);
     }
 
     private static String truncate(String value, int maxLen) {

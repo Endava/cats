@@ -1,6 +1,5 @@
 package com.endava.cats.util;
 
-import lombok.Getter;
 import org.apache.commons.lang3.StringUtils;
 import org.fusesource.jansi.Ansi;
 import picocli.CommandLine;
@@ -8,6 +7,7 @@ import picocli.CommandLine;
 import java.util.Collection;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.function.IntSupplier;
 import java.util.regex.Pattern;
 
 /**
@@ -17,16 +17,23 @@ public abstract class ConsoleUtils {
     private static final String QUARKUS_PROXY_SUFFIX = "_Subclass";
     private static final String REGEX_TO_REMOVE_FROM_FUZZER_NAMES = "Fuzzer";
 
-    private static final Pattern ANSI_REMOVE_PATTERN = Pattern.compile("\u001B\\[[;\\d]*[A-Za-z]");
+    private static final Pattern ANSI_REMOVE_PATTERN = Pattern.compile("\u001B\\[[;\\d]*[A-Za-z]|\u001B]8;;[^\u001B\u0007]*(?:\u001B\\\\|\u0007)");
     public static final String SEPARATOR = "  ";
 
+    private static final int DEFAULT_TERMINAL_WIDTH = 80;
+
     /**
-     * Get the width of the terminal.
+     * The width of the terminal.
      * <p>
      * Size is cached, so it won't reach to width changes during run.
      */
-    @Getter
-    private static int terminalWidth = 80;
+    private static int terminalWidth = DEFAULT_TERMINAL_WIDTH;
+
+    /**
+     * Deferred terminal width detection registered for commands that do not detect eagerly; resolved at most once,
+     * on the first {@link #getTerminalWidth()} call, so commands that never need the width never pay the detection cost.
+     */
+    private static volatile IntSupplier pendingWidthSource;
 
     private ConsoleUtils() {
         //ntd
@@ -37,11 +44,47 @@ public abstract class ConsoleUtils {
      *
      * @param spec The command spec.
      */
-    public static void initTerminalWidth(CommandLine.Model.CommandSpec spec) {
+    public static synchronized void initTerminalWidth(CommandLine.Model.CommandSpec spec) {
+        pendingWidthSource = null;
+        terminalWidth = detectWidth(() -> spec.usageMessage().width());
+    }
+
+    /**
+     * Registers lazy terminal width detection: nothing is detected now; the width is detected once, the first time
+     * {@link #getTerminalWidth()} is called. An eager {@link #initTerminalWidth(CommandLine.Model.CommandSpec)} call
+     * discards the pending detection.
+     *
+     * @param spec The command spec.
+     */
+    public static synchronized void registerTerminalWidthSource(CommandLine.Model.CommandSpec spec) {
+        pendingWidthSource = () -> spec.usageMessage().width();
+    }
+
+    /**
+     * Get the width of the terminal, resolving a pending lazy detection on first use.
+     *
+     * @return the terminal width in columns
+     */
+    public static int getTerminalWidth() {
+        if (pendingWidthSource != null) {
+            resolvePendingWidth();
+        }
+        return terminalWidth;
+    }
+
+    private static synchronized void resolvePendingWidth() {
+        IntSupplier source = pendingWidthSource;
+        pendingWidthSource = null;
+        if (source != null) {
+            terminalWidth = detectWidth(source);
+        }
+    }
+
+    private static int detectWidth(IntSupplier source) {
         try {
-            terminalWidth = spec.usageMessage().width();
-        } catch (Exception _) {
-            terminalWidth = 80;
+            return source.getAsInt();
+        } catch (RuntimeException _) {
+            return DEFAULT_TERMINAL_WIDTH;
         }
     }
 
@@ -211,7 +254,7 @@ public abstract class ConsoleUtils {
     @SuppressWarnings("java:S106")
     public static void renderRow(String prefix, String path, char progressChar) {
         int visible = visibleLength(path);
-        int dots = Math.max(terminalWidth - visible - 2, 1);
+        int dots = Math.max(getTerminalWidth() - visible - 2, 1);
         int separatorIndex = path.lastIndexOf(SEPARATOR);
         String firstPart = path.substring(0, separatorIndex);
         String secondPart = path.substring(separatorIndex + 1);
@@ -229,7 +272,7 @@ public abstract class ConsoleUtils {
      * @return The adjusted number of columns.
      */
     public static int getConsoleColumns(int toSubtract) {
-        return terminalWidth - toSubtract;
+        return getTerminalWidth() - toSubtract;
     }
 
     /**
@@ -240,7 +283,7 @@ public abstract class ConsoleUtils {
     @SuppressWarnings("java:S106")
     public static void renderHeader(String header) {
         System.err.println();
-        int equalsNo = (terminalWidth - header.length()) / 2;
+        int equalsNo = (getTerminalWidth() - header.length()) / 2;
         System.err.println(AnsiUtils.bold("=".repeat(equalsNo) + header + "=".repeat(equalsNo)));
     }
 
@@ -355,8 +398,7 @@ public abstract class ConsoleUtils {
         }
         double ratio = Math.clamp((double) value / max, 0.0, 1.0);
         int filled = (int) Math.round(ratio * safeCells);
-        Ansi.Color color = ratio >= 0.70 ? Ansi.Color.GREEN
-                : ratio >= 0.55 ? Ansi.Color.YELLOW : Ansi.Color.RED;
+        Ansi.Color color = scoreColor(value, max);
         StringBuilder bar = new StringBuilder(safeCells * 8);
         if (filled > 0) {
             String heavy = "━".repeat(filled);
@@ -366,5 +408,20 @@ public abstract class ConsoleUtils {
             bar.append(AnsiUtils.dim("─".repeat(safeCells - filled)));
         }
         return bar.toString();
+    }
+
+    /**
+     * Returns the semantic color of a score ratio shared by every CATS gauge: green from 70%, yellow from 55%, red below.
+     *
+     * @param value the score
+     * @param max   the maximum score
+     * @return the score color
+     */
+    public static Ansi.Color scoreColor(long value, long max) {
+        double ratio = max <= 0 ? 0.0 : Math.clamp((double) value / max, 0.0, 1.0);
+        if (ratio >= 0.70) {
+            return Ansi.Color.GREEN;
+        }
+        return ratio >= 0.55 ? Ansi.Color.YELLOW : Ansi.Color.RED;
     }
 }

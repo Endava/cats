@@ -128,25 +128,32 @@ public class ValidateCommand implements Runnable, CommandLine.IExitCodeGenerator
 
     void displayText(ValidContractEntry validContractEntry) {
         String sep = ConsoleUtils.dotSeparator();
+        String specName = specificationName(validContractEntry.version());
         String status = validContractEntry.valid()
-                ? AnsiUtils.boldGreen("✔ Valid OpenAPI contract")
-                : AnsiUtils.boldRed("✖ Invalid OpenAPI contract");
-        String contractSuffix = contract != null ? sep + AnsiUtils.dim(contract) : "";
-        String issuesSuffix = formatIssueHint(validContractEntry, sep);
-        logger.noFormat("{}{}{}{}{}", status, sep, AnsiUtils.dim(validContractEntry.version()), contractSuffix, issuesSuffix);
+                ? AnsiUtils.boldGreen("✔") + " " + AnsiUtils.bold("Valid " + specName + " contract")
+                : AnsiUtils.boldRed("✖") + " " + AnsiUtils.bold("Invalid " + specName + " contract");
+        String contractSuffix = contract != null ? "  " + AnsiUtils.dim(contract) : "";
+        logger.noFormat("{}{}{}{}", status, contractSuffix, sep, formatIssueHint(validContractEntry));
         if (detailed) {
             displayReasonLine(validContractEntry);
         }
     }
 
-    private String formatIssueHint(ValidContractEntry entry, String sep) {
+    private static String specificationName(String version) {
+        return switch (String.valueOf(version)) {
+            case "V20" -> "Swagger 2.0";
+            case "V30" -> "OpenAPI 3.0";
+            case "V31" -> "OpenAPI 3.1";
+            default -> "OpenAPI";
+        };
+    }
+
+    private String formatIssueHint(ValidContractEntry entry) {
         if (entry.valid()) {
-            return "";
+            return AnsiUtils.dim("0 issues");
         }
-        int count = entry.reasons().size();
-        String unit = count == 1 ? "issue" : "issues";
-        String detail = detailed ? "%d %s".formatted(count, unit) : "%d %s (use --detailed)".formatted(count, unit);
-        return sep + AnsiUtils.dim(detail);
+        String issues = AnsiUtils.boldRed(ConsoleUtils.pluralize(entry.reasons().size(), "issue"));
+        return detailed ? issues : issues + " " + AnsiUtils.dim("(use ") + AnsiUtils.cyan("--detailed") + AnsiUtils.dim(")");
     }
 
     void displayReasonLine(ValidContractEntry validContractEntry) {

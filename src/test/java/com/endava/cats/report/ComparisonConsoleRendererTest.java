@@ -56,7 +56,7 @@ class ComparisonConsoleRendererTest {
         CapturingLogger verboseLogger = new CapturingLogger();
         ComparisonConsoleRenderer.render(verboseLogger, comparison, null, true);
         Assertions.assertThat(verboseLogger.plainLines())
-                .contains("Unchanged · test counts changed (2 total) (1)")
+                .contains("▌Unchanged · test counts changed (2 total) (1)")
                 .contains("    baseline 2 tests · target 4 tests")
                 .doesNotContain("Use cats compare -v for full per-occurrence details.");
     }
@@ -98,7 +98,7 @@ class ComparisonConsoleRendererTest {
         CapturingLogger summaryLogger = new CapturingLogger();
         BaselineComparisonEngine.renderToConsole(summaryLogger, comparison);
         Assertions.assertThat(summaryLogger.plainLines())
-                .contains("Not comparable (3 occurrences in 2 groups)")
+                .contains("▌Not comparable (3 occurrences in 2 groups)")
                 .contains("    baseline not observed · target 3 tests · precondition not met (RemoveFields)")
                 .contains("    baseline 1 test · target not observed · scenario not run (RemoveFields)")
                 .contains("⚠ No new regressions among comparable occurrences; 3 occurrences could not be assessed.")
@@ -149,7 +149,7 @@ class ComparisonConsoleRendererTest {
                 .contains("Baseline  baseline  (profile: quick · 1,031 tests · 2 fuzzers · 3 errors · 0 warnings)")
                 .contains("Target    target  (profile: ci · 9,533 tests · 3 fuzzers · 284 errors · 263 warnings)")
                 .contains("Scope     ⚠ 1 fuzzer in common · 1 only in baseline · 2 only in target · profiles quick vs ci")
-                .contains("New (3 occurrences in 1 group)")
+                .contains("▌New (3 occurrences in 1 group)")
                 .contains("  ✖ [ERROR] POST /tokens [3 fields]  n1")
                 .contains("    baseline 0 tests · target 20 tests  (body.label, body.firstName, +1 more)")
                 .contains("  ... and 2 more groups (2 occurrences omitted)")
@@ -158,10 +158,10 @@ class ComparisonConsoleRendererTest {
         CapturingLogger verboseLogger = new CapturingLogger();
         ComparisonConsoleRenderer.render(verboseLogger, comparison, reports, true);
         Assertions.assertThat(verboseLogger.plainLines())
-                .contains("New (3)")
+                .contains("▌New (3)")
                 .contains("  ✖ [ERROR] POST /tokens [body.label]  n1")
                 .contains("  ✖ [ERROR] POST /tokens [body.lastName]  n1")
-                .contains("Not comparable (12)")
+                .contains("▌Not comparable (12)")
                 .noneMatch(line -> line.contains("omitted"))
                 .doesNotContain("Use cats compare -v for full per-occurrence details.");
     }
@@ -220,7 +220,7 @@ class ComparisonConsoleRendererTest {
 
         Assertions.assertThat(logger.plainLines())
                 .contains("0 new · 1 new variants · 0 fixed · 1 unchanged · 0 not comparable")
-                .contains("New variants of unchanged occurrences (1)")
+                .contains("▌New variants of unchanged occurrences (1)")
                 .contains("    PatternSyntaxException: Unclosed group")
                 .contains("New variants do not fail this comparison unless --failOnNewVariants is enabled.");
     }
@@ -239,7 +239,7 @@ class ComparisonConsoleRendererTest {
 
         Assertions.assertThat(logger.plainLines())
                 .contains("1 new · 1 escalated · 0 fixed · 0 unchanged · 0 not comparable")
-                .contains("Escalated from warning to error (1)")
+                .contains("▌Escalated from warning to error (1)")
                 .contains("✖ New regressions detected.");
         Assertions.assertThat(logger.rawLines().get(3))
                 .contains(AnsiUtils.boldColor("1 new", Ansi.Color.YELLOW))

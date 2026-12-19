@@ -350,6 +350,31 @@ class TestCaseListenerTest {
     }
 
     @Test
+    void shouldPrintNoColorHeartbeatOnItsOwnLineWithSharedCounterGlyphs() {
+        Mockito.when(reportingArguments.isColor()).thenReturn(false);
+        Mockito.when(reportingArguments.isSummaryInConsole()).thenReturn(true);
+        Mockito.when(executionStatisticsListener.getErrors()).thenReturn(3L);
+        Mockito.when(executionStatisticsListener.getWarns()).thenReturn(2L);
+        Mockito.when(executionStatisticsListener.getSuccess()).thenReturn(1L);
+        testCaseListener.testCounter.set(499);
+
+        PrintStream originalErr = System.err;
+        ByteArrayOutputStream captured = new ByteArrayOutputStream();
+        System.setErr(new PrintStream(captured));
+        try {
+            testCaseListener.createAndExecuteTest(logger, fuzzer, () -> {
+            }, FuzzingData.builder().build());
+        } finally {
+            System.setErr(originalErr);
+            testCaseListener.testCounter.set(0);
+        }
+
+        String output = ConsoleUtils.stripAnsi(captured.toString(StandardCharsets.UTF_8));
+        Assertions.assertThat(output).startsWith(System.lineSeparator()).contains("500 tests · ").contains("✖ 3  ⚠ 2  ✔ 1")
+                .doesNotContain("E 3");
+    }
+
+    @Test
     void givenAFunction_whenExecutingATestCase_thenTheCorrectContextIsCreatedAndTheTestCaseIsWrittenToFile() {
         testCaseListener.createAndExecuteTest(logger, fuzzer, () -> {
         }, FuzzingData.builder().build());
@@ -2193,8 +2218,8 @@ class TestCaseListenerTest {
         Mockito.when(reportingArguments.isSummaryInConsole()).thenReturn(true);
         Mockito.when(reportingArguments.isColor()).thenReturn(false);
         Mockito.when(reportingArguments.isPrintPerPathSummary()).thenReturn(true);
-        Mockito.when(executionStatisticsListener.resultAsStringPerPath("/a")).thenReturn("E 0, W 0, S 1");
-        Mockito.when(executionStatisticsListener.resultAsStringPerPath("/b")).thenReturn("E 0, W 0, S 2");
+        Mockito.when(executionStatisticsListener.getSuccessPerPath("/a")).thenReturn(1L);
+        Mockito.when(executionStatisticsListener.getSuccessPerPath("/b")).thenReturn(2L);
         ReflectionTestUtils.setField(catsGlobalContext, "catsConfiguration",
                 new CatsConfiguration("/a", "test", "test", List.of(), 1, 2, 2, 2));
         ReflectionTestUtils.setField(testCaseListener, "globalContext", catsGlobalContext);
@@ -2209,8 +2234,8 @@ class TestCaseListenerTest {
             testCaseListener.notifySummaryObservers("/a");
             testCaseListener.notifySummaryObservers("/b");
             Mockito.when(executionStatisticsListener.getSuccess()).thenReturn(5L);
-            Mockito.when(executionStatisticsListener.resultAsStringPerPath("/a")).thenReturn("E 1, W 2, S 5");
-            Mockito.when(executionStatisticsListener.resultAsStringPerPath("/b")).thenReturn("E 2, W 1, S 6");
+            stubPathCounts("/a", 1L, 2L, 5L);
+            stubPathCounts("/b", 2L, 1L, 6L);
             testCaseListener.notifySummaryWaveStarted(2, 2, "Full");
             testCaseListener.notifySummaryObservers("/a");
             testCaseListener.notifySummaryObservers("/b");
@@ -2223,9 +2248,17 @@ class TestCaseListenerTest {
         String output = ConsoleUtils.stripAnsi(captured.toString(StandardCharsets.UTF_8));
         Assertions.assertThat(output)
                 .contains("1/2 Seed")
-                .contains("2/2 Full")
-                .contains("E 1, W 2, S 5")
-                .contains("E 2, W 1, S 6");
+                .contains("2/2 Full");
+        Assertions.assertThat(output.lines().filter(line -> line.startsWith("  /a")).toList())
+                .singleElement().asString().contains("✖ 1").contains("⚠ 2").contains("✔ 5");
+        Assertions.assertThat(output.lines().filter(line -> line.startsWith("  /b")).toList())
+                .singleElement().asString().contains("✖ 2").contains("⚠ 1").contains("✔ 6");
+    }
+
+    private void stubPathCounts(String path, long errors, long warns, long success) {
+        Mockito.when(executionStatisticsListener.getErrorsPerPath(path)).thenReturn(errors);
+        Mockito.when(executionStatisticsListener.getWarnsPerPath(path)).thenReturn(warns);
+        Mockito.when(executionStatisticsListener.getSuccessPerPath(path)).thenReturn(success);
     }
 
     private CatsTestCaseSummary assertSchemaMismatch(Schema<?> schema, String generatedSample, String responseBody) {

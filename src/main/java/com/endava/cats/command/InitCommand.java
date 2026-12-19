@@ -3,6 +3,7 @@ package com.endava.cats.command;
 import com.endava.cats.command.model.ConfigOptions;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.util.AnsiUtils;
+import com.endava.cats.util.ConsoleStyleUtils;
 import com.endava.cats.util.ConsoleUtils;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.OpenApiUtils;
@@ -479,7 +480,7 @@ public class InitCommand implements Runnable, CommandLine.IExitCodeGenerator {
             renderKeyValue("Skipped", AnsiUtils.dim(formatFileSummary(result.skippedFiles(), true)));
         }
         logger.noFormat("");
-        logger.noFormat("{}  {}", AnsiUtils.dim("Next"), AnsiUtils.bold(result.suggestedCommand()));
+        logger.noFormat("{}  {} {}", AnsiUtils.dim("Next"), AnsiUtils.dim("$"), ConsoleStyleUtils.commandHintsIn(result.suggestedCommand()));
     }
 
     private void renderKeyValue(String label, String value) {

@@ -1697,7 +1697,8 @@ class CatsCommandTest {
         try {
             ReflectionTestUtils.setField(catsMain.reportingArguments, "verbose", new boolean[]{true, true, true});
             catsMain.printUnresolvedParameters();
-            Mockito.verify(output).noFormat(Mockito.eq("{}"), Mockito.contains("GET /pets/{id}"));
+            Mockito.verify(output).noFormat(Mockito.eq("{}"),
+                    Mockito.<Object>argThat(line -> ConsoleUtils.stripAnsi(String.valueOf(line)).contains("GET /pets/{id}")));
         } finally {
             ReflectionTestUtils.setField(catsMain, "runtimeResourcePool", savedPool);
             ReflectionTestUtils.setField(catsMain.reportingArguments, "verbose", savedVerbose);

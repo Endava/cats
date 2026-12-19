@@ -2,6 +2,7 @@ package com.endava.cats.report;
 
 import com.endava.cats.args.ReportingArguments;
 import com.endava.cats.util.AnsiUtils;
+import com.endava.cats.util.ConsoleStyleUtils;
 import com.endava.cats.util.ConsoleUtils;
 import org.fusesource.jansi.Ansi;
 
@@ -28,6 +29,8 @@ final class ConsoleProgressRenderer {
     private static final String DEFAULT_SINGLE_PASS_LABEL = "Fuzzing";
     private static final char DONE_MARK = '✔';
     private static final char CANCELLED_MARK = '⚠';
+    private static final char ERROR_MARK = '✖';
+    private static final char WARNING_MARK = '⚠';
     private static final String COLUMN_GAP = "  ";
     private static final int SINGLE_PASS_WIDTH = 12;
     private static final int ERROR_COL_WIDTH = 8;
@@ -509,9 +512,10 @@ final class ConsoleProgressRenderer {
         int maxPathWidth = observedPathIndices.keySet().stream().mapToInt(String::length).max().orElse(0);
         int columnWidth = Math.clamp(maxPathWidth, 12, Math.max(ConsoleUtils.getTerminalWidth() - 28, 12));
         observedPathIndices.keySet().forEach(path -> ConsoleUtils.renderLine(
-                "  %s  %s %s".formatted(
-                        padRight(truncatePath(path, columnWidth), columnWidth),
-                        executionStatisticsListener.resultAsStringPerPath(path),
+                "  %s  %s  %s".formatted(
+                        ConsoleStyleUtils.padVisible(ConsoleStyleUtils.pathTemplate(truncatePath(path, columnWidth)), columnWidth),
+                        formatTabularCounters(executionStatisticsListener.getErrorsPerPath(path),
+                                executionStatisticsListener.getWarnsPerPath(path), executionStatisticsListener.getSuccessPerPath(path)),
                         AnsiUtils.dim(DONE_MARK))));
     }
 
@@ -614,14 +618,14 @@ final class ConsoleProgressRenderer {
             return "";
         }
         if (fuzzerPlain.isEmpty()) {
-            return truncatePath(path, availableWidth);
+            return ConsoleStyleUtils.pathTemplate(truncatePath(path, availableWidth));
         }
         int fuzzerAllowance = fuzzerPlain.length() + COLUMN_GAP.length();
         int pathBudget = availableWidth - fuzzerAllowance;
         if (pathBudget > 0 && pathBudget >= Math.min(path.length(), ELLIPSIS_MIN_WIDTH)) {
-            return truncatePath(path, pathBudget) + COLUMN_GAP + AnsiUtils.dim(fuzzerPlain);
+            return ConsoleStyleUtils.pathTemplate(truncatePath(path, pathBudget)) + COLUMN_GAP + AnsiUtils.dim(fuzzerPlain);
         }
-        return truncatePath(path, availableWidth);
+        return ConsoleStyleUtils.pathTemplate(truncatePath(path, availableWidth));
     }
 
     private String formatWaveColumn(WaveSnapshot wave) {
@@ -642,13 +646,13 @@ final class ConsoleProgressRenderer {
     }
 
     private static String formatTabularCounters(long errors, long warns, long success) {
-        return formatStatCell("E", errors, Ansi.Color.RED, ERROR_COL_WIDTH, true)
-                + " " + formatStatCell("W", warns, Ansi.Color.YELLOW, WARN_COL_WIDTH, true)
-                + " " + formatStatCell("S", success, Ansi.Color.GREEN, SUCCESS_COL_WIDTH, false);
+        return formatStatCell(ERROR_MARK, errors, Ansi.Color.RED, ERROR_COL_WIDTH, true)
+                + " " + formatStatCell(WARNING_MARK, warns, Ansi.Color.YELLOW, WARN_COL_WIDTH, true)
+                + " " + formatStatCell(DONE_MARK, success, Ansi.Color.GREEN, SUCCESS_COL_WIDTH, false);
     }
 
-    private static String formatStatCell(String prefix, long value, Ansi.Color color, int colWidth, boolean bold) {
-        String formattedValue = formatCompactCount(value, colWidth - prefix.length() - 1);
+    private static String formatStatCell(char prefix, long value, Ansi.Color color, int colWidth, boolean bold) {
+        String formattedValue = formatCompactCount(value, colWidth - 2);
         String padded = padRight(prefix + " " + formattedValue, colWidth);
         if (value == 0L) {
             return AnsiUtils.dim(padded);

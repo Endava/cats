@@ -1,6 +1,8 @@
 package com.endava.cats.report;
 
 import com.endava.cats.pool.RuntimeResourcePool;
+import com.endava.cats.util.AnsiUtils;
+import com.endava.cats.util.ConsoleStyleUtils;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -33,20 +35,31 @@ public final class UnresolvedParametersSummary {
             return List.of();
         }
         List<String> lines = new ArrayList<>();
-        lines.add("%d operation(s) never succeeded with unmodified requests and depend on identifiers CATS could not resolve at runtime:"
-                .formatted(operations.size()));
-        operations.stream().limit(MAX_OPERATIONS).forEach(operation -> {
-            RuntimeResourcePool.OperationOutcome outcome = operation.outcome();
-            lines.add("  %s %s (%s)".formatted(outcome.method(), outcome.path(), describe(outcome)));
-            operation.parameters().forEach(parameter -> lines.add("    - %s [%s]: %s".formatted(
-                    refDataKey(parameter), parameter.target().location().name().toLowerCase(Locale.ROOT), describe(parameter))));
-        });
+        lines.add(AnsiUtils.yellow("⚠") + " " + AnsiUtils.bold(
+                "%d operation(s) never succeeded with unmodified requests and depend on identifiers CATS could not resolve at runtime:"
+                        .formatted(operations.size())));
+        operations.stream().limit(MAX_OPERATIONS).forEach(operation -> lines.addAll(renderOperation(operation)));
         if (operations.size() > MAX_OPERATIONS) {
-            lines.add("  ... and %d more operation(s)".formatted(operations.size() - MAX_OPERATIONS));
+            lines.add(AnsiUtils.dim("  ... and %d more operation(s)".formatted(operations.size() - MAX_OPERATIONS)));
         }
-        lines.add("Supply valid values using --refData (or --urlParams for path parameters). Suggested --refData file content:");
+        lines.add("Supply valid values using %s (or %s for path parameters). Suggested %s file content:"
+                .formatted(AnsiUtils.cyan("--refData"), AnsiUtils.cyan("--urlParams"), AnsiUtils.cyan("--refData")));
         lines.addAll(refDataSuggestion(operations));
         return List.copyOf(lines);
+    }
+
+    private static List<String> renderOperation(RuntimeResourcePool.UnresolvedOperation operation) {
+        RuntimeResourcePool.OperationOutcome outcome = operation.outcome();
+        List<String> lines = new ArrayList<>();
+        lines.add("  %s %s".formatted(styleOperation(outcome), AnsiUtils.dim("(") + describe(outcome) + AnsiUtils.dim(")")));
+        operation.parameters().forEach(parameter -> lines.add("    %s %s %s %s".formatted(AnsiUtils.dim("-"),
+                refDataKey(parameter), AnsiUtils.dim("[" + parameter.target().location().name().toLowerCase(Locale.ROOT) + "]:"),
+                describe(parameter))));
+        return lines;
+    }
+
+    private static String styleOperation(RuntimeResourcePool.OperationOutcome outcome) {
+        return ConsoleStyleUtils.operation("%s %s".formatted(outcome.method(), outcome.path()));
     }
 
     private static String describe(RuntimeResourcePool.UnresolvedParameter parameter) {
@@ -58,13 +71,13 @@ public final class UnresolvedParametersSummary {
         if (producer == null) {
             return reason;
         }
-        return "%s; producer %s %s: %s".formatted(reason, producer.method(), producer.path(), describe(producer));
+        return "%s; producer %s: %s".formatted(reason, styleOperation(producer), describe(producer));
     }
 
     private static String describe(RuntimeResourcePool.OperationOutcome outcome) {
         String codes = outcome.statusCodes().entrySet().stream()
                 .sorted(Map.Entry.<Integer, Integer>comparingByValue().reversed())
-                .map(entry -> entry.getKey() + "x" + entry.getValue())
+                .map(entry -> ConsoleStyleUtils.statusCode(entry.getKey()) + "x" + entry.getValue())
                 .collect(Collectors.joining(", "));
         return "%d/%d successful, responses: %s".formatted(outcome.successes(), outcome.requests(), codes);
     }

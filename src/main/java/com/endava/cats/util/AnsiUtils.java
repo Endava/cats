@@ -55,6 +55,61 @@ public abstract class AnsiUtils {
     }
 
     /**
+     * Formats text in cyan, the CATS accent color.
+     *
+     * @param value the value to format
+     * @return ANSI-formatted string
+     */
+    public static String cyan(Object value) {
+        return ansi().fgCyan().a(value).reset().toString();
+    }
+
+    /**
+     * Formats text in bold cyan, the CATS accent color.
+     *
+     * @param value the value to format
+     * @return ANSI-formatted string
+     */
+    public static String boldCyan(Object value) {
+        return ansi().bold().fgCyan().a(value).reset().toString();
+    }
+
+    /**
+     * Formats text in magenta.
+     *
+     * @param value the value to format
+     * @return ANSI-formatted string
+     */
+    public static String magenta(Object value) {
+        return ansi().fgMagenta().a(value).reset().toString();
+    }
+
+    /**
+     * Formats text in bright blue (readable on both dark and light terminal themes).
+     *
+     * @param value the value to format
+     * @return ANSI-formatted string
+     */
+    public static String brightBlue(Object value) {
+        return ansi().fgBrightBlue().a(value).reset().toString();
+    }
+
+    /**
+     * Formats text as a compact inverse badge ({@code " FAIL "}) with bold black text on the given background color.
+     * When colors are disabled the text is rendered as {@code [FAIL]} so it stays readable in plain logs.
+     *
+     * @param text       the badge text
+     * @param background the badge background color
+     * @return ANSI-formatted badge
+     */
+    public static String badge(String text, Ansi.Color background) {
+        if (!Ansi.isEnabled()) {
+            return "[" + text + "]";
+        }
+        return ansi().bold().fg(Ansi.Color.BLACK).bg(background).a(" " + text + " ").reset().toString();
+    }
+
+    /**
      * Formats text in bold.
      *
      * @param text the text to format
@@ -87,11 +142,11 @@ public abstract class AnsiUtils {
     /**
      * Formats text in bold yellow color (theme-adaptive across dark and light terminals).
      *
-     * @param text the text to format
+     * @param value the value to format
      * @return ANSI-formatted string
      */
-    public static String boldYellow(String text) {
-        return ansi().bold().fgYellow().a(text).reset().toString();
+    public static String boldYellow(Object value) {
+        return ansi().bold().fgYellow().a(value).reset().toString();
     }
 
     /**

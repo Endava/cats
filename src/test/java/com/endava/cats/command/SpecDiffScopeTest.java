@@ -26,6 +26,7 @@ import com.endava.cats.report.ExecutionStatisticsListener;
 import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.tui.event.CatsExecutionEventPublisher;
 import com.endava.cats.util.OpenApiUtils;
+import com.endava.cats.util.ConsoleUtils;
 import io.quarkus.test.junit.QuarkusTest;
 import io.swagger.v3.oas.models.OpenAPI;
 import jakarta.inject.Inject;
@@ -33,6 +34,7 @@ import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mockito;
+import org.mockito.ArgumentMatcher;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.nio.file.Files;
@@ -477,13 +479,13 @@ class SpecDiffScopeTest {
 
         scope.logSummary(logger);
 
-        Mockito.verify(logger).info(Mockito.eq("  {}  {}"), Mockito.contains("Added"), Mockito.eq("GET /new"));
-        Mockito.verify(logger).info(Mockito.eq("  {}  {}"), Mockito.contains("Modified"), Mockito.eq("PUT /orders/{id}"));
-        Mockito.verify(logger).warning(Mockito.eq("  {}  {}"), Mockito.contains("Removed"), Mockito.eq("GET /old"));
-        Mockito.verify(logger).info(Mockito.eq("  {}  {}"), Mockito.contains("Seed-only"), Mockito.eq("/orders"));
+        Mockito.verify(logger).info(Mockito.eq("  {}  {}"), Mockito.contains("Added"), Mockito.argThat(plainEquals("GET /new")));
+        Mockito.verify(logger).info(Mockito.eq("  {}  {}"), Mockito.contains("Modified"), Mockito.argThat(plainEquals("PUT /orders/{id}")));
+        Mockito.verify(logger).warning(Mockito.eq("  {}  {}"), Mockito.contains("Removed"), Mockito.argThat(plainEquals("GET /old")));
+        Mockito.verify(logger).info(Mockito.eq("  {}  {}"), Mockito.contains("Seed-only"), Mockito.argThat(plainEquals("/orders")));
         Mockito.verify(logger).warning("Detected {} potential breaking contract {}:", 1, "change");
-        Mockito.verify(logger).warning(Mockito.eq("  {} {} {}  {}"), Mockito.contains("REMOVED_OPERATION"),
-                Mockito.eq("GET"), Mockito.eq("/old"), Mockito.eq("Operation removed"));
+        Mockito.verify(logger).warning(Mockito.eq("  {} {}  {}"), Mockito.contains("REMOVED_OPERATION"),
+                Mockito.argThat(plainEquals("GET /old")), Mockito.eq("Operation removed"));
         Assertions.assertThat(scope.isPathInScope("/orders")).isTrue();
         Assertions.assertThat(scope.isPathInScope("/old")).isFalse();
         Assertions.assertThat(scope.shouldIncludeOperation(HttpMethod.PUT, "/orders/{id}")).isTrue();
@@ -531,5 +533,9 @@ class SpecDiffScopeTest {
         Assertions.assertThat(scope.changedPaths()).containsExactly("/items/{itemId}");
         Assertions.assertThat(scope.seedOnlyProducerPaths()).containsExactly("/items");
         Assertions.assertThat(scope.isSeedOnlyOperation(HttpMethod.GET, "/items")).isTrue();
+    }
+
+    private static ArgumentMatcher<Object> plainEquals(String expected) {
+        return actual -> expected.equals(ConsoleUtils.stripAnsi(String.valueOf(actual)));
     }
 }

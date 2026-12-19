@@ -416,16 +416,6 @@ public class ExecutionStatisticsListener {
     }
 
     /**
-     * Generates a string representation of the execution results for a specific path, including errors, warnings, and successes.
-     *
-     * @param path The path for which to generate the result string.
-     * @return A formatted string representation of the execution results.
-     */
-    public String resultAsStringPerPath(String path) {
-        return formatResultCounts(errors.getOrDefault(path, 0L), warns.getOrDefault(path, 0L), success.getOrDefault(path, 0L));
-    }
-
-    /**
      * Formats error, warning, and success counters using CATS console styling.
      *
      * @param errorCount   number of errors
@@ -434,10 +424,10 @@ public class ExecutionStatisticsListener {
      * @return formatted result summary string
      */
     public static String formatResultCounts(long errorCount, long warnCount, long successCount) {
-        String errorsString = errorCount > 0 ? AnsiUtils.boldRed("E " + errorCount) : AnsiUtils.dim("E 0");
-        String warnsString = warnCount > 0 ? AnsiUtils.boldColor("W " + warnCount, Ansi.Color.YELLOW) : AnsiUtils.dim("W 0");
-        String successString = successCount > 0 ? AnsiUtils.green("S " + successCount) : AnsiUtils.dim("S 0");
-        return "%s, %s, %s".formatted(errorsString, warnsString, successString);
+        String errorsString = errorCount > 0 ? AnsiUtils.boldRed("✖ " + errorCount) : AnsiUtils.dim("✖ 0");
+        String warnsString = warnCount > 0 ? AnsiUtils.boldColor("⚠ " + warnCount, Ansi.Color.YELLOW) : AnsiUtils.dim("⚠ 0");
+        String successString = successCount > 0 ? AnsiUtils.green("✔ " + successCount) : AnsiUtils.dim("✔ 0");
+        return "%s  %s  %s".formatted(errorsString, warnsString, successString);
     }
 
     /**

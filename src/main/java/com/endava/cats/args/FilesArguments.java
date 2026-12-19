@@ -250,8 +250,8 @@ public class FilesArguments {
         CatsProjectConfig projectConfig = getProjectConfig();
         if (projectConfig != null && !projectConfig.pathsRunOrder().isEmpty()) {
             pathsOrder = new ArrayList<>(projectConfig.pathsRunOrder());
-            log.config(AnsiUtils.bold("Paths order from config: {} path(s)"),
-                    AnsiUtils.blue(pathsOrder.size()));
+            log.config("Paths order from config: {} path(s)",
+                    AnsiUtils.boldYellow(pathsOrder.size()));
             return;
         }
         pathsOrder = Collections.emptyList();
@@ -263,8 +263,8 @@ public class FilesArguments {
             log.debug("No custom Mutators folder provided");
             return;
         }
-        log.config(AnsiUtils.bold("Custom Mutators folder: {}"),
-                AnsiUtils.blue(mutatorsFolder.getCanonicalPath()));
+        log.config("Custom Mutators folder: {}",
+                AnsiUtils.boldYellow(mutatorsFolder.getCanonicalPath()));
     }
 
     /**
@@ -284,8 +284,8 @@ public class FilesArguments {
         if (!FunctionalFlowParser.isFunctionalFlowFile(securityFuzzerFile)) {
             throw new CatsException("File format is wrong for SecurityFuzzer. Make sure you supply a valid 'steps:' flow yaml file!");
         }
-        log.config(AnsiUtils.bold("SecurityFuzzer file: {}"),
-                AnsiUtils.blue(securityFuzzerFile.getCanonicalPath()));
+        log.config("SecurityFuzzer file: {}",
+                AnsiUtils.boldYellow(securityFuzzerFile.getCanonicalPath()));
         securityFlowDocument = FunctionalFlowParser.parse(securityFuzzerFile);
     }
 
@@ -334,8 +334,8 @@ public class FilesArguments {
                 .toList());
 
         if (!urlParams.isEmpty()) {
-            log.config(AnsiUtils.bold("URL parameters: {}"),
-                    AnsiUtils.blue(urlParams));
+            log.config("URL parameters: {}",
+                    AnsiUtils.boldYellow(urlParams));
         }
     }
 
@@ -586,8 +586,8 @@ public class FilesArguments {
         CatsProjectConfig projectConfig = getProjectConfig();
         if (projectConfig != null && !projectConfig.fuzzersConfig().isEmpty()) {
             fuzzConfigProperties.putAll(projectConfig.fuzzersConfig());
-            log.config(AnsiUtils.bold("Fuzzers custom configuration from config: {} entries"),
-                    AnsiUtils.blue(projectConfig.fuzzersConfig().size()));
+            log.config("Fuzzers custom configuration from config: {} entries",
+                    AnsiUtils.boldYellow(projectConfig.fuzzersConfig().size()));
             return;
         }
         log.debug("No Fuzzer custom configuration provided!");
@@ -601,8 +601,8 @@ public class FilesArguments {
         CatsProjectConfig projectConfig = getProjectConfig();
         if (projectConfig != null && !projectConfig.errorLeaksKeywords().isEmpty()) {
             errorLeaksKeywordsList.addAll(projectConfig.errorLeaksKeywords());
-            log.config(AnsiUtils.bold("Error leaks keywords from config: {} keyword(s)"),
-                    AnsiUtils.blue(projectConfig.errorLeaksKeywords().size()));
+            log.config("Error leaks keywords from config: {} keyword(s)",
+                    AnsiUtils.boldYellow(projectConfig.errorLeaksKeywords().size()));
             return;
         }
         log.debug("No error leaks keywords configured!");
@@ -757,8 +757,8 @@ public class FilesArguments {
                 return new HashMap<>();
             }
 
-            log.config(AnsiUtils.bold("{} file: {}"), fileType,
-                    AnsiUtils.blue(file.getCanonicalPath()));
+            log.config("{} file: {}", fileType,
+                    AnsiUtils.boldYellow(file.getCanonicalPath()));
             Map<String, Map<String, Object>> fromFile = parseYaml(file.getCanonicalPath());
             log.debug("{} file loaded successfully: {}", fileType, fromFile);
 

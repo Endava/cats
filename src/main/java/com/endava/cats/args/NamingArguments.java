@@ -78,8 +78,8 @@ public class NamingArguments {
             return;
         }
 
-        log.config(AnsiUtils.bold("Loading operationId prefix mapping custom configuration: {}"),
-                AnsiUtils.blue(operationPrefixMapFile));
+        log.config("Loading operationId prefix mapping custom configuration: {}",
+                AnsiUtils.boldYellow(operationPrefixMapFile));
 
         try (InputStream stream = new FileInputStream(operationPrefixMapFile)) {
             Properties verbMappingAsProperties = new Properties();

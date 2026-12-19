@@ -27,4 +27,20 @@ class AnsiUtilsTest {
             Ansi.setEnabled(enabled);
         }
     }
+
+    @Test
+    void shouldRenderBadgesInverseWhenColoredAndBracketedWhenPlain() {
+        boolean enabled = Ansi.isEnabled();
+        try {
+            Ansi.setEnabled(true);
+            String badge = AnsiUtils.badge("FAIL", Ansi.Color.RED);
+            Assertions.assertThat(badge).contains("\u001B[1;30;41m FAIL ");
+            Assertions.assertThat(ConsoleUtils.stripAnsi(badge)).isEqualTo(" FAIL ");
+
+            Ansi.setEnabled(false);
+            Assertions.assertThat(AnsiUtils.badge("FAIL", Ansi.Color.RED)).isEqualTo("[FAIL]");
+        } finally {
+            Ansi.setEnabled(enabled);
+        }
+    }
 }

@@ -11,6 +11,8 @@ import com.endava.cats.config.CatsProjectConfig;
 import com.endava.cats.config.CatsProjectConfigLoader;
 import com.endava.cats.config.FingerprintingContext;
 import com.endava.cats.util.CatsParamExceptionHandler;
+import com.endava.cats.util.ConsoleUtils;
+import com.endava.cats.util.HelpSectionStyler;
 import com.endava.cats.util.TerminalColorPolicy;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
@@ -68,9 +70,11 @@ public class CatsMain implements QuarkusApplication {
                 });
 
         registerColorOptionOnAllSubcommands(commandLine);
+        HelpSectionStyler.apply(commandLine);
         String[] normalizedArgs = TerminalColorPolicy.keepLastExplicitColorFlag(
                 KebabCaseOptionNormalizer.normalize(commandLine, args));
         applyColorPolicy(commandLine, normalizedArgs);
+        ConsoleUtils.registerTerminalWidthSource(commandLine.getCommandSpec());
         if (isHelpVersionOrMetaCommand(normalizedArgs)) {
             resetConfigOptions();
         } else {
@@ -178,9 +182,9 @@ public class CatsMain implements QuarkusApplication {
 
     CommandLine.Help.ColorScheme colorScheme(CommandLine.Help.Ansi ansi) {
         return new CommandLine.Help.ColorScheme.Builder(ansi)
-                .commands(CommandLine.Help.Ansi.Style.bold)
-                .options(CommandLine.Help.Ansi.Style.fg_yellow)
-                .parameters(CommandLine.Help.Ansi.Style.fg_yellow)
+                .commands(CommandLine.Help.Ansi.Style.bold, CommandLine.Help.Ansi.Style.fg_cyan)
+                .options(CommandLine.Help.Ansi.Style.fg_cyan)
+                .parameters(CommandLine.Help.Ansi.Style.fg_cyan)
                 .optionParams(CommandLine.Help.Ansi.Style.faint)
                 .errors(CommandLine.Help.Ansi.Style.fg_red, CommandLine.Help.Ansi.Style.bold)
                 .stackTraces(CommandLine.Help.Ansi.Style.italic)

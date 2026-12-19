@@ -57,6 +57,7 @@ import com.endava.cats.tui.event.CatsExecutionEvent;
 import com.endava.cats.tui.event.CatsExecutionEventPublisher;
 import com.endava.cats.tui.model.RunConfigurationSnapshot;
 import com.endava.cats.util.AnsiUtils;
+import com.endava.cats.util.ConsoleStyleUtils;
 import com.endava.cats.util.CatsRandom;
 import com.endava.cats.util.ConsoleUtils;
 import com.endava.cats.util.OpenApiRefExtractor;
@@ -643,8 +644,7 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
                 return;
             }
             ConsoleUtils.emptyLine();
-            logger.noFormat("{}", AnsiUtils.bold(lines.getFirst()));
-            lines.stream().skip(1).forEach(line -> logger.noFormat("{}", line));
+            lines.forEach(line -> logger.noFormat("{}", line));
         } catch (RuntimeException e) {
             logger.debug("Unable to print unresolved parameters summary", e);
         }
@@ -751,24 +751,24 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
             if (filterArguments.getSuppliedFuzzers().isEmpty()) {
                 filterArguments.customFilter(FunctionalFlowFuzzer.class.getSimpleName());
             }
-            logger.config(AnsiUtils.bold("FunctionalFlow file: {}"),
-                    AnsiUtils.blue(filesArguments.getFunctionalFlowFile().getCanonicalPath()));
+            logger.config("FunctionalFlow file: {}",
+                    AnsiUtils.boldYellow(filesArguments.getFunctionalFlowFile().getCanonicalPath()));
             if (!filesArguments.getStepTags().isEmpty()) {
-                logger.config(AnsiUtils.bold("Flow step tags: {}"), AnsiUtils.blue(filesArguments.getStepTags()));
+                logger.config("Flow step tags: {}", AnsiUtils.boldYellow(filesArguments.getStepTags()));
             }
             if (!filesArguments.getSkipStepTags().isEmpty()) {
-                logger.config(AnsiUtils.bold("Skipped flow step tags: {}"), AnsiUtils.blue(filesArguments.getSkipStepTags()));
+                logger.config("Skipped flow step tags: {}", AnsiUtils.boldYellow(filesArguments.getSkipStepTags()));
             }
             if (functionalFlowFuzzer != null) {
                 functionalFlowFuzzer.validateFlowFile(filesArguments.getFunctionalFlowFile());
             }
         }
         if (filesArguments.getCorrelationsFile() != null) {
-            logger.config(AnsiUtils.bold("Correlations file: {}"),
-                    AnsiUtils.blue(filesArguments.getCorrelationsFile().getCanonicalPath()));
+            logger.config("Correlations file: {}",
+                    AnsiUtils.boldYellow(filesArguments.getCorrelationsFile().getCanonicalPath()));
         } else if (!filesArguments.getConfiguredCorrelations().isEmpty()) {
-            logger.config(AnsiUtils.bold("Correlations from config: {} rule(s)"),
-                    AnsiUtils.blue(filesArguments.getConfiguredCorrelations().size()));
+            logger.config("Correlations from config: {} rule(s)",
+                    AnsiUtils.boldYellow(filesArguments.getConfiguredCorrelations().size()));
         }
         filesArguments.loadConfig();
         filterArguments.applyProfile(spec);
@@ -810,7 +810,7 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
                 + filterArguments.getSecondPhaseFuzzers().size();
 
         String sep = ConsoleUtils.dotSeparator();
-        ConsoleUtils.renderLine("%s%s%s%s".formatted(AnsiUtils.bold("CATS"), version, sep, target));
+        ConsoleUtils.renderLine("%s%s%s%s".formatted(ConsoleStyleUtils.brand("CATS"), version, sep, target));
         ConsoleUtils.renderLine(formatBannerScope(configuredPaths, totalOperations, configuredFuzzers, sep));
 
         List<String> modifiers = collectActiveBannerModifiers();
@@ -820,33 +820,28 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
     }
 
     private String formatBannerScope(int configuredPaths, int totalOperations, int configuredFuzzers, String sep) {
-        String pathsLabel = ConsoleUtils.pluralize(configuredPaths, "path");
-        String opsLabel = ConsoleUtils.pluralize(totalOperations, "operation");
+        String scope = ConsoleStyleUtils.count(configuredPaths, "path") + sep + ConsoleStyleUtils.count(totalOperations, "operation");
+        String seed = AnsiUtils.dim("seed " + CatsRandom.getStoredSeed());
         if (filterArguments.isLinting()) {
-            return "%s%s%s%s%s".formatted(pathsLabel, sep, opsLabel, sep, ConsoleUtils.pluralize(configuredFuzzers, "linter"));
+            return scope + sep + ConsoleStyleUtils.count(configuredFuzzers, "linter");
         }
         if (isOnlySpecialFuzzer(FuzzerTypes.FUNCTIONAL_FLOW)) {
             String flowName = filesArguments != null && filesArguments.getFunctionalFlowFile() != null
                     ? filesArguments.getFunctionalFlowFile().getName() : "functional flow";
-            return "flow%s%s%sseed %d".formatted(sep, flowName, sep, CatsRandom.getStoredSeed());
+            return "flow" + sep + AnsiUtils.cyan(flowName) + sep + seed;
         }
         if (isOnlySpecialFuzzer(FuzzerTypes.SECURITY)) {
-            return "%s%s%s%ssecurity flow%sseed %d".formatted(pathsLabel, sep, opsLabel, sep, sep, CatsRandom.getStoredSeed());
+            return scope + sep + AnsiUtils.cyan("security flow") + sep + seed;
         }
         if (isOnlySpecialFuzzer(FuzzerTypes.RANDOM)) {
-            return "%s%s%s%srandom%sseed %d".formatted(pathsLabel, sep, opsLabel, sep, sep, CatsRandom.getStoredSeed());
+            return scope + sep + AnsiUtils.cyan("random") + sep + seed;
         }
+        String fuzzers = ConsoleStyleUtils.count(configuredFuzzers, "fuzzer");
         if (filterArguments.isProfileIgnored()) {
-            return "%s%s%s%s%s%sseed %d".formatted(
-                    pathsLabel, sep, opsLabel, sep,
-                    ConsoleUtils.pluralize(configuredFuzzers, "fuzzer"), sep,
-                    CatsRandom.getStoredSeed());
+            return scope + sep + fuzzers + sep + seed;
         }
         String profile = Optional.ofNullable(filterArguments.getProfile()).orElse("full");
-        return "%s%s%s%s%s%sprofile %s%sseed %d".formatted(
-                pathsLabel, sep, opsLabel, sep,
-                ConsoleUtils.pluralize(configuredFuzzers, "fuzzer"), sep,
-                profile, sep, CatsRandom.getStoredSeed());
+        return scope + sep + fuzzers + sep + "profile " + AnsiUtils.cyan(profile) + sep + seed;
     }
 
     private String resolveProgressLabel() {
@@ -907,6 +902,7 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
     }
 
     private void printConfiguration(OpenAPI openAPI) {
+        ConfigValueStyler values = configValueStyler();
         printConnectionConfiguration();
         printReportConfiguration();
         printWfcAuthConfiguration();
@@ -914,41 +910,42 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
         printStopConfiguration();
         printReportingFilters();
         printPayloadConfiguration();
-        logger.config("Seed value: {}",
-                AnsiUtils.blue(CatsRandom.getStoredSeed()));
+        logger.config("Seed value: {}", values.isCustomized("--seed")
+                ? values.option(CatsRandom.getStoredSeed(), "--seed") : ConfigValueStyler.fact(CatsRandom.getStoredSeed()));
         logger.config("Quality gate: {}",
-                AnsiUtils.blue(qualityGateArguments.getQualityGateDescription()));
+                values.option(qualityGateArguments.getQualityGateDescription(), "--qualityGate"));
         logger.config("Reuse successful runtime resources: {}",
-                AnsiUtils.blue(processingArguments.isReuseSuccessfulResources()));
+                values.option(processingArguments.isReuseSuccessfulResources(), "--reuseSuccessfulResources"));
 
         int nofOfOperations = OpenApiUtils.getNumberOfOperations(openAPI);
-        logger.config("Total number of OpenAPI operations: {}", AnsiUtils.blue(nofOfOperations));
+        logger.config("Total number of OpenAPI operations: {}", ConfigValueStyler.fact(nofOfOperations));
     }
 
     private void printConnectionConfiguration() {
-        logger.config("OpenAPI specs: {}", AnsiUtils.blue(apiArguments.getContract()));
-        logger.config("API base url: {}", AnsiUtils.blue(apiArguments.getServer()));
-        logger.config("Call timeout: {} seconds", AnsiUtils.blue(apiArguments.getCallTimeout()));
+        ConfigValueStyler values = configValueStyler();
+        logger.config("OpenAPI specs: {}", ConfigValueStyler.fact(apiArguments.getContract()));
+        logger.config("API base url: {}", ConfigValueStyler.fact(apiArguments.getServer()));
+        logger.config("Call timeout: {} seconds", values.option(apiArguments.getCallTimeout(), "--callTimeout"));
         logger.config("Max requests per minute: {}, max rate-limit retries: {}, max Retry-After: {} seconds",
-                AnsiUtils.blue(apiArguments.getMaxRequestsPerMinute()),
-                AnsiUtils.blue(apiArguments.getMaxRateLimitRetries()),
-                AnsiUtils.blue(apiArguments.getMaxRetryAfterInSec()));
-        logger.config("Maximum captured response body: {} bytes", AnsiUtils.blue(apiArguments.getMaxResponseBytes()));
-        logger.config("Follow redirects: {}", AnsiUtils.blue(apiArguments.isFollowRedirectsEnabled()
-                ? "same-origin (max %d hops)".formatted(apiArguments.getEffectiveMaxRedirects()) : "disabled"));
+                values.option(apiArguments.getMaxRequestsPerMinute(), "--maxRequestsPerMinute"),
+                values.option(apiArguments.getMaxRateLimitRetries(), "--maxRateLimitRetries"),
+                values.option(apiArguments.getMaxRetryAfterInSec(), "--maxRetryAfterInSec"));
+        logger.config("Maximum captured response body: {} bytes", values.option(apiArguments.getMaxResponseBytes(), "--maxResponseBytes"));
+        logger.config("Follow redirects: {}", redirectsValue(values));
     }
 
     private void printReportConfiguration() {
-        logger.config("Reporting path: {}", AnsiUtils.blue(reportingArguments.getOutputReportFolder()));
-        logger.config("--insecure: {}", AnsiUtils.blue(authArguments.isInsecure()));
-        logger.config("--showSecrets: {}", AnsiUtils.blue(reportingArguments.isShowSecrets()));
-        logger.config("Environment file: {}", AnsiUtils.blue(authArguments.getEnvironmentFileStatus()));
+        ConfigValueStyler values = configValueStyler();
+        logger.config("Reporting path: {}", values.option(reportingArguments.getOutputReportFolder(), "--output"));
+        logger.config("--insecure: {}", values.option(authArguments.isInsecure(), "--insecure"));
+        logger.config("--showSecrets: {}", values.option(reportingArguments.isShowSecrets(), "--showSecrets"));
+        logger.config("Environment file: {}", values.option(authArguments.getEnvironmentFileStatus(), "--envFile"));
         if (configOptions != null && configOptions.getResolvedConfigFile() != null) {
-            logger.config("Config file: {}", AnsiUtils.blue(configOptions.getResolvedConfigFile()));
+            logger.config("Config file: {}", ConfigValueStyler.fact(configOptions.getResolvedConfigFile()));
         }
         FingerprintingConfig fingerprinting = FingerprintingContext.current();
         if (!fingerprinting.isEmpty()) {
-            logger.config("Fingerprinting rules: {}", AnsiUtils.blue(fingerprinting));
+            logger.config("Fingerprinting rules: {}", ConfigValueStyler.fact(fingerprinting));
         }
     }
 
@@ -956,75 +953,90 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
         if (!wfcAuthProvider.isEnabled()) {
             return;
         }
-        logger.config("WFC Auth file: {}", AnsiUtils.blue(authArguments.getWfcAuthFile()));
+        logger.config("WFC Auth file: {}", ConfigValueStyler.fact(authArguments.getWfcAuthFile()));
         if (wfcAuthProvider.isMultiIdentityEnabled()) {
             logger.config("WFC Auth identities: {} (primary: {})",
-                    AnsiUtils.blue(wfcAuthProvider.getActiveIdentityNames()),
-                    AnsiUtils.blue(wfcAuthProvider.getPrimaryIdentityName()));
+                    ConfigValueStyler.fact(wfcAuthProvider.getActiveIdentityNames()),
+                    ConfigValueStyler.fact(wfcAuthProvider.getPrimaryIdentityName()));
         } else if (wfcAuthProvider.hasMultipleActiveIdentities()) {
             logger.config("WFC Auth entries: {} (fallback rotation; multi-identity oracles active)",
-                    AnsiUtils.blue(wfcAuthProvider.getActiveIdentityNames()));
+                    ConfigValueStyler.fact(wfcAuthProvider.getActiveIdentityNames()));
         } else {
-            logger.config("WFC Auth entry: {}", AnsiUtils.blue(wfcAuthProvider.getSelectedAuthenticationName()));
+            logger.config("WFC Auth entry: {}", ConfigValueStyler.fact(wfcAuthProvider.getSelectedAuthenticationName()));
         }
     }
 
     private void printFuzzingScope(OpenAPI openAPI) {
+        ConfigValueStyler values = configValueStyler();
         logger.config("{} configured fuzzers out of {} total fuzzers (profile: {})",
-                AnsiUtils.blue(filterArguments.getFirstPhaseFuzzersForPath().size() + filterArguments.getSecondPhaseFuzzers().size()),
-                AnsiUtils.blue(filterArguments.getTotalFuzzersOrLinters()),
-                AnsiUtils.blue(filterArguments.getEffectiveProfile()));
+                ConfigValueStyler.fact(filterArguments.getFirstPhaseFuzzersForPath().size() + filterArguments.getSecondPhaseFuzzers().size()),
+                ConfigValueStyler.fact(filterArguments.getTotalFuzzersOrLinters()),
+                values.option(filterArguments.getEffectiveProfile(), "--profile"));
         logger.config("{} configured paths out of {} total OpenAPI paths",
-                AnsiUtils.blue(filterArguments.getPathsToRun(openAPI).size()),
-                AnsiUtils.blue(openAPI.getPaths().size()));
-        logger.config("HTTP methods in scope: {}", AnsiUtils.blue(filterArguments.getHttpMethods()));
+                ConfigValueStyler.fact(filterArguments.getPathsToRun(openAPI).size()),
+                ConfigValueStyler.fact(openAPI.getPaths().size()));
+        logger.config("HTTP methods in scope: {}", values.option(filterArguments.getHttpMethods(), "--httpMethods"));
     }
 
     private void printStopConfiguration() {
+        ConfigValueStyler values = configValueStyler();
         if (stopArguments != null && stopArguments.isAnyStopConditionProvided()) {
             logger.config("Stop conditions: time={}s (fillTimeBudget={}), maxErrors={}, maxTests={}",
-                    AnsiUtils.blue(stopArguments.getStopAfterTimeInSec()),
-                    AnsiUtils.blue(stopArguments.isFillTimeBudget()),
-                    AnsiUtils.blue(stopArguments.getStopAfterErrors()),
-                    AnsiUtils.blue(stopArguments.getStopAfterMutations()));
+                    values.option(stopArguments.getStopAfterTimeInSec(), "--stopAfterTimeInSec"),
+                    values.option(stopArguments.isFillTimeBudget(), "--fillTimeBudget"),
+                    values.option(stopArguments.getStopAfterErrors(), "--stopAfterErrors"),
+                    values.option(stopArguments.getStopAfterMutations(), "--stopAfterTests"));
         }
         if (stopArguments != null && stopArguments.isStopAfterConsecutiveUnavailableCustomized()) {
             logger.config("Target-unavailable circuit breaker: maxConsecutiveUnavailable={}",
-                    AnsiUtils.blue(stopArguments.getStopAfterConsecutiveUnavailable()));
+                    values.option(stopArguments.getStopAfterConsecutiveUnavailable(), "--stopAfterConsecutiveUnavailable"));
         }
     }
 
     private void printReportingFilters() {
+        ConfigValueStyler values = configValueStyler();
         printBlackboxConfiguration();
         if (ignoreArguments != null && (!ignoreArguments.getIgnoreResponseCodes().isEmpty() ||
                 ignoreArguments.isSkipReportingForIgnoredCodes() ||
                 ignoreArguments.isSkipReportingForSuccess() ||
                 ignoreArguments.isSkipReportingForWarnings())) {
             logger.config("Ignored response codes: {}, skipReportingForIgnored: {}, skipReportingForSuccess: {}, skipReportingForWarnings: {}",
-                    AnsiUtils.blue(ignoreArguments.getIgnoreResponseCodes()),
-                    AnsiUtils.blue(ignoreArguments.isSkipReportingForIgnoredCodes()),
-                    AnsiUtils.blue(ignoreArguments.isSkipReportingForSuccess()),
-                    AnsiUtils.blue(ignoreArguments.isSkipReportingForWarnings()));
+                    values.option(ignoreArguments.getIgnoreResponseCodes(), "--ignoreResponseCodes"),
+                    values.option(ignoreArguments.isSkipReportingForIgnoredCodes(), "--skipReportingForIgnored"),
+                    values.option(ignoreArguments.isSkipReportingForSuccess(), "--skipReportingForSuccess"),
+                    values.option(ignoreArguments.isSkipReportingForWarnings(), "--skipReportingForWarning"));
         }
     }
 
     private void printPayloadConfiguration() {
+        ConfigValueStyler values = configValueStyler();
         logger.config("Example flags: useRequestBodyExamples {}, useSchemaExamples {}, usePropertyExamples {}, useResponseBodyExamples {}, useDefaults {}",
-                AnsiUtils.blue(processingArguments.isUseRequestBodyExamples()),
-                AnsiUtils.blue(processingArguments.isUseSchemaExamples()),
-                AnsiUtils.blue(processingArguments.isUsePropertyExamples()),
-                AnsiUtils.blue(processingArguments.isUseResponseBodyExamples()),
-                AnsiUtils.blue(processingArguments.isUseDefaults()));
+                values.option(processingArguments.isUseRequestBodyExamples(), "--useRequestBodyExamples"),
+                values.option(processingArguments.isUseSchemaExamples(), "--useSchemaExamples"),
+                values.option(processingArguments.isUsePropertyExamples(), "--usePropertyExamples"),
+                values.option(processingArguments.isUseResponseBodyExamples(), "--useResponseBodyExamples"),
+                values.option(processingArguments.isUseDefaults(), "--useDefaults"));
         logger.config("selfReferenceDepth {}, largeStringsSize {}, randomHeadersNumber {}, extremePayloads {}, limitFuzzedFields {}, limitXxxOfCombinations {}",
-                AnsiUtils.blue(processingArguments.getSelfReferenceDepth()),
-                AnsiUtils.blue(processingArguments.getLargeStringsSize()),
-                AnsiUtils.blue(processingArguments.getRandomHeadersNumber()),
-                AnsiUtils.blue(processingArguments.isExtremePayloads()),
-                AnsiUtils.blue(processingArguments.getLimitNumberOfFields()),
-                AnsiUtils.blue(processingArguments.getLimitXxxOfCombinations()));
+                values.option(processingArguments.getSelfReferenceDepth(), "--selfReferenceDepth"),
+                values.option(processingArguments.getLargeStringsSize(), "--largeStringsSize"),
+                values.option(processingArguments.getRandomHeadersNumber(), "--randomHeadersNumber"),
+                values.option(processingArguments.isExtremePayloads(), "--extremePayloads"),
+                values.option(processingArguments.getLimitNumberOfFields(), "--limitFuzzedFields"),
+                values.option(processingArguments.getLimitXxxOfCombinations(), "--limitXxxOfCombinations"));
         logger.config("How the service handles whitespaces and random unicodes: edgeSpacesStrategy {}, sanitizationStrategy {}",
-                AnsiUtils.blue(processingArguments.getEdgeSpacesStrategy()),
-                AnsiUtils.blue(processingArguments.getSanitizationStrategy()));
+                values.option(processingArguments.getEdgeSpacesStrategy(), "--edgeSpacesStrategy"),
+                values.option(processingArguments.getSanitizationStrategy(), "--sanitizationStrategy"));
+    }
+
+    private ConfigValueStyler configValueStyler() {
+        return new ConfigValueStyler(spec);
+    }
+
+    private String redirectsValue(ConfigValueStyler values) {
+        String redirects = apiArguments.isFollowRedirectsEnabled()
+                ? "same-origin (max %d hops)".formatted(apiArguments.getEffectiveMaxRedirects()) : "disabled";
+        boolean customized = values.isCustomized("--followRedirects") || values.isCustomized("--maxRedirects");
+        return customized ? AnsiUtils.boldYellow(redirects) : AnsiUtils.dim(redirects);
     }
 
     void runFirstPhaseFuzzers(List<FuzzingData> fuzzingData, List<Fuzzer> configuredFuzzers) {

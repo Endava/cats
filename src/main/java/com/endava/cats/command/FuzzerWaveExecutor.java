@@ -18,6 +18,7 @@ import com.endava.cats.model.FuzzingData;
 import com.endava.cats.tui.event.CatsExecutionEvent;
 import com.endava.cats.util.AnnotationUtils;
 import com.endava.cats.util.AnsiUtils;
+import com.endava.cats.util.ConsoleStyleUtils;
 import com.endava.cats.util.CatsUtil;
 import com.endava.cats.util.ConsoleUtils;
 import com.endava.cats.util.JsonUtils;
@@ -428,7 +429,7 @@ final class FuzzerWaveExecutor {
         for (PreparedPath path : preparedPaths) {
             if (path.isRunnable()) {
                 CatsExecutionCancelledException.check();
-                logger.start(AnsiUtils.bold("Start fuzzing path {}"), path.pathKey());
+                logger.start("Start fuzzing path {}", ConsoleStyleUtils.pathTemplate(path.pathKey()));
                 command.executionEventPublisher.publish(new CatsExecutionEvent.PathStarted(Instant.now(), path.pathKey()));
             }
         }
@@ -678,7 +679,7 @@ final class FuzzerWaveExecutor {
                 continue;
             }
             CatsExecutionCancelledException.check();
-            logger.start(AnsiUtils.bold("Start fuzzing path {}"), path.pathKey());
+            logger.start("Start fuzzing path {}", ConsoleStyleUtils.pathTemplate(path.pathKey()));
             command.executionEventPublisher.publish(new CatsExecutionEvent.PathStarted(Instant.now(), path.pathKey()));
             runFirstPhaseFuzzers(path.filteredFuzzingData(), path.fuzzersToRun());
             runSecondPhaseFuzzers(path.filteredFuzzingData(), SecondPhaseFuzzer.Trigger.PATH_COMPLETED);
@@ -714,7 +715,7 @@ final class FuzzerWaveExecutor {
     private void runDeferredSeedPass(PreparedPath path) {
         CatsExecutionCancelledException.check();
         if (!path.isRunnable()) {
-            logger.start(AnsiUtils.bold("Start fuzzing path {}"), path.pathKey());
+            logger.start("Start fuzzing path {}", ConsoleStyleUtils.pathTemplate(path.pathKey()));
             command.executionEventPublisher.publish(new CatsExecutionEvent.PathStarted(Instant.now(), path.pathKey()));
         }
         List<Fuzzer> seeds = seedFuzzers(path.fuzzersToRun());
@@ -961,7 +962,7 @@ final class FuzzerWaveExecutor {
 
     private void fuzzPreparedPath(PreparedPath path) {
         command.executionEventPublisher.publish(new CatsExecutionEvent.PathStarted(Instant.now(), path.pathKey()));
-        logger.start(AnsiUtils.bold("Start fuzzing path {}"), path.pathKey());
+        logger.start("Start fuzzing path {}", ConsoleStyleUtils.pathTemplate(path.pathKey()));
         if (!path.filteredFuzzingData().isEmpty() || !path.fuzzersToRun().isEmpty()) {
             List<FuzzingData> seedOnlyData = path.filteredFuzzingData().stream().filter(this::isSeedOnlyOperation).toList();
             List<FuzzingData> fullTargetData = excludeSeedOnlyOperations(path.filteredFuzzingData());

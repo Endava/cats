@@ -46,6 +46,7 @@ import com.endava.cats.tui.event.CatsExecutionEvent;
 import com.endava.cats.tui.event.CatsExecutionEventPublisher;
 import com.endava.cats.tui.model.TestResultSnapshot;
 import com.endava.cats.util.AnsiUtils;
+import com.endava.cats.util.ConsoleStyleUtils;
 import com.endava.cats.util.CatsRandom;
 import com.endava.cats.util.CatsUtil;
 import com.endava.cats.util.ConsoleUtils;
@@ -648,11 +649,10 @@ public class TestCaseListener {
             int testNumber = NumberUtils.toInt(testId, 0);
             if (!reportingArguments.isColor() && reportingArguments.isSummaryInConsole()
                     && testNumber > 0 && testNumber % NO_COLOR_PROGRESS_INTERVAL == 0) {
-                ConsoleUtils.renderLine("%d tests · %s · E %d, W %d, S %d".formatted(
+                ConsoleUtils.renderRawRow(System.lineSeparator(), "%d tests · %s · %s".formatted(
                         testNumber, MDC.get(FUZZER_KEY),
-                        executionStatisticsListener.getErrors(),
-                        executionStatisticsListener.getWarns(),
-                        executionStatisticsListener.getSuccess()));
+                        ExecutionStatisticsListener.formatResultCounts(executionStatisticsListener.getErrors(),
+                                executionStatisticsListener.getWarns(), executionStatisticsListener.getSuccess())));
             } else if (!filterArguments.isDryRun() && reportingArguments.isColor() && globalContext.getCatsConfiguration() != null) {
                 consoleProgressRenderer.onTestTick(currentTestCase.getContractPath(), MDC.get(FUZZER),
                         globalContext.getCatsConfiguration().pathsToRun());
@@ -848,7 +848,7 @@ public class TestCaseListener {
         String debugTag = reportingArguments.isDebug() ? " " + AnsiUtils.dim("(debug: ALL)") : "";
         String sep = ConsoleUtils.dotSeparator();
         String sessionLine = "%s %s%s%s%s%s%s".formatted(
-                AnsiUtils.bold(appName), AnsiUtils.dim(appVersion),
+                ConsoleStyleUtils.brand(appName), AnsiUtils.dim(appVersion),
                 sep, AnsiUtils.dim("built " + appBuildTime + " UTC"),
                 sep, AnsiUtils.dim(osDetails), debugTag);
         if (reportingArguments.isPrintPerPathSummary()) {

@@ -51,7 +51,7 @@ class ConsoleProgressRendererTest {
         // Zero-count dimming: W 0 uses SGR faint (\033[2m), not bold yellow
         Assertions.assertThat(output)
                 .doesNotContain("\033[1A", "\033[2A")
-                .contains("\u001B[2mW 0    \u001B[m");
+                .contains("\u001B[2m⚠ 0    \u001B[m");
         Assertions.assertThat(plain)
                 .contains("━━──────")
                 .contains("━━━━━━━━")
@@ -121,9 +121,9 @@ class ConsoleProgressRendererTest {
                 .contains("1/2 Seed")
                 .contains("2/2 Full")
                 .contains("/a ")
-                .contains("E 2, W 0, S 1 ✔")
+                .containsPattern("✖ 2\\s+⚠ 0\\s+✔ 1\\s+✔")
                 .contains("/b ")
-                .contains("E 0, W 0, S 1 ✔");
+                .containsPattern("✖ 0\\s+⚠ 0\\s+✔ 1\\s+✔");
     }
 
     @Test
@@ -150,7 +150,7 @@ class ConsoleProgressRendererTest {
         Assertions.assertThat(plain)
                 .contains("1/4 Seed")
                 .contains("2 paths")
-                .contains("S 2");
+                .contains("✔ 2");
     }
 
     @Test
@@ -169,7 +169,7 @@ class ConsoleProgressRendererTest {
         Assertions.assertThat(plain)
                 .contains("Fuzzing")
                 .contains("1 path")
-                .contains("S 1")
+                .contains("✔ 1")
                 .contains("✔");
     }
 
@@ -294,7 +294,7 @@ class ConsoleProgressRendererTest {
                     .contains("1/2 Seed")
                     .contains("2/2 Full")
                     .contains("/a ")
-                    .contains("E 1, W 0, S 1 ✔");
+                    .containsPattern("✖ 1\\s+⚠ 0\\s+✔ 1\\s+✔");
         } finally {
             Ansi.setEnabled(previousAnsi);
         }
@@ -423,16 +423,16 @@ class ConsoleProgressRendererTest {
                 .filter(line -> line.endsWith("✔"))
                 .toList();
         Assertions.assertThat(doneLines).hasSize(3);
-        int wCol = doneLines.get(0).indexOf("W ");
-        int sCol = doneLines.get(0).indexOf("S ");
+        int wCol = doneLines.get(0).indexOf("⚠ ");
+        int sCol = doneLines.get(0).indexOf("✔ ");
         int checkCol = doneLines.get(0).indexOf("✔");
         Assertions.assertThat(doneLines).allSatisfy(line -> {
-            Assertions.assertThat(line.indexOf("W ")).isEqualTo(wCol);
-            Assertions.assertThat(line.indexOf("S ")).isEqualTo(sCol);
+            Assertions.assertThat(line.indexOf("⚠ ")).isEqualTo(wCol);
+            Assertions.assertThat(line.indexOf("✔ ")).isEqualTo(sCol);
             Assertions.assertThat(line.indexOf("✔")).isEqualTo(checkCol);
         });
-        Assertions.assertThat(doneLines.get(1)).contains("E 25870").contains("W 625");
-        Assertions.assertThat(doneLines.get(2)).contains("1h10m").contains("S 1.3M");
+        Assertions.assertThat(doneLines.get(1)).contains("✖ 25870").contains("⚠ 625");
+        Assertions.assertThat(doneLines.get(2)).contains("1h10m").contains("✔ 1.3M");
     }
 
     @Test
@@ -487,10 +487,10 @@ class ConsoleProgressRendererTest {
                 .filter(line -> line.endsWith("✔"))
                 .toList();
         Assertions.assertThat(doneLines).hasSize(3);
-        int eCol = doneLines.get(0).indexOf("E ");
+        int eCol = doneLines.get(0).indexOf("✖ ");
         int checkCol = doneLines.get(0).indexOf("✔");
         Assertions.assertThat(doneLines).allSatisfy(line -> {
-            Assertions.assertThat(line.indexOf("E ")).isEqualTo(eCol);
+            Assertions.assertThat(line.indexOf("✖ ")).isEqualTo(eCol);
             Assertions.assertThat(line.indexOf("✔")).isEqualTo(checkCol);
         });
         Assertions.assertThat(doneLines.get(2)).contains("1500 tests");
@@ -649,8 +649,8 @@ class ConsoleProgressRendererTest {
                 .contains("—");
         java.util.List<String> doneLines = plain.lines().filter(line -> line.endsWith("✔")).toList();
         Assertions.assertThat(doneLines).hasSize(2);
-        Assertions.assertThat(doneLines.get(0)).contains("Linting").contains("E 1").contains("W 0").contains("S 1");
-        Assertions.assertThat(doneLines.get(1)).contains("Global").contains("E 1").contains("W 1").contains("S 1");
+        Assertions.assertThat(doneLines.get(0)).contains("Linting").contains("✖ 1").contains("⚠ 0").contains("✔ 1");
+        Assertions.assertThat(doneLines.get(1)).contains("Global").contains("✖ 1").contains("⚠ 1").contains("✔ 1");
     }
 
     @Test
@@ -672,7 +672,7 @@ class ConsoleProgressRendererTest {
         String colorPlain = ConsoleUtils.stripAnsi(colorOutput);
         Assertions.assertThat(colorPlain.lines().filter(l -> l.endsWith("✔")).toList())
                 .hasSize(1)
-                .allSatisfy(line -> Assertions.assertThat(line).contains("2/2 Full").contains("E 1"));
+                .allSatisfy(line -> Assertions.assertThat(line).contains("2/2 Full").contains("✖ 1"));
         Assertions.assertThat(colorPlain).doesNotContain("1/2 Crash        1 path");
 
         ReportingArguments plainArgs = parseArgs("--no-color");
@@ -689,7 +689,7 @@ class ConsoleProgressRendererTest {
         Assertions.assertThat(ConsoleUtils.stripAnsi(plainOutput))
                 .doesNotContain("1/2 Crash")
                 .contains("2/2 Full")
-                .contains("S 1");
+                .contains("✔ 1");
     }
 
     @Test
@@ -711,9 +711,9 @@ class ConsoleProgressRendererTest {
         Assertions.assertThat(doneLines).singleElement().asString()
                 .contains("Global")
                 .contains("2 tests")
-                .contains("E 0")
-                .contains("W 1")
-                .contains("S 1");
+                .contains("✖ 0")
+                .contains("⚠ 1")
+                .contains("✔ 1");
     }
 
     @Test
@@ -731,8 +731,8 @@ class ConsoleProgressRendererTest {
                 .contains("━━━━━━━━")
                 .contains("Global")
                 .contains("2 tests")
-                .contains("E 1")
-                .contains("S 1")
+                .contains("✖ 1")
+                .contains("✔ 1")
                 .contains("✔")
                 .doesNotContain("....");
     }

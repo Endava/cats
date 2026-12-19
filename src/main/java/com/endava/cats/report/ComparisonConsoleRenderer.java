@@ -7,6 +7,7 @@ import com.endava.cats.report.problem.OccurrenceDelta;
 import com.endava.cats.report.problem.OccurrenceDelta.NotComparableReason;
 import com.endava.cats.report.problem.OccurrenceDelta.State;
 import com.endava.cats.util.AnsiUtils;
+import com.endava.cats.util.ConsoleStyleUtils;
 import com.endava.cats.util.ConsoleUtils;
 import org.fusesource.jansi.Ansi;
 
@@ -112,14 +113,14 @@ final class ComparisonConsoleRenderer {
 
         private void renderVerboseSection(String name, List<OccurrenceDelta> deltas) {
             logger.noFormat("");
-            logger.noFormat("{} {}", AnsiUtils.bold(name), AnsiUtils.dim("(" + deltas.size() + ")"));
+            logger.noFormat(ConsoleStyleUtils.sectionTitle(name, "(" + deltas.size() + ")"));
             deltas.forEach(this::renderOccurrence);
         }
 
         private void renderSummarySection(String name, List<OccurrenceDelta> deltas, int groupLimit) {
             List<DeltaGroup> groups = groupDeltas(deltas, groupLimit > 0);
             logger.noFormat("");
-            logger.noFormat("{} {}", AnsiUtils.bold(name), AnsiUtils.dim(formatSectionCount(deltas.size(), groups.size())));
+            logger.noFormat(ConsoleStyleUtils.sectionTitle(name, formatSectionCount(deltas.size(), groups.size())));
             int shown = groupLimit > 0 ? Math.min(groupLimit, groups.size()) : groups.size();
             groups.subList(0, shown).forEach(this::renderGroup);
             if (shown < groups.size()) {
@@ -154,8 +155,8 @@ final class ComparisonConsoleRenderer {
             String badge = formatBadge(first.state(), level);
             String fieldBadge = group.fieldBadge();
             String sep = ConsoleUtils.dotSeparator();
-            logger.noFormat("  {} {}{}  {}", badge, AnsiUtils.bold(first.operation()), fieldBadge, AnsiUtils.dim(first.problemId()));
-            logger.noFormat("    {}", first.title());
+            logger.noFormat("  {} {}{}  {}", badge, ConsoleStyleUtils.operation(first.operation()), fieldBadge, AnsiUtils.dim(first.problemId()));
+            logger.noFormat("    {}", ConsoleStyleUtils.statusCodesIn(first.title()));
             String counts = "%s %s%s%s %s".formatted(
                     AnsiUtils.dim("baseline"), testCount(first.state(), group.baselineTests()), sep,
                     AnsiUtils.dim("target"), testCount(first.state(), group.targetTests()));
@@ -167,8 +168,8 @@ final class ComparisonConsoleRenderer {
             String badge = formatBadge(delta.state(), level);
             String field = delta.field().isEmpty() ? "" : " " + AnsiUtils.dim("[" + delta.field() + "]");
             String sep = ConsoleUtils.dotSeparator();
-            logger.noFormat("  {} {}{}  {}", badge, AnsiUtils.bold(delta.operation()), field, AnsiUtils.dim(delta.problemId()));
-            logger.noFormat("    {}", delta.title());
+            logger.noFormat("  {} {}{}  {}", badge, ConsoleStyleUtils.operation(delta.operation()), field, AnsiUtils.dim(delta.problemId()));
+            logger.noFormat("    {}", ConsoleStyleUtils.statusCodesIn(delta.title()));
             logger.noFormat("    {} {}{}{} {}",
                     AnsiUtils.dim("baseline"), testCount(delta.state(), delta.baselineTests()), sep,
                     AnsiUtils.dim("target"), testCount(delta.state(), delta.targetTests()));
@@ -203,18 +204,18 @@ final class ComparisonConsoleRenderer {
             logger.noFormat("");
             logger.noFormat(verdict());
             if (result.newWarningsPass()) {
-                logger.noFormat(AnsiUtils.dim("New warnings do not fail this comparison unless --failOnNewWarnings is enabled."));
+                logger.noFormat(ConsoleStyleUtils.commandHintsIn("New warnings do not fail this comparison unless --failOnNewWarnings is enabled.", AnsiUtils::dim));
             }
             if (result.newVariantsPass()) {
-                logger.noFormat(AnsiUtils.dim("New variants do not fail this comparison unless --failOnNewVariants is enabled."));
+                logger.noFormat(ConsoleStyleUtils.commandHintsIn("New variants do not fail this comparison unless --failOnNewVariants is enabled.", AnsiUtils::dim));
             }
             if (result.notComparablePass()) {
-                logger.noFormat(AnsiUtils.dim("Unassessed target occurrences do not fail this comparison unless --failOnNotComparable is enabled."));
+                logger.noFormat(ConsoleStyleUtils.commandHintsIn("Unassessed target occurrences do not fail this comparison unless --failOnNotComparable is enabled.", AnsiUtils::dim));
             }
             renderNotComparableNote();
             renderTargetFindings();
             if (!verbose && hasOmittedDetails()) {
-                logger.noFormat(AnsiUtils.dim("Use cats compare -v for full per-occurrence details."));
+                logger.noFormat(ConsoleStyleUtils.commandHintsIn("Use cats compare -v for full per-occurrence details.", AnsiUtils::dim));
             }
         }
 
@@ -259,10 +260,10 @@ final class ComparisonConsoleRenderer {
             boolean needsSameRequest = reasons.containsKey(NotComparableReason.DIFFERENT_REQUEST);
             boolean hasUnstable = reasons.containsKey(NotComparableReason.UNSTABLE_SCENARIO);
             if (needsSameRequest) {
-                logger.noFormat(AnsiUtils.dim("Fixes and new transport failures need the same request in both runs; the same --seed for both runs makes that likelier."));
+                logger.noFormat(ConsoleStyleUtils.commandHintsIn("Fixes and new transport failures need the same request in both runs; the same --seed for both runs makes that likelier.", AnsiUtils::dim));
             }
             if (hasUnstable) {
-                logger.noFormat(AnsiUtils.dim("Unstable scenarios returned different HTTP status codes in the baseline, so CATS requires matching requests; using the same --seed for both runs makes that likelier."));
+                logger.noFormat(ConsoleStyleUtils.commandHintsIn("Unstable scenarios returned different HTTP status codes in the baseline, so CATS requires matching requests; using the same --seed for both runs makes that likelier.", AnsiUtils::dim));
             }
             if (needsSameRequest || hasUnstable) {
                 renderDifferentSeedNote();
@@ -274,8 +275,8 @@ final class ComparisonConsoleRenderer {
 
         private void renderDifferentSeedNote() {
             if (reports != null && reports.hasDifferentSeeds()) {
-                logger.noFormat(AnsiUtils.dim("Runs used different random seeds (baseline: %d, target: %d); re-run with the same --seed to compare identical requests."
-                        .formatted(reports.baseline().getRandomSeed(), reports.target().getRandomSeed())));
+                logger.noFormat(ConsoleStyleUtils.commandHintsIn("Runs used different random seeds (baseline: %d, target: %d); re-run with the same --seed to compare identical requests."
+                        .formatted(reports.baseline().getRandomSeed(), reports.target().getRandomSeed()), AnsiUtils::dim));
             }
         }
 

@@ -2,16 +2,21 @@ package com.endava.cats.command.triage;
 
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.util.AnsiUtils;
+import com.endava.cats.util.ConsoleStyleUtils;
 import com.endava.cats.util.ConsoleUtils;
 import com.google.common.base.Splitter;
 import org.apache.commons.lang3.StringUtils;
 import org.fusesource.jansi.Ansi;
 
 import java.util.List;
+import java.util.function.UnaryOperator;
 import java.util.stream.IntStream;
 
 /** Human-readable triage output; full reproducer data remains available independently of console verbosity. */
 public final class TriageConsoleRenderer {
+    private static final String RAIL_INDENT = "    ";
+    private static final int MIN_VALUE_WIDTH = 30;
+
     private TriageConsoleRenderer() {
     }
 
@@ -26,19 +31,19 @@ public final class TriageConsoleRenderer {
             IntStream.range(0, problems.size()).forEach(index -> renderProblem(index + 1, problems.get(index)));
             renderCorrelations();
             if (!showReproducers && !problems.isEmpty()) {
-                logger.noFormat(AnsiUtils.dim("Reproducers: add --showReproducers or --exportReproducers <file>."));
+                logger.noFormat(ConsoleStyleUtils.commandHintsIn("Reproducers: add --showReproducers or --exportReproducers <file>.", AnsiUtils::dim));
             }
         }
 
         private void renderSummary() {
             String sep = ConsoleUtils.dotSeparator();
-            logger.noFormat("{}{}{}", AnsiUtils.bold("CATS Triage"), sep, AnsiUtils.dim(report.reportFolder()));
+            logger.noFormat(ConsoleStyleUtils.commandTitle("CATS Triage", report.reportFolder()));
             String errText = report.totalErrors() > 0
                     ? AnsiUtils.boldRed(count(report.totalErrors(), "error")) : AnsiUtils.dim("0 errors");
             String warnText = report.totalWarnings() > 0
                     ? AnsiUtils.boldColor(count(report.totalWarnings(), "warning"), Ansi.Color.YELLOW) : AnsiUtils.dim("0 warnings");
             logger.noFormat("%s%s%s%s%s%s%s %s".formatted(
-                    count(report.totalTestsScanned(), "test"), sep,
+                    ConsoleStyleUtils.count(report.totalTestsScanned(), "test"), sep,
                     errText, sep, warnText, sep,
                     AnsiUtils.bold(count(report.totalProblems(), "problem")),
                     AnsiUtils.dim("(%s · %s%% reduction)".formatted(
@@ -47,9 +52,9 @@ public final class TriageConsoleRenderer {
         }
 
         private void renderProblem(int rank, TriageProblem problem) {
-            logger.noFormat("%2d. %s %s  %s".formatted(
-                    rank, levelBadge(problem), AnsiUtils.bold(problem.title()), AnsiUtils.dim(problem.problemId())));
-            logger.noFormat("    %s".formatted(AnsiUtils.dim(
+            logger.noFormat("%s %s  %s".formatted(
+                    rankBadge(rank, problem), AnsiUtils.bold(ConsoleStyleUtils.statusCodesIn(problem.title())), AnsiUtils.dim(problem.problemId())));
+            logger.noFormat(rail(AnsiUtils.dim(
                     String.join(" · ", problem.reasons()) + " · " + count(problem.testCount(), "test")
                             + " · " + count(problem.occurrences().size(), "operation"))));
             problem.occurrences().forEach(this::renderOccurrence);
@@ -57,17 +62,17 @@ public final class TriageConsoleRenderer {
         }
 
         private void renderOccurrence(TriageOccurrence occurrence) {
-            logger.noFormat("    %s %s %s %s %s%s".formatted(
-                    AnsiUtils.dim("·"), categoryBadge(occurrence), AnsiUtils.bold(occurrence.operation()),
+            logger.noFormat(rail("%s %s %s %s%s".formatted(
+                    categoryBadge(occurrence), ConsoleStyleUtils.operation(occurrence.operation()),
                     AnsiUtils.dim("→"), statuses(occurrence.statusCodes()),
-                    " " + AnsiUtils.dim("(" + count(occurrence.testCount(), "test") + ")") + verificationBadge(occurrence)));
+                    " " + AnsiUtils.dim("(" + count(occurrence.testCount(), "test") + ")") + verificationBadge(occurrence))));
             renderField("Observed", occurrence.diagnosis());
             if (StringUtils.isNotBlank(occurrence.attribution())) {
                 renderField("Attribution", TriageOccurrence.SAME_AS_BASELINE.equals(occurrence.attribution())
                         ? "Also observed on an unmodified request; see next check." : occurrence.attribution());
             }
             renderSample(occurrence);
-            renderField("Next check", occurrence.remediation());
+            renderField("Next check", ConsoleStyleUtils.commandHintsIn(ConsoleStyleUtils.routesIn(occurrence.remediation())));
             renderDetails(occurrence);
         }
 
@@ -81,7 +86,7 @@ public final class TriageConsoleRenderer {
             }
             renderField("Sample Tests", String.join(", ", occurrence.sampleTestIds()));
             if (showReproducers) {
-                renderField("Reproducer", occurrence.curlReproducer());
+                logger.noFormat(rail("  %s  %s".formatted(AnsiUtils.dim("%-12s".formatted("Reproducer")), occurrence.curlReproducer())));
             }
             if (StringUtils.isNotBlank(occurrence.verificationNote())) {
                 renderField("Verification", occurrence.verificationNote());
@@ -104,7 +109,20 @@ public final class TriageConsoleRenderer {
         }
 
         private void renderField(String label, String value) {
-            logger.noFormat("      %s  %s".formatted(AnsiUtils.dim("%-12s".formatted(label)), value));
+            String labelColumn = "  %s  ".formatted(AnsiUtils.dim("%-12s".formatted(label)));
+            String continuation = " ".repeat(ConsoleUtils.visibleLength(labelColumn));
+            int width = Math.max(ConsoleUtils.getTerminalWidth() - RAIL_INDENT.length() - 2 - continuation.length() - 1, MIN_VALUE_WIDTH);
+            List<String> lines = ConsoleStyleUtils.wrap(value, width);
+            if (lines.isEmpty()) {
+                logger.noFormat(rail(labelColumn.stripTrailing()));
+                return;
+            }
+            ConsoleStyleUtils.hangingIndent(lines, labelColumn, continuation, UnaryOperator.identity())
+                    .forEach(line -> logger.noFormat(rail(line)));
+        }
+
+        private static String rail(String content) {
+            return RAIL_INDENT + AnsiUtils.dim("│") + " " + content;
         }
 
         private static String abbreviated(List<String> values) {
@@ -117,11 +135,13 @@ public final class TriageConsoleRenderer {
         }
 
         private static String status(int code) {
-            return code >= 100 && code < 600 ? "HTTP " + code : "CATS code " + code;
+            String styled = ConsoleStyleUtils.statusCode(code);
+            return code >= 100 && code < 600 ? "HTTP " + styled : "CATS code " + styled;
         }
 
-        private static String levelBadge(TriageProblem problem) {
-            return "error".equals(problem.level()) ? AnsiUtils.boldRed("✖") : AnsiUtils.boldColor("⚠", Ansi.Color.YELLOW);
+        private static String rankBadge(int rank, TriageProblem problem) {
+            Ansi.Color color = "error".equals(problem.level()) ? Ansi.Color.RED : Ansi.Color.YELLOW;
+            return AnsiUtils.badge("%2d".formatted(rank), color);
         }
 
         private static String categoryBadge(TriageOccurrence occurrence) {
@@ -150,7 +170,8 @@ public final class TriageConsoleRenderer {
             if (report.synthesizedCorrelations().isEmpty()) {
                 return;
             }
-            logger.noFormat(AnsiUtils.bold("Synthesized --correlations rules") + " " + AnsiUtils.dim("(pass --exportCorrelations <file>)"));
+            logger.noFormat(ConsoleStyleUtils.sectionTitle("Synthesized --correlations rules") + " "
+                    + ConsoleStyleUtils.commandHintsIn("(pass --exportCorrelations <file>)", AnsiUtils::dim));
             Splitter.on('\n').split(report.synthesizedCorrelationsYaml()).forEach(line -> logger.noFormat("  " + line));
             logger.noFormat("");
         }

@@ -9,6 +9,7 @@ import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.ExecutionSummary;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.util.AnsiUtils;
+import com.endava.cats.util.ConsoleStyleUtils;
 import com.endava.cats.util.CatsUtil;
 import com.endava.cats.util.ConsoleUtils;
 import com.endava.cats.util.JsonUtils;
@@ -115,15 +116,14 @@ public class DryRunAspect {
         int pathWidth = Math.clamp(paths.keySet().stream().mapToInt(DryRunAspect::pathPartLength).max().orElse(0), 12, 52);
         int countWidth = paths.values().stream().mapToInt(v -> ConsoleUtils.formatNumber(v).length()).max().orElse(1);
         logger.noFormat("");
-        logger.noFormat("{}{}{}", AnsiUtils.bold("Dry run"), ConsoleUtils.dotSeparator(),
-                AnsiUtils.dim(ConsoleUtils.pluralize(total, "test") + " planned"));
+        logger.noFormat(ConsoleStyleUtils.sectionTitle("Dry run", ConsoleUtils.pluralize(total, "test") + " planned"));
         paths.forEach((key, count) -> {
             int split = key.lastIndexOf('_');
             String path = split > 0 ? key.substring(0, split) : key;
             String method = split > 0 ? key.substring(split + 1) : "";
             logger.noFormat("  {}  {}  {}",
-                    AnsiUtils.bold("%-7s".formatted(method)),
-                    ("%-" + pathWidth + "s").formatted(path),
+                    ConsoleStyleUtils.httpMethod(method, 7),
+                    ConsoleStyleUtils.padVisible(ConsoleStyleUtils.pathTemplate(path), pathWidth),
                     AnsiUtils.dim(("%" + countWidth + "s %s").formatted(
                             ConsoleUtils.formatNumber(count), count == 1 ? "test" : "tests")));
         });

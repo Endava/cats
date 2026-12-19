@@ -20,6 +20,7 @@ import com.endava.cats.openapi.portfolio.PortfolioContractDiscovery;
 import com.endava.cats.report.ExecutionStatisticsListener;
 import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.util.AnsiUtils;
+import com.endava.cats.util.ConsoleStyleUtils;
 import com.endava.cats.util.CatsUtil;
 import com.endava.cats.util.ConsoleUtils;
 import com.endava.cats.util.OpenApiParseResult;
@@ -219,7 +220,7 @@ public class PortfolioLintRunner {
         }
         String sep = ConsoleUtils.dotSeparator();
         String version = StringUtils.isNotBlank(appVersion) ? " " + appVersion : "";
-        ConsoleUtils.renderLine("%s%s%s%s".formatted(AnsiUtils.bold("CATS"), version, sep, "portfolio " + String.join(", ", inputs)));
+        ConsoleUtils.renderLine("%s%s%s%s".formatted(ConsoleStyleUtils.brand("CATS"), version, sep, "portfolio " + String.join(", ", inputs)));
         String customSuffix = customRuleCount > 0
                 ? sep + ConsoleUtils.pluralize(customRuleCount, "custom rule")
                 : "";

@@ -50,7 +50,7 @@ class CompareCommandTest {
         command.run();
         Assertions.assertThat(command.getExitCode()).isEqualTo(1);
         Assertions.assertThat(summaryLines)
-                .contains("New (1)", "Fixed (1)", "Not comparable (1)",
+                .contains("▌New (1)", "▌Fixed (1)", "▌Not comparable (1)",
                         "1 new · 1 fixed · 1 unchanged · 1 not comparable",
                         "  ✖ [ERROR] POST /orders [body.note]  c",
                         "    baseline 0 tests · target 1 test",
@@ -61,7 +61,7 @@ class CompareCommandTest {
                         "Why not comparable: 1 operation not run.",
                         "✖ New regressions detected.",
                         "Use cats compare -v for full per-occurrence details.")
-                .doesNotContain("Unchanged · test counts changed (1 total) (1)");
+                .doesNotContain("▌Unchanged · test counts changed (1 total) (1)");
 
         List<String> verboseLines = new ArrayList<>();
         PrettyLogger verboseLogger = capturingLogger(verboseLines);
@@ -70,7 +70,7 @@ class CompareCommandTest {
         command.run();
         Assertions.assertThat(command.getExitCode()).isEqualTo(1);
         Assertions.assertThat(verboseLines)
-                .contains("Unchanged · test counts changed (1 total) (1)",
+                .contains("▌Unchanged · test counts changed (1 total) (1)",
                         "  ✖ [ERROR] POST /orders  a",
                         "    baseline 2 tests · target 4 tests",
                         "    Coverage: the baseline did not test this operation.")

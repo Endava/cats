@@ -20,6 +20,7 @@ import com.endava.cats.util.AnnotationUtils;
 import com.endava.cats.util.AnsiUtils;
 import com.endava.cats.util.CatsRandom;
 import com.endava.cats.util.CatsUtil;
+import com.endava.cats.util.ConsoleStyleUtils;
 import com.endava.cats.util.ConsoleUtils;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.OpenApiUtils;
@@ -34,6 +35,7 @@ import io.swagger.v3.oas.models.Paths;
 import jakarta.enterprise.inject.Any;
 import jakarta.enterprise.inject.Instance;
 import jakarta.inject.Inject;
+import org.apache.commons.lang3.StringUtils;
 import picocli.CommandLine;
 
 import java.io.IOException;
@@ -45,8 +47,10 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.LinkedHashSet;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.stream.Collectors;
 
 
@@ -70,10 +74,18 @@ import java.util.stream.Collectors;
         versionProvider = VersionProvider.class)
 @Unremovable
 public class ListCommand implements Runnable, CommandLine.IExitCodeGenerator {
+    private static final int NAME_COLUMN_MAX_WIDTH = 34;
+    private static final int FORMAT_COLUMN_MAX_WIDTH = 24;
+    private static final int METHOD_COLUMN_WIDTH = 7;
+    private static final int MAX_PROFILE_FUZZER_LINES = 3;
+    private static final String TOKEN_SEPARATOR = " · ";
+    private static final List<String> METHOD_DISPLAY_ORDER = List.of("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE");
+
     private final PrettyLogger logger = PrettyLoggerFactory.getConsoleLogger();
     private final List<Fuzzer> fuzzersList;
 
     private final List<String> formats;
+    private final Map<String, Set<String>> formatAliases;
     private final List<MutatorEntry> mutators;
     private final ProfileLoader profileLoader;
     private int exitCode = CatsExitCode.OK;
@@ -101,7 +113,12 @@ public class ListCommand implements Runnable, CommandLine.IExitCodeGenerator {
      */
     public ListCommand(ProfileLoader profileLoader, @Any Instance<Fuzzer> fuzzersList, @Any Instance<OpenAPIFormat> formats, @Any Instance<Mutator> mutators) {
         this.fuzzersList = fuzzersList.stream().toList();
-        this.formats = formats.stream().flatMap(format -> format.matchingFormats().stream()).sorted().toList();
+        this.formats = formats.stream().flatMap(format -> format.matchingFormats().stream())
+                .filter(StringUtils::isNotBlank).distinct().sorted().toList();
+        this.formatAliases = formats.stream()
+                .map(format -> format.matchingFormats().stream().filter(StringUtils::isNotBlank).toList())
+                .filter(aliases -> !aliases.isEmpty())
+                .collect(Collectors.toMap(List::getFirst, LinkedHashSet::new, ListCommand::mergeAliases, TreeMap::new));
         this.mutators = mutators.stream().map(m -> new MutatorEntry(m.getClass().getSimpleName(), m.description())).sorted().toList();
         this.profileLoader = profileLoader;
     }
@@ -145,15 +162,41 @@ public class ListCommand implements Runnable, CommandLine.IExitCodeGenerator {
             PrettyLoggerFactory.getConsoleLogger().noFormat(JsonUtils.GSON.toJson(profiles));
             return;
         }
-        logger.noFormat("{}{}{}", AnsiUtils.bold("CATS Profiles"), ConsoleUtils.dotSeparator(), AnsiUtils.dim(profiles.size() + " registered"));
-        profiles.forEach(this::renderProfileEntry);
+        logger.noFormat(ConsoleStyleUtils.commandTitle("CATS Profiles", profiles.size() + " registered"));
+        int nameWidth = ConsoleStyleUtils.termWidth(profiles.stream()
+                .map(profile -> new ConsoleStyleUtils.Definition(profile.name(), "")).toList(), NAME_COLUMN_MAX_WIDTH);
+        profiles.forEach(profile -> renderProfileEntry(profile, nameWidth));
     }
 
-    private void renderProfileEntry(ProfileLoader.Profile profile) {
+    private void renderProfileEntry(ProfileLoader.Profile profile, int nameWidth) {
         logger.noFormat("");
-        logger.noFormat("  {} {}  {}", AnsiUtils.dim("·"), AnsiUtils.bold(profile.name()),
-                AnsiUtils.dim(profile.displayDescription()));
-        logger.noFormat("    {}", String.join(", ", profile.fuzzers()));
+        ConsoleStyleUtils.definitionList(List.of(new ConsoleStyleUtils.Definition(profile.name(), profile.displayDescription())),
+                nameWidth, AnsiUtils::bold, AnsiUtils::dim).forEach(logger::noFormat);
+        profileFuzzerLines(profile, " ".repeat(nameWidth + 4)).forEach(logger::noFormat);
+    }
+
+    private static List<String> profileFuzzerLines(ProfileLoader.Profile profile, String indent) {
+        List<String> fuzzers = profile.fuzzers();
+        if (fuzzers.isEmpty()) {
+            return List.of(indent + AnsiUtils.cyan("all fuzzers"));
+        }
+        String countLabel = AnsiUtils.cyan(ConsoleUtils.pluralize(fuzzers.size(), "fuzzer")) + "  ";
+        String continuation = indent + " ".repeat(ConsoleUtils.visibleLength(countLabel));
+        int width = Math.max(ConsoleUtils.getTerminalWidth() - continuation.length() - 1, 30);
+        List<String> wrapped = ConsoleStyleUtils.wrapTokens(fuzzers, TOKEN_SEPARATOR, width);
+        List<String> shown = wrapped.stream().limit(MAX_PROFILE_FUZZER_LINES).toList();
+        List<String> lines = new ArrayList<>(ConsoleStyleUtils.hangingIndent(shown, indent + countLabel, continuation, AnsiUtils::dim));
+        int hidden = fuzzers.size() - shown.stream().mapToInt(line -> line.split(TOKEN_SEPARATOR).length).sum();
+        if (hidden > 0) {
+            lines.add(continuation + AnsiUtils.dim("… +%d more · ".formatted(hidden)) + AnsiUtils.cyan("cats explain --type profile " + profile.name()));
+        }
+        return lines;
+    }
+
+    private static Set<String> mergeAliases(Set<String> first, Set<String> second) {
+        Set<String> merged = new LinkedHashSet<>(first);
+        merged.addAll(second);
+        return merged;
     }
 
     private void syncProjectProfiles() {
@@ -179,7 +222,7 @@ public class ListCommand implements Runnable, CommandLine.IExitCodeGenerator {
             List<FuzzerListEntry> fuzzerEntries = List.of(new FuzzerListEntry().category("Linters").fuzzers(linters));
             PrettyLoggerFactory.getConsoleLogger().noFormat(JsonUtils.GSON.toJson(fuzzerEntries));
         } else {
-            logger.noFormat("{}{}{}", AnsiUtils.bold("CATS Linters"), ConsoleUtils.dotSeparator(), AnsiUtils.dim(linters.size() + " registered"));
+            logger.noFormat(ConsoleStyleUtils.commandTitle("CATS Linters", linters.size() + " registered"));
             displayFuzzers(linters, Linter.class);
         }
     }
@@ -188,8 +231,13 @@ public class ListCommand implements Runnable, CommandLine.IExitCodeGenerator {
         if (json) {
             PrettyLoggerFactory.getConsoleLogger().noFormat(JsonUtils.GSON.toJson(formats));
         } else {
-            logger.noFormat("{}{}{}", AnsiUtils.bold("OpenAPI Formats"), ConsoleUtils.dotSeparator(), AnsiUtils.dim(formats.size() + " supported"));
-            logger.noFormat("  {}", String.join(", ", formats));
+            logger.noFormat(ConsoleStyleUtils.commandTitle("OpenAPI Formats", formats.size() + " supported", formatAliases.size() + " generators"));
+            List<ConsoleStyleUtils.Definition> definitions = formatAliases.entrySet().stream()
+                    .map(entry -> new ConsoleStyleUtils.Definition(entry.getKey(),
+                            entry.getValue().stream().skip(1).collect(Collectors.joining(TOKEN_SEPARATOR))))
+                    .toList();
+            ConsoleStyleUtils.definitionList(definitions, ConsoleStyleUtils.termWidth(definitions, FORMAT_COLUMN_MAX_WIDTH),
+                    AnsiUtils::bold, AnsiUtils::dim).forEach(logger::noFormat);
         }
     }
 
@@ -198,8 +246,8 @@ public class ListCommand implements Runnable, CommandLine.IExitCodeGenerator {
             PrettyLoggerFactory.getConsoleLogger().noFormat(JsonUtils.GSON.toJson(CustomMutatorConfig.Type.values()));
         } else {
             CustomMutatorConfig.Type[] types = CustomMutatorConfig.Type.values();
-            logger.noFormat("{}{}{}", AnsiUtils.bold("Custom Mutator Types"), ConsoleUtils.dotSeparator(), AnsiUtils.dim(types.length + " supported"));
-            logger.noFormat("  {}", Arrays.stream(types).map(Enum::name).collect(Collectors.joining(", ")));
+            logger.noFormat(ConsoleStyleUtils.commandTitle("Custom Mutator Types", types.length + " supported"));
+            logger.noFormat("  {}", Arrays.stream(types).map(Enum::name).collect(Collectors.joining(AnsiUtils.dim(TOKEN_SEPARATOR))));
         }
     }
 
@@ -207,8 +255,12 @@ public class ListCommand implements Runnable, CommandLine.IExitCodeGenerator {
         if (json) {
             PrettyLoggerFactory.getConsoleLogger().noFormat(JsonUtils.GSON.toJson(mutators));
         } else {
-            logger.noFormat("{}{}{}", AnsiUtils.bold("CATS Mutators"), ConsoleUtils.dotSeparator(), AnsiUtils.dim(mutators.size() + " registered"));
-            mutators.forEach(m -> logger.noFormat("  {} {}  {}", AnsiUtils.dim("·"), AnsiUtils.bold(m.name()), m.description()));
+            logger.noFormat(ConsoleStyleUtils.commandTitle("CATS Mutators", mutators.size() + " registered"));
+            List<ConsoleStyleUtils.Definition> definitions = mutators.stream()
+                    .map(mutator -> new ConsoleStyleUtils.Definition(mutator.name(), mutator.description()))
+                    .toList();
+            ConsoleStyleUtils.definitionList(definitions, ConsoleStyleUtils.termWidth(definitions, NAME_COLUMN_MAX_WIDTH),
+                    AnsiUtils::bold, AnsiUtils::dim).forEach(logger::noFormat);
         }
     }
 
@@ -264,7 +316,7 @@ public class ListCommand implements Runnable, CommandLine.IExitCodeGenerator {
         if (json) {
             logger.noFormat(JsonUtils.GSON.toJson(pathDetailsEntry));
         } else {
-            logger.noFormat(AnsiUtils.bold(path));
+            logger.noFormat(AnsiUtils.boldCyan(ConsoleStyleUtils.SECTION_MARK) + ConsoleStyleUtils.pathTemplate(path));
             for (PathDetailsEntry.OperationDetails operation : pathDetailsEntry.getOperations()) {
                 renderOperationDetails(operation);
             }
@@ -275,10 +327,17 @@ public class ListCommand implements Runnable, CommandLine.IExitCodeGenerator {
         String opId = operation.getOperationId() == null || operation.getOperationId().isBlank()
                 ? "" : ConsoleUtils.dotSeparator() + AnsiUtils.dim(operation.getOperationId());
         logger.noFormat("");
-        logger.noFormat("  {}{}", AnsiUtils.bold(operation.getHttpMethod()), opId);
-        logger.noFormat("    {}  {}", AnsiUtils.dim("%-10s".formatted("responses")), formatSetOrDash(operation.getResponses()));
+        logger.noFormat("  {}{}", ConsoleStyleUtils.httpMethod(operation.getHttpMethod()), opId);
+        logger.noFormat("    {}  {}", AnsiUtils.dim("%-10s".formatted("responses")), formatResponseCodes(operation.getResponses()));
         logger.noFormat("    {}  {}", AnsiUtils.dim("%-10s".formatted("headers")), formatSetOrDash(operation.getHeaders()));
         logger.noFormat("    {}  {}", AnsiUtils.dim("%-10s".formatted("query")), formatSetOrDash(operation.getQueryParams()));
+    }
+
+    private static String formatResponseCodes(Collection<String> codes) {
+        if (codes == null || codes.isEmpty()) {
+            return AnsiUtils.dim("—");
+        }
+        return codes.stream().map(ConsoleStyleUtils::statusCode).collect(Collectors.joining(AnsiUtils.dim(", ")));
     }
 
     private static String formatSetOrDash(Collection<?> items) {
@@ -296,18 +355,41 @@ public class ListCommand implements Runnable, CommandLine.IExitCodeGenerator {
             PrettyLoggerFactory.getConsoleLogger().noFormat(JsonUtils.GSON.toJson(pathListEntry));
         } else {
             logger.noFormat("{}{}{}",
-                    ConsoleUtils.pluralize(pathListEntry.getNumberOfPaths(), "path"),
+                    ConsoleStyleUtils.count(pathListEntry.getNumberOfPaths(), "path"),
                     ConsoleUtils.dotSeparator(),
-                    ConsoleUtils.pluralize(pathListEntry.getNumberOfOperations(), "operation"));
+                    ConsoleStyleUtils.count(pathListEntry.getNumberOfOperations(), "operation"));
             List<PathListEntry.PathDetails> items = preserveExecutionOrder
                     ? pathListEntry.getPathDetailsList()
                     : pathListEntry.getPathDetailsList().stream().sorted().toList();
             int pathWidth = Math.clamp(items.stream().mapToInt(i -> i.getPath().length()).max().orElse(0), 12, 56);
-            items.forEach(item -> logger.noFormat("  {} {}  {}",
-                    AnsiUtils.dim("·"),
-                    ("%-" + pathWidth + "s").formatted(item.getPath()),
-                    AnsiUtils.dim(item.getMethods().stream().map(Enum::name).collect(Collectors.joining(", ")))));
+            List<String> methodColumns = methodColumns(items);
+            items.forEach(item -> logger.noFormat("  {}  {}",
+                    ConsoleStyleUtils.padVisible(ConsoleStyleUtils.pathTemplate(item.getPath()), pathWidth),
+                    formatMethodCells(item, methodColumns)));
         }
+    }
+
+    private static List<String> methodColumns(List<PathListEntry.PathDetails> items) {
+        return items.stream()
+                .flatMap(item -> item.getMethods().stream().map(Enum::name))
+                .distinct()
+                .sorted(Comparator.comparingInt(ListCommand::methodDisplayRank).thenComparing(Comparator.naturalOrder()))
+                .toList();
+    }
+
+    private static int methodDisplayRank(String method) {
+        int rank = METHOD_DISPLAY_ORDER.indexOf(method);
+        return rank < 0 ? METHOD_DISPLAY_ORDER.size() : rank;
+    }
+
+    private static String formatMethodCells(PathListEntry.PathDetails item, List<String> methodColumns) {
+        Set<String> methods = item.getMethods().stream().map(Enum::name).collect(Collectors.toSet());
+        return methodColumns.stream()
+                .map(method -> methods.contains(method)
+                        ? ConsoleStyleUtils.httpMethod(method, METHOD_COLUMN_WIDTH)
+                        : " ".repeat(METHOD_COLUMN_WIDTH))
+                .collect(Collectors.joining())
+                .stripTrailing();
     }
 
     PathListEntry createPathEntryList(OpenAPI openAPI) {
@@ -358,8 +440,8 @@ public class ListCommand implements Runnable, CommandLine.IExitCodeGenerator {
             PrettyLoggerFactory.getConsoleLogger().noFormat(JsonUtils.GSON.toJson(FuzzingData.SetFuzzingStrategy.values()));
         } else {
             FuzzingData.SetFuzzingStrategy[] strategies = FuzzingData.SetFuzzingStrategy.values();
-            logger.noFormat("{}{}{}", AnsiUtils.bold("Fields Fuzzing Strategies"), ConsoleUtils.dotSeparator(), AnsiUtils.dim(strategies.length + " registered"));
-            logger.noFormat("  {}", Arrays.stream(strategies).map(Enum::name).collect(Collectors.joining(", ")));
+            logger.noFormat(ConsoleStyleUtils.commandTitle("Fields Fuzzing Strategies", strategies.length + " registered"));
+            logger.noFormat("  {}", Arrays.stream(strategies).map(Enum::name).collect(Collectors.joining(AnsiUtils.dim(TOKEN_SEPARATOR))));
         }
     }
 
@@ -377,7 +459,7 @@ public class ListCommand implements Runnable, CommandLine.IExitCodeGenerator {
                     new FuzzerListEntry().category("Linters").fuzzers(contractInfo));
             PrettyLoggerFactory.getConsoleLogger().noFormat(JsonUtils.GSON.toJson(fuzzerEntries));
         } else {
-            logger.noFormat("{}{}{}", AnsiUtils.bold("CATS Fuzzers"), ConsoleUtils.dotSeparator(), AnsiUtils.dim(fuzzersList.size() + " registered"));
+            logger.noFormat(ConsoleStyleUtils.commandTitle("CATS Fuzzers", fuzzersList.size() + " registered"));
             displayFuzzers(fieldFuzzers, FieldFuzzer.class);
             displayFuzzers(headerFuzzers, HeaderFuzzer.class);
             displayFuzzers(httpFuzzers, HttpFuzzer.class);
@@ -393,13 +475,21 @@ public class ListCommand implements Runnable, CommandLine.IExitCodeGenerator {
     }
 
     void displayFuzzers(List<Fuzzer> fuzzers, Class<? extends Annotation> annotation) {
-        String typeOfFuzzers = annotation.getSimpleName().replace("Fuzzer", "");
         logger.noFormat("");
-        logger.noFormat("{}{}{}", AnsiUtils.bold(typeOfFuzzers), ConsoleUtils.dotSeparator(), AnsiUtils.dim(fuzzers.size()));
-        fuzzers.forEach(fuzzer -> logger.noFormat("  {} {}  {}",
-                AnsiUtils.dim("·"),
-                AnsiUtils.bold(ConsoleUtils.removeFuzzerSuffix(fuzzer.toString())),
-                fuzzer.description()));
+        logger.noFormat(ConsoleStyleUtils.sectionTitle(categoryTitle(annotation), fuzzers.size()));
+        List<ConsoleStyleUtils.Definition> definitions = fuzzers.stream()
+                .map(fuzzer -> new ConsoleStyleUtils.Definition(ConsoleUtils.removeFuzzerSuffix(fuzzer.toString()), fuzzer.description()))
+                .toList();
+        ConsoleStyleUtils.definitionList(definitions, ConsoleStyleUtils.termWidth(definitions, NAME_COLUMN_MAX_WIDTH),
+                AnsiUtils::bold, AnsiUtils::dim).forEach(logger::noFormat);
+    }
+
+    private static String categoryTitle(Class<? extends Annotation> annotation) {
+        return switch (annotation.getSimpleName()) {
+            case "Linter" -> "Linters";
+            case "HttpFuzzer" -> "HTTP fuzzers";
+            default -> annotation.getSimpleName().replace("Fuzzer", "") + " fuzzers";
+        };
     }
 
     static class ListCommandGroups {
