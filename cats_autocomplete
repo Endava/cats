@@ -1620,8 +1620,8 @@ function _picocli_cats_stats() {
 
   local commands=""
   local flag_opts="'-j' '--json' '--detailed' '-h' '--help' '-V' '--version' '--color'"
-  local arg_opts="'--configFile' '-c' '--contract' '--skip'"
-  local skip_option_args=("TITLE" "DESCRIPTION" "VERSION" "DOCS" "OPENAPI_VERSION" "PATHS" "OPERATIONS" "DEPRECATED_OPERATIONS" "DEPRECATED_HEADERS" "OPERATIONS_MISSING_DESCRIPTION" "SERVERS" "SECURITY_SCHEMES" "UNUSED_SCHEMES" "TAGS" "TAGS_OPERATIONS" "VERSIONING" "CONSUMES" "PRODUCES" "HTTP_METHODS" "RATE_LIMIT" "TRACING" "IDEMPOTENCY" "AUTHENTICATION" "RESPONSE_CODES" "EXTENSIONS" "PAGINATION" "MONITORING") # --skip values
+  local arg_opts="'--configFile' '-v' '--verbose' '-c' '--contract' '--skip'"
+  local skip_option_args=("TITLE" "DESCRIPTION" "VERSION" "DOCS" "OPENAPI_VERSION" "PATHS" "OPERATIONS" "DEPRECATED_OPERATIONS" "DEPRECATED_HEADERS" "OPERATIONS_MISSING_DESCRIPTION" "SERVERS" "SECURITY_SCHEMES" "UNUSED_SCHEMES" "TAGS" "TAGS_OPERATIONS" "VERSIONING" "CONSUMES" "PRODUCES" "HTTP_METHODS" "RATE_LIMIT" "TRACING" "IDEMPOTENCY" "AUTHENTICATION" "RESPONSE_CODES" "EXTENSIONS" "PAGINATION" "MONITORING" "INVENTORY" "ACCESS" "COMPLETENESS" "SCHEMAS" "OPERATIONAL") # --skip values
 
   type compopt &>/dev/null && compopt +o default
 
@@ -1631,6 +1631,9 @@ function _picocli_cats_stats() {
       type compopt &>/dev/null && compopt -o filenames
       COMPREPLY=( $( compgen -f -- "${curr_word}" ) ) # files
       return $?
+      ;;
+    '-v'|'--verbose')
+      return
       ;;
     '-c'|'--contract')
       return
