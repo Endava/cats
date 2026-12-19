@@ -59,7 +59,7 @@ jobs:
         uses: graalvm/setup-graalvm@v1
         with:
           java-version: '25'
-          distribution: 'graalvm-community'
+          distribution: 'liberica'
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build Uberjar
@@ -97,7 +97,7 @@ jobs:
         uses: graalvm/setup-graalvm@v1
         with:
           java-version: '25'
-          distribution: 'graalvm-community'
+          distribution: 'liberica'
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Determine OS and Architecture
