@@ -40,66 +40,65 @@ function CliPreview() {
       </div>
       <pre className={styles.cliPre}>
         <code>
-          <span className={styles.ansiWhite}><b>CATS</b></span>{' '}
+          <span className={styles.ansiBoldCyan}>CATS</span>{' '}
           <span className={styles.ansiDim}>16.0.0 ·</span>{' '}
           <span className={styles.ansiWhite}>https://staging.api.dev</span>{' '}
           <span className={styles.ansiDim}>(openapi.yml)</span>
           {'\n'}
-          <span className={styles.ansiWhite}>3 paths</span>{' '}
+          <span className={styles.ansiBold}>3</span> paths{' '}
           <span className={styles.ansiDim}>·</span>{' '}
-          <span className={styles.ansiWhite}>8 operations</span>{' '}
+          <span className={styles.ansiBold}>8</span> operations{' '}
           <span className={styles.ansiDim}>·</span>{' '}
-          <span className={styles.ansiWhite}>92 fuzzers</span>{' '}
+          <span className={styles.ansiBold}>92</span> fuzzers{' '}
           <span className={styles.ansiDim}>·</span>{' '}
-          <span className={styles.ansiWhite}>profile ci</span>{' '}
-          <span className={styles.ansiDim}>·</span>{' '}
-          <span className={styles.ansiWhite}>seed 0</span>
+          profile <span className={styles.ansiCyan}>ci</span>{' '}
+          <span className={styles.ansiDim}>· seed 0</span>
           {'\n\n'}
           <span className={styles.ansiGreen}>━━━━━━━━</span>{'  '}
           <span className={styles.ansiDim}>1/4</span>{' '}
-          <span className={styles.ansiWhite}><b>Seed    </b></span>{'     '}
+          <span className={styles.ansiBold}>Seed    </span>{'     '}
           <span className={styles.ansiWhite}>3 paths</span>{'   '}
           <span className={styles.ansiWhite}> 312ms</span>{'  '}
-          <span className={styles.ansiDim}>E 0     </span>{' '}
-          <span className={styles.ansiDim}>W 0    </span>{' '}
-          <span className={styles.ansiGreen}>S 12    </span>{'  '}
+          <span className={styles.ansiDim}>✖ 0     </span>{' '}
+          <span className={styles.ansiDim}>⚠ 0    </span>{' '}
+          <span className={styles.ansiGreen}>✔ 12    </span>{'  '}
           <span className={styles.ansiGreen}>✔</span>
           {'\n'}
           <span className={styles.ansiYellow}>━</span><span className={styles.ansiGreen}>━━━━━━━</span>{'  '}
           <span className={styles.ansiDim}>2/4</span>{' '}
-          <span className={styles.ansiWhite}><b>Coverage</b></span>{'     '}
+          <span className={styles.ansiBold}>Coverage</span>{'     '}
           <span className={styles.ansiWhite}>3 paths</span>{'   '}
           <span className={styles.ansiWhite}> 890ms</span>{'  '}
-          <span className={styles.ansiDim}>E 0     </span>{' '}
-          <span className={styles.ansiYellow}>W 1    </span>{' '}
-          <span className={styles.ansiGreen}>S 84    </span>{'  '}
+          <span className={styles.ansiDim}>✖ 0     </span>{' '}
+          <span className={styles.ansiBoldYellow}>⚠ 1    </span>{' '}
+          <span className={styles.ansiGreen}>✔ 84    </span>{'  '}
           <span className={styles.ansiDim}>✔</span>
           {'\n'}
           <span className={styles.ansiRed}>━</span><span className={styles.ansiYellow}>━</span><span className={styles.ansiGreen}>━━━━━━</span>{'  '}
           <span className={styles.ansiDim}>3/4</span>{' '}
-          <span className={styles.ansiWhite}><b>Crash   </b></span>{'     '}
+          <span className={styles.ansiBold}>Crash   </span>{'     '}
           <span className={styles.ansiWhite}>3 paths</span>{'   '}
           <span className={styles.ansiWhite}>  3.4s</span>{'  '}
-          <span className={styles.ansiRed}>E 3     </span>{' '}
-          <span className={styles.ansiYellow}>W 2    </span>{' '}
-          <span className={styles.ansiGreen}>S 241   </span>{'  '}
+          <span className={styles.ansiBoldRed}>✖ 3     </span>{' '}
+          <span className={styles.ansiBoldYellow}>⚠ 2    </span>{' '}
+          <span className={styles.ansiGreen}>✔ 241   </span>{'  '}
           <span className={styles.ansiDim}>✔</span>
           {'\n'}
           <span className={styles.ansiGreen}>━━━━━━━━</span>{'  '}
           <span className={styles.ansiDim}>4/4</span>{' '}
-          <span className={styles.ansiWhite}><b>Full    </b></span>{'     '}
+          <span className={styles.ansiBold}>Full    </span>{'     '}
           <span className={styles.ansiWhite}>3 paths</span>{'   '}
           <span className={styles.ansiWhite}>  1.8s</span>{'  '}
-          <span className={styles.ansiDim}>E 0     </span>{' '}
-          <span className={styles.ansiDim}>W 0    </span>{' '}
-          <span className={styles.ansiGreen}>S 85    </span>{'  '}
+          <span className={styles.ansiDim}>✖ 0     </span>{' '}
+          <span className={styles.ansiDim}>⚠ 0    </span>{' '}
+          <span className={styles.ansiGreen}>✔ 85    </span>{'  '}
           <span className={styles.ansiGreen}>✔</span>
           {'\n\n'}
-          <span className={styles.ansiWhite}><b>Errors by reason</b></span>
+          <span className={styles.ansiBoldCyan}>▌</span><span className={styles.ansiBold}>Errors by reason</span>
           {'\n'}
-          {'  '}<span className={styles.ansiRed}>✖</span>{'  '}<span className={styles.ansiDim}>2</span>{'  '}<span className={styles.ansiWhite}>Unexpected response code: 500</span>
+          {'  '}<span className={styles.ansiBold}>2</span>{'  '}<span className={styles.ansiRed}>━━━━━━━━━━━━━━</span>{'  '}Unexpected behaviour <span className={styles.ansiBoldRed}>500</span>
           {'\n'}
-          {'  '}<span className={styles.ansiRed}>✖</span>{'  '}<span className={styles.ansiDim}>1</span>{'  '}<span className={styles.ansiWhite}>Mass Assignment vulnerability detected</span>
+          {'  '}<span className={styles.ansiBold}>1</span>{'  '}<span className={styles.ansiRed}>━━━━━━━</span>{'         '}Mass Assignment vulnerability detected
           {'\n\n'}
           <span className={styles.ansiWhite}>Finished in 6.4s</span>{' '}
           <span className={styles.ansiDim}>·</span>{' '}
@@ -107,29 +106,33 @@ function CliPreview() {
           <span className={styles.ansiDim}>·</span>{' '}
           <span className={styles.ansiWhite}>428 requests sent</span>
           {'\n'}
-          <span className={styles.ansiRed}>✖ 3 errors</span>
+          <span className={styles.ansiRed}>━</span><span className={styles.ansiYellow}>━</span><span className={styles.ansiGreen}>━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</span>
+          {'\n'}
+          <span className={styles.ansiBoldRed}>✖ 3 errors</span>
           <span className={styles.ansiDim}>  ·  </span>
-          <span className={styles.ansiYellow}>⚠ 3 warnings</span>
+          <span className={styles.ansiBoldYellow}>⚠ 3 warnings</span>
           <span className={styles.ansiDim}>  ·  </span>
           <span className={styles.ansiGreen}>✔ 422 passed</span>
           {'\n'}
           <span className={styles.ansiWhite}>Distinct problems: </span>
-          <span className={styles.ansiRed}>3</span>
+          <span className={styles.ansiBoldRed}>3</span>
           <span className={styles.ansiDim}> (</span>
-          <span className={styles.ansiRed}>1 server crash</span>
+          <span className={styles.ansiBoldRed}>1 server crash</span>
           <span className={styles.ansiDim}>)</span>
           {'\n'}
-          {'  '}<span className={styles.ansiRed}>✖</span>{'  '}<span className={styles.ansiDim}>2</span>{'  '}<span className={styles.ansiWhite}>Server error (HTTP 500): BigDecimal overflow</span>{'  '}<span className={styles.ansiDim}>POST /orders</span>
+          {'  '}<span className={styles.ansiRed}>✖</span>{'  '}<span className={styles.ansiBold}>2</span>{'  '}Server error (HTTP <span className={styles.ansiBoldRed}>500</span>): BigDecimal overflow{'  '}<span className={styles.ansiGreen}>POST</span> /orders
           {'\n'}
-          {'  '}<span className={styles.ansiRed}>✖</span>{'  '}<span className={styles.ansiDim}>1</span>{'  '}<span className={styles.ansiWhite}>Mass Assignment vulnerability detected</span>{'  '}<span className={styles.ansiDim}>PATCH /orders/{'{id}'}</span>
+          {'  '}<span className={styles.ansiRed}>✖</span>{'  '}<span className={styles.ansiBold}>1</span>{'  '}Mass Assignment vulnerability detected{'  '}<span className={styles.ansiMagenta}>PATCH</span> /orders/<span className={styles.ansiDim}>{'{'}</span><span className={styles.ansiCyan}>id</span><span className={styles.ansiDim}>{'}'}</span>
           {'\n'}
-          {'  '}<span className={styles.ansiYellow}>⚠</span>{'  '}<span className={styles.ansiDim}>3</span>{'  '}<span className={styles.ansiWhite}>Pagination limit ignored</span>{'  '}<span className={styles.ansiDim}>GET /orders</span>
+          {'  '}<span className={styles.ansiYellow}>⚠</span>{'  '}<span className={styles.ansiBold}>3</span>{'  '}Pagination limit ignored{'  '}<span className={styles.ansiBlue}>GET</span> /orders
+          {'\n\n'}
+          <span className={styles.ansiBadgeRed}>FAIL</span>{'  '}
+          <span className={styles.ansiBold}>Quality gate failed</span>
+          <span className={styles.ansiDim}> · Default: fail on any error</span>
           {'\n'}
-          <span className={styles.ansiRed}>✖ Quality gate FAILED</span>{' '}
-          <span className={styles.ansiDim}>[Default: fail on any error]</span>
-          {'\n'}
-          <span className={styles.ansiDim}>Report: </span>
-          <span className={styles.ansiWhite}>file:///work/cats-report/index.html</span>
+          <span className={styles.ansiDim}>Report</span>{'  '}
+          <span className={styles.ansiLink}>cats-report/index.html</span>{' '}
+          <span className={styles.ansiDim}>↗</span>
         </code>
       </pre>
     </div>

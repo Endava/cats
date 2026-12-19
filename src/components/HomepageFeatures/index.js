@@ -13,13 +13,53 @@ const WORKFLOW_STEPS = [
       {bin: 'cats analyze', args: '-c openapi.yml --mermaid'},
       {bin: 'cats smoke', args: '-c openapi.yml -s http://localhost:8080'},
     ],
-    output: [
-      {kind: 'heading', text: 'CATS Analyze · openapi.yml'},
-      {kind: 'kv', label: '━━━━━━━─  ', value: '88/100  Grade B', tone: 'ok'},
-      {kind: 'kv', label: 'Dependency tree: ', value: 'POST /orders -> GET, PATCH, DELETE /orders/{id}', tone: 'muted'},
-      {kind: 'spacer'},
-      {kind: 'kv', label: 'Smoke check: ', value: '24 operations · 24 2XX OK · 0 401/403 · 0 5XX · ✔ READY', tone: 'ok'},
-    ],
+    renderOutput: () => (
+      <>
+        <div className={styles.outLine}>
+          <span className={styles.ansiBoldCyan}>CATS</span>
+          <span className={styles.ansiBold}> Analyze</span>
+          <span className={styles.ansiDim}> · openapi.yml</span>
+        </div>
+        <div className={styles.outLine}>
+          {'  '}
+          <span className={styles.ansiBadgeGreen}>B</span>
+          {'  '}
+          <span className={styles.ansiBoldGreen}>88</span>
+          <span className={styles.ansiDim}>/100</span>
+          {'  '}
+          <span className={styles.ansiGreen}>━━━━━━━━━━━━━━━━━━━━</span>
+          <span className={styles.ansiDim}>───</span>
+        </div>
+        <div className={styles.outSpacer} />
+        <div className={styles.outLine}>
+          <span className={styles.ansiBoldCyan}>▌</span>
+          <span className={styles.ansiBold}>Dependency tree</span>
+        </div>
+        <div className={styles.outLine}>
+          {'  '}
+          <span className={styles.ansiGreen}>POST</span> /orders{' '}
+          <span className={styles.ansiDim}>(produces {'{id}'})</span>
+        </div>
+        <div className={styles.outLine}>
+          {'    '}
+          <span className={styles.ansiDim}>└── </span>
+          <span className={styles.ansiBlue}>GET</span>/<span className={styles.ansiMagenta}>PATCH</span>/<span className={styles.ansiRed}>DELETE</span> /orders/
+          <span className={styles.ansiDim}>{'{'}</span>
+          <span className={styles.ansiCyan}>id</span>
+          <span className={styles.ansiDim}>{'}'}</span>
+        </div>
+        <div className={styles.outSpacer} />
+        <div className={styles.outLine}>
+          <span className={styles.ansiBoldCyan}>▌</span>
+          <span className={styles.ansiBold}>Smoke check</span>
+        </div>
+        <div className={styles.outLine}>
+          24 operations<span className={styles.ansiDim}> · </span>
+          <span className={styles.ansiGreen}>✔ 24 ok</span>{'  '}
+          <span className={styles.ansiBadgeGreen}>READY</span>
+        </div>
+      </>
+    ),
     link: '/docs/getting-started/running-cats',
     linkLabel: 'Pre-flight checks →',
   },
@@ -33,14 +73,40 @@ const WORKFLOW_STEPS = [
       {bin: 'cats', args: '-c openapi.yml -s http://localhost:8080 --profile ci'},
       {bin: 'cats', args: '-c openapi.yml -s http://localhost:8080 --changedSince git:main:openapi.yml --reportFormat HTML_JS,SARIF,HAR'},
     ],
-    output: [
-      {kind: 'kv', label: '━━━━━━━━  1/4 Seed      3 paths   312ms  ', value: 'E 0  ·  W 0  ·  S 24   ✔', tone: 'ok'},
-      {kind: 'kv', label: '━━━━━━━━  2/4 Coverage  3 paths   890ms  ', value: 'E 0  ·  W 4  ·  S 182  ✔', tone: 'ok'},
-      {kind: 'kv', label: '━━━━━━━━  3/4 Crash     3 paths    3.4s  ', value: 'E 5  ·  W 2  ·  S 405  ✔', tone: 'err'},
-      {kind: 'kv', label: '━━━━━━━━  4/4 Full      3 paths    1.8s  ', value: 'E 0  ·  W 0  ·  S 94   ✔', tone: 'ok'},
-      {kind: 'spacer'},
-      {kind: 'kv', label: 'Report: ', value: 'index.html · cats-report.sarif · cats-report.har (secrets masked)', tone: 'muted'},
-    ],
+    renderOutput: () => (
+      <>
+        <div className={styles.outLine}>
+          <span className={styles.ansiGreen}>━━━━━━━━</span>{'  '}
+          <span className={styles.ansiDim}>1/4</span> <span className={styles.ansiBold}>Seed    </span>{'   '}3 paths{'  '} 312ms{'  '}
+          <span className={styles.ansiDim}>✖ 0   </span> <span className={styles.ansiDim}>⚠ 0   </span> <span className={styles.ansiGreen}>✔ 24  </span>{'  '}
+          <span className={styles.ansiGreen}>✔</span>
+        </div>
+        <div className={styles.outLine}>
+          <span className={styles.ansiYellow}>━</span><span className={styles.ansiGreen}>━━━━━━━</span>{'  '}
+          <span className={styles.ansiDim}>2/4</span> <span className={styles.ansiBold}>Coverage</span>{'   '}3 paths{'  '} 890ms{'  '}
+          <span className={styles.ansiDim}>✖ 0   </span> <span className={styles.ansiBoldYellow}>⚠ 4   </span> <span className={styles.ansiGreen}>✔ 182 </span>{'  '}
+          <span className={styles.ansiDim}>✔</span>
+        </div>
+        <div className={styles.outLine}>
+          <span className={styles.ansiRed}>━</span><span className={styles.ansiYellow}>━</span><span className={styles.ansiGreen}>━━━━━━</span>{'  '}
+          <span className={styles.ansiDim}>3/4</span> <span className={styles.ansiBold}>Crash   </span>{'   '}3 paths{'  '}  3.4s{'  '}
+          <span className={styles.ansiBoldRed}>✖ 5   </span> <span className={styles.ansiBoldYellow}>⚠ 2   </span> <span className={styles.ansiGreen}>✔ 405 </span>{'  '}
+          <span className={styles.ansiDim}>✔</span>
+        </div>
+        <div className={styles.outLine}>
+          <span className={styles.ansiGreen}>━━━━━━━━</span>{'  '}
+          <span className={styles.ansiDim}>4/4</span> <span className={styles.ansiBold}>Full    </span>{'   '}3 paths{'  '}  1.8s{'  '}
+          <span className={styles.ansiDim}>✖ 0   </span> <span className={styles.ansiDim}>⚠ 0   </span> <span className={styles.ansiGreen}>✔ 94  </span>{'  '}
+          <span className={styles.ansiGreen}>✔</span>
+        </div>
+        <div className={styles.outSpacer} />
+        <div className={styles.outLine}>
+          <span className={styles.ansiDim}>Report</span>{'  '}
+          <span className={styles.ansiLink}>cats-report/index.html</span>{' '}
+          <span className={styles.ansiDim}>↗ · sarif · har (secrets masked)</span>
+        </div>
+      </>
+    ),
     link: '/docs/getting-started/fuzzer-profiles',
     linkLabel: 'Fuzzer profiles →',
   },
@@ -54,17 +120,23 @@ const WORKFLOW_STEPS = [
       {bin: 'cats run', args: 'flow.yml -c openapi.yml -s http://localhost:8080'},
       {bin: 'cats', args: '-c openapi.yml -s http://localhost:8080 --correlations rules.yml'},
     ],
-    output: [
-      {kind: 'code', text: 'steps:'},
-      {kind: 'code', text: '  - POST: /orders'},
-      {kind: 'code', text: '    body: { code: "ORD-#(upper(alpha(4)))", expires: "#(todayPlus(30))" }'},
-      {kind: 'code', text: '    save: { orderId: "id" }'},
-      {kind: 'code', text: '    expect: { status: 201 }'},
-      {kind: 'code', text: '  - GET: /orders/${orderId}'},
-      {kind: 'code', text: '    expect: { status: 200, that: ["body.status == \'OPEN\'"] }'},
-      {kind: 'spacer'},
-      {kind: 'kv', label: 'Result: ', value: '2/2 flow steps passed in 148ms', tone: 'ok'},
-    ],
+    renderOutput: () => (
+      <>
+        <div className={styles.outCode}>steps:</div>
+        <div className={styles.outCode}>  - POST: /orders</div>
+        <div className={styles.outCode}>    body: {'{ code: "ORD-#(upper(alpha(4)))", expires: "#(todayPlus(30))" }'}</div>
+        <div className={styles.outCode}>    save: {'{ orderId: "id" }'}</div>
+        <div className={styles.outCode}>    expect: {'{ status: 201 }'}</div>
+        <div className={styles.outCode}>  - GET: /orders/${'{orderId}'}</div>
+        <div className={styles.outCode}>    expect: {'{ status: 200, that: ["body.status == \'OPEN\'"] }'}</div>
+        <div className={styles.outSpacer} />
+        <div className={styles.outLine}>
+          <span className={styles.ansiBadgeGreen}>PASS</span>{'  '}
+          <span className={styles.ansiBold}>Quality gate passed</span>
+          <span className={styles.ansiDim}> · 2/2 flow steps in 148ms</span>
+        </div>
+      </>
+    ),
     link: '/docs/fuzzers/special-fuzzers/functional-fuzzer',
     linkLabel: 'Functional flows →',
   },
@@ -78,13 +150,46 @@ const WORKFLOW_STEPS = [
       {bin: 'cats triage', args: '-r cats-report -c openapi.yml --verify -s http://localhost:8080'},
       {bin: 'cats compare', args: '--baseline main-report --target pr-report --markdown'},
     ],
-    output: [
-      {kind: 'heading', text: 'CATS Triage · cats-report'},
-      {kind: 'kv', label: '716 tests · ', value: '5 errors · 7 warnings · 2 problems (89% reduction)', tone: 'muted'},
-      {kind: 'spacer'},
-      {kind: 'kv', label: ' 1. ✖ [SERVER_CRASH_5XX] POST /orders       → HTTP 500 ', value: '[FIXED → HTTP 400]', tone: 'ok'},
-      {kind: 'kv', label: ' 2. ✖ [SERVER_CRASH_5XX] PATCH /items/{id}  → HTTP 500 ', value: '[STILL FAILING → HTTP 500]', tone: 'err'},
-    ],
+    renderOutput: () => (
+      <>
+        <div className={styles.outLine}>
+          <span className={styles.ansiBoldCyan}>CATS</span>
+          <span className={styles.ansiBold}> Triage</span>
+          <span className={styles.ansiDim}> · cats-report</span>
+        </div>
+        <div className={styles.outLine}>
+          <span className={styles.ansiBold}>716</span> tests<span className={styles.ansiDim}> · </span>
+          <span className={styles.ansiBoldRed}>5 errors</span><span className={styles.ansiDim}> · </span>
+          <span className={styles.ansiBoldYellow}>7 warnings</span><span className={styles.ansiDim}> · </span>
+          <span className={styles.ansiBold}>2 problems</span>{' '}
+          <span className={styles.ansiDim}>(89% reduction)</span>
+        </div>
+        <div className={styles.outSpacer} />
+        <div className={styles.outLine}>
+          <span className={styles.ansiBadgeRed}> 1</span>{' '}
+          <span className={styles.ansiBold}>Server error (HTTP <span className={styles.ansiBoldRed}>500</span>): BigDecimal overflow</span>{'  '}
+          <span className={styles.ansiDim}>4a81c0ef</span>
+        </div>
+        <div className={styles.outLine}>
+          {'    '}<span className={styles.ansiDim}>│</span>{' '}
+          <span className={styles.ansiRed}>[SERVER_CRASH_5XX]</span>{' '}
+          <span className={styles.ansiGreen}>POST</span> /orders <span className={styles.ansiDim}>→</span> HTTP <span className={styles.ansiBoldRed}>500</span>{' '}
+          <span className={styles.ansiGreen}>[FIXED → HTTP 400]</span>
+        </div>
+        <div className={styles.outSpacer} />
+        <div className={styles.outLine}>
+          <span className={styles.ansiBadgeRed}> 2</span>{' '}
+          <span className={styles.ansiBold}>Server error (HTTP <span className={styles.ansiBoldRed}>500</span>): NullPointerException</span>{'  '}
+          <span className={styles.ansiDim}>9c21d4b8</span>
+        </div>
+        <div className={styles.outLine}>
+          {'    '}<span className={styles.ansiDim}>│</span>{' '}
+          <span className={styles.ansiRed}>[SERVER_CRASH_5XX]</span>{' '}
+          <span className={styles.ansiMagenta}>PATCH</span> /items/<span className={styles.ansiDim}>{'{'}</span><span className={styles.ansiCyan}>id</span><span className={styles.ansiDim}>{'}'}</span> <span className={styles.ansiDim}>→</span> HTTP <span className={styles.ansiBoldRed}>500</span>{' '}
+          <span className={styles.ansiRed}>[STILL FAILING → HTTP 500]</span>
+        </div>
+      </>
+    ),
     link: '/docs/getting-started/interpreting-results',
     linkLabel: 'Triage & replay →',
   },
@@ -232,32 +337,7 @@ export default function HomepageFeatures() {
                 </div>
 
                 <div className={styles.stageOutput}>
-                  {activeStep.output.map((line, idx) => {
-                    if (line.kind === 'spacer') {
-                      return <div key={idx} className={styles.outSpacer} />;
-                    }
-                    if (line.kind === 'heading') {
-                      return <div key={idx} className={styles.outHeading}>{line.text}</div>;
-                    }
-                    if (line.kind === 'code') {
-                      return <div key={idx} className={styles.outCode}>{line.text}</div>;
-                    }
-                    return (
-                      <div key={idx} className={styles.outLine}>
-                        <span className={styles.outLabel}>{line.label}</span>
-                        <span
-                          className={
-                            line.tone === 'ok'
-                              ? styles.outOk
-                              : line.tone === 'err'
-                                ? styles.outErr
-                                : styles.outMuted
-                          }>
-                          {line.value}
-                        </span>
-                      </div>
-                    );
-                  })}
+                  {activeStep.renderOutput()}
                 </div>
               </div>
             </div>
