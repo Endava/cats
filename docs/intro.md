@@ -37,6 +37,8 @@ cats analyze -c openapi.yml
 cats smoke -c openapi.yml -s https://api.example.com -H 'Authorization=$$API_AUTH'
 ```
 
+![cats analyze scoring a contract and cats smoke probing every operation](getting-started/img/cats_preflight.gif)
+
 *(Header values set to `$$VAR` are resolved from environment variables or `.env` and automatically masked in logs and HTML/JSON reports. Single-quote `$$` in shells so bash does not expand it.)*
 
 ### 2. Fuzz the API
@@ -56,6 +58,8 @@ cats -c openapi.yml -s https://api.example.com -H 'Authorization=$$API_AUTH' -b
 ```
 
 Open `cats-report/index.html` to inspect the interactive HTML report, or pass `--tui` to follow execution live in the terminal.
+
+![A CATS run with live wave progress, the end-of-run summary, and cats triage grouping the findings](getting-started/img/cats_demo.gif)
 
 ### 3. Run Stateful Functional Flows
 
@@ -78,6 +82,8 @@ cats triage -r cats-report -c openapi.yml \
 # Replay one representative request per problem occurrence
 cats triage -r cats-report --verify -s https://api.example.com -H 'Authorization=$$API_AUTH'
 ```
+
+![cats triage grouping a report into ranked problems with evidence and next checks](getting-started/img/cats_triage.gif)
 
 ---
 

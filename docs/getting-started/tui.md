@@ -12,6 +12,8 @@ results interactively:
 cats -c openapi.yml -s http://localhost:8080 --tui
 ```
 
+![CATS terminal UI running checks against a local API, filtering errors, and opening a failed test](img/cats_tui.gif)
+
 The overview includes live path/wave progress, run configuration (including active WFC identities and redirect settings), response time,
 response-code counts, result counts, and the fuzzers that ran. Use `j`/`k` or
 the arrow keys to select a fuzzer, reason, path, or test and press `Enter` to

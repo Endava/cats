@@ -25,6 +25,8 @@ export API_AUTH='Bearer eyJ...'
 cats smoke -c openapi.yaml -s http://localhost:8080 -H 'Authorization=$$API_AUTH'
 ```
 
+![cats analyze scoring a contract and cats smoke probing every operation](img/cats_preflight.gif)
+
 Once a [`cats.yml`](./project-config.md) project configuration file is present, CATS discovers it automatically so you can run `cats`, `cats smoke`, `cats lint`, or `cats run` without repeating common flags.
 
 After a fuzzing run finishes, use `cats triage` to review grouped problems, auto-mine `--refData` from `2XX` responses, synthesize `--correlations` rules, and verify fixes live against the server (`--verify`):
@@ -39,6 +41,8 @@ cats triage -r cats-report -c openapi.yaml \
 # Verify fixes by replaying one representative request per problem occurrence
 cats triage -r cats-report --verify -s http://localhost:8080
 ```
+
+![cats triage grouping a report into ranked problems with evidence and next checks](img/cats_triage.gif)
 
 ## Blackbox Mode
 
@@ -179,6 +183,12 @@ By default, CATS displays a compact 2-line banner, live hairline wave progress, 
 
 When running with `-vv` or `-vvv`, CATS produces a significant amount of logging (a simple run can produce tens of MB of data). You can fine-tune log filtering with `--log`, `--skipLog`, `--onlyLog`, or suppress human console output with `-q` / `--quiet`.
 :::
+
+With `-v`, values you set on the command line or in `cats.yml` are highlighted, while built-in defaults are dimmed:
+
+![A verbose CATS run showing the configuration, per-path summary, and unresolved identifier hints](img/cats_verbose.gif)
+
+Console output uses a consistent color vocabulary: HTTP methods and status codes are colored by kind, path parameters and CLI flags use the accent color, and the quality gate result is shown as a `PASS`/`FAIL` badge. Colors follow `--color` / `--no-color`, `NO_COLOR`, and `FORCE_COLOR`. In terminals that support hyperlinks (for example iTerm2, WezTerm, Ghostty, Kitty, Windows Terminal, and the VS Code terminal), the report path is clickable; set `FORCE_HYPERLINK=1` or `FORCE_HYPERLINK=0` to override the detection.
 
 :::tip
 Additionally, CATS support a lot [more arguments](/docs/commands-and-arguments/arguments) that allows you to restrict the number of fuzzers, provide timeouts, limit the number of requests per minute and so on.

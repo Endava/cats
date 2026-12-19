@@ -77,6 +77,8 @@ cats explain --type profile security
 cats explain --type linter PathCase
 ```
 
+![cats list showing contract paths and operations, path details, and cats explain describing a response code](img/cats_list.gif)
+
 :::tip
 Each subcommand has its own help. Run `cats <subcommand> -h` to check all available arguments, for example `cats template -h`.
 :::

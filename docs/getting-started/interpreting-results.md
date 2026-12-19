@@ -17,6 +17,8 @@ used for grouping appears under **How these tests were grouped**. A pattern
 can cover multiple responses, so use the linked test to inspect the full
 exchange.
 
+![The Problems view of a CATS HTML report with three grouped problems](img/cats_report_problems.png)
+
 CATS persists the problem catalog, problem IDs, key version, `reportedResults`, `requestsAttempted`, ISO-8601 `timestamp`, active `profile`, and `contractOperations` in `cats-summary-report.json`. Test records hold `expectedResponseCodes` and `expectedOutcome` where an effective HTTP expectation is available. These fields reflect the oracle after configuration overrides. Older test evidence can display its saved expectation text. You can customize error-message masking, library stack-frame prefixes, ignored volatile JSON/XML fields, and generic catch-all error codes via the `fingerprinting:` section of [`cats.yml`](./project-config.md).
 
 ## HTML_JS
@@ -25,6 +27,8 @@ CATS persists the problem catalog, problem IDs, key version, `reportedResults`, 
 progressively for large runs. Search and result filters operate on the complete
 dataset. Open any test to review its scenario, expectation, verdict, and
 request and response. Use the summary JSON for automated processing.
+
+![The CATS HTML report dashboard with result totals, run health, scope, response codes, and failing paths](img/cats_report_dashboard.png)
 
 :::tip
 You can change `cats-report` to something else using the `-o` argument. `cats ... -o /tmp/reports` will write the CATS report in the `/tmp/reports` folder.
@@ -92,10 +96,9 @@ Understanding the `Result Reason` values:
 - `Redirect loop detected` (WFC `930`, `error`) and `Max redirects exceeded` (`warn`) - reported when opt-in `--followRedirects` / `--maxRedirects` hits a redirect cycle or exhausts the hop budget; full hop chains (`redirectChain`) are recorded in test details and HAR 1.2 archives
 - `Empty reply from server`, `Connection refused`, `Read timeout`, `Write timeout`, `Connection timeout`, `HTTP protocol exception`, `Connection reset` - explicit I/O error reasons corresponding to `9XX` communication codes
 
-The following examples show the request, response, and result sections of an individual test page.
+The following example shows the result, request, and response sections of an individual test page.
 
-![test details](img/test_details_1.png)
-![test details](img/test_details_2.png)
+![A CATS test page showing the result details, the request payload, and the API response](img/cats_report_test_details.png)
 
 You can generate multiple report formats in a single run by passing a comma-separated list to `--reportFormat` (for example `--reportFormat HTML_JS,JUNIT,SARIF,HAR,WFC_REPORT`).
 

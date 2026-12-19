@@ -73,6 +73,8 @@ cats compare --baseline ./baseline-cats-report --target ./cats-report --markdown
 cats compare --baseline ./baseline-cats-report --target ./cats-report -j --markdownOut pr-comment.md
 ```
 
+![cats compare flagging a new regression between a baseline report and the current run](img/cats_compare.gif)
+
 | State | Meaning |
 | --- | --- |
 | `NEW` | Observed only in the target report with comparable evidence (scoped by structural `requestShape` for `oneOf`/`anyOf` variants when both reports record it, or on a newly declared contract operation). A consistent baseline paired with a target-side error always gates as `NEW`; a target's own partial failure never excuses itself. |
