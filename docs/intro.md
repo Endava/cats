@@ -59,7 +59,7 @@ cats -c openapi.yml -s https://api.example.com -H 'Authorization=$$API_AUTH' -b
 
 Open `cats-report/index.html` to inspect the interactive HTML report, or pass `--tui` to follow execution live in the terminal.
 
-![A CATS run with live wave progress, the end-of-run summary, and cats triage grouping the findings](getting-started/img/cats_demo.gif)
+![A CATS run with live wave progress, the end-of-run summary, and cats replay re-running the failed tests](getting-started/img/cats_demo.gif)
 
 ### 3. Run Stateful Functional Flows
 
