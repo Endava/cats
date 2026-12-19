@@ -13,9 +13,9 @@ CATS (Contract API Testing and Security) generates deterministic negative, bound
 
 [Quick Start](#quick-start) · [Terminal UI](#terminal-ui) · [Reports and CI](#reports-and-ci) · [Documentation](https://endava.github.io/cats/)
 
-![CATS running API tests and reviewing findings in the terminal](images/cats_demo.gif)
+![CATS running API tests against a pet store API and reviewing the findings with cats triage](images/cats_demo.gif)
 
-In this run, an order endpoint accepts a negative quantity and returns `201`. CATS flags the response and shows the failing test in triage.
+In this run, the order endpoint accepts a quantity of `0` and returns `201`, and two inputs crash the API with `500` errors. CATS flags all three, and `cats triage` groups them with the sample test to replay.
 
 **Upgrading from 15.x?** CATS 16.0.0 changes project configuration, CLI flags, and report formats. See the [16.0.0 migration guide](https://endava.github.io/cats/docs/upgrading-to-16/).
 
