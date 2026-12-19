@@ -366,7 +366,7 @@ public abstract class TestCaseExporter {
         if (!Ansi.isEnabled() || summary.errors() + summary.warnings() + summary.success() == 0) {
             return;
         }
-        int width = Math.min(RESULT_BAR_WIDTH, Math.max(ConsoleUtils.getTerminalWidth() - 2, 3));
+        int width = Math.clamp(ConsoleUtils.getTerminalWidth() - 2L, 3, RESULT_BAR_WIDTH);
         logger.noFormat(ConsoleStyleUtils.resultBar(width, summary.errors(), summary.warnings(), summary.success()));
     }
 

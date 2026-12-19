@@ -7,6 +7,7 @@ import picocli.CommandLine;
 import java.util.Collection;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.IntSupplier;
 import java.util.regex.Pattern;
 
@@ -33,7 +34,7 @@ public abstract class ConsoleUtils {
      * Deferred terminal width detection registered for commands that do not detect eagerly; resolved at most once,
      * on the first {@link #getTerminalWidth()} call, so commands that never need the width never pay the detection cost.
      */
-    private static volatile IntSupplier pendingWidthSource;
+    private static final AtomicReference<IntSupplier> PENDING_WIDTH_SOURCE = new AtomicReference<>();
 
     private ConsoleUtils() {
         //ntd
@@ -45,7 +46,7 @@ public abstract class ConsoleUtils {
      * @param spec The command spec.
      */
     public static synchronized void initTerminalWidth(CommandLine.Model.CommandSpec spec) {
-        pendingWidthSource = null;
+        PENDING_WIDTH_SOURCE.set(null);
         terminalWidth = detectWidth(() -> spec.usageMessage().width());
     }
 
@@ -57,7 +58,7 @@ public abstract class ConsoleUtils {
      * @param spec The command spec.
      */
     public static synchronized void registerTerminalWidthSource(CommandLine.Model.CommandSpec spec) {
-        pendingWidthSource = () -> spec.usageMessage().width();
+        PENDING_WIDTH_SOURCE.set(() -> spec.usageMessage().width());
     }
 
     /**
@@ -66,15 +67,14 @@ public abstract class ConsoleUtils {
      * @return the terminal width in columns
      */
     public static int getTerminalWidth() {
-        if (pendingWidthSource != null) {
+        if (PENDING_WIDTH_SOURCE.get() != null) {
             resolvePendingWidth();
         }
         return terminalWidth;
     }
 
     private static synchronized void resolvePendingWidth() {
-        IntSupplier source = pendingWidthSource;
-        pendingWidthSource = null;
+        IntSupplier source = PENDING_WIDTH_SOURCE.getAndSet(null);
         if (source != null) {
             terminalWidth = detectWidth(source);
         }

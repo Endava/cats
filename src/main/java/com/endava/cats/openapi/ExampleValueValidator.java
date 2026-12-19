@@ -89,13 +89,6 @@ public final class ExampleValueValidator {
         this.strict = strict;
     }
 
-    private DiscriminatorValueInference discriminatorInference() {
-        if (discriminatorInference == null) {
-            discriminatorInference = new DiscriminatorValueInference(componentSchemas);
-        }
-        return discriminatorInference;
-    }
-
     @SuppressWarnings("rawtypes")
     public static ExampleValueValidator strict(Map<String, Schema> componentSchemas) {
         return new ExampleValueValidator(componentSchemas, null, true);
@@ -185,6 +178,13 @@ public final class ExampleValueValidator {
 
         private ValidationSession(Direction direction) {
             this.direction = direction;
+        }
+
+        private DiscriminatorValueInference discriminatorInference() {
+            if (discriminatorInference == null) {
+                discriminatorInference = new DiscriminatorValueInference(componentSchemas);
+            }
+            return discriminatorInference;
         }
 
         private void validateNode(JsonNode value, Schema<?> rawSchema, ValidationState state) {

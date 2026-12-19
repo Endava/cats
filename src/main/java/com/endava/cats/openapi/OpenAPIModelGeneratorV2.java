@@ -999,20 +999,7 @@ public class OpenAPIModelGeneratorV2 {
 
     private void appendVariantExamples(String propertyName, Schema subSchema, List<GeneratedExample> examples) {
         if (hasValidRef(subSchema)) {
-            Schema resolved = globalContext.getSchemaFromReference(subSchema.get$ref());
-            if (resolved != null) {
-                String schemaName = CatsModelUtils.getSimpleRefUsingOAT(subSchema.get$ref());
-                for (GeneratedExample variantExample : generateExamplesForSchema(schemaName, resolved)) {
-                    if (examples.size() >= maxExamples) {
-                        return;
-                    }
-                    Map<String, Object> wrappedExample = new SyntheticWrapper();
-                    Map<String, Object> variantValue = asMap(variantExample);
-                    boolean unwrap = variantValue instanceof SyntheticWrapper || !propertyDeclaresOwnField(resolved, schemaName);
-                    wrappedExample.put(propertyName, unwrap ? variantValue.getOrDefault(schemaName, variantValue) : variantValue);
-                    examples.add(new GeneratedExample(wrappedExample, variantExample.requiredFields()));
-                }
-            }
+            appendReferencedVariantExamples(propertyName, subSchema, examples);
             return;
         }
         for (GeneratedExample generatedExample : generateExamplesForSchema(propertyName, subSchema)) {
@@ -1021,6 +1008,28 @@ public class OpenAPIModelGeneratorV2 {
             }
             examples.add(generatedExample);
         }
+    }
+
+    private void appendReferencedVariantExamples(String propertyName, Schema<?> subSchema, List<GeneratedExample> examples) {
+        Schema<?> resolved = globalContext.getSchemaFromReference(subSchema.get$ref());
+        if (resolved == null) {
+            return;
+        }
+        String schemaName = CatsModelUtils.getSimpleRefUsingOAT(subSchema.get$ref());
+        for (GeneratedExample variantExample : generateExamplesForSchema(schemaName, resolved)) {
+            if (examples.size() >= maxExamples) {
+                return;
+            }
+            examples.add(wrapReferencedVariant(propertyName, schemaName, resolved, variantExample));
+        }
+    }
+
+    private GeneratedExample wrapReferencedVariant(String propertyName, String schemaName, Schema<?> resolved, GeneratedExample variantExample) {
+        Map<String, Object> wrappedExample = new SyntheticWrapper();
+        Map<String, Object> variantValue = asMap(variantExample);
+        boolean unwrap = variantValue instanceof SyntheticWrapper || !propertyDeclaresOwnField(resolved, schemaName);
+        wrappedExample.put(propertyName, unwrap ? variantValue.getOrDefault(schemaName, variantValue) : variantValue);
+        return new GeneratedExample(wrappedExample, variantExample.requiredFields());
     }
 
     private static Schema getArrayItemsOrDefault(Schema schema) {
@@ -1620,30 +1629,31 @@ public class OpenAPIModelGeneratorV2 {
             return null;
         }
         logger.trace("extractExampleFromSchema for schema {}, flag {}", schema.getName(), flagEnabled);
-        if (flagEnabled) {
-            Object result = schema.getExample();
-
-            if (result == null && schema.getExamples() != null && !schema.getExamples().isEmpty()) {
-                result = schema.getExamples().getFirst();
-            }
-
-            //check if this is a ref to the #/components/example section or a ref to another schema
-            if (Objects.toString(result).contains("\"$ref\"")) {
-                String refValue = String.valueOf(JsonUtils.getVariableFromJson(Objects.toString(result), "$ref"));
-                if (refValue != null) {
-                    result = globalContext.getObjectFromPathsReference(refValue);
-                }
-            }
-
-            Object formatted = formatExampleIfNeeded(schema, result);
-            if (formatted instanceof String str && StringUtils.isNotBlank(schema.getPattern())
-                    && !matchesDeclaredPattern(str, schema.getPattern())) {
-                return null;
-            }
-            Object preserved = formatted == null ? null : preserveExplicitNulls(formatted);
-            return isExampleConformingToSchema(schema, preserved) ? preserved : null;
+        if (!flagEnabled) {
+            return null;
         }
-        return null;
+        Object formatted = formatExampleIfNeeded(schema, resolveDeclaredExample(schema));
+        if (formatted instanceof String str && StringUtils.isNotBlank(schema.getPattern())
+                && !matchesDeclaredPattern(str, schema.getPattern())) {
+            return null;
+        }
+        Object preserved = formatted == null ? null : preserveExplicitNulls(formatted);
+        return isExampleConformingToSchema(schema, preserved) ? preserved : null;
+    }
+
+    private Object resolveDeclaredExample(Schema<?> schema) {
+        Object result = schema.getExample();
+        if (result == null && schema.getExamples() != null && !schema.getExamples().isEmpty()) {
+            result = schema.getExamples().getFirst();
+        }
+        //check if this is a ref to the #/components/example section or a ref to another schema
+        if (Objects.toString(result).contains("\"$ref\"")) {
+            String refValue = String.valueOf(JsonUtils.getVariableFromJson(Objects.toString(result), "$ref"));
+            if (refValue != null) {
+                result = globalContext.getObjectFromPathsReference(refValue);
+            }
+        }
+        return result;
     }
 
     private boolean isExampleConformingToSchema(Schema<?> schema, Object example) {

@@ -234,7 +234,7 @@ public final class StatsPagination {
     }
 
     private record Detection(String state, Set<String> styles, Set<String> evidence) {
-        Map<String, ?> details() {
+        Map<String, Object> details() {
             return new TreeMap<>(Map.of("state", state, "styles", styles, "evidence", evidence));
         }
     }

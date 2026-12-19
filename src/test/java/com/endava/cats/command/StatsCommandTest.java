@@ -253,9 +253,9 @@ class StatsCommandTest {
                 """);
 
         Assertions.assertThat(stats.getAsJsonArray("schemas")).isEmpty();
-        Assertions.assertThat(stats.getAsJsonArray("consumesContentTypes").toString()).isEqualTo("[\"text/csv\"]");
+        Assertions.assertThat(stats.getAsJsonArray("consumesContentTypes")).hasToString("[\"text/csv\"]");
         Assertions.assertThat(stats.getAsJsonArray("producesContentTypes").toString()).contains("version=4");
-        Assertions.assertThat(stats.getAsJsonArray("rateLimitHeaders").toString()).isEqualTo("[\"ratelimit-limit\"]");
+        Assertions.assertThat(stats.getAsJsonArray("rateLimitHeaders")).hasToString("[\"ratelimit-limit\"]");
         JsonObject details = overviewDetails(stats, "inventory");
         String post = details.getAsJsonObject("operations").getAsJsonObject("/paths/~1v2~1items/post").toString();
         Assertions.assertThat(post).contains("header:Idempotency-Key", "/v3", "text/csv")
@@ -296,10 +296,10 @@ class StatsCommandTest {
         Assertions.assertThat(section.getAsJsonObject("summary").get("callbackOperations").getAsInt()).isOne();
         Assertions.assertThat(section.getAsJsonObject("summary").get("webhookOperations").getAsInt()).isOne();
         JsonObject details = section.getAsJsonObject("details");
-        Assertions.assertThat(details.getAsJsonObject("operationsByTag").toString())
-                .isEqualTo("{\"accounts\":1,\"billing\":1}");
-        Assertions.assertThat(stats.getAsJsonArray("operationsMissingDescription").toString())
-                .isEqualTo("[\"GET /BB\",\"POST /Aa\"]");
+        Assertions.assertThat(details.getAsJsonObject("operationsByTag"))
+                .hasToString("{\"accounts\":1,\"billing\":1}");
+        Assertions.assertThat(stats.getAsJsonArray("operationsMissingDescription"))
+                .hasToString("[\"GET /BB\",\"POST /Aa\"]");
     }
 
     @Test
@@ -548,7 +548,7 @@ class StatsCommandTest {
         Assertions.assertThat(byOperation.getAsJsonObject("GET /sessions").toString()).contains("response_metadata.next_cursor", "cursor");
         Assertions.assertThat(byOperation.has("GET /items/{id}/")).isFalse();
         Assertions.assertThat(byOperation.getAsJsonObject("GET /unknown").get("state").getAsString()).isEqualTo("responseShapeUnknown");
-        Assertions.assertThat(stats.getAsJsonArray("pathsMissingPagination").toString()).isEqualTo("[\"/items\"]");
+        Assertions.assertThat(stats.getAsJsonArray("pathsMissingPagination")).hasToString("[\"/items\"]");
     }
 
     @Test

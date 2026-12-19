@@ -9,6 +9,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.xml.stream.XMLStreamConstants;
 import javax.xml.stream.XMLStreamException;
+import javax.xml.stream.XMLStreamReader;
 
 @QuarkusTest
 class XmlUtilsTest {
@@ -34,12 +35,19 @@ class XmlUtilsTest {
     }
 
     @Test
-    void shouldRefuseUndeclaredEntitiesInsteadOfExpandingThem() {
-        Assertions.assertThatThrownBy(() -> {
-            var reader = XmlUtils.safeReader("<x>&e;</x>");
-            while (reader.hasNext()) {
-                reader.next();
-            }
-        }).isInstanceOf(XMLStreamException.class);
+    void shouldRefuseUndeclaredEntitiesInsteadOfExpandingThem() throws XMLStreamException {
+        XMLStreamReader reader = XmlUtils.safeReader("<x>&e;</x>");
+        try {
+            Assertions.assertThatThrownBy(() -> consumeAll(reader))
+                    .isInstanceOf(XMLStreamException.class);
+        } finally {
+            reader.close();
+        }
+    }
+
+    private static void consumeAll(XMLStreamReader reader) throws XMLStreamException {
+        while (reader.hasNext()) {
+            reader.next();
+        }
     }
 }

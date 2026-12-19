@@ -1914,8 +1914,9 @@ class OpenAPIModelGeneratorV2Test {
                 new ProcessingArguments.ExamplesFlags(true, true, true, true), 5, true, 2);
 
         List<String> unionPayloads = generator.generate("MatrixUnion");
-        Assertions.assertThat(unionPayloads).hasSize(2);
-        Assertions.assertThat(unionPayloads).noneMatch(p -> p.equals("{}"));
+        Assertions.assertThat(unionPayloads)
+                .hasSize(2)
+                .noneMatch(p -> p.equals("{}"));
         Assertions.assertThat(unionPayloads.get(0)).contains("\"vehicle\":\"car\"");
         Assertions.assertThat(unionPayloads.get(1)).contains("\"vehicle\":\"bike\"");
 

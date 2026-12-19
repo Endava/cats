@@ -133,7 +133,7 @@ final class XmlErrorExtractor implements ErrorBodyExtractor {
             }
             // A Code/Value inside application-specific Detail is not part of the SOAP code hierarchy.
             return "value".equals(name) && ("code".equals(parent) || "subcode".equals(parent))
-                    && stack.stream().limit(stack.size() - faultDepth).allMatch(Element::codeContainer);
+                    && stack.stream().limit((long) stack.size() - faultDepth).allMatch(Element::codeContainer);
         }
 
         // SOAP puts each more specific subcode after its parent value. Prefixes are document-local aliases.

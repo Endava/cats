@@ -45,8 +45,9 @@ public class OverflowMapSizeFieldsFuzzer extends BaseReplaceFieldsFuzzer {
 
             Map<String, Object> finalResult = new HashMap<>();
             int maxMapSize = processingArguments.getOverflowMapSize();
+            int maxCap = Math.max(maxMapSize, ProcessingArguments.EXTREME_LARGE_STRINGS_SIZE / 4);
             int arraySize = schema.getMaxProperties() != null
-                    ? Math.min(schema.getMaxProperties(), Math.max(maxMapSize, ProcessingArguments.EXTREME_LARGE_STRINGS_SIZE / 4)) + 10
+                    ? Math.min(schema.getMaxProperties(), maxCap) + 10
                     : maxMapSize + 10;
 
             for (int i = 0; i < arraySize; i++) {

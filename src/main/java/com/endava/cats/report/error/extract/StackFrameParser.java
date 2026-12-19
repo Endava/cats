@@ -8,7 +8,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.regex.MatchResult;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -25,8 +27,10 @@ public final class StackFrameParser {
     private static final Pattern TRACEBACK_HEADER = Pattern.compile("(?i)traceback \\(most recent call last\\):?");
     private static final Pattern INDENTED_FRAME_LINE = Pattern.compile("(?m)^[ \\t]+at\\s");
     private static final Pattern TRAILING_LINE = Pattern.compile(":\\d+$");
-    private static final Pattern BUNDLE_HASH = Pattern.compile(
-            "([.-])(?=[0-9a-fA-F]*\\d)[0-9a-fA-F]{8,}(?=(?:\\.(?:min|chunk|bundle|module|esm|cjs|umd|prod|dev))*\\.[mc]?[jt]sx?$)");
+    private static final Pattern BUNDLE_HASH_CANDIDATE = Pattern.compile("([.-])([0-9a-fA-F]{8,})(?=\\.)");
+    private static final Pattern JS_EXTENSION = Pattern.compile("\\.[mc]?[jt]sx?$");
+    private static final Set<String> BUNDLE_QUALIFIERS = Set.of(
+            "min", "chunk", "bundle", "module", "esm", "cjs", "umd", "prod", "dev");
     private static final List<FrameSyntax> EXTENSIONLESS_SYNTAXES = List.of(
             FrameSyntax.JVM, FrameSyntax.DOTNET, FrameSyntax.NODE, FrameSyntax.PYTHON, FrameSyntax.GO, FrameSyntax.RUST);
     private static final Map<String, FrameSyntax> SYNTAX_BY_EXTENSION = Map.ofEntries(
@@ -241,7 +245,33 @@ public final class StackFrameParser {
         }
 
         private String normalizeFile(String file) {
-            return this == NODE ? BUNDLE_HASH.matcher(file).replaceAll("$1HASH") : file;
+            if (this != NODE) {
+                return file;
+            }
+            return BUNDLE_HASH_CANDIDATE.matcher(file).replaceAll(match -> isBundleHash(file, match)
+                    ? Matcher.quoteReplacement(match.group(1) + "HASH")
+                    : Matcher.quoteReplacement(match.group()));
+        }
+
+        private static boolean isBundleHash(String file, MatchResult match) {
+            return match.group(2).chars().anyMatch(Character::isDigit)
+                    && isBundleSuffix(file.substring(match.end()));
+        }
+
+        private static boolean isBundleSuffix(String suffix) {
+            Matcher extension = JS_EXTENSION.matcher(suffix);
+            if (!extension.find()) {
+                return false;
+            }
+            String qualifiers = suffix.substring(0, extension.start());
+            if (qualifiers.isEmpty()) {
+                return true;
+            }
+            if (!qualifiers.startsWith(".")) {
+                return false;
+            }
+            return Arrays.stream(qualifiers.substring(1).split("\\.", -1))
+                    .allMatch(BUNDLE_QUALIFIERS::contains);
         }
 
         private Origin origin(String location) {

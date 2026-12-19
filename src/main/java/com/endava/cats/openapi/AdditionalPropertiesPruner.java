@@ -39,6 +39,14 @@ final class AdditionalPropertiesPruner {
         boolean declares(String key) {
             return declaredKeys.contains(key) || patterns.stream().anyMatch(pattern -> matchesPattern(pattern, key));
         }
+
+        private static boolean matchesPattern(String pattern, String key) {
+            try {
+                return Pattern.compile(pattern).matcher(key).find();
+            } catch (PatternSyntaxException _) {
+                return true;
+            }
+        }
     }
 
     /**
@@ -49,10 +57,10 @@ final class AdditionalPropertiesPruner {
      * @param requiredKeys local names of required keys which are never removed
      * @return a pruned copy, or the same instance when nothing is disallowed
      */
-    Map<?, ?> prune(Schema<?> schema, Map<?, ?> example, Set<String> requiredKeys) {
+    <K, V> Map<K, V> prune(Schema<?> schema, Map<K, V> example, Set<String> requiredKeys) {
         List<Rule> rules = new ArrayList<>();
         collectRules(schema, rules, Collections.newSetFromMap(new IdentityHashMap<>()));
-        List<?> disallowed = example.entrySet().stream()
+        List<K> disallowed = example.entrySet().stream()
                 .filter(entry -> entry.getKey() instanceof String key && !requiredKeys.contains(key)
                         && rules.stream().anyMatch(rule -> isDisallowed(rule, key, entry.getValue())))
                 .map(Map.Entry::getKey)
@@ -60,7 +68,7 @@ final class AdditionalPropertiesPruner {
         if (disallowed.isEmpty()) {
             return example;
         }
-        Map<Object, Object> pruned = new LinkedHashMap<>(example);
+        Map<K, V> pruned = new LinkedHashMap<>(example);
         disallowed.forEach(pruned::remove);
         return pruned;
     }
@@ -103,13 +111,5 @@ final class AdditionalPropertiesPruner {
 
     private static Set<String> keys(Map<String, ?> map) {
         return map == null ? Set.of() : map.keySet();
-    }
-
-    private static boolean matchesPattern(String pattern, String key) {
-        try {
-            return Pattern.compile(pattern).matcher(key).find();
-        } catch (PatternSyntaxException _) {
-            return true;
-        }
     }
 }

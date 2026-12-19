@@ -19,7 +19,6 @@ import com.endava.cats.model.ExecutionSummary;
 import com.endava.cats.openapi.portfolio.PortfolioContractDiscovery;
 import com.endava.cats.report.ExecutionStatisticsListener;
 import com.endava.cats.report.TestCaseListener;
-import com.endava.cats.util.AnsiUtils;
 import com.endava.cats.util.ConsoleStyleUtils;
 import com.endava.cats.util.CatsUtil;
 import com.endava.cats.util.ConsoleUtils;

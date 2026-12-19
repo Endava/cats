@@ -127,7 +127,7 @@ public final class StatsAccess {
             return alternatives.stream().flatMap(alternative -> alternative.keySet().stream()).distinct();
         }
 
-        Map<String, ?> details() {
+        Map<String, Object> details() {
             return new TreeMap<>(Map.of("state", state, "source", source, "alternatives", alternatives,
                     "unresolvedSchemes", unknown));
         }

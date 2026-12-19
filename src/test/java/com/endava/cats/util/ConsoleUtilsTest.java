@@ -6,7 +6,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
-import org.springframework.test.util.ReflectionTestUtils;
 import picocli.CommandLine;
 
 
@@ -21,8 +20,9 @@ class ConsoleUtilsTest {
 
     @AfterEach
     void restoreWidth() {
-        ReflectionTestUtils.setField(ConsoleUtils.class, "pendingWidthSource", null);
-        ReflectionTestUtils.setField(ConsoleUtils.class, "terminalWidth", originalWidth);
+        CommandLine.Model.UsageMessageSpec usage = Mockito.mock(CommandLine.Model.UsageMessageSpec.class);
+        Mockito.when(usage.width()).thenReturn(originalWidth);
+        ConsoleUtils.initTerminalWidth(spec(usage));
     }
 
     @Test

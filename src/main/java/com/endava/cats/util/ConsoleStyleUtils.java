@@ -37,7 +37,8 @@ public abstract class ConsoleStyleUtils {
     private static final Pattern EMBEDDED_ROUTE = Pattern.compile(
             "\\b((?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|TRACE)(?:/(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|TRACE))*) (/[^\\s,;)]*)");
     private static final Pattern COMMAND_HINT = Pattern.compile("(?<=^|[\\s('\"`])(?:--?[A-Za-z][\\w-]*|cats [a-z]+)(?=$|[\\s)'\"`,.:;=])");
-    private static final Pattern EMBEDDED_STATUS_CODE = Pattern.compile("(?<=HTTP )(?:[1-59]\\d{2}|[1-5][Xx]{2})\\b|\\b(?:[1-59]\\d{2}|[1-5][Xx]{2})$");
+    private static final Pattern HTTP_PREFIXED_STATUS = Pattern.compile("(?<=HTTP )(?:[1-59]\\d{2}|[1-5][Xx]{2})\\b");
+    private static final Pattern TRAILING_STATUS = Pattern.compile("\\b(?:[1-59]\\d{2}|[1-5][Xx]{2})$");
     private static final Set<String> HTTP_METHODS = Set.of(
             "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE", "CONNECT", "QUERY");
     private static final Map<String, UnaryOperator<String>> METHOD_STYLES = Map.of(
@@ -150,7 +151,8 @@ public abstract class ConsoleStyleUtils {
         if (StringUtils.isEmpty(text)) {
             return StringUtils.defaultString(text);
         }
-        return EMBEDDED_STATUS_CODE.matcher(text).replaceAll(match -> Matcher.quoteReplacement(statusCode(match.group())));
+        String styled = HTTP_PREFIXED_STATUS.matcher(text).replaceAll(match -> Matcher.quoteReplacement(statusCode(match.group())));
+        return TRAILING_STATUS.matcher(styled).replaceAll(match -> Matcher.quoteReplacement(statusCode(match.group())));
     }
 
     /**
@@ -481,7 +483,7 @@ public abstract class ConsoleStyleUtils {
             return 0;
         }
         long scaled = Math.round((double) Math.min(value, max) * cells / max);
-        return (int) Math.clamp(scaled, 1, cells);
+        return Math.clamp(scaled, 1, cells);
     }
 
     private static int[] allocateCells(long[] values, long total, int cells) {

@@ -215,7 +215,7 @@ public final class StatsSchemaUsage {
             return request.size() + (int) response.stream().filter(op -> !request.contains(op)).count();
         }
 
-        Map<String, ?> details() {
+        Map<String, Object> details() {
             return new TreeMap<>(Map.of("operations", total(), "requestOperations", List.copyOf(request),
                     "responseOperations", List.copyOf(response)));
         }

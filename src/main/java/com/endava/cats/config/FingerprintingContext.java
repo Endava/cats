@@ -1,5 +1,7 @@
 package com.endava.cats.config;
 
+import java.util.concurrent.atomic.AtomicReference;
+
 /**
  * Thread-safe ambient holder for the active {@link FingerprintingConfig}.
  * <p>
@@ -8,7 +10,7 @@ package com.endava.cats.config;
  * thread-local override with {@code try (var _ = FingerprintingContext.use(config)) { ... }}.
  */
 public final class FingerprintingContext {
-    private static volatile FingerprintingConfig processDefault = FingerprintingConfig.EMPTY;
+    private static final AtomicReference<FingerprintingConfig> PROCESS_DEFAULT = new AtomicReference<>(FingerprintingConfig.EMPTY);
     private static final ThreadLocal<FingerprintingConfig> SCOPED = new ThreadLocal<>();
 
     private FingerprintingContext() {
@@ -21,7 +23,7 @@ public final class FingerprintingContext {
      */
     public static FingerprintingConfig current() {
         FingerprintingConfig scoped = SCOPED.get();
-        return scoped != null ? scoped : processDefault;
+        return scoped != null ? scoped : PROCESS_DEFAULT.get();
     }
 
     /**
@@ -30,14 +32,14 @@ public final class FingerprintingContext {
      * @param config the configuration to activate, or {@code null} to clear
      */
     public static void setProcessDefault(FingerprintingConfig config) {
-        processDefault = config == null ? FingerprintingConfig.EMPTY : config;
+        PROCESS_DEFAULT.set(config == null ? FingerprintingConfig.EMPTY : config);
     }
 
     /**
      * Restores the process-wide default configuration to {@link FingerprintingConfig#EMPTY}.
      */
     public static void resetProcessDefault() {
-        processDefault = FingerprintingConfig.EMPTY;
+        PROCESS_DEFAULT.set(FingerprintingConfig.EMPTY);
     }
 
     /**

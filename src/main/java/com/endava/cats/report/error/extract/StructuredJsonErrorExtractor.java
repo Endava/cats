@@ -200,9 +200,9 @@ public final class StructuredJsonErrorExtractor implements ErrorBodyExtractor {
             case ".java", ".kt", ".kts", ".scala", ".groovy", ".clj" -> jvmTraceLine(loc);
             case ".py", ".pyx" -> "File \"%s\", line %s, in %s".formatted(loc.file(), loc.line(), joinCallee(".", loc.owner(), loc.function()));
             case ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx" -> nodeTraceLine(joinCallee(".", loc.owner(), loc.function()), loc.file(), loc.line());
-            case ".go" -> "%s()\n\t%s:%s".formatted(joinCallee(".", loc.owner(), loc.function()), loc.file(), loc.line());
+            case ".go" -> "%s()%n\t%s:%s".formatted(joinCallee(".", loc.owner(), loc.function()), loc.file(), loc.line());
             case ".rb" -> "%s:%s:in '%s'".formatted(loc.file(), loc.line(), joinCallee("#", loc.owner(), loc.function()));
-            case ".rs" -> "0: %s\n    at %s:%s".formatted(joinCallee("::", loc.owner(), loc.function()), loc.file(), loc.line());
+            case ".rs" -> "0: %s%n    at %s:%s".formatted(joinCallee("::", loc.owner(), loc.function()), loc.file(), loc.line());
             case ".cs", ".fs", ".vb" -> "at %s() in %s:line %s".formatted(joinCallee(".", loc.owner(), loc.function()), loc.file(), loc.line());
             case ".ex", ".exs" -> "(app 0.0.0) %s:%s: %s".formatted(loc.file(), loc.line(), joinCallee(".", loc.owner(), loc.function()));
             default -> "";

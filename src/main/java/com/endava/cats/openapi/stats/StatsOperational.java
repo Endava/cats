@@ -38,8 +38,8 @@ public final class StatsOperational {
     private final Map<String, StatsOperation> byPointer = new HashMap<>();
     private final Map<String, StatsOperation> byId = new HashMap<>();
     private final Map<String, Map<String, Set<String>>> evidence = new TreeMap<>();
-    private final Set<String> idempotency = new TreeSet<>();
-    private final Set<String> rate = new TreeSet<>();
+    private final Set<String> idempotencyHeaders = new TreeSet<>();
+    private final Set<String> rateHeaders = new TreeSet<>();
     private final Set<String> tracing = new TreeSet<>();
     private final Set<String> monitoring = new TreeSet<>();
 
@@ -77,15 +77,15 @@ public final class StatsOperational {
 
     private void collectHeaders(StatsOperation op, Set<String> request, Set<String> response) {
         Set<String> keys = intersect(request, IDEMPOTENCY);
-        idempotency.addAll(keys);
-        record(op, "idempotency", keys);
+        idempotencyHeaders.addAll(keys);
+        recordEvidence(op, "idempotency", keys);
         Set<String> limits = StatsInventory.sorted(response.stream().filter(StatsOperational::rateHeader));
-        rate.addAll(limits);
-        record(op, "rateLimit", limits);
-        record(op, "etag", intersect(response, Set.of("etag")));
-        record(op, "ifMatch", intersect(request, Set.of("if-match")));
-        record(op, "ifNoneMatch", intersect(request, Set.of("if-none-match")));
-        record(op, "deprecationHeaders", intersect(response, Set.of("deprecation", "sunset")));
+        rateHeaders.addAll(limits);
+        recordEvidence(op, "rateLimit", limits);
+        recordEvidence(op, "etag", intersect(response, Set.of("etag")));
+        recordEvidence(op, "ifMatch", intersect(request, Set.of("if-match")));
+        recordEvidence(op, "ifNoneMatch", intersect(request, Set.of("if-none-match")));
+        recordEvidence(op, "deprecationHeaders", intersect(response, Set.of("deprecation", "sunset")));
         collectTracing(op, request, response);
     }
 
@@ -95,19 +95,19 @@ public final class StatsOperational {
         Set<String> correlation = intersect(headers, CORRELATION);
         tracing.addAll(traceContext);
         tracing.addAll(correlation);
-        record(op, "traceContext", traceContext);
-        record(op, "correlation", correlation);
+        recordEvidence(op, "traceContext", traceContext);
+        recordEvidence(op, "correlation", correlation);
     }
 
     private void collectResponse(StatsOperation op, String code, ApiResponse response) {
         Set<String> headers = StatsInventory.sorted(StatsOperations.entries(response.getHeaders())
                 .map(Map.Entry::getKey).map(StatsInventory::headerName));
         if (Set.of("429", "503").contains(code) && headers.contains("retry-after")) {
-            record(op, "retryAfter429Or503", Set.of(code + " response header Retry-After"));
+            recordEvidence(op, "retryAfter429Or503", Set.of(code + " response header Retry-After"));
         }
         if ("202".equals(code)) {
-            record(op, "accepted202", Set.of("202 response"));
-            record(op, "polling", statusLinks(response));
+            recordEvidence(op, "accepted202", Set.of("202 response"));
+            recordEvidence(op, "polling", statusLinks(response));
         }
         if (StatsResponses.inFamily(code, '2') && !StatsResponses.bodyless(op, code)) {
             collectSuccessfulResponse(op, code, response, headers);
@@ -116,9 +116,9 @@ public final class StatsOperational {
 
     private void collectSuccessfulResponse(StatsOperation op, String code, ApiResponse response, Set<String> headers) {
         Set<String> locations = intersect(headers, Set.of("operation-location", "azure-asyncoperation"));
-        record(op, "polling", StatsInventory.sorted(locations.stream().map(header -> code + " response header " + header)));
+        recordEvidence(op, "polling", StatsInventory.sorted(locations.stream().map(header -> code + " response header " + header)));
         if (StatsResponses.mediaTypes(response).anyMatch(media -> eventStream(media.getKey()))) {
-            record(op, "serverSentEvents", Set.of(code + " response media type text/event-stream"));
+            recordEvidence(op, "serverSentEvents", Set.of(code + " response media type text/event-stream"));
         }
     }
 
@@ -129,17 +129,17 @@ public final class StatsOperational {
     private void collectOperationMetadata(StatsOperation op) {
         if (monitoringCandidate(op)) {
             monitoring.add(op.site().name());
-            record(op, "monitoringCandidates", Set.of("probe path and read method"));
+            recordEvidence(op, "monitoringCandidates", Set.of("probe path and read method"));
         }
         Map<String, Object> extensions = op.definition().getExtensions();
         if (extensions == null) {
             return;
         }
         if (Boolean.TRUE.equals(extensions.get("x-ms-long-running-operation"))) {
-            record(op, "polling", Set.of("x-ms-long-running-operation"));
+            recordEvidence(op, "polling", Set.of("x-ms-long-running-operation"));
         }
         if (Boolean.TRUE.equals(extensions.get("x-internal"))) {
-            record(op, "markedInternal", Set.of("x-internal"));
+            recordEvidence(op, "markedInternal", Set.of("x-internal"));
         }
     }
 
@@ -207,7 +207,7 @@ public final class StatsOperational {
         return StatsInventory.sorted(names.stream().filter(selected::contains));
     }
 
-    private void record(StatsOperation op, String signal, Set<String> signals) {
+    private void recordEvidence(StatsOperation op, String signal, Set<String> signals) {
         if (!signals.isEmpty()) {
             evidence.get(signal).computeIfAbsent(op.site().label(), _ -> new TreeSet<>()).addAll(signals);
         }
@@ -217,7 +217,7 @@ public final class StatsOperational {
         var counts = evidence.entrySet().stream().collect(Collectors.toMap(Map.Entry::getKey,
                 entry -> entry.getValue().size(), (first, _) -> first, TreeMap::new));
         return new Result(new StatsSection(counts, evidence),
-                new Headers(StatsInventory.sorted(idempotency.stream()), StatsInventory.sorted(rate.stream()),
+                new Headers(StatsInventory.sorted(idempotencyHeaders.stream()), StatsInventory.sorted(rateHeaders.stream()),
                         StatsInventory.sorted(tracing.stream())), StatsInventory.sorted(monitoring.stream()));
     }
 

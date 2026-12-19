@@ -126,8 +126,11 @@ class ConsoleStyleUtilsTest {
         String styled = ConsoleStyleUtils.routesIn("{hook_id} in PUT /pet/{hook_id}, GET/DELETE /pets ok");
 
         Assertions.assertThat(ConsoleUtils.stripAnsi(styled)).isEqualTo("{hook_id} in PUT /pet/{hook_id}, GET/DELETE /pets ok");
-        Assertions.assertThat(styled).contains("\u001B[33mPUT").contains("\u001B[94mGET").contains("\u001B[31mDELETE");
-        Assertions.assertThat(styled).startsWith("{hook_id} in ");
+        Assertions.assertThat(styled)
+                .contains("\u001B[33mPUT")
+                .contains("\u001B[94mGET")
+                .contains("\u001B[31mDELETE")
+                .startsWith("{hook_id} in ");
         Assertions.assertThat(ConsoleStyleUtils.routesIn("GETTER /x")).isEqualTo("GETTER /x");
         Assertions.assertThat(ConsoleStyleUtils.routesIn(null)).isEmpty();
     }

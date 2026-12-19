@@ -394,35 +394,16 @@ public class FuzzingDataFactory {
      */
     private List<FuzzingData> getFuzzDataForHttpMethod(String path, PathItem item, Operation operation, HttpMethod method, OpenAPI openAPI) {
         globalContext.recordPathAndMethod(path, method);
-        if (this.isDeprecated(operation)) {
-            logger.info("Operation {} {} is deprecated and --skipDeprecatedOperations is on", path, method);
+        if (this.shouldSkipOperation(path, method, operation)) {
             return Collections.emptyList();
         }
-        if (this.isNotIncludedTag(operation)) {
-            logger.info("Operation {} {} will be skipped as tag is not included", path, method);
-            return Collections.emptyList();
-        }
-        if (this.isNotIncludedOperationId(operation)) {
-            logger.info("Operation {} {} will be skipped as operationId [{}] is not included", path, method, operation.getOperationId());
+
+        List<SelectedMediaType> supportedMediaTypes = this.selectSupportedMediaTypes(path, method, operation, openAPI);
+        if (supportedMediaTypes.isEmpty()) {
             return Collections.emptyList();
         }
 
         List<FuzzingData> fuzzingDataList = new ArrayList<>();
-        List<SelectedMediaType> selectedMediaTypes = this.getMediaTypes(operation, openAPI);
-
-        if (selectedMediaTypes.isEmpty()) {
-            logger.warn("No supported request content type found for path {}, method {}. Supported payload formats are JSON, form, multipart, XML, plain text and NDJSON", path, method);
-            return Collections.emptyList();
-        }
-        List<SelectedMediaType> supportedMediaTypes = selectedMediaTypes.stream()
-                .filter(smt -> isSupportedRequestContentType(smt.contentType()))
-                .toList();
-        if (supportedMediaTypes.isEmpty()) {
-            logger.warn("Request content type {} is not supported for path {}, method {}. Supported payload formats are JSON, form, multipart, XML, plain text and NDJSON",
-                    selectedMediaTypes.getFirst().contentType(), path, method);
-            return Collections.emptyList();
-        }
-
         KeyValuePair<String, Schema<?>> paramsSchema = this.createSyntheticSchemaForGet(item, operation, true);
         //we need this in order to be able to generate path params if not supplied by the user
         GenerationResult paramsGeneration = this.getRequestPayloadsSamples(null, paramsSchema.getKey());
@@ -451,10 +432,8 @@ public class FuzzingDataFactory {
             Set<Object> examples = this.extractExamples(mediaType);
             for (String reqSchemaName : reqSchemaNames) {
                 GenerationResult generationResult = this.getRequestPayloadsSamples(mediaType, reqSchemaName);
-                Map<String, Schema> requestPropertyTypes = new HashMap<>(generationResult.requestDataTypes());
-                if (PayloadFormat.from(selectedMediaType.contentType()) == PayloadFormat.TEXT && CatsModelUtils.isStringSchema(mediaType.getSchema())) {
-                    requestPropertyTypes.put("$", mediaType.getSchema());
-                }
+                Map<String, Schema> requestPropertyTypes = buildRequestPropertyTypes(selectedMediaType, generationResult);
+                Schema<?> requestSchema = resolveRequestSchema(mediaType, reqSchemaName);
                 fuzzingDataList.addAll(generationResult.generatedPayloads().stream()
                         .map(generatedPayload -> FuzzingData.builder()
                                 .method(method).path(path)
@@ -464,9 +443,7 @@ public class FuzzingDataFactory {
                                 .allRequiredFields(mergeCorrelationRequiredFields(
                                         path, method, generatedPayload.payload(), generatedPayload.requiredFields(), correlationRules))
                                 .responseCodes(operation.getResponses().keySet())
-                                .reqSchema(mediaType instanceof NoMediaType
-                                        ? NoMediaType.EMPTY_BODY_SCHEMA
-                                        : Optional.ofNullable(globalContext.getSchemaFromReference(reqSchemaName)).orElseGet(Schema::new))
+                                .reqSchema(requestSchema)
                                 .pathItem(item).responseContentTypes(responsesContentTypes)
                                 .requestContentTypes(requestContentTypes)
                                 .selectedRequestContentType(selectedMediaType.contentType())
@@ -498,6 +475,54 @@ public class FuzzingDataFactory {
         }
 
         return List.copyOf(fuzzingDataList);
+    }
+
+    private boolean shouldSkipOperation(String path, HttpMethod method, Operation operation) {
+        if (this.isDeprecated(operation)) {
+            logger.info("Operation {} {} is deprecated and --skipDeprecatedOperations is on", path, method);
+            return true;
+        }
+        if (this.isNotIncludedTag(operation)) {
+            logger.info("Operation {} {} will be skipped as tag is not included", path, method);
+            return true;
+        }
+        if (this.isNotIncludedOperationId(operation)) {
+            logger.info("Operation {} {} will be skipped as operationId [{}] is not included", path, method, operation.getOperationId());
+            return true;
+        }
+        return false;
+    }
+
+    private List<SelectedMediaType> selectSupportedMediaTypes(String path, HttpMethod method, Operation operation, OpenAPI openAPI) {
+        List<SelectedMediaType> selectedMediaTypes = this.getMediaTypes(operation, openAPI);
+        if (selectedMediaTypes.isEmpty()) {
+            logger.warn("No supported request content type found for path {}, method {}. Supported payload formats are JSON, form, multipart, XML, plain text and NDJSON", path, method);
+            return Collections.emptyList();
+        }
+        List<SelectedMediaType> supportedMediaTypes = selectedMediaTypes.stream()
+                .filter(smt -> isSupportedRequestContentType(smt.contentType()))
+                .toList();
+        if (supportedMediaTypes.isEmpty()) {
+            logger.warn("Request content type {} is not supported for path {}, method {}. Supported payload formats are JSON, form, multipart, XML, plain text and NDJSON",
+                    selectedMediaTypes.getFirst().contentType(), path, method);
+        }
+        return supportedMediaTypes;
+    }
+
+    private Map<String, Schema> buildRequestPropertyTypes(SelectedMediaType selectedMediaType, GenerationResult generationResult) {
+        Map<String, Schema> requestPropertyTypes = new HashMap<>(generationResult.requestDataTypes());
+        MediaType mediaType = selectedMediaType.mediaType();
+        if (PayloadFormat.from(selectedMediaType.contentType()) == PayloadFormat.TEXT && CatsModelUtils.isStringSchema(mediaType.getSchema())) {
+            requestPropertyTypes.put("$", mediaType.getSchema());
+        }
+        return requestPropertyTypes;
+    }
+
+    private Schema<?> resolveRequestSchema(MediaType mediaType, String reqSchemaName) {
+        if (mediaType instanceof NoMediaType) {
+            return NoMediaType.EMPTY_BODY_SCHEMA;
+        }
+        return Optional.ofNullable(globalContext.getSchemaFromReference(reqSchemaName)).orElseGet(Schema::new);
     }
 
     private boolean isRequestBodyRequired(Operation operation, OpenAPI openAPI) {

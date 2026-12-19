@@ -142,8 +142,11 @@ final class StatsOperations {
 
     private List<String> effectiveServers(PathItem path, Operation op) {
         List<String> operation = serverUrls(op.getServers());
+        if (!operation.isEmpty()) {
+            return operation;
+        }
         List<String> pathLevel = serverUrls(path.getServers());
-        return !operation.isEmpty() ? operation : !pathLevel.isEmpty() ? pathLevel : serverUrls(api.getServers());
+        return pathLevel.isEmpty() ? serverUrls(api.getServers()) : pathLevel;
     }
 
     static List<String> serverUrls(List<Server> servers) {

@@ -56,7 +56,6 @@ import java.util.Properties;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Properties;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -2213,8 +2212,8 @@ class FuzzingDataFactoryTest {
                 .responses(new ApiResponses().addApiResponse("200", new ApiResponse()));
 
         List<FuzzingData> redactResults = fuzzingDataFactory.fromPathItem("/conversations/redact", new PathItem().post(redactOp), openAPI);
-        Assertions.assertThat(redactResults).isNotEmpty();
         Assertions.assertThat(redactResults)
+                .isNotEmpty()
                 .noneMatch(d -> d.getPayload().contains("4737"));
 
         MediaType validMedia = new MediaType()

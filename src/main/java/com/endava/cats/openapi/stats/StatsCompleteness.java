@@ -61,7 +61,7 @@ public final class StatsCompleteness {
         responses.forEach((code, response) -> collectResponse(op, code, response));
         if (op.effective().body() != null) {
             StatsResponses.mediaTypes(op.effective().body().getContent()).filter(entry -> !hasExample(entry.getValue()))
-                    .forEach(entry -> record("requestMediaTypesWithoutExamples", op.site().label() + " " + entry.getKey()));
+                    .forEach(entry -> recordEvidence("requestMediaTypesWithoutExamples", op.site().label() + " " + entry.getKey()));
         }
     }
 
@@ -99,11 +99,11 @@ public final class StatsCompleteness {
     private void collectSuccess(StatsOperation op, String code, ApiResponse response) {
         String location = op.site().label() + " " + code;
         if (StatsResponses.bodyless(op, code)) {
-            record("bodylessSuccessResponses", location);
+            recordEvidence("bodylessSuccessResponses", location);
         } else if (response.get$ref() != null) {
-            record("unresolvedSuccessResponses", location);
+            recordEvidence("unresolvedSuccessResponses", location);
         } else if (response.getContent() == null || response.getContent().isEmpty()) {
-            record("successWithoutDeclaredContent", location);
+            recordEvidence("successWithoutDeclaredContent", location);
         } else {
             StatsResponses.mediaTypes(response).forEach(entry -> collectSuccessMedia(location, entry));
         }
@@ -111,7 +111,7 @@ public final class StatsCompleteness {
 
     private void collectSuccessMedia(String location, Map.Entry<String, MediaType> media) {
         String item = location + " " + media.getKey();
-        record(schemaStatus(media.getValue()), item);
+        recordEvidence(schemaStatus(media.getValue()), item);
         recordIf(!hasExample(media.getValue()), "successMediaTypesWithoutExamples", item);
     }
 
@@ -150,11 +150,11 @@ public final class StatsCompleteness {
 
     private void recordIf(boolean condition, String key, String location) {
         if (condition) {
-            record(key, location);
+            recordEvidence(key, location);
         }
     }
 
-    private void record(String key, String location) {
+    private void recordEvidence(String key, String location) {
         evidence.get(key).add(location);
     }
 }
