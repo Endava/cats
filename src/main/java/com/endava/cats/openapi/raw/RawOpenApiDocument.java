@@ -19,8 +19,6 @@ public record RawOpenApiDocument(
         Map<Path, JsonNode> documents,
         Set<Path> missingFiles) {
 
-    private static final Path IN_MEMORY_PATH = Path.of("<memory>");
-
     public RawOpenApiDocument {
         documents = documents == null ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<>(documents));
         missingFiles = missingFiles == null ? Set.of() : Set.copyOf(missingFiles);
@@ -39,7 +37,7 @@ public record RawOpenApiDocument(
     }
 
     public String displayPath(Path file) {
-        if (file == null || file.equals(IN_MEMORY_PATH) || rootPath == null) {
+        if (file == null || rootPath == null) {
             return "";
         }
         if (file.equals(rootPath)) {
@@ -84,7 +82,7 @@ public record RawOpenApiDocument(
     public void walkObjects(BiConsumer<RawNodeLocation, JsonNode> visitor) {
         StringBuilder pointerBuf = new StringBuilder(128);
         if (documents.isEmpty() && root != null) {
-            walkNode(IN_MEMORY_PATH, "", root, pointerBuf, visitor);
+            walkNode(rootPath, "", root, pointerBuf, visitor);
             return;
         }
         for (Map.Entry<Path, JsonNode> entry : documents.entrySet()) {
@@ -178,9 +176,9 @@ public record RawOpenApiDocument(
 
     private Path resolveTargetPath(Path sourceFile, String filePart) {
         if (filePart.isEmpty()) {
-            return sourceFile != null && !IN_MEMORY_PATH.equals(sourceFile) ? sourceFile : rootPath;
+            return sourceFile != null ? sourceFile : rootPath;
         }
-        Path base = sourceFile != null && !IN_MEMORY_PATH.equals(sourceFile) && sourceFile.getParent() != null
+        Path base = sourceFile != null && sourceFile.getParent() != null
                 ? sourceFile.getParent()
                 : (rootPath != null ? rootPath.getParent() : null);
         if (base == null) {
