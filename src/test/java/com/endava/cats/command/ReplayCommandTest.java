@@ -13,6 +13,7 @@ import com.endava.cats.io.util.MultipartEncoder;
 import com.endava.cats.model.CatsRequest;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.CatsTestCase;
+import com.endava.cats.model.RequestTarget;
 import com.endava.cats.model.ExpectedResponse;
 import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.report.TestReportsGenerator;
@@ -487,6 +488,127 @@ class ReplayCommandTest {
                 .build();
         Assertions.assertThat(replayCommand.buildCurlCommand(getReq))
                 .isEqualTo("curl -i -X GET 'https://api.example.com/items'");
+    }
+
+    @Test
+    void shouldOnlyReplaceTheCorrelatedIdInLiveAndExportedRequests() throws Exception {
+        String target = writeNumericReplay("1");
+        replayCommand.stateful = true;
+        CatsResponse created = CatsResponse.builder().responseCode(201).body("{\"id\":9}").build();
+
+        List<String> urls = replayStatefulTarget(target, created);
+        ArgumentCaptor<CatsRequest> calls = ArgumentCaptor.forClass(CatsRequest.class);
+        Mockito.verify(serviceCaller, Mockito.times(2)).callService(calls.capture(), Mockito.anySet());
+        CatsRequest updated = calls.getValue();
+        String flow = replayCommand.buildFunctionalFlowYaml(List.of(target));
+
+        Assertions.assertThat(urls.getLast()).isEqualTo("http://127.0.0.1:8101/v1/orders/9?page=1");
+        Assertions.assertThat(updated.getRawRequestTarget()).isEqualTo("/v1/orders/9?page=1");
+        Assertions.assertThat(JsonParser.parseString(updated.getPayload()))
+                .isEqualTo(JsonParser.parseString("{\"orderId\":9,\"qty\":1,\"note\":\"book 11\"}"));
+        Assertions.assertThat(flow).contains("/v1/orders/${orderId}?page=1", "\\\"qty\\\":1", "book 11");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"id,orderId", "customerId,reference"})
+    void shouldCreateOneResourceForCorrelatedPathAndBody(String selector, String variable) throws Exception {
+        Path target = writeSharedProducerReplay(selector);
+        replayCommand.stateful = true;
+        CatsResponse created = CatsResponse.builder().responseCode(201).body("{\"id\":9,\"customerId\":10}").build();
+
+        Assertions.assertThat(replayStatefulTarget(target.toString(), created)).hasSize(2);
+        ArgumentCaptor<CatsRequest> calls = ArgumentCaptor.forClass(CatsRequest.class);
+        Mockito.verify(serviceCaller, Mockito.times(2)).callService(calls.capture(), Mockito.anySet());
+        Assertions.assertThat(calls.getValue().getUrl()).endsWith("/orders/9?page=1");
+        Assertions.assertThat(calls.getValue().getPayload()).isEqualTo("id".equals(selector) ? "{\"reference\":9}" : "{\"reference\":10}");
+        String flow = replayCommand.buildFunctionalFlowYaml(List.of(target.toString()));
+        Assertions.assertThat(flow).containsOnlyOnce("Prerequisite producer from Test 1")
+                .contains("/orders/${orderId}", "\\\"reference\\\":${" + variable + "}", variable + ": \"" + selector + "\"");
+    }
+
+    private Path writeSharedProducerReplay(String selector) throws IOException {
+        Path target = Path.of(writeNumericReplay("1"));
+        var doc = JsonParser.parseString(Files.readString(target)).getAsJsonObject();
+        var correlations = doc.getAsJsonObject("requestProvenance").getAsJsonArray("runtimeCorrelations");
+        var mirror = correlations.get(0).getAsJsonObject().deepCopy();
+        mirror.getAsJsonObject("target").addProperty("location", "BODY");
+        mirror.getAsJsonObject("target").addProperty("name", "reference");
+        mirror.addProperty("sourceLocation", "response.body.$." + selector);
+        correlations.add(mirror);
+        doc.getAsJsonObject("request").addProperty("payload", "{\"reference\":1}");
+        Files.writeString(target, doc.toString());
+        Path producer = tempDir.resolve("Test1.json");
+        Files.writeString(producer, Files.readString(producer).replace("{\"id\":1}", "{\"id\":1,\"customerId\":1}"));
+        return target;
+    }
+
+    private String writeNumericReplay(String id) throws IOException {
+        writeOrderProducer(1, id);
+        return Files.writeString(tempDir.resolve("Test3.json"), """
+                {"testId":"Test 3","result":"error","contractPath":"/orders/{orderId}","path":"/orders/1",
+                 "request":{"httpMethod":"PUT","url":"http://127.0.0.1:8101/v1/orders/1?page=1",
+                  "rawRequestTarget":"/v1/orders/1?page=1","headers":[],
+                  "payload":"{\\"orderId\\":1,\\"qty\\":1,\\"note\\":\\"book 11\\"}"},
+                 "response":{"responseCode":500,"body":"{}"},
+                 "requestProvenance":{"runtimeCorrelations":[{"sourceMethod":"POST","sourcePath":"/orders",
+                  "sourceLocation":"response.body.$.id","target":{"location":"PATH","name":"orderId"},"value":"1"}]}}
+                """).toString();
+    }
+
+    private void writeOrderProducer(int number, String id) throws IOException {
+        Files.writeString(tempDir.resolve("Test%d.json".formatted(number)), """
+                {"testId":"Test %d","result":"success","contractPath":"/orders","path":"/orders",
+                 "request":{"httpMethod":"POST","url":"http://127.0.0.1:8101/v1/orders","headers":[],"payload":"{}"},
+                 "response":{"responseCode":201,"jsonBody":{"id":%s}}}
+                """.formatted(number, id));
+    }
+
+    @Test
+    void shouldReadNumericCorrelationsAndTakeOnlyTheIdFromALocationUrl() throws Exception {
+        Path target = Path.of(writeNumericReplay("1"));
+        Files.writeString(target, Files.readString(target).replace("response.body.$.id", "response.header.Location")
+                .replace("\"value\":\"1\"", "\"value\":1"));
+        replayCommand.stateful = true;
+        CatsResponse created = CatsResponse.builder().responseCode(201).body("")
+                .headers(List.of(new KeyValuePair<>("Location", "/orders/9?source=create"))).build();
+
+        Assertions.assertThat(replayStatefulTarget(target.toString(), created))
+                .containsExactly("http://127.0.0.1:8101/v1/orders", "http://127.0.0.1:8101/v1/orders/9?page=1");
+    }
+
+    @Test
+    void shouldLeaveOtherParametersAndBodyTextIntactWhenRefreshingANestedId() {
+        CatsRequest request = CatsRequest.builder().url("https://orders1.example/v1/orders/1?ref=1&count=1")
+                .payload("{\"item\":{\"id\":\"1\"}, \"id\":1}").build();
+
+        new ReplaySubstitution(RequestTarget.query("ref"), "1", "/orders/{id}").apply(request, "a & b");
+        new ReplaySubstitution(RequestTarget.body("item#id"), "1", "/orders/{id}").apply(request, "a\"b");
+
+        Assertions.assertThat(request.getUrl()).isEqualTo("https://orders1.example/v1/orders/1?ref=a%20%26%20b&count=1");
+        Assertions.assertThat(request.getPayload()).isEqualTo("{\"item\":{\"id\":\"a\\\"b\"}, \"id\":1}");
+    }
+
+    @Test
+    void shouldSelectTheProducerWithTheRecordedIdFromPersistedJson() throws IOException {
+        String target = writeNumericReplay("11");
+        writeOrderProducer(2, "1");
+
+        String flow = replayCommand.buildFunctionalFlowYaml(List.of(target));
+
+        Assertions.assertThat(flow).contains("Prerequisite producer from Test 2").doesNotContain("producer from Test 1");
+    }
+
+    @Test
+    void shouldNotInferAProducerFromAnUnrelatedPostToTheSameCollection() throws IOException {
+        writeOrderProducer(1, "11");
+        String target = Files.writeString(tempDir.resolve("Test2.json"), """
+                {"testId":"Test 2","result":"error","contractPath":"/orders/{id}","path":"/orders/1",
+                 "request":{"httpMethod":"GET","url":"http://localhost/orders/1","headers":[]},
+                 "response":{"responseCode":500,"body":"{}"}}
+                """).toString();
+
+        Assertions.assertThat(replayCommand.buildFunctionalFlowYaml(List.of(target)))
+                .doesNotContain("Prerequisite producer").contains("/orders/1");
     }
 
     @Test

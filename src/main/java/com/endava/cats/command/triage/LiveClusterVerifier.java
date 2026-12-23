@@ -107,9 +107,9 @@ final class LiveClusterVerifier {
             return Verification.inconclusive(null, "Missing environment variable(s) %s required by masked report values; export them (or pass -H for headers)."
                     .formatted(String.join(", ", missing)));
         }
-        String effectiveRawTarget = resolveTargetRawRequestTarget(
-                rawTarget.value(), representative.testCase().getServer());
-        LiveRequest liveRequest = new LiveRequest(request, resolveTargetUrl(url.value()), effectiveRawTarget, payload.value());
+        String recordedServer = representative.testCase().getServer();
+        LiveRequest liveRequest = new LiveRequest(request, resolveTargetUrl(url.value(), recordedServer),
+                resolveTargetRawRequestTarget(rawTarget.value(), recordedServer), payload.value());
         CatsResponse liveResponse = execute(liveRequest, headers, representative.testCase().getResponse(), isAuthGap(classification));
         Verification wireOutcome = checkWireOutcome(classification, representative, CatsResponse.wireCode(liveResponse));
         if (wireOutcome != null) {
@@ -327,18 +327,15 @@ final class LiveClusterVerifier {
     }
 
     /**
-     * Replaces scheme/host/port with {@code -s} and prefixes its base path unless the original path already contains it.
+     * Applies the same base path replacement to normal URLs and raw request targets.
      */
-    String resolveTargetUrl(String originalUrl) {
+    String resolveTargetUrl(String originalUrl, String recordedServer) {
         HttpUrl original = HttpUrl.parse(StringUtils.defaultString(originalUrl));
         HttpUrl override = HttpUrl.parse(StringUtils.defaultString(serverOverride));
         if (original == null || override == null) {
             return originalUrl;
         }
-        String basePath = Strings.CS.removeEnd(override.encodedPath(), "/");
-        String path = basePath.isEmpty() || original.encodedPath().startsWith(basePath)
-                ? original.encodedPath()
-                : basePath + original.encodedPath();
+        String path = resolveTargetRawRequestTarget(original.encodedPath(), recordedServer);
         return original.newBuilder().scheme(override.scheme()).host(override.host()).port(override.port()).encodedPath(path).build().toString();
     }
 

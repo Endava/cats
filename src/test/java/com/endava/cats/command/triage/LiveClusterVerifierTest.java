@@ -204,14 +204,36 @@ class LiveClusterVerifierTest {
     }
 
     @ParameterizedTest
+    @CsvSource({"/v1,/v2,/v2/alpha", "'',/a,/a/alpha", "/v1,'',/alpha", "/v1,/v1,/v1/alpha"})
+    void shouldVerifyTheFailingRouteUnderTheReplacementBase(String recordedBase, String overrideBase, String expectedPath) {
+        TriageTestCase original = TriageFixtures.testCase(10, """
+                {"testId":"Test 10","result":"error","expectedResult":"Should return [2XX]","contractPath":"/alpha",
+                 "server":"http://localhost:8080%1$s",
+                 "request":{"httpMethod":"GET","url":"http://localhost:8080%1$s/alpha?limit=1","headers":[]},
+                 "response":{"responseCode":500}}
+                """.formatted(recordedBase));
+        server.createContext(expectedPath, exchange -> {
+            try (exchange) {
+                exchange.sendResponseHeaders((expectedPath + "?limit=1").equals(exchange.getRequestURI().toString()) ? 500 : 200, -1);
+            }
+        });
+        String override = "http://127.0.0.1:" + server.getAddress().getPort() + overrideBase;
+        LiveClusterVerifier.Verification result = new LiveClusterVerifier(override, Map.of(), _ -> null)
+                .verify(classification("SERVER_CRASH_5XX", true), original);
+
+        Assertions.assertThat(result.status()).isEqualTo(LiveClusterVerifier.STILL_FAILING);
+    }
+
+    @ParameterizedTest
     @CsvSource(nullValues = "NULL", value = {
             "http://localhost:8080/v1/orders,'',http://localhost:8080/v1/orders",
             "not-a-url,https://staging.example.com/api/,not-a-url",
             "http://localhost:8080/orders,https://staging.example.com/api/,https://staging.example.com/api/orders",
             "http://localhost:8080/api/orders,https://staging.example.com/api,https://staging.example.com/api/orders",
+            "http://localhost:8080/api2/orders,https://staging.example.com/api,https://staging.example.com/api/api2/orders",
             "http://localhost:8080/orders?x=1,http://127.0.0.1:9000,http://127.0.0.1:9000/orders?x=1"})
     void shouldOverrideServerBaseUrl(String original, String override, String expected) {
-        Assertions.assertThat(new LiveClusterVerifier(override, Map.of(), _ -> null).resolveTargetUrl(original)).isEqualTo(expected);
+        Assertions.assertThat(new LiveClusterVerifier(override, Map.of(), _ -> null).resolveTargetUrl(original, null)).isEqualTo(expected);
     }
 
     @ParameterizedTest

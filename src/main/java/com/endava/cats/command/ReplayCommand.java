@@ -20,6 +20,7 @@ import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.CatsResultFactory;
 import com.endava.cats.model.CatsTestCase;
 import com.endava.cats.model.RedirectHop;
+import com.endava.cats.model.RequestTarget;
 import com.endava.cats.model.ResourceCorrelation;
 import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.report.har.HarArchiveBuilder;
@@ -44,6 +45,7 @@ import picocli.CommandLine;
 
 import java.io.File;
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -54,13 +56,15 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.LinkedHashSet;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -193,7 +197,10 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
     @ConfigProperty(name = "quarkus.application.version", defaultValue = "1.0.0")
     String appVersion = "1.0.0";
 
-    record ProducerLink(CatsTestCase producerTest, String sourceSelector, String oldValue, String variableName) {
+    record ProducerLink(CatsTestCase producerTest, String sourceSelector, ReplaySubstitution substitution) {
+        String variableName() {
+            return sanitizeVarName(substitution.target().name());
+        }
     }
 
     /**
@@ -391,57 +398,79 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
                 ? targetTest.getRequestProvenance().getRuntimeCorrelations()
                 : List.of();
         List<ProducerLink> links = new ArrayList<>();
-        Set<String> seenValues = new LinkedHashSet<>();
-
-        for (ResourceCorrelation corr : correlations) {
-            String val = corr.getValue() == null ? "" : String.valueOf(corr.getValue());
-            if (!val.isBlank() && seenValues.add(val)) {
-                findMatchingProducer(corr.getSourcePath(), val, successfulPosts)
-                        .ifPresent(prod -> links.add(new ProducerLink(
-                                prod, toFlowSelector(corr.getSourceLocation()), val,
-                                sanitizeVarName(corr.getTarget().name()))));
-            }
+        for (ResourceCorrelation correlation : correlations) {
+            producerFor(correlation, successfulPosts, targetTest.getContractPath())
+                    .filter(link -> !links.contains(link)).ifPresent(links::add);
         }
-        if (links.isEmpty()) {
+        if (correlations.isEmpty()) {
             inferFallbackProducerLink(targetTest, successfulPosts).ifPresent(links::add);
         }
         return links;
     }
 
-    private Optional<ProducerLink> inferFallbackProducerLink(CatsTestCase targetTest, List<CatsTestCase> successfulPosts) {
-        String contractPath = targetTest.getContractPath();
-        if (StringUtils.isBlank(contractPath) || !contractPath.contains("{")) {
+    private static Optional<ProducerLink> producerFor(ResourceCorrelation correlation, List<CatsTestCase> posts, String path) {
+        Object recorded = correlation.getValue();
+        String value = recorded instanceof Double number && Double.isFinite(number)
+                ? BigDecimal.valueOf(number).stripTrailingZeros().toPlainString() : Objects.toString(recorded, "");
+        if (value.isBlank() || correlation.getTarget() == null
+                || (StringUtils.isNotBlank(correlation.getSourceMethod()) && !"POST".equalsIgnoreCase(correlation.getSourceMethod()))) {
             return Optional.empty();
         }
-        int braceIdx = contractPath.indexOf('{');
-        int closeBraceIdx = contractPath.indexOf('}', braceIdx);
-        String paramName = closeBraceIdx > braceIdx + 1
-                ? sanitizeVarName(contractPath.substring(braceIdx + 1, closeBraceIdx))
-                : "resourceId";
-        String parentPath = braceIdx > 1 ? contractPath.substring(0, braceIdx - 1) : "/";
-        String urlPath = extractPathFromUrl(targetTest.getRequest().getUrl());
-        String concreteVal = extractTrailingSegment(urlPath);
-        if (StringUtils.isBlank(concreteVal)) {
-            return Optional.empty();
-        }
-        return findMatchingProducer(parentPath, concreteVal, successfulPosts)
-                .map(prod -> new ProducerLink(prod, "id", concreteVal, paramName));
+        String selector = toFlowSelector(correlation.getSourceLocation());
+        ReplaySubstitution substitution = new ReplaySubstitution(correlation.getTarget(), value, path);
+        return findMatchingProducer(correlation.getSourcePath(), value, selector, posts)
+                .map(producer -> new ProducerLink(producer, selector, substitution));
     }
 
-    private static Optional<CatsTestCase> findMatchingProducer(String sourcePath, String targetVal,
+    private static Optional<ProducerLink> inferFallbackProducerLink(CatsTestCase target, List<CatsTestCase> posts) {
+        String path = target.getContractPath();
+        if (StringUtils.isBlank(path) || !path.endsWith("}")) {
+            return Optional.empty();
+        }
+        int parameter = path.lastIndexOf("/{");
+        if (parameter < 0 || path.indexOf('{') != parameter + 1) {
+            return Optional.empty();
+        }
+        String name = path.substring(parameter + 2, path.length() - 1);
+        String collection = parameter == 0 ? "/" : path.substring(0, parameter);
+        String urlPath = extractPathFromUrl(target.getRequest().getUrl());
+        String value = extractTrailingSegment(StringUtils.substringBefore(urlPath, "?"));
+        ReplaySubstitution substitution = new ReplaySubstitution(RequestTarget.path(name), value, path);
+        return findMatchingProducer(collection, value, "id", posts)
+                .map(producer -> new ProducerLink(producer, "id", substitution));
+    }
+
+    private static Optional<CatsTestCase> findMatchingProducer(String sourcePath, String value, String selector,
                                                                List<CatsTestCase> successfulPosts) {
-        for (CatsTestCase candidate : successfulPosts) {
-            String candidatePath = Objects.requireNonNullElse(candidate.getContractPath(), candidate.getPath());
-            if (sourcePath != null && sourcePath.equalsIgnoreCase(candidatePath)
-                    && candidate.getResponse() != null && candidate.getResponse().getBody() != null
-                    && candidate.getResponse().getBody().contains(targetVal)) {
-                return Optional.of(candidate);
-            }
+        if (sourcePath == null || StringUtils.isBlank(value)) {
+            return Optional.empty();
         }
         return successfulPosts.stream()
-                .filter(c -> sourcePath != null && sourcePath.equalsIgnoreCase(
-                        Objects.requireNonNullElse(c.getContractPath(), c.getPath())))
+                .filter(post -> sourcePath.equalsIgnoreCase(StringUtils.defaultIfBlank(post.getContractPath(), post.getPath())))
+                .filter(post -> matchesSavedValue(post.getResponse(), selector, value))
                 .findFirst();
+    }
+
+    private static boolean matchesSavedValue(CatsResponse saved, String selector, String value) {
+        CatsResponse response = saved.toBuilder().body(saved.rawBody()).build();
+        String actual = producerValue(response, selector);
+        if (JsonUtils.isNotSet(actual) && isLocationSelector(selector)) {
+            // Older reports can retain the ID in the body while omitting the Location header.
+            actual = producerValue(response, "id");
+        }
+        return !JsonUtils.isNotSet(actual) && value.equals(actual);
+    }
+
+    private static String producerValue(CatsResponse response, String selector) {
+        String value = FunctionalFlowFuzzer.extractResponseValue(response, selector);
+        if (isLocationSelector(selector)) {
+            return extractTrailingSegment(StringUtils.substringBefore(StringUtils.substringBefore(value, "?"), "#"));
+        }
+        return value;
+    }
+
+    private static boolean isLocationSelector(String selector) {
+        return "header#Location".equalsIgnoreCase(selector) || "header#Content-Location".equalsIgnoreCase(selector);
     }
 
     private static List<CatsTestCase> loadSuccessfulPostTests(Path reportDir) {
@@ -473,7 +502,16 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
 
     private static CatsTestCase readTestCaseQuietly(Path file) {
         try {
-            return JsonUtils.GSON.fromJson(Files.readString(file, StandardCharsets.UTF_8), CatsTestCase.class);
+            String content = Files.readString(file, StandardCharsets.UTF_8);
+            CatsTestCase test = JsonUtils.GSON.fromJson(content, CatsTestCase.class);
+            if (isSuccessfulPost(test) && test.getResponse().getJsonBody() == null) {
+                // Older reports may contain only the raw body, excluded by the current report serializer.
+                Object body = JsonUtils.getVariableFromJson(content, "response.body");
+                if (body instanceof String text && !JsonUtils.isNotSet(text)) {
+                    test.setResponse(test.getResponse().toBuilder().body(text).build());
+                }
+            }
+            return test;
         } catch (IOException | RuntimeException _) {
             return null;
         }
@@ -486,30 +524,29 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
     }
 
     private void executeStatefulProducersAndSubstitute(CatsTestCase targetTest, List<ProducerLink> links) {
+        Map<CatsTestCase, Optional<CatsResponse>> producers = new HashMap<>();
         for (ProducerLink link : links) {
-            CatsTestCase copy = copyTestCaseRequest(link.producerTest());
-            copy.updateServer(server);
-            loadHeadersIfSupplied(copy);
-            loadRefDataOverridesIfSupplied(copy);
-            copy.getRequest().setUrl(resolveReplayUrl(copy.getRequest().getUrl()));
-            resolveRequestPayload(copy.getRequest());
-            logger.info("Replaying upstream producer [{}] {} {}",
-                    link.producerTest().getTestId(), copy.getRequest().getHttpMethod(), copy.getRequest().getUrl());
-            CatsResponse rawLiveResp = invokeWithRecordedRedirectPolicy(copy);
-            ResponseStatusMapper.ReplayResolution producerResolution = ResponseStatusMapper.resolveProducerForReplay(
-                    rawLiveResp, link.producerTest().getResponse(), targetTest.getResponse(),
-                    effectiveResponseStatusMapping());
-            if (producerResolution.inconclusive()) {
-                continue;
-            }
-            CatsResponse liveResp = producerResolution.response();
-            if (ResponseCodeFamily.is2xxCode(CatsResponse.resourceReuseCode(liveResp)) && !liveResp.isBodyTruncated()) {
-                String freshVal = FunctionalFlowFuzzer.extractResponseValue(liveResp, link.sourceSelector());
-                if (StringUtils.isNotBlank(freshVal) && !JsonUtils.isNotSet(freshVal)) {
-                    replaceCorrelatedValueInRequest(targetTest.getRequest(), link.oldValue(), freshVal);
-                }
-            }
+            producers.computeIfAbsent(link.producerTest(), producer -> replayProducer(producer, targetTest))
+                    .map(response -> producerValue(response, link.sourceSelector()))
+                    .filter(value -> StringUtils.isNotBlank(value) && !JsonUtils.isNotSet(value))
+                    .ifPresent(value -> link.substitution().apply(targetTest.getRequest(), value));
         }
+    }
+
+    private Optional<CatsResponse> replayProducer(CatsTestCase producer, CatsTestCase target) {
+        CatsTestCase copy = copyTestCaseRequest(producer);
+        copy.updateServer(server);
+        loadHeadersIfSupplied(copy);
+        loadRefDataOverridesIfSupplied(copy);
+        copy.getRequest().setUrl(resolveReplayUrl(copy.getRequest().getUrl()));
+        resolveRequestPayload(copy.getRequest());
+        logger.info("Replaying upstream producer [{}] {}", producer.getTestId(), copy.getRequest().getHttpMethod());
+        CatsResponse rawLiveResp = invokeWithRecordedRedirectPolicy(copy);
+        ResponseStatusMapper.ReplayResolution resolution = ResponseStatusMapper.resolveProducerForReplay(
+                rawLiveResp, producer.getResponse(), target.getResponse(), effectiveResponseStatusMapping());
+        return resolution.inconclusive() ? Optional.empty() : Optional.ofNullable(resolution.response())
+                .filter(response -> ResponseCodeFamily.is2xxCode(CatsResponse.resourceReuseCode(response)))
+                .filter(response -> !response.isBodyTruncated());
     }
 
     private static CatsTestCase copyTestCaseRequest(CatsTestCase source) {
@@ -517,44 +554,63 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
         return JsonUtils.GSON.fromJson(serialized, CatsTestCase.class);
     }
 
-    private static void replaceCorrelatedValueInRequest(CatsRequest request, String oldValue, String newValue) {
-        if (StringUtils.isBlank(oldValue) || Objects.equals(oldValue, newValue)) {
-            return;
-        }
-        if (request.getUrl() != null) {
-            request.setUrl(request.getUrl().replace(oldValue, newValue));
-        }
-        if (request.getRawRequestTarget() != null) {
-            request.setRawRequestTarget(request.getRawRequestTarget().replace(oldValue, newValue));
-        }
-        if (request.getPayload() != null) {
-            request.setPayload(request.getPayload().replace(oldValue, newValue));
-        }
-    }
-
     String buildFunctionalFlowYaml(List<String> testCaseFiles) throws IOException {
-        StringBuilder sb = new StringBuilder();
-        sb.append("# Auto-generated by `cats replay --exportFlow`\n");
-        sb.append("steps:\n");
-        Set<String> emittedProducerIds = new LinkedHashSet<>();
-
+        FlowExport flow = new FlowExport();
         for (String fileName : testCaseFiles) {
             CatsTestCase target = loadTestCaseFile(fileName);
             Path reportDir = resolveReportDirForTest(fileName);
-            List<ProducerLink> links = findUpstreamProducerLinks(target, reportDir);
-            for (ProducerLink link : links) {
-                String prodId = StringUtils.defaultIfBlank(link.producerTest().getTestId(), "producer");
-                if (emittedProducerIds.add(prodId + ":" + link.variableName())) {
-                    appendProducerFlowStep(sb, link);
-                }
-            }
-            appendTargetFlowStep(sb, target, links);
+            flow.add(target, reportDir.normalize(), findUpstreamProducerLinks(target, reportDir));
         }
-        return sb.toString();
+        return flow.yaml();
     }
 
-    private static void appendProducerFlowStep(StringBuilder sb, ProducerLink link) {
-        CatsTestCase prod = link.producerTest();
+    private record ProducerKey(Path report, String testId) {
+    }
+
+    /** Defer rendering each producer until all targets have contributed their save selectors. */
+    private static final class FlowExport {
+        private final List<Consumer<StringBuilder>> steps = new ArrayList<>();
+        private final Map<ProducerKey, Map<String, String>> saves = new HashMap<>();
+        private final Set<String> names = new HashSet<>();
+
+        void add(CatsTestCase target, Path report, List<ProducerLink> links) {
+            Map<ProducerLink, String> bindings = new LinkedHashMap<>();
+            for (ProducerLink link : links) {
+                CatsTestCase producer = link.producerTest();
+                ProducerKey key = new ProducerKey(report, producer.getTestId());
+                Map<String, String> selectors = saves.computeIfAbsent(key, _ -> addProducer(producer));
+                bindings.put(link, selectors.computeIfAbsent(link.sourceSelector(), _ -> uniqueName(link.variableName())));
+            }
+            StringBuilder step = new StringBuilder();
+            appendTargetFlowStep(step, target, bindings);
+            steps.add(sb -> sb.append(step));
+        }
+
+        private Map<String, String> addProducer(CatsTestCase producer) {
+            Map<String, String> selectors = new LinkedHashMap<>();
+            StringBuilder step = new StringBuilder();
+            appendProducerRequest(step, producer);
+            steps.add(sb -> appendSavedFields(sb.append(step), selectors));
+            return selectors;
+        }
+
+        private String uniqueName(String base) {
+            String name = base;
+            int suffix = 2;
+            while (!names.add(name)) {
+                name = base + suffix++;
+            }
+            return name;
+        }
+
+        String yaml() {
+            StringBuilder sb = new StringBuilder("# Auto-generated by `cats replay --exportFlow`\nsteps:\n");
+            steps.forEach(step -> step.accept(sb));
+            return sb.toString();
+        }
+    }
+
+    private static void appendProducerRequest(StringBuilder sb, CatsTestCase prod) {
         String method = StringUtils.defaultIfBlank(prod.getRequest().getHttpMethod(), "POST").toUpperCase(Locale.ROOT);
         String path = extractPathFromUrl(prod.getRequest().getUrl());
         String stepId = sanitizeVarName(StringUtils.defaultIfBlank(prod.getTestId(), "seedResource"));
@@ -563,22 +619,27 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
         sb.append("    ").append(method).append(": \"").append(escapeYaml(path)).append("\"\n");
         sb.append("    base: empty\n");
         appendStepBodyIfPresent(sb, prod.getRequest().getPayload());
+    }
+
+    private static void appendSavedFields(StringBuilder sb, Map<String, String> selectors) {
         sb.append("    save:\n");
-        sb.append("      ").append(link.variableName()).append(": \"").append(escapeYaml(link.sourceSelector())).append("\"\n");
+        selectors.forEach((selector, name) ->
+                sb.append("      ").append(name).append(": \"").append(escapeYaml(selector)).append("\"\n"));
         sb.append("    expect:\n");
         sb.append("      status: 2XX\n\n");
     }
 
-    private static void appendTargetFlowStep(StringBuilder sb, CatsTestCase target, List<ProducerLink> links) {
+    private static void appendTargetFlowStep(StringBuilder sb, CatsTestCase target, Map<ProducerLink, String> bindings) {
         String method = StringUtils.defaultIfBlank(target.getRequest().getHttpMethod(), "GET").toUpperCase(Locale.ROOT);
         String urlPath = StringUtils.isNotBlank(target.getRequest().getRawRequestTarget())
                 ? target.getRequest().getRawRequestTarget()
                 : extractPathFromUrl(target.getRequest().getUrl());
         String payload = Optional.ofNullable(target.getRequest().getPayload()).orElse("");
-        for (ProducerLink link : links) {
-            String placeholder = "${" + link.variableName() + "}";
-            urlPath = urlPath.replace(link.oldValue(), placeholder);
-            payload = payload.replace(link.oldValue(), placeholder);
+        for (var binding : bindings.entrySet()) {
+            ProducerLink link = binding.getKey();
+            String placeholder = "${" + binding.getValue() + "}";
+            urlPath = link.substitution().url(urlPath, placeholder);
+            payload = link.substitution().payload(payload, placeholder);
         }
         String testId = StringUtils.defaultIfBlank(target.getTestId(), "reproducer");
         String desc = StringUtils.defaultIfBlank(target.getScenario(), "Reproduce " + testId);
@@ -588,6 +649,10 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
         sb.append("    base: empty\n");
         appendStepBodyIfPresent(sb, payload);
         sb.append("    expect:\n");
+        appendTargetExpectation(sb, target);
+    }
+
+    private static void appendTargetExpectation(StringBuilder sb, CatsTestCase target) {
         int origCode = target.getResponse() != null ? target.getResponse().getResponseCode() : 200;
         if (ResponseCodeFamily.is5xxCode(origCode)) {
             sb.append("      status: [200, 201, 400, 422]\n");
