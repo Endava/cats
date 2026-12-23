@@ -16,11 +16,7 @@ import jakarta.inject.Named;
 import jakarta.inject.Singleton;
 
 import java.io.IOException;
-import java.io.Writer;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -52,7 +48,6 @@ public class TestCaseExporterHar extends TestCaseExporter {
     @Override
     public void writeSummary(List<CatsTestCaseSummary> summaries, ExecutionSummary executionSummary, List<Problem> problems) {
         Path reportDir = getReportingPath();
-        Path target = Paths.get(reportDir.toFile().getAbsolutePath(), HAR_REPORT_FILE);
         Stream<CatsTestCase> testCaseStream = Optional.ofNullable(summaries).orElse(List.of()).stream()
                 .filter(Objects::nonNull)
                 .sorted()
@@ -60,8 +55,9 @@ public class TestCaseExporterHar extends TestCaseExporter {
                 .map(CatsTestCase::readTestCaseFile)
                 .flatMap(Optional::stream);
 
-        try (Writer writer = Files.newBufferedWriter(target, StandardCharsets.UTF_8)) {
-            HarArchiveBuilder.writeStreaming(writer, testCaseStream, getAppVersion(), reportingArguments);
+        try {
+            ReportFileWriter.write(reportDir.resolve(HAR_REPORT_FILE),
+                    writer -> HarArchiveBuilder.writeStreaming(writer, testCaseStream, getAppVersion(), reportingArguments));
         } catch (IOException e) {
             throw reportFailure("Unable to write HAR " + HAR_REPORT_FILE, e);
         }

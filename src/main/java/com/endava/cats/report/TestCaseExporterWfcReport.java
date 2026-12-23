@@ -21,10 +21,6 @@ import jakarta.inject.Named;
 import jakarta.inject.Singleton;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.List;
 
 /**
@@ -80,9 +76,7 @@ public class TestCaseExporterWfcReport extends TestCaseExporter {
                 executionTimeSeconds);
 
         try {
-            Path target = Paths.get(getReportingPath().toFile().getAbsolutePath(), WFC_REPORT_FILE);
-            String json = WFC_GSON.toJson(wfcReport);
-            Files.write(target, json.getBytes(StandardCharsets.UTF_8));
+            ReportFileWriter.write(getReportingPath().resolve(WFC_REPORT_FILE), writer -> WFC_GSON.toJson(wfcReport, writer));
         } catch (IOException e) {
             throw reportFailure("Unable to write WFC " + WFC_REPORT_FILE, e);
         }

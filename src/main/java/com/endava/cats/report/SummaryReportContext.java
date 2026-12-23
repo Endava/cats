@@ -26,6 +26,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -52,7 +53,7 @@ public final class SummaryReportContext {
     private final String timestamp;
     private final String timestampIso;
     private final List<CatsTestCaseSummary> testCases;
-    private final List<CatsTestReport.JunitTestSuite> testSuites;
+    private final Supplier<List<CatsTestReport.JunitTestSuite>> junitTestSuites;
     private final String execution;
     private final long time;
     private final String version;
@@ -100,8 +101,17 @@ public final class SummaryReportContext {
      *
      * @return compact data used only by the HTML_JS tests table
      */
-    public String getTestRowsJson() {
+    public Iterable<String> getTestRowsJson() {
         return SummaryTableData.of(problemPage);
+    }
+
+    /**
+     * Builds the suites only for the JUnit report, as they duplicate every test.
+     *
+     * @return the tests grouped by fuzzer
+     */
+    public List<CatsTestReport.JunitTestSuite> getTestSuites() {
+        return junitTestSuites.get();
     }
 
     /**
@@ -177,7 +187,7 @@ public final class SummaryReportContext {
                 .timestamp(report.getTimestamp())
                 .timestampIso(resolveIsoTimestamp(report.getTimestamp()))
                 .testCases(report.getTestCases())
-                .testSuites(report.getTestSuites())
+                .junitTestSuites(report::getTestSuites)
                 .execution(Duration.ofSeconds(report.getExecutionTime()).toString().toLowerCase(Locale.ROOT).substring(2))
                 .time(report.getExecutionTime())
                 .version(report.getCatsVersion())

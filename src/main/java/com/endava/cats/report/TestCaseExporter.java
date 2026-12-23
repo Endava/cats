@@ -309,8 +309,7 @@ public abstract class TestCaseExporter {
 
     private void writeExecutionTimesFile(Object payload) {
         try {
-            Files.write(Paths.get(reportingPath.toFile().getAbsolutePath(), EXECUTION_TIME_REPORT),
-                    maskingSerializer.toJson(payload).getBytes(StandardCharsets.UTF_8));
+            ReportFileWriter.write(reportingPath.resolve(EXECUTION_TIME_REPORT), writer -> maskingSerializer.toJson(payload, writer));
         } catch (IOException e) {
             throw reportFailure("Unable to write " + EXECUTION_TIME_REPORT, e);
         }
@@ -490,12 +489,10 @@ public abstract class TestCaseExporter {
         CatsConfiguration catsConfiguration = catsGlobalContext.getCatsConfiguration();
         SummaryReportContext context = SummaryReportContext.create(report, executionSummary, catsConfiguration,
                 this.isJavascript(), osDetails, averageResponseTime, volatileFieldEntries());
-        Writer writer = this.getSummaryTemplate().execute(new StringWriter(), context);
 
         try {
-            writer.flush();
-            Files.write(Paths.get(reportingPath.toFile().getAbsolutePath(), this.getSummaryReportTitle()), writer.toString().getBytes(StandardCharsets.UTF_8));
-            Files.write(Paths.get(reportingPath.toFile().getAbsolutePath(), REPORT_JS), maskingSerializer.toJson(report).getBytes(StandardCharsets.UTF_8));
+            ReportFileWriter.write(reportingPath.resolve(this.getSummaryReportTitle()), writer -> this.getSummaryTemplate().execute(writer, context));
+            ReportFileWriter.write(reportingPath.resolve(REPORT_JS), writer -> maskingSerializer.toJson(report, writer));
             writeProblemsJs(context.getProblemPage(), report);
             writeReplayEnvironmentExample(replayEnvironmentVariables());
         } catch (IOException e) {
@@ -523,13 +520,16 @@ public abstract class TestCaseExporter {
                 card -> ProblemIndexEntry.of(card, report.getProblems().get(card.rank() - 1)), (first, _) -> first, LinkedHashMap::new));
         page.cards().forEach(card -> bannerEntries(report.getProblems().get(card.rank() - 1), testsById)
                 .forEach(entry -> entries.put(entry.getKey(), entry.getValue())));
-        Files.write(reportingPath.resolve(PROBLEMS_JS), problemsScript(index, entries).getBytes(StandardCharsets.UTF_8));
+        ReportFileWriter.write(reportingPath.resolve(PROBLEMS_JS), writer -> writeProblemsScript(writer, index, entries));
     }
 
-    private static String problemsScript(Map<String, ProblemIndexEntry> index, Map<String, ProblemBannerEntry> entries) {
-        return String.join("\n", "window.CATS_PROBLEMS_PAGE = true;",
-                "window.CATS_PROBLEMS_INDEX = %s;".formatted(SCRIPT_SERIALIZER.toJson(index)),
-                "window.CATS_PROBLEMS = %s;".formatted(SCRIPT_SERIALIZER.toJson(entries)), "");
+    private static void writeProblemsScript(Writer writer, Map<String, ProblemIndexEntry> index,
+                                            Map<String, ProblemBannerEntry> entries) throws IOException {
+        writer.write("window.CATS_PROBLEMS_PAGE = true;\nwindow.CATS_PROBLEMS_INDEX = ");
+        SCRIPT_SERIALIZER.toJson(index, writer);
+        writer.write(";\nwindow.CATS_PROBLEMS = ");
+        SCRIPT_SERIALIZER.toJson(entries, writer);
+        writer.write(";\n");
     }
 
     private static List<Map.Entry<String, ProblemBannerEntry>> bannerEntries(Problem problem, Map<String, CatsTestCaseSummary> testsById) {

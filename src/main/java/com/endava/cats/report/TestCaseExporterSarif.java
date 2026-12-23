@@ -22,10 +22,6 @@ import jakarta.inject.Named;
 import jakarta.inject.Singleton;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.List;
 import java.util.Optional;
 
@@ -68,8 +64,7 @@ public class TestCaseExporterSarif extends TestCaseExporter {
         SarifLog sarifLog = SarifReportBuilder.build(summaries, new SarifReportBuilder.SarifFindings(problems, ComparisonUnits.keysByTestId(problems)), context);
 
         try {
-            Path target = Paths.get(getReportingPath().toFile().getAbsolutePath(), SARIF_REPORT_FILE);
-            Files.write(target, SARIF_GSON.toJson(sarifLog).getBytes(StandardCharsets.UTF_8));
+            ReportFileWriter.write(getReportingPath().resolve(SARIF_REPORT_FILE), writer -> SARIF_GSON.toJson(sarifLog, writer));
         } catch (IOException e) {
             throw reportFailure("Unable to write SARIF " + SARIF_REPORT_FILE, e);
         }

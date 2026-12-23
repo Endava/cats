@@ -359,7 +359,7 @@
         </div>
         {{#javascript}}
         <p id="tests-render-status" class="tests-render-status" role="status">Loading tests…</p>
-        <script id="cats-test-data" type="application/json">{{{testRowsJson}}}</script>
+        <script id="cats-test-data" type="application/json">{{#testRowsJson}}{{{.}}}{{/testRowsJson}}</script>
         <noscript>Enable JavaScript to view the tests table, or generate an HTML_ONLY report.</noscript>
         {{/javascript}}
     </div>

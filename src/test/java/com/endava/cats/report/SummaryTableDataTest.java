@@ -10,7 +10,9 @@ import com.google.gson.JsonArray;
 import io.quarkus.test.junit.QuarkusTest;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
+import java.util.Iterator;
 import java.util.List;
 
 @QuarkusTest
@@ -23,7 +25,7 @@ class SummaryTableDataTest {
                 new com.endava.cats.report.problem.ResponseSchemaNames(ProblemReportFixtures.RISK_CONTRACT));
         ProblemPage page = ProblemPage.of(problems, tests, true);
 
-        JsonArray data = JsonUtils.parseAsJsonElement(SummaryTableData.of(page)).getAsJsonArray();
+        JsonArray data = JsonUtils.parseAsJsonElement(json(page)).getAsJsonArray();
 
         Assertions.assertThat(data.get(0).getAsJsonArray()).hasSize(tests.size());
         Assertions.assertThat(data.get(1).getAsJsonObject().keySet()).containsExactlyInAnyOrderElementsOf(problems.stream().map(Problem::id).toList());
@@ -46,7 +48,7 @@ class SummaryTableDataTest {
         test.setResponse(CatsResponse.empty());
         ProblemPage page = ProblemPage.of(List.of(), List.of(CatsTestCaseSummary.fromCatsTestCase(test)), true);
 
-        String json = SummaryTableData.of(page);
+        String json = json(page);
 
         Assertions.assertThat(json).doesNotContain("</script>", "<script>", "\u2028");
         Assertions.assertThat(JsonUtils.parseAsJsonElement(json).getAsJsonArray().get(0).getAsJsonArray().get(0).getAsJsonArray().get(4).getAsString())
@@ -58,10 +60,33 @@ class SummaryTableDataTest {
         var tests = ProblemReportFixtures.summaries(ProblemReportFixtures.riskApiRun());
         tests.getFirst().omitHtml();
 
-        JsonArray rows = JsonUtils.parseAsJsonElement(SummaryTableData.of(ProblemPage.of(List.of(), tests, true))).getAsJsonArray().get(0).getAsJsonArray();
+        JsonArray rows = JsonUtils.parseAsJsonElement(json(ProblemPage.of(List.of(), tests, true))).getAsJsonArray().get(0).getAsJsonArray();
 
         Assertions.assertThat(rows.get(0).getAsJsonArray()).hasSize(10);
         Assertions.assertThat(rows.get(0).getAsJsonArray().get(9).getAsBoolean()).isTrue();
         Assertions.assertThat(rows.get(1).getAsJsonArray()).hasSize(9);
+    }
+
+    @Test
+    void shouldProduceAnEmptyTableForAReportWithoutTests() {
+        Assertions.assertThat(json(ProblemPage.of(List.of(), List.of(), true))).isEqualTo("[[],{}]");
+    }
+
+    @Test
+    void shouldCreateRowsOnlyWhenTheyAreRead() {
+        CatsTestCaseSummary unread = Mockito.mock(CatsTestCaseSummary.class);
+        var tests = List.of(ProblemReportFixtures.summaries(ProblemReportFixtures.riskApiRun()).getFirst(), unread);
+        ProblemPage page = new ProblemPage(false, 0, "", null, List.of(), List.of(), List.of(), List.of(),
+                tests.stream().map(test -> new ProblemPage.TestRow(test, null, null, null, null)).toList(), true);
+
+        Iterator<String> chunks = SummaryTableData.of(page).iterator();
+
+        Assertions.assertThat(chunks.next()).isEqualTo("[[");
+        Assertions.assertThat(chunks.next()).contains(tests.getFirst().getId());
+        Mockito.verifyNoInteractions(unread);
+    }
+
+    private static String json(ProblemPage page) {
+        return String.join("", SummaryTableData.of(page));
     }
 }
