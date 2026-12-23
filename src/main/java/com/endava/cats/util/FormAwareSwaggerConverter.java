@@ -36,20 +36,44 @@ final class FormAwareSwaggerConverter extends SwaggerConverter {
 
     @Override
     public SwaggerParseResult readLocation(String url, List<AuthorizationValue> auth, ParseOptions options) {
+        String contents = readLocalContents(url);
+        if (canReadWithoutLocation(contents)) {
+            return readContents(contents, auth, options);
+        }
         SwaggerParseResult result = super.readLocation(url, auth, options);
-        if (result != null && result.getOpenAPI() != null && url != null && !url.startsWith("http")) {
-            try {
-                restoreAllOfRequired(Files.readString(Paths.get(url), StandardCharsets.UTF_8), result);
-            } catch (IOException _) {
-                // ignore unreadable path
-            }
+        if (result != null && result.getOpenAPI() != null && contents != null) {
+            restoreAllOfRequired(contents, result);
         }
         return result;
     }
 
+    private static String readLocalContents(String url) {
+        if (url == null || url.startsWith("http")) {
+            return null;
+        }
+        try {
+            return Files.readString(Paths.get(url), StandardCharsets.UTF_8);
+        } catch (IOException _) {
+            return null;
+        }
+    }
+
+    /**
+     * The converter reads the file again by itself, so quoted text only reaches it through the contents. Relative
+     * references need the location, so contracts split across files are still read from it.
+     */
+    private static boolean canReadWithoutLocation(String contents) {
+        try {
+            return contents != null && !YamlTextScalars.quote(contents).equals(contents)
+                    && !OpenApiUtils.hasExternalRef(OpenApiUtils.parseJsonOrYamlTree(contents));
+        } catch (IOException _) {
+            return false;
+        }
+    }
+
     @Override
     public SwaggerParseResult readContents(String swaggerAsString, List<AuthorizationValue> auth, ParseOptions options) {
-        SwaggerParseResult result = super.readContents(swaggerAsString, auth, options);
+        SwaggerParseResult result = super.readContents(YamlTextScalars.quote(swaggerAsString), auth, options);
         if (result != null && result.getOpenAPI() != null && swaggerAsString != null) {
             restoreAllOfRequired(swaggerAsString, result);
         }

@@ -25,7 +25,6 @@ import io.swagger.v3.oas.models.parameters.Parameter;
 import io.swagger.v3.oas.models.parameters.RequestBody;
 import io.swagger.v3.oas.models.responses.ApiResponse;
 import io.swagger.v3.oas.models.tags.Tag;
-import io.swagger.v3.parser.OpenAPIV3Parser;
 import io.swagger.v3.parser.core.extensions.SwaggerParserExtension;
 import io.swagger.v3.parser.core.models.ParseOptions;
 import io.swagger.v3.parser.core.models.SwaggerParseResult;
@@ -113,7 +112,7 @@ public abstract class OpenApiUtils {
      */
     public static OpenAPI readOpenApiFromContents(String contents) {
         ParseOptions options = defaultParseOptions();
-        SwaggerParseResult parseResult = new OpenAPIV3Parser().readContents(contents, null, options);
+        SwaggerParseResult parseResult = new Yaml12OpenApiParser().readContents(contents, null, options);
         if (parseResult != null && parseResult.getOpenAPI() != null) {
             return parseResult.getOpenAPI();
         }
@@ -182,7 +181,7 @@ public abstract class OpenApiUtils {
         OpenApiParseResult openApiParseResult = new OpenApiParseResult();
         ParseOptions options = defaultParseOptions();
 
-        SwaggerParseResult parseResult = getOpenAPI(new OpenAPIV3Parser(), location, options);
+        SwaggerParseResult parseResult = getOpenAPI(new Yaml12OpenApiParser(), location, options);
         if (parseResult.getOpenAPI() == null && hasDuplicateFieldError(parseResult)) {
             parseResult = reparseDeduplicatedOpenApiV3(location, options, parseResult);
         }
@@ -248,7 +247,7 @@ public abstract class OpenApiUtils {
         return tree;
     }
 
-    private static boolean hasExternalRef(JsonNode node) {
+    static boolean hasExternalRef(JsonNode node) {
         if (node == null) {
             return false;
         }
@@ -348,7 +347,7 @@ public abstract class OpenApiUtils {
                                                         boolean strictOverlay, String location) throws IOException {
         OverlayApplyResult applied = OpenApiOverlayApplier.apply(baseTree, overlays, strictOverlay);
         String overlaidJson = new ObjectMapper().writeValueAsString(applied.document());
-        SwaggerParseResult parseResult = new OpenAPIV3Parser().readContents(overlaidJson, null, defaultParseOptions());
+        SwaggerParseResult parseResult = new Yaml12OpenApiParser().readContents(overlaidJson, null, defaultParseOptions());
         OpenApiParseResult result = new OpenApiParseResult();
         if (parseResult != null && parseResult.getOpenAPI() != null) {
             result.setVersion(OpenApiParseResult.OpenApiVersion.fromSwaggerVersion(parseResult.getOpenAPI().getSpecVersion()));
@@ -377,7 +376,7 @@ public abstract class OpenApiUtils {
                 return fallback;
             }
             String deduplicatedJson = new ObjectMapper().writeValueAsString(tree);
-            SwaggerParseResult reparsed = new OpenAPIV3Parser().readContents(deduplicatedJson, null, options);
+            SwaggerParseResult reparsed = new Yaml12OpenApiParser().readContents(deduplicatedJson, null, options);
             return reparsed != null && reparsed.getOpenAPI() != null ? reparsed : fallback;
         } catch (IOException _) {
             return fallback;
