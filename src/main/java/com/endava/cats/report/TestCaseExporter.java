@@ -33,7 +33,6 @@ import io.swagger.v3.oas.models.OpenAPI;
 import jakarta.inject.Inject;
 import lombok.Getter;
 import org.apache.commons.lang3.StringUtils;
-import org.apache.commons.lang3.Strings;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.fusesource.jansi.Ansi;
 
@@ -710,7 +709,7 @@ public abstract class TestCaseExporter {
      */
     @DryRun
     public void writeTestCase(CatsTestCase testCase) {
-        if (htmlPageLimit.allows(testCase, reportingArguments.getMaxHtmlPerProblem())) {
+        if (htmlPageLimit.allows(testCase, reportingArguments.getMaxHtmlPerProblem()) || testCase.isBaselineFailure()) {
             writeHtmlTestCase(testCase);
         }
         writeJsonTestCase(testCase);
@@ -759,11 +758,6 @@ public abstract class TestCaseExporter {
         return reportingArguments.getMaxHtmlPerProblem() > 0 && Files.notExists(reportingPath.resolve(htmlPage));
     }
 
-    private String baselinePage(CatsTestCase testCase) {
-        String page = testCase.getSameErrorAsBaselineTestPage();
-        return isOmitted(page) ? Strings.CS.removeEnd(page, HTML) + JSON : page;
-    }
-
     private void writeHtmlTestCase(CatsTestCase testCase) {
         StringWriter stringWriter = new StringWriter();
         Map<String, Object> context = new HashMap<>();
@@ -774,7 +768,6 @@ public abstract class TestCaseExporter {
         testCaseRenderer.omittedBodySize(testCase).ifPresentOrElse(
                 size -> context.put("OMITTED_BODY_SIZE", size),
                 () -> context.put("REQUEST_CURL", testCaseRenderer.curl(testCase)));
-        context.put("BASELINE_PAGE", baselinePage(testCase));
         context.put("TIMESTAMP", currentIsoTimestamp());
         context.put("VERSION", appVersion);
         context.put("JS", this.isJavascript());

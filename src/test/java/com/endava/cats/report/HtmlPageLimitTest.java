@@ -103,21 +103,29 @@ class HtmlPageLimitTest {
     }
 
     @Test
-    void shouldLinkToTheJsonOfAnUnmodifiedRequestWithoutPage() throws Exception {
+    void shouldAlwaysWriteThePageOfAnUnmodifiedRequestOtherTestsReferTo() throws Exception {
         TestCaseExporter exporter = exporter(ReportingArguments.ReportFormat.HTML_JS, 1);
-        exporter.writeTestCase(testCase(1, "error", "Reason"));
-        exporter.writeTestCase(testCase(2, "error", "Reason"));
+        BaselineFailureRegistry registry = new BaselineFailureRegistry();
+        List<CatsTestCase> testCases = List.of(seedTestCase(1, "boom"), seedTestCase(2, "other failure"), seedTestCase(3, "other failure"),
+                testCase(4, "error", "Another reason"));
+        testCases.getLast().setResponse(testCases.get(1).getResponse());
 
-        assertThat(baselineLink(exporter, 3, "Test 1")).isEqualTo("Test1.html");
-        assertThat(baselineLink(exporter, 4, "Test 2")).isEqualTo("Test2.json");
+        testCases.forEach(testCase -> {
+            registry.recordOrAnnotate(testCase);
+            exporter.writeTestCase(testCase);
+        });
+
+        assertThat(testCases.getLast().getSameErrorAsBaselineTestPage()).isEqualTo("Test2.html");
+        assertThat(directory.resolve("Test2.html")).exists();
+        assertThat(directory.resolve("Test3.html")).doesNotExist();
+        assertThat(Files.readString(directory.resolve("Test2.json"))).doesNotContain("baselineFailure");
     }
 
-    private String baselineLink(TestCaseExporter exporter, int id, String baseline) throws Exception {
-        CatsTestCase testCase = testCase(id, "error", "Reason " + id);
-        testCase.setSameErrorAsBaselineTest(baseline);
-        exporter.writeTestCase(testCase);
-        String page = Files.readString(directory.resolve("Test" + id + ".html"));
-        return page.replaceAll("(?s).*as the unmodified request \\(<a href=\"([^\"]+)\".*", "$1");
+    private static CatsTestCase seedTestCase(int id, String message) {
+        CatsTestCase testCase = testCase(id, "error", "Unexpected response code: 500");
+        testCase.setFuzzer("HappyPath");
+        testCase.setResponse(CatsResponse.builder().responseCode(500).body("{\"message\":\"" + message + "\"}").build());
+        return testCase;
     }
 
     private String writeReport(TestCaseExporter exporter, int tests) throws Exception {

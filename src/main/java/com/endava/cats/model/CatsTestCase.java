@@ -75,6 +75,10 @@ public class CatsTestCase {
     @Exclude
     private List<String> errorLeaks = List.of();
 
+    /** An unmodified request failed and later tests with the same failure link to this test. */
+    @Exclude
+    private boolean baselineFailure;
+
     /** Records the effective HTTP oracle independently of the human-readable expected-result description. */
     public void recordExpectedResponse(ExpectedResponse expectation) {
         this.expectedResponseCodes = expectation.codes();

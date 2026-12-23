@@ -79,8 +79,9 @@ public class BaselineFailureRegistry {
 
     private void applyKey(CatsTestCase testCase, String fuzzer, BaselineKey key) {
         if (isSeedFuzzer(fuzzer)) {
-            if (StringUtils.isNotBlank(testCase.getTestId())) {
-                failures.putIfAbsent(key, new BaselineOrigin(testCase.getTestId(), fuzzer));
+            if (StringUtils.isNotBlank(testCase.getTestId())
+                    && failures.putIfAbsent(key, new BaselineOrigin(testCase.getTestId(), fuzzer)) == null) {
+                testCase.setBaselineFailure(true);
             }
             return;
         }
