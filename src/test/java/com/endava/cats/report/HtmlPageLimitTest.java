@@ -103,6 +103,19 @@ class HtmlPageLimitTest {
     }
 
     @Test
+    void shouldCountFromZeroWhenHtmlIsNotTheFirstReportFormat() throws Exception {
+        TestCaseExporter exporter = exporter(ReportingArguments.ReportFormat.HTML_JS, 1);
+        exporter.shareReportingPath(directory, 0);
+        exporter.writeTestCase(testCase(1, "error", "Reason"));
+        Path second = Files.createDirectory(directory.resolve("second"));
+        exporter.shareReportingPath(second, 0);
+
+        exporter.writeTestCase(testCase(2, "error", "Reason"));
+
+        assertThat(second.resolve("Test2.html")).exists();
+    }
+
+    @Test
     void shouldAlwaysWriteThePageOfAnUnmodifiedRequestOtherTestsReferTo() throws Exception {
         TestCaseExporter exporter = exporter(ReportingArguments.ReportFormat.HTML_JS, 1);
         BaselineFailureRegistry registry = new BaselineFailureRegistry();

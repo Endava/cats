@@ -195,6 +195,7 @@ public abstract class TestCaseExporter {
     }
 
     void shareReportingPath(Path sharedPath, long sharedT0) {
+        htmlPageLimit.reset();
         this.reportingPath = sharedPath;
         this.t0 = sharedT0;
     }
