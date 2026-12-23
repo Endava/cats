@@ -82,7 +82,7 @@ import java.util.stream.Stream;
                 "    cats replay Test1",
                 "", "  Replay Test 42 statefully (re-running upstream 2XX producer steps first to mint fresh IDs):",
                 "    cats replay Test42 --stateful",
-                "", "  Export Test 42 and its upstream producer chain as a reusable --functionalFlow YAML file:",
+                "", "  Export Test 42 and its upstream producer chain as a reusable flow YAML file:",
                 "    cats replay Test42 --exportFlow reproducer-flow.yml",
                 "", "  Export Test 1 and Test 2 to a standard HAR 1.2 archive without executing HTTP calls:",
                 "    cats replay Test1,Test2 --exportHar reproducer.har",
@@ -179,7 +179,7 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
     boolean stateful;
 
     @CommandLine.Option(names = {"--exportFlow"},
-            description = "Export the selected test(s) and their upstream producer chain as a runnable --functionalFlow YAML file without executing HTTP calls")
+            description = "Export the selected tests and their upstream producer chain as a YAML file for cats run without executing HTTP calls")
     File exportFlowFile;
 
     @CommandLine.Option(names = {"--exportHar"},
@@ -729,7 +729,7 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
 
     private void mergeHeadersIfSupplied(CatsTestCase testCase, boolean resolveEnvValues) {
         List<KeyValuePair<String, Object>> headersFromFile = new ArrayList<>(Optional.ofNullable(testCase.getRequest().getHeaders()).orElse(Collections.emptyList()));
-        headersFromFile.removeIf(header -> headersMap.containsKey(header.getKey()));
+        headersFromFile.removeIf(header -> headersMap.keySet().stream().anyMatch(name -> name.equalsIgnoreCase(header.getKey())));
         headersFromFile.addAll(headersMap.entrySet().stream().map(entry -> new KeyValuePair<>(entry.getKey(), entry.getValue())).toList());
         if (resolveEnvValues) {
             headersFromFile.forEach(header -> header.setValue(resolveReplayValue(header.getValue().toString(), "header " + header.getKey())));

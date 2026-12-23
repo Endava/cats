@@ -30,6 +30,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Runs a fast 1-request-per-operation contract-vs-live-server health, route, and authentication smoke check.
@@ -102,8 +103,15 @@ public class SmokeCommand implements Runnable, CommandLine.IExitCodeGenerator {
 
     @Override
     public void run() {
+        lastReport = null;
+        finishSmoke(runHappyPath());
+    }
+
+    private List<TestResultSnapshot> runHappyPath() {
         String previousResponseStatusField = processingArguments != null ? processingArguments.getResponseStatusField() : null;
-        configureSmokeExecution();
+        boolean previousPreseed = processingArguments != null && processingArguments.isPreseedCollectionGets();
+        List<HttpMethod> skippedMethods = filterArguments.getSkippedHttpMethods();
+        configureSmokeExecution(skippedMethods);
         List<TestResultSnapshot> capturedTests = new ArrayList<>();
         catsCommand.setSuppressJsonSummary(true);
         try (var _ = catsCommand.executionEventPublisher.subscribe(event -> {
@@ -113,24 +121,24 @@ public class SmokeCommand implements Runnable, CommandLine.IExitCodeGenerator {
         })) {
             catsCommand.run();
         } finally {
-            catsCommand.setSuppressJsonSummary(false);
-            if (processingArguments != null && responseStatusField != null) {
-                processingArguments.setResponseStatusField(previousResponseStatusField);
-            }
+            restoreSmokeExecution(skippedMethods, previousResponseStatusField, previousPreseed);
         }
+        return capturedTests;
+    }
+
+    private void finishSmoke(List<TestResultSnapshot> capturedTests) {
         int parentExitCode = catsCommand.getExitCode();
-        if (parentExitCode == CatsExitCode.USAGE) {
+        if (parentExitCode == CatsExitCode.USAGE || filterArguments.isDryRun()) {
             exitCode = parentExitCode;
             return;
         }
         if (parentExitCode != CatsExitCode.CANCELLED && catsCommand.isSkippedDueToNoSpecChanges()) {
             lastReport = new SmokeReport(List.of(), 0, 0, 0, 0, 0, 0, 0, 0, 0, List.of(), "NO_CHANGES_DETECTED");
             exitCode = parentExitCode;
-            renderReport(lastReport);
-            return;
+        } else {
+            lastReport = buildReport(capturedTests, parentExitCode == CatsExitCode.CANCELLED);
+            exitCode = resolveSmokeExitCode(parentExitCode, lastReport);
         }
-        lastReport = buildReport(capturedTests, parentExitCode == CatsExitCode.CANCELLED);
-        exitCode = resolveSmokeExitCode(parentExitCode, lastReport);
         renderReport(lastReport);
     }
 
@@ -143,13 +151,30 @@ public class SmokeCommand implements Runnable, CommandLine.IExitCodeGenerator {
                 ? CatsExitCode.FINDINGS : computed;
     }
 
-    private void configureSmokeExecution() {
-        filterArguments.customFilter(ConsoleUtils.simpleFuzzerName(HappyPathFuzzer.class));
+    private void configureSmokeExecution(List<HttpMethod> skippedMethods) {
+        filterArguments.selectOnlyFuzzer(ConsoleUtils.simpleFuzzerName(HappyPathFuzzer.class));
         if (!includeDelete) {
-            filterArguments.setSkippedHttpMethods(List.of(HttpMethod.DELETE));
+            filterArguments.setSkippedHttpMethods(Stream.concat(skippedMethods.stream(), Stream.of(HttpMethod.DELETE))
+                    .distinct().toList());
         }
-        if (processingArguments != null && responseStatusField != null) {
-            processingArguments.setResponseStatusField(responseStatusField);
+        if (processingArguments != null) {
+            processingArguments.setPreseedCollectionGets(false);
+            if (responseStatusField != null) {
+                processingArguments.setResponseStatusField(responseStatusField);
+            }
+        }
+    }
+
+    private void restoreSmokeExecution(List<HttpMethod> skippedMethods, String previousResponseStatusField, boolean previousPreseed) {
+        catsCommand.setSuppressJsonSummary(false);
+        if (!includeDelete) {
+            filterArguments.setSkippedHttpMethods(skippedMethods);
+        }
+        if (processingArguments != null) {
+            processingArguments.setPreseedCollectionGets(previousPreseed);
+            if (responseStatusField != null) {
+                processingArguments.setResponseStatusField(previousResponseStatusField);
+            }
         }
     }
 

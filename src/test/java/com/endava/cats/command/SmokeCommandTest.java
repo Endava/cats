@@ -58,13 +58,40 @@ class SmokeCommandTest {
 
         smokeCommand.run();
 
-        Mockito.verify(filterArguments).customFilter("HappyPath");
+        Mockito.verify(filterArguments).selectOnlyFuzzer("HappyPath");
         Mockito.verify(filterArguments).setSkippedHttpMethods(List.of(HttpMethod.DELETE));
         Assertions.assertThat(smokeCommand.getExitCode()).isEqualTo(CommandLine.ExitCode.OK);
         Assertions.assertThat(smokeCommand.getLastReport()).isNotNull();
         Assertions.assertThat(smokeCommand.getLastReport().verdict()).isEqualTo("READY");
         Assertions.assertThat(smokeCommand.getLastReport().ok2xx()).isEqualTo(1);
         Assertions.assertThat(smokeCommand.getLastReport().validation4xx()).isEqualTo(1);
+    }
+
+    @Test
+    void shouldPreserveOperationScopeAndDryRunWhileSelectingHappyPath() {
+        new CommandLine(smokeCommand).parseArgs("--paths=/pets", "--tags=Pets", "--operationIds=getPets",
+                "--skipOperationIds=deletePets", "-X", "GET,PUT,DELETE", "--skipHttpMethods=PUT", "--dryRun");
+        FilterArguments parsedFilters = smokeCommand.filterArguments;
+        Mockito.doAnswer(_ -> {
+            assertDryRunFilters(parsedFilters);
+            return null;
+        }).when(catsCommand).run();
+
+        smokeCommand.run();
+
+        Assertions.assertThat(smokeCommand.getExitCode()).isEqualTo(CatsExitCode.OK);
+        Assertions.assertThat(smokeCommand.getLastReport()).isNull();
+        Assertions.assertThat(parsedFilters.getSkippedHttpMethods()).containsExactly(HttpMethod.PUT);
+    }
+
+    private static void assertDryRunFilters(FilterArguments filters) {
+        Assertions.assertThat(filters.isDryRun()).isTrue();
+        Assertions.assertThat(filters.getSuppliedFuzzers()).containsExactly("HappyPath");
+        Assertions.assertThat(filters.getPaths()).containsExactly("/pets");
+        Assertions.assertThat(filters.getTags()).containsExactly("Pets");
+        Assertions.assertThat(filters.getOperationIds()).containsExactly("getPets");
+        Assertions.assertThat(filters.getSkipOperationIds()).containsExactly("deletePets");
+        Assertions.assertThat(filters.getHttpMethods()).containsExactly(HttpMethod.GET);
     }
 
     @Test

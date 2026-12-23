@@ -27,6 +27,8 @@ cats smoke -c <spec> -s <server_url> -j
 ```
 *(Add `--includeDelete` only if you want `DELETE` endpoints probed during the smoke check.)*
 
+Use `-p`, `-X`, `--tags`, or `--operationIds` to narrow the probe. With `--dryRun`, CATS shows the selected checks without sending requests. In JSON mode, a dry run returns the planned checks instead of a live smoke verdict.
+
 Inspect `verdict` in the JSON output:
 - **`READY`** — At least one operation returned `2XX` and no `5XX` crashes occurred. Proceed to Step 2, but still inspect `notFound404` and `validation4xx`: `READY` does not mean every operation succeeded.
 - **`NO_OPERATIONS_EXECUTED`** — Nothing was probed. Check `-p` / `-X` / tag filters and that the contract has operations.

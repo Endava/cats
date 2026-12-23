@@ -202,7 +202,7 @@ cats replay --errors --warnings -r cats-report -s <server_url>
 # Requires the successful POST tests to be in the report (no --srs).
 cats replay Test42 -r cats-report -s <server_url> --stateful
 
-# Export Test 42 + its upstream producer chain as a reusable --functionalFlow YAML regression test
+# Export Test 42 and its upstream producer chain as a YAML regression test for cats run
 cats replay Test42 -r cats-report --exportFlow reproducer-flow.yml
 
 # Export selected test case(s) to a standard HAR 1.2 archive without executing HTTP calls

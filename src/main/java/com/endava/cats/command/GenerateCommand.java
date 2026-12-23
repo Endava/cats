@@ -89,8 +89,8 @@ public class GenerateCommand implements Runnable, CommandLine.IExitCodeGenerator
     private boolean pretty;
 
     @CommandLine.Option(names = {"--contentType"},
-            description = "A custom mime type if the OpenAPI contract/spec uses content type negotiation versioning. Default: @|bold,underline ${DEFAULT-VALUE}|@")
-    private String contentType = "application/json";
+            description = "Generate payloads for this request media type.")
+    private String contentType;
 
     @CommandLine.Option(names = {"-L", "--selfReferenceDepth"},
             description = "Max depth for request objects having cyclic dependencies. Default: @|bold,underline ${DEFAULT-VALUE}|@")
@@ -122,27 +122,17 @@ public class GenerateCommand implements Runnable, CommandLine.IExitCodeGenerator
     @Override
     public void run() {
         exitCodeDueToErrors = CatsExitCode.OK;
+        String previousContentType = processingArguments.isCustomContentTypeSupplied() ? processingArguments.getDefaultContentType() : null;
         try {
             processingArguments.setSelfReferenceDepth(this.selfReferenceDepth);
             processingArguments.setUseExamples(this.useExamples);
+            if (contentType != null) {
+                processingArguments.setContentType(contentType);
+            }
             CatsRandom.initRandom(seed);
 
             applyVerbosity();
-
-            OpenAPI openAPI = OpenApiUtils.readOpenApi(contract, Optional.ofNullable(overlays).orElse(Collections.emptyList()), strictOverlay);
-            this.checkOpenAPI(openAPI);
-            this.globalContext.init(openAPI, List.of(contentType), new Properties(), null, Set.of(), Set.of());
-
-            PathItem pathItem = openAPI.getPaths().entrySet()
-                    .stream().filter(openApiPath -> openApiPath.getKey().equalsIgnoreCase(path))
-                    .map(Map.Entry::getValue).findFirst().orElseThrow(() -> new IllegalArgumentException("Provided path does not exist!"));
-
-            List<FuzzingData> fuzzingDataList = fuzzingDataFactory.fromPathItem(path, pathItem, openAPI);
-            List<FuzzingData> filteredBasedOnHttpMethod = fuzzingDataList.stream()
-                    .filter(data -> data.getMethod().equals(httpMethod))
-                    .toList();
-
-            printResult(filteredBasedOnHttpMethod.stream().map(FuzzingData::getPayload).toList());
+            printResult(generatePayloads());
         } catch (CatsUsageException e) {
             logger.fatal("Invalid overlay or input: {}", e.getMessage());
             exitCodeDueToErrors = CatsExitCode.USAGE;
@@ -150,7 +140,26 @@ public class GenerateCommand implements Runnable, CommandLine.IExitCodeGenerator
             logger.fatal("Something went wrong while running CATS: {}", e.toString());
             logger.debug("Stacktrace: {}", e);
             exitCodeDueToErrors = CatsExitCode.RUNTIME_ERROR;
+        } finally {
+            if (contentType != null) {
+                processingArguments.setContentType(previousContentType);
+            }
         }
+    }
+
+    private List<String> generatePayloads() throws IOException {
+        OpenAPI openAPI = OpenApiUtils.readOpenApi(contract, Optional.ofNullable(overlays).orElse(Collections.emptyList()), strictOverlay);
+        checkOpenAPI(openAPI);
+        globalContext.init(openAPI, List.of(processingArguments.getDefaultContentType()), new Properties(), null, Set.of(), Set.of());
+
+        PathItem pathItem = openAPI.getPaths().entrySet().stream()
+                .filter(openApiPath -> openApiPath.getKey().equalsIgnoreCase(path))
+                .map(Map.Entry::getValue).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("Provided path does not exist!"));
+        return fuzzingDataFactory.fromPathItemForGeneration(path, pathItem, openAPI).stream()
+                .filter(data -> data.getMethod().equals(httpMethod))
+                .map(FuzzingData::getPayload)
+                .toList();
     }
 
     void printResult(List<String> filteredBasedOnHttpMethod) {

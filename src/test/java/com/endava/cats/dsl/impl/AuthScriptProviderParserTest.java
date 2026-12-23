@@ -11,6 +11,8 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Map;
 
 @QuarkusTest
@@ -48,22 +50,18 @@ class AuthScriptProviderParserTest {
     }
 
     @Test
-    void shouldRefreshOnInterval() throws Exception {
-        Map<String, String> context = Map.of(Parser.AUTH_SCRIPT, "hostname", Parser.AUTH_REFRESH, "1");
+    void shouldRefreshOnInterval() {
+        Map<String, String> context = Map.of(Parser.AUTH_SCRIPT, "hostname", Parser.AUTH_REFRESH, "3600");
 
+        Assertions.assertThat(authScriptProviderParser.parse(null, context)).isNotBlank();
         Assertions.assertThat(authScriptProviderParser.parse(null, context)).isNotBlank();
         Mockito.verify(prettyLogger, Mockito.times(0)).debug("Refresh interval passed.");
         Mockito.verify(prettyLogger, Mockito.times(1)).note("Running script {} to get credentials", "hostname");
 
-        Thread.sleep(500);
-        Assertions.assertThat(authScriptProviderParser.parse(null, context)).isNotBlank();
-        Mockito.verify(prettyLogger, Mockito.times(0)).debug("Refresh interval passed.");
-        Mockito.verify(prettyLogger, Mockito.times(1)).note("Running script {} to get credentials", "hostname");
-
-        Thread.sleep(600);
+        long expired = Instant.now().minus(2, ChronoUnit.HOURS).toEpochMilli();
+        ReflectionTestUtils.setField(authScriptProviderParser, "t0", expired);
         Assertions.assertThat(authScriptProviderParser.parse(null, context)).isNotBlank();
         Mockito.verify(prettyLogger, Mockito.times(1)).debug("Refresh interval passed.");
         Mockito.verify(prettyLogger, Mockito.times(2)).note("Running script {} to get credentials", "hostname");
-
     }
 }

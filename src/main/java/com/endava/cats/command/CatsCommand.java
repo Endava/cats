@@ -350,13 +350,22 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
     @Override
     public void run() {
         exitCodeDueToErrors = CatsExitCode.OK;
-        if (!invokedViaSubcommand && filterArguments != null) {
-            filterArguments.setTotalCountType(FilterArguments.TotalCountType.FUZZERS);
+        if (!invokedViaSubcommand) {
+            prepareRootInvocation();
         }
         if (reportingArguments.isTui()) {
             runWithTui();
         } else {
             ExecutionInterruptGuard.run(this::executeSession, reportingArguments.isConsoleOutputSuppressed());
+        }
+    }
+
+    private void prepareRootInvocation() {
+        if (filterArguments != null) {
+            filterArguments.setTotalCountType(FilterArguments.TotalCountType.FUZZERS);
+        }
+        if (filesArguments != null && filesArguments.getFunctionalFlowFile() != null) {
+            ConsoleUtils.renderLine("Warning: --functionalFlow is deprecated. Use 'cats run <flow.yml>' for request-only flows.");
         }
     }
 

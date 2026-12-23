@@ -1,13 +1,17 @@
 package com.endava.cats;
 
 import com.endava.cats.args.ApiArguments;
+import com.endava.cats.args.AuthArguments;
 import com.endava.cats.args.FilesArguments;
 import com.endava.cats.args.FilterArguments;
 import com.endava.cats.args.NamingArguments;
+import com.endava.cats.args.ProcessingArguments;
 import com.endava.cats.args.ReportingArguments;
+import com.endava.cats.args.StopArguments;
 import com.endava.cats.args.util.ProfileLoader;
 import com.endava.cats.command.CatsExitCode;
 import com.endava.cats.command.model.ConfigOptions;
+import com.endava.cats.command.triage.TriageReportFixtures;
 import com.endava.cats.config.CatsConfigDiscovery;
 import com.endava.cats.config.FingerprintingContext;
 import com.endava.cats.http.HttpMethod;
@@ -15,12 +19,16 @@ import com.endava.cats.report.ComparisonFixtures;
 import com.endava.cats.util.JsonUtils;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.sun.net.httpserver.HttpServer;
 import io.quarkus.test.junit.QuarkusTest;
 import jakarta.inject.Inject;
 import org.assertj.core.api.Assertions;
 import org.fusesource.jansi.Ansi;
 import com.endava.cats.logging.PrettyLogger;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -28,11 +36,16 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.PrintStream;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 @QuarkusTest
 class CatsMainTest {
@@ -50,6 +63,12 @@ class CatsMainTest {
     ApiArguments apiArguments;
 
     @Inject
+    AuthArguments authArguments;
+
+    @Inject
+    StopArguments stopArguments;
+
+    @Inject
     FilesArguments filesArguments;
 
     @Inject
@@ -57,6 +76,9 @@ class CatsMainTest {
 
     @Inject
     ProfileLoader profileLoader;
+
+    @Inject
+    ProcessingArguments processingArguments;
 
     @Inject
     ReportingArguments reportingArguments;
@@ -606,6 +628,447 @@ class CatsMainTest {
         }
     }
 
+    @Test
+    void shouldRejectConfiguredDryRunBeforeInitWrites() throws IOException {
+        Path config = tempDir.resolve("dry-run.yml");
+        Files.writeString(config, """
+                options:
+                  dryRun: true
+                """);
+        Path output = tempDir.resolve("init-output");
+        try {
+            assertUsageError("--dryRun is unavailable for 'cats init'",
+                    "init", "--configFile", config.toString(), "-c", "src/test/resources/openapi.yml",
+                    "-o", output.toString());
+            Assertions.assertThat(output).doesNotExist();
+        } finally {
+            resetSharedSingletons();
+        }
+    }
+
+    @Test
+    void shouldRejectDryRunForBothFlowEntryPoints() {
+        String contract = "src/test/resources/openapi.yml";
+        String flow = tempDir.resolve("flow.yml").toString();
+        String server = "http://127.0.0.1:1";
+        try {
+            assertUsageError("--dryRun is unavailable for 'cats run'",
+                    "--dryRun", "run", "-c", contract, "-s", server, flow);
+            assertUsageError("--dryRun is unavailable for flow execution",
+                    "--dryRun", "-c", contract, "-s", server, "--functionalFlow", flow);
+        } finally {
+            resetSharedSingletons();
+        }
+    }
+
+    @Test
+    void shouldRejectLegacyFlowOptionsOnSmoke() {
+        try {
+            assertUsageError("'cats smoke' does not accept --functionalFlow or --securityFlow",
+                    "smoke", "-c", "src/test/resources/openapi.yml", "-s", "http://127.0.0.1:1",
+                    "--functionalFlow", tempDir.resolve("flow.yml").toString());
+        } finally {
+            resetSharedSingletons();
+        }
+    }
+
+    @Test
+    void shouldRejectConfiguredTriageVerificationBeforeLoadingReports() throws IOException {
+        Path config = tempDir.resolve("dry-run.yml");
+        Files.writeString(config, """
+                options:
+                  dryRun: true
+                triage:
+                  verify: true
+                """);
+        try {
+            assertUsageError("--dryRun is unavailable for 'cats triage'",
+                    "triage", "--configFile", config.toString(), "-r", tempDir.resolve("no-report").toString());
+        } finally {
+            resetSharedSingletons();
+        }
+    }
+
+    @Test
+    void shouldHonorSmokeDryRunConfiguredForProbe() throws IOException {
+        Path config = tempDir.resolve("dry-run.yml");
+        Files.writeString(config, """
+                smoke:
+                  dryRun: true
+                """);
+        Path output = tempDir.resolve("smoke-output");
+        try {
+            String[] probe = {"probe", "--configFile", config.toString(), "-c", "src/test/resources/openapi.yml",
+                    "-s", "http://127.0.0.1:1", "-o", output.toString()};
+            Assertions.assertThat(catsMain.run(probe)).isEqualTo(CatsExitCode.OK);
+            Assertions.assertThat(catsMain.run("probe", "--dryRun", "--configFile", config.toString(),
+                    "-c", "src/test/resources/openapi.yml", "-s", "http://127.0.0.1:1",
+                    "-o", output.toString())).isEqualTo(CatsExitCode.OK);
+            Assertions.assertThat(output).doesNotExist();
+        } finally {
+            resetSharedSingletons();
+        }
+    }
+
+    @Test
+    void shouldUseTheExplicitServerForAContractWithAnUnresolvedServerVariable() throws IOException {
+        Path contract = tempDir.resolve("openapi.yml");
+        Files.writeString(contract, """
+                openapi: 3.0.3
+                info: {title: Health API, version: '1'}
+                servers:
+                  - url: https://api.example.com/spaces/{spaceId}
+                paths:
+                  /health:
+                    get:
+                      responses:
+                        '200': {description: OK}
+                """);
+        String explicitServer = "http://127.0.0.1:1/local";
+        try {
+            int exit = catsMain.run("--dryRun", "-c", contract.toString(), "-s", explicitServer, "-f", "HappyPath");
+            Assertions.assertThat(exit).isEqualTo(CatsExitCode.OK);
+            Assertions.assertThat(apiArguments.getServer()).isEqualTo(explicitServer);
+        } finally {
+            resetSharedSingletons();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void shouldPreferExplicitSmokeDestinationAndStatusField(boolean rootOptions) throws IOException {
+        Path contract = smokeContract();
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = smokeServer(requests);
+        String url = "http://127.0.0.1:" + server.getAddress().getPort();
+        try {
+            String[] options = {"-s", url, "--paths", "/alpha", "--responseStatusField", "error"};
+            List<String> args = new ArrayList<>(List.of(options));
+            args.add(rootOptions ? args.size() : 0, "smoke");
+            args.addAll(List.of("-c", contract.toString(), "-o", tempDir.resolve("report").toString()));
+            int exit = catsMain.run(args.toArray(String[]::new));
+            Assertions.assertThat(requests).hasValue(1);
+            Assertions.assertThat(exit).isEqualTo(CatsExitCode.FINDINGS);
+        } finally {
+            server.stop(0);
+            resetSharedSingletons();
+        }
+    }
+
+    @Test
+    void shouldHonorSmokeDefaultsWhenNoExplicitOverrideIsPresent() throws IOException {
+        Path contract = smokeContract();
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = smokeServer(requests);
+        try {
+            Files.writeString(tempDir.resolve("cats.yml"), """
+                    server: http://127.0.0.1:%d
+                    options:
+                      paths: /alpha
+                      responseStatusField: error
+                    """.formatted(server.getAddress().getPort()));
+            int exit = catsMain.run("probe", "-c", contract.toString(), "-o", tempDir.resolve("report").toString());
+            Assertions.assertThat(requests).hasValue(1);
+            Assertions.assertThat(exit).isEqualTo(CatsExitCode.FINDINGS);
+        } finally {
+            server.stop(0);
+            resetSharedSingletons();
+        }
+    }
+
+    @Test
+    void shouldKeepRepeatedSmokeHeadersAndLeaveTheQueryEmpty() throws IOException {
+        Path contract = smokeContract();
+        Files.writeString(tempDir.resolve("cats.yml"), "options: {header: X-One=config}");
+        AtomicReference<List<String>> observed = new AtomicReference<>();
+        HttpServer server = captureServer(observed);
+        try {
+            String url = "http://127.0.0.1:" + server.getAddress().getPort();
+            catsMain.run("smoke", "-c", contract.toString(), "-s", url, "--paths", "/alpha", "-H", "X-One=first",
+                    "-H", "X-Two=second", "-R", "privateValue=TEST_ONLY", "-o", tempDir.resolve("report").toString());
+            Assertions.assertThat(observed.get()).containsExactly("/alpha", "first", "second");
+        } finally {
+            server.stop(0);
+            filesArguments.setHeadersMap(null);
+            filesArguments.setRefDataArguments(null);
+            resetSharedSingletons();
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"run,before", "run,after", "random,before", "random,after", "run,split", "random,split", "smoke,split"})
+    void shouldHonorExplicitLiveCommandDestinationAndHeaders(String command, String placement) throws IOException {
+        AtomicReference<List<String>> request = new AtomicReference<>();
+        HttpServer explicit = captureServer(request);
+        AtomicInteger unintended = new AtomicInteger();
+        HttpServer configured = smokeServer(unintended);
+        try {
+            List<String> args = liveCommandArgs(command, placement, localUrl(explicit), localUrl(configured));
+            catsMain.run(args.toArray(String[]::new));
+
+            Assertions.assertThat(unintended).hasValue(0);
+            Assertions.assertThat(request.get()).isNotNull().endsWith("first", "second");
+        } finally {
+            explicit.stop(0);
+            configured.stop(0);
+            filesArguments.setHeadersMap(null);
+            processingArguments.setSeed(0L);
+            ReflectionTestUtils.setField(stopArguments, "stopAfterMutations", 0L);
+            resetSharedSingletons();
+        }
+    }
+
+    private List<String> liveCommandArgs(String command, String placement, String explicit, String configured) throws IOException {
+        Files.writeString(tempDir.resolve("cats.yml"), "server: " + configured + "\noptions: {header: X-One=config}");
+        Path contract = Files.writeString(tempDir.resolve("api.yml"), """
+                openapi: 3.0.3
+                info: {title: API, version: '1'}
+                paths:
+                  /alpha:
+                    get:
+                      parameters: [{in: query, name: limit, schema: {type: integer}}]
+                      responses: {'200': {description: OK}}
+                """);
+        List<String> args = new ArrayList<>(List.of("-s", explicit, "-H", "X-One=first", "-H", "X-Two=second"));
+        int position = switch (placement) {
+            case "before" -> args.size();
+            case "split" -> args.indexOf("X-One=first") + 1;
+            default -> 0;
+        };
+        args.add(position, command);
+        args.addAll(List.of("-c", contract.toString(), "-o", tempDir.resolve("report").toString()));
+        addCommandInputs(command, args);
+        return args;
+    }
+
+    private void addCommandInputs(String command, List<String> args) throws IOException {
+        if ("run".equals(command)) {
+            args.add(Files.writeString(tempDir.resolve("flow.yml"), "steps:\n  - GET: /alpha\n    status: 200\n").toString());
+        } else if ("random".equals(command)) {
+            args.addAll(List.of("--stopAfterTests", "1", "--seed", "42", "-X", "GET", "-p", "/alpha"));
+        }
+    }
+
+    private static String localUrl(HttpServer server) {
+        return "http://127.0.0.1:" + server.getAddress().getPort();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"replay,true", "replay,false", "triage,true", "triage,false"})
+    void shouldHonorReplayServerAndHeaderOverridesBeforeTheCommand(String command, boolean rootServer) throws IOException {
+        AtomicInteger unintended = new AtomicInteger();
+        HttpServer recorded = smokeServer(unintended);
+        AtomicReference<List<String>> request = new AtomicReference<>();
+        HttpServer explicit = captureServer(request);
+        try {
+            List<String> args = new ArrayList<>(List.of("-H", "X-One=first", "-H", "X-Two=second", "-s", localUrl(explicit)));
+            args.add(rootServer ? args.size() : 4, command);
+            args.addAll(replaySelection(command, localUrl(recorded)));
+            catsMain.run(args.toArray(String[]::new));
+
+            Assertions.assertThat(unintended).hasValue(0);
+            Assertions.assertThat(request.get()).containsExactly("/alpha", "first", "second");
+        } finally {
+            explicit.stop(0);
+            recorded.stop(0);
+            filesArguments.setHeadersMap(null);
+            resetSharedSingletons();
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"triage,localhost:1234", "triage,''", "replay,''", "replay,localhost:1234"})
+    void shouldNeverContactTheSavedServerWhenAnOverrideIsInvalid(String command, String server) throws IOException {
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer recorded = smokeServer(requests);
+        try {
+            List<String> args = new ArrayList<>(List.of(command, "-s", server));
+            args.addAll(replaySelection(command, localUrl(recorded)));
+            int exit = catsMain.run(args.toArray(String[]::new));
+
+            Assertions.assertThat(requests).hasValue(0);
+            Assertions.assertThat(exit).isEqualTo(CatsExitCode.USAGE);
+        } finally {
+            recorded.stop(0);
+            resetSharedSingletons();
+        }
+    }
+
+    @Test
+    void shouldHonorRootStatusFieldAndPreferCommandServerForLiveTriage() throws IOException {
+        AtomicInteger unintended = new AtomicInteger();
+        HttpServer recorded = smokeServer(unintended);
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer explicit = smokeServer(requests);
+        try {
+            List<String> args = new ArrayList<>(List.of("-s", localUrl(recorded), "--responseStatusField", "error",
+                    "triage", "-s", localUrl(explicit)));
+            args.addAll(replaySelection("triage", localUrl(recorded)));
+
+            int exit = catsMain.run(args.toArray(String[]::new));
+
+            Assertions.assertThat(unintended).hasValue(0);
+            Assertions.assertThat(requests).hasValue(1);
+            Assertions.assertThat(exit).isEqualTo(CatsExitCode.FINDINGS);
+        } finally {
+            explicit.stop(0);
+            recorded.stop(0);
+            resetSharedSingletons();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"replay", "triage"})
+    void shouldMergeExplicitHeadersAcrossTheCommandAndReplaceSavedNamesIgnoringCase(String command) throws IOException {
+        AtomicReference<List<String>> request = new AtomicReference<>();
+        HttpServer server = captureServer(request);
+        try {
+            List<String> args = new ArrayList<>(List.of("-H", "X-Two=second", command, "-H", "x-one=first"));
+            args.addAll(replaySelection(command, localUrl(server)));
+
+            catsMain.run(args.toArray(String[]::new));
+
+            Assertions.assertThat(request.get()).containsExactly("/alpha", "first", "second");
+        } finally {
+            server.stop(0);
+            filesArguments.setHeadersMap(null);
+            resetSharedSingletons();
+        }
+    }
+
+    private List<String> replaySelection(String command, String saved) throws IOException {
+        Path test = Files.writeString(tempDir.resolve("Test1.json"), """
+                {"testId":"Test 1","result":"error","resultReason":"Server error (HTTP 500)",
+                 "expectedResult":"Should return [2XX]","fuzzer":"HappyPath","contractPath":"/alpha","path":"/alpha",
+                 "server":"%1$s","request":{"httpMethod":"GET","url":"%1$s/alpha","headers":[{"key":"X-One","value":"saved"}]},
+                 "response":{"responseCode":500,"jsonBody":{"message":"server error"}}}
+                """.formatted(saved));
+        if ("replay".equals(command)) {
+            return List.of(test.toString());
+        }
+        TriageReportFixtures.writeSummary(tempDir);
+        return List.of("--verify", "-r", tempDir.toString(), "-j");
+    }
+
+    private static HttpServer captureServer(AtomicReference<List<String>> observed) throws IOException {
+        HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.ofLiteral("127.0.0.1"), 0), 0);
+        server.createContext("/alpha", exchange -> {
+            try (exchange) {
+                observed.set(List.of(exchange.getRequestURI().toString(),
+                        String.valueOf(exchange.getRequestHeaders().getFirst("X-One")),
+                        String.valueOf(exchange.getRequestHeaders().getFirst("X-Two"))));
+                exchange.sendResponseHeaders(200, -1);
+            }
+        });
+        server.start();
+        return server;
+    }
+
+    private Path smokeContract() throws IOException {
+        Files.writeString(tempDir.resolve("cats.yml"), """
+                server: http://127.0.0.1:1
+                options:
+                  paths: /beta
+                  responseStatusField: code
+                """);
+        return Files.writeString(tempDir.resolve("smoke.yml"), """
+                openapi: 3.0.3
+                info: {title: API, version: '1'}
+                paths:
+                  /alpha: {get: {responses: {'200': {description: OK}}}}
+                  /beta: {get: {responses: {'200': {description: OK}}}}
+                """);
+    }
+
+    private static HttpServer smokeServer(AtomicInteger requests) throws IOException {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/alpha", exchange -> {
+            try (exchange) {
+                requests.incrementAndGet();
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                byte[] body = "{\"code\":201,\"error\":500}".getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, body.length);
+                exchange.getResponseBody().write(body);
+            }
+        });
+        server.start();
+        return server;
+    }
+
+    @Test
+    void shouldSendOnlyOneSmokeRequestToASelectedCollectionGet() throws IOException {
+        List<HttpMethod> previousHttpMethods = filterArguments.getHttpMethods();
+        boolean previousNoProxy = authArguments.isNoProxy();
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v3/monitoring/status", exchange -> {
+            try (exchange) {
+                requests.incrementAndGet();
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                byte[] body = "{}".getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, body.length);
+                exchange.getResponseBody().write(body);
+            }
+        });
+        server.start();
+        try {
+            String url = "http://127.0.0.1:" + server.getAddress().getPort();
+            int exit = catsMain.run("smoke", "-c", "src/test/resources/openapi.yml", "-s", url,
+                    "-p", "/monitoring/status", "-X", "GET", "--noProxy", "-o", tempDir.resolve("smoke-report").toString());
+            Assertions.assertThat(exit).isEqualTo(CatsExitCode.OK);
+            Assertions.assertThat(requests).hasValue(1);
+        } finally {
+            server.stop(0);
+            filterArguments.setHttpMethods(previousHttpMethods);
+            ReflectionTestUtils.setField(authArguments, "noProxy", previousNoProxy);
+            resetSharedSingletons();
+        }
+    }
+
+    @Test
+    void shouldRejectExplicitRootOperationScopeForGenerate() {
+        try {
+            assertUsageError("Root option --operationIds does not select operations for 'cats generate'",
+                    "--operationIds", "missing", "generate", "-c", "src/test/resources/allof-string-patterns.yml",
+                    "-p", "/inline-string", "-X", "POST");
+        } finally {
+            resetSharedSingletons();
+        }
+    }
+
+    @Test
+    void shouldGeneratePayloadDespiteRootConfiguredOperationScope() throws IOException {
+        Path config = tempDir.resolve("root-scope.yml");
+        Files.writeString(config, """
+                options:
+                  operationIds: [doesNotExist]
+                """);
+        PrintStream original = System.out;
+        ByteArrayOutputStream captured = new ByteArrayOutputStream();
+        System.setOut(new PrintStream(captured, true, StandardCharsets.UTF_8));
+        try {
+            int exit = catsMain.run("generate", "--configFile", config.toString(), "-c",
+                    "src/test/resources/allof-string-patterns.yml", "-p", "/inline-string", "-X", "POST");
+            Assertions.assertThat(exit).isEqualTo(CatsExitCode.OK);
+            Assertions.assertThat(captured.toString(StandardCharsets.UTF_8).trim()).isEqualTo("\"cats\"");
+        } finally {
+            System.setOut(original);
+            resetSharedSingletons();
+        }
+    }
+
+    private void assertUsageError(String message, String... args) {
+        PrintStream original = System.err;
+        ByteArrayOutputStream captured = new ByteArrayOutputStream();
+        System.setErr(new PrintStream(captured, true, StandardCharsets.UTF_8));
+        try {
+            Assertions.assertThat(catsMain.run(args)).isEqualTo(CatsExitCode.USAGE);
+            Assertions.assertThat(captured.toString(StandardCharsets.UTF_8)).contains(message);
+        } finally {
+            System.setErr(original);
+        }
+    }
+
     private static File findConfigFile(String[] args) {
         return CatsConfigDiscovery.discover(args)
                 .map(found -> found.path().toFile())
@@ -613,11 +1076,18 @@ class CatsMainTest {
     }
 
     private void resetSharedSingletons() {
+        processingArguments.setResponseStatusField(null);
         apiArguments.setContract(null);
         apiArguments.setServer(null);
         filterArguments.setSkipFuzzers(Collections.emptyList());
         filterArguments.setSuppliedFuzzers(Collections.emptyList());
         filterArguments.setAddFuzzers(Collections.emptyList());
+        filterArguments.setPaths(Collections.emptyList());
+        filterArguments.setOperationIds(Collections.emptyList());
+        filterArguments.setDryRun(false);
+        filesArguments.setFunctionalFlowFile(null);
+        filesArguments.setMutatorsFolder(null);
+        filesArguments.setSecurityFuzzerFile(null);
         configOptions.setResolvedConfigFile(null);
         configOptions.setProjectConfig(null);
         profileLoader.resetToBuiltInProfiles();

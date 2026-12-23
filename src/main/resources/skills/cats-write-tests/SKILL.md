@@ -1,6 +1,6 @@
 ---
 name: cats-write-tests
-description: "Write and execute stateful multi-step functional API tests (--functionalFlow), cross-field correlation rules (--correlations), and reference data (--refData) with CATS. Invoke when the user wants to write API functional tests, CRUD workflows, business rule validations, or generate sample payloads."
+description: "Write and execute stateful multi-step functional API tests (cats run), cross-field correlation rules (--correlations), and reference data (--refData) with CATS. Invoke when the user wants to write API functional tests, CRUD workflows, business rule validations, or generate sample payloads."
 argument-hint: "-c <openapi.yml> -s <server-url>"
 allowed-tools:
   - read
@@ -15,7 +15,7 @@ triggers:
 
 # CATS — Authoring Stateful Functional Flows, Correlations & Reference Data
 
-Use this skill to generate realistic payloads from an OpenAPI contract and author **stateful multi-step functional flows (`--functionalFlow`)**, **cross-field correlation rules (`--correlations`)**, and **reference data (`--refData`)**.
+Use this skill to generate realistic payloads from an OpenAPI contract and author **stateful multi-step functional flows (`cats run`)**, **cross-field correlation rules (`--correlations`)**, and **reference data (`--refData`)**.
 
 ---
 
@@ -197,6 +197,9 @@ steps:
 *(Alternative step syntax: `method: POST` + `path: "/billing-plans"`, or `ALL: "/path"` for every documented method. `path:` may also be a map of path-parameter values. `expect.headers:` asserts response headers.)*
 
 ### Running a Functional Flow
+
+The root `--functionalFlow` option is deprecated. Use `cats run` for request-only flows. A file with a configured `fuzz:` step currently uses the dedicated fuzz-flow runner under `cats run`. The deprecated option remains available for existing flows that mix ordinary request steps with `fuzz:` steps in the same sequence.
+
 ```bash
 cats run -c <spec> -s <server_url> flows.yml
 cats run -c <spec> -s <server_url> flows.yml --stepTags=smoke

@@ -154,6 +154,7 @@ public class ProcessingArguments {
             description = "When set to @|bold true|@, successful request baselines and correlated resource values are reused in later requests. Default: @|bold,underline ${DEFAULT-VALUE}|@")
     private boolean reuseSuccessfulResources = true;
 
+    @Setter
     @CommandLine.Option(names = {"--preseedCollectionGets"}, negatable = true, defaultValue = "true", fallbackValue = "true",
             description = "Before fuzzing, run selected collection GET operations without required parameters to capture existing resource identifiers. The limit is controlled by --maxPreseedCollectionGets. Default: @|bold,underline ${DEFAULT-VALUE}|@")
     private boolean preseedCollectionGets = true;

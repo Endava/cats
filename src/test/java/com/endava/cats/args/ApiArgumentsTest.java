@@ -3,6 +3,8 @@ package com.endava.cats.args;
 import io.quarkus.test.junit.QuarkusTest;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.servers.Server;
+import io.swagger.v3.oas.models.servers.ServerVariable;
+import io.swagger.v3.oas.models.servers.ServerVariables;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -13,6 +15,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import picocli.CommandLine;
 
 import java.util.Collections;
+import java.util.List;
 import java.util.stream.Stream;
 
 @QuarkusTest
@@ -120,12 +123,34 @@ class ApiArgumentsTest {
                 Arguments.of("should set server from OpenAPI when CLI server is null", null, "http://fromopenapi.com", "http://fromopenapi.com"),
                 Arguments.of("should set protocol-relative server from OpenAPI when CLI server is null", null, "//localhost:8080/app", "http://localhost:8080/app"),
                 Arguments.of("should replace OpenAPI placeholder with CLI server", "http://api.com", "{apiRoot}/v2", "http://api.com/v2"),
+                Arguments.of("should substitute a literal URL into a base placeholder", "http://localhost:10003/$dev", "{apiRoot}/v2", "http://localhost:10003/$dev/v2"),
+                Arguments.of("should preserve a legacy scalar server variable", "staging", "https://{environment}.example.com/v2", "https://staging.example.com/v2"),
+                Arguments.of("should prefer a full CLI URL when a contract path variable is unresolved", "http://localhost:10003", "https://api.example.com/spaces/{spaceId}", "http://localhost:10003"),
+                Arguments.of("should retain the CLI base path with an unresolved protocol-relative template", "http://localhost:10003/local", "//api.example.com/spaces/{spaceId}", "http://localhost:10003/local"),
+                Arguments.of("should prefer the CLI URL over an unresolved relative template", "http://localhost:10003", "/spaces/{spaceId}", "http://localhost:10003"),
+                Arguments.of("should recognize an uppercase scheme in an explicit server URL", "HTTP://localhost:10003", "https://api.example.com/spaces/{spaceId}", "HTTP://localhost:10003"),
                 Arguments.of("should prefer CLI server over concrete OpenAPI server", "http://localhost:8080", "https://api.example.com", "http://localhost:8080"),
                 Arguments.of("should ignore root protocol-relative Swagger 2 server when CLI server is supplied", "http://localhost:10003", "//localhost:8090", "http://localhost:10003"),
                 Arguments.of("should preserve basePath from protocol-relative Swagger 2 server when CLI server has no path", "http://localhost:10003", "//localhost:31106/app", "http://localhost:10003/app"),
                 Arguments.of("should preserve basePath from concrete OpenAPI server when CLI server has no path", "http://localhost:10003", "http://localhost:8080/rest", "http://localhost:10003/rest"),
                 Arguments.of("should keep CLI server path when CLI server already specifies a non-root path", "http://localhost:10003/custom", "http://localhost:8080/rest", "http://localhost:10003/custom")
         );
+    }
+
+    @Test
+    void shouldInheritAContractBasePathWithResolvedServerVariables() {
+        ApiArguments args = new ApiArguments();
+        ServerVariables variables = new ServerVariables().addServerVariable("spaceId", new ServerVariable()._default("default-space"));
+        OpenAPI contract = new OpenAPI().servers(List.of(new Server()
+                .url("https://api.example.com/spaces/{spaceId}")
+                .variables(variables)));
+
+        args.validateValidServer(null, contract);
+        Assertions.assertThat(args.getServer()).isEqualTo("https://api.example.com/spaces/default-space");
+
+        args.setServer("http://localhost:10003");
+        args.validateValidServer(null, contract);
+        Assertions.assertThat(args.getServer()).isEqualTo("http://localhost:10003/spaces/default-space");
     }
 
     @Test

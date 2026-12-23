@@ -83,6 +83,14 @@ class CliOptionsConsistencyTest {
     }
 
     @Test
+    void shouldAdvertiseTheFunctionalFlowDeprecation() {
+        CommandLine root = new CommandLine(catsCommand, factory);
+
+        Assertions.assertThat(root.getCommandSpec().findOption("--functionalFlow").description())
+                .anySatisfy(description -> Assertions.assertThat(description).contains("Deprecated", "cats run"));
+    }
+
+    @Test
     void shouldPlaceShortFlagsBeforeLongFlags() {
         List<String> misordered = allCatsCommands().stream()
                 .flatMap(CliOptionsConsistencyTest::misorderedShortFlagOptions)

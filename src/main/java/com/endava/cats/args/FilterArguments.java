@@ -138,12 +138,14 @@ public class FilterArguments {
 
     @CommandLine.Option(names = {"--skipHttpMethods", "--skipHttpMethod"},
             description = "A comma separated list of HTTP methods to skip. Default: @|bold,underline ${DEFAULT-VALUE}|@", split = ",")
+    @Getter
     @Setter
     private List<HttpMethod> skippedHttpMethods = Collections.emptyList();
 
-    @CommandLine.Option(names = {"-d", "--dryRun"},
-            description = "Simulate a possible run without actually invoking the service. This will print how many tests will actually be executed and with which Fuzzers")
+    @CommandLine.Option(names = {"-d", "--dryRun"}, fallbackValue = "true",
+            description = "Plan a standard contract run or smoke check without sending test requests. Prints the planned test counts.")
     @Getter
+    @Setter
     private boolean dryRun;
 
     @CommandLine.Option(names = {"--fieldTypes", "--fieldType"},
@@ -911,29 +913,38 @@ public class FilterArguments {
     }
 
     /**
-     * Configures only one fuzzer to be run.
+     * Configures one fuzzer and resets operation scope for callers that supply their own scope.
      *
      * @param specialFuzzer the name of the special fuzzer to be run
      */
     public void customFilter(String specialFuzzer) {
-        this.suppliedFuzzers = List.of(specialFuzzer);
-        this.profileFuzzerKeys = Set.of();
-        this.addFuzzers = Collections.emptyList();
-        this.profileIgnored = true;
+        selectOnlyFuzzer(specialFuzzer);
         this.paths = Collections.emptyList();
-        this.skipFuzzers = new ArrayList<>();
-        this.skipPathFuzzers.clear();
         this.skipPaths = Collections.emptyList();
         this.tags = Collections.emptyList();
         this.skipTags = Collections.emptyList();
         this.operationIds = Collections.emptyList();
         this.skipOperationIds = Collections.emptyList();
-        this.skipFuzzersForExtension = Collections.emptyList();
-        this.skipFuzzersForExtensionMap.clear();
         this.skipDeprecated = false;
         this.httpMethods = defaultHttpMethods();
         this.skippedHttpMethods = Collections.emptyList();
         this.dryRun = false;
+    }
+
+    /**
+     * Selects one fuzzer while preserving the requested operation scope and dry-run setting.
+     *
+     * @param specialFuzzer the name of the fuzzer to run
+     */
+    public void selectOnlyFuzzer(String specialFuzzer) {
+        this.suppliedFuzzers = List.of(specialFuzzer);
+        this.profileFuzzerKeys = Set.of();
+        this.addFuzzers = Collections.emptyList();
+        this.profileIgnored = true;
+        this.skipFuzzers = new ArrayList<>();
+        this.skipPathFuzzers.clear();
+        this.skipFuzzersForExtension = Collections.emptyList();
+        this.skipFuzzersForExtensionMap.clear();
         this.totalCountType = FuzzerTypes.LINTER.equalsIgnoreCase(specialFuzzer)
                 ? TotalCountType.LINTERS
                 : TotalCountType.FUZZERS;

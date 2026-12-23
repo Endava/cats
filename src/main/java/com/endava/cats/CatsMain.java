@@ -1,5 +1,7 @@
 package com.endava.cats;
 
+import com.endava.cats.args.FilesArguments;
+import com.endava.cats.args.FilterArguments;
 import com.endava.cats.args.ReportingArguments;
 import com.endava.cats.command.CatsCommand;
 import com.endava.cats.command.CatsExitCode;
@@ -43,6 +45,12 @@ public class CatsMain implements QuarkusApplication {
     ReportingArguments reportingArguments;
 
     @Inject
+    FilterArguments filterArguments;
+
+    @Inject
+    FilesArguments filesArguments;
+
+    @Inject
     CommandLine.IFactory factory;
 
     private final PrettyLogger logger = PrettyLoggerFactory.getLogger(CatsMain.class);
@@ -60,6 +68,7 @@ public class CatsMain implements QuarkusApplication {
                 .setAbbreviatedOptionsAllowed(true)
                 .setAbbreviatedSubcommandsAllowed(true)
                 .setParameterExceptionHandler(paramExceptionHandler)
+                .setExecutionStrategy(this::executeCommand)
                 .setExecutionExceptionHandler((ex, cmd, parseResult) -> {
                     if (ex instanceof CommandLine.ParameterException paramEx) {
                         return paramExceptionHandler.handleParseException(paramEx, parseResult.originalArgs().toArray(String[]::new));
@@ -94,6 +103,22 @@ public class CatsMain implements QuarkusApplication {
         } finally {
             FingerprintingContext.resetProcessDefault();
         }
+    }
+
+    private int executeCommand(CommandLine.ParseResult parsed) {
+        if (CommandLine.printHelpIfRequested(parsed)) {
+            return CatsExitCode.OK;
+        }
+        CliExecutionPolicy.restoreLiveOptions(parsed, configOptions.getProjectConfig());
+        boolean dryRun = CliExecutionPolicy.dryRunRequested(parsed, configOptions.getProjectConfig());
+        boolean flowConfigured = filesArguments.getFunctionalFlowFile() != null || filesArguments.getSecurityFuzzerFile() != null;
+        String violation = CliExecutionPolicy.violation(parsed, dryRun, flowConfigured);
+        if (violation != null) {
+            ConsoleUtils.renderLine("Error: " + violation);
+            return CatsExitCode.USAGE;
+        }
+        filterArguments.setDryRun(dryRun && CliExecutionPolicy.supportsDryRun(parsed));
+        return new CommandLine.RunLast().execute(parsed);
     }
 
     private static boolean isHelpVersionOrMetaCommand(String... args) {

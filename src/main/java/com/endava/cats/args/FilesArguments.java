@@ -115,7 +115,7 @@ public class FilesArguments {
     Map<String, Object> refDataArguments;
 
     @CommandLine.Option(names = {"--functionalFlow"},
-            description = "The YAML file used by @|bold FunctionalFlowFuzzer|@ to execute sequential multi-step functional flows")
+            description = "Deprecated. Use @|bold cats run <flow.yml>|@ for request-only flows. This option remains available for existing mixed flows.")
     @Getter
     @Setter
     private File functionalFlowFile;
@@ -128,6 +128,7 @@ public class FilesArguments {
 
     @CommandLine.Option(names = {"--securityFlow"},
             description = "The YAML file used by @|bold SecurityFuzzer|@ to inject special strings in order to exploit possible vulnerabilities")
+    @Getter
     @Setter
     private File securityFuzzerFile;
 

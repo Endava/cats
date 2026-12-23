@@ -8,6 +8,7 @@ import io.swagger.v3.oas.models.OpenAPI;
 import jakarta.inject.Singleton;
 import lombok.Getter;
 import lombok.Setter;
+import org.apache.commons.lang3.Strings;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import picocli.CommandLine;
 
@@ -16,6 +17,8 @@ import java.net.URI;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Holds all arguments related to API details.
@@ -23,6 +26,8 @@ import java.util.Optional;
 @Getter
 @Singleton
 public class ApiArguments {
+    private static final Pattern SERVER_BASE_TEMPLATE = Pattern.compile("\\{[^{}]+}(?:[/#?][^{}]*)?");
+
     private final PrettyLogger log = PrettyLoggerFactory.getLogger(this.getClass());
 
     @CommandLine.Option(names = {"--maxRequestsPerMinute"},
@@ -178,11 +183,9 @@ public class ApiArguments {
 
     /**
      * Validates the required {@code --server} argument is present and valid.
-     * If the OpenAPI spec is provided, it will attempt to load the server URL from the spec.
-     * If the server URL is not provided, it will be loaded from the spec if possible.
-     * If the server URL is provided, but it contains placeholders such as {server}, it will be replaced with the provided server URL.
-     * If the server URL is provided, but it does not start with http or https, it will be prefixed with the provided server URL.
-     * If the server URL is invalid, a {@link CommandLine.ParameterException} will be thrown.
+     * The contract supplies a default server when the input is absent. An explicit URL may inherit a concrete
+     * contract base path or supply the base of a template such as {@code {apiRoot}/v2}.
+     * An explicit URL takes precedence when the contract still has unresolved server variables.
      *
      * @param spec    the PicoCli command spec
      * @param openAPI the OpenAPI spec, if provided
@@ -192,12 +195,8 @@ public class ApiArguments {
 
         this.server = extractFromOpenApi(openAPI, serverFromInput);
 
-        if (this.server != null && serverFromInput != null) {
-            if (this.server.contains("{")) {
-                this.server = this.server.replaceAll("\\{[^}]*+}", serverFromInput);
-            }
-
-            if (!this.server.startsWith("http")) {
+        if (this.server != null && serverFromInput != null && !this.server.equals(serverFromInput)) {
+            if (!Strings.CI.startsWith(this.server, "http")) {
                 String baseServer = this.server.startsWith("/") && serverFromInput.endsWith("/")
                         ? serverFromInput.substring(0, serverFromInput.length() - 1)
                         : serverFromInput;
@@ -246,12 +245,12 @@ public class ApiArguments {
      */
     private String resolveOpenApiServerWithInput(String openApiServer, String serverFromInput) {
         if (openApiServer.contains("{")) {
-            return openApiServer;
+            return resolveServerTemplate(openApiServer, serverFromInput);
         }
         if (openApiServer.startsWith("//")) {
             return openApiServer.replaceFirst("^//[^/]+", "");
         }
-        if (!openApiServer.startsWith("http")) {
+        if (!Strings.CI.startsWith(openApiServer, "http")) {
             return openApiServer;
         }
         if (extractNonRootPath(serverFromInput).isEmpty()) {
@@ -261,6 +260,13 @@ public class ApiArguments {
             }
         }
         return serverFromInput;
+    }
+
+    private static String resolveServerTemplate(String template, String serverFromInput) {
+        if (CatsUtil.isValidURL(serverFromInput) && !SERVER_BASE_TEMPLATE.matcher(template).matches()) {
+            return serverFromInput;
+        }
+        return template.replaceAll("\\{[^}]*+}", Matcher.quoteReplacement(serverFromInput));
     }
 
     private static String extractNonRootPath(String url) {

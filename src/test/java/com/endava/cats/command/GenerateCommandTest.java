@@ -11,12 +11,16 @@ import jakarta.inject.Inject;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import picocli.CommandLine;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
 
@@ -115,6 +119,32 @@ class GenerateCommandTest {
         int exitCode = commandLine.execute("-c", "src/test/resources/allof-string-patterns.yml",
                 "-p", "/inline-string", "-X", "POST", "--seed", "42", "-v");
         Assertions.assertThat(exitCode).isZero();
+    }
+
+    @Test
+    void shouldGenerateOnlyTheRequestedMediaType(@TempDir Path tempDir) throws IOException {
+        Path contract = tempDir.resolve("media-types.yml");
+        Files.writeString(contract, """
+                openapi: 3.0.3
+                info: { title: Media types, version: 1.0.0 }
+                paths:
+                  /items:
+                    post:
+                      requestBody:
+                        content:
+                          application/json:
+                            schema: { type: object, properties: { ordinary: { type: string, example: value } } }
+                          application/vnd.example+json:
+                            schema: { type: object, properties: { custom: { type: string, example: value } } }
+                      responses:
+                        '200': { description: OK }
+                """);
+        GenerateCommand command = Mockito.spy(generateCommand);
+        int exitCode = new CommandLine(command).execute("-c", contract.toString(), "-p", "/items",
+                "--contentType", "application/vnd.example+json");
+
+        Assertions.assertThat(exitCode).isZero();
+        Mockito.verify(command).printResult(List.of("{\"custom\":\"value\"}"));
     }
 
     @Test

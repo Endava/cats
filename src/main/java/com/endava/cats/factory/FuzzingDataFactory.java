@@ -104,6 +104,20 @@ public class FuzzingDataFactory {
     }
 
     /**
+     * Generates payload templates without the operation filters used by live and dry-run test plans.
+     *
+     * @param path the selected contract path
+     * @param item the path item
+     * @param openAPI the contract
+     * @return the generated templates for the path
+     */
+    public List<FuzzingData> fromPathItemForGeneration(String path, PathItem item, OpenAPI openAPI) {
+        FuzzingDataFactory generator = new FuzzingDataFactory(filesArguments, processingArguments, globalContext,
+                validDataFormat, new FilterArguments());
+        return generator.fromPathItem(path, item, openAPI);
+    }
+
+    /**
      * Checks whether a path has a declared operation selected by the method, tag, operation ID and deprecation filters.
      * This check does not generate payloads or consume the run's random seed.
      */
