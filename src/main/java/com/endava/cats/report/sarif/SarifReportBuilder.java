@@ -39,6 +39,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayDeque;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HexFormat;
@@ -228,7 +229,7 @@ public final class SarifReportBuilder {
         if (StringUtils.isNotBlank(summary.getIdentity())) {
             props.put("identity", summary.getIdentity());
         }
-        return Map.copyOf(props);
+        return Collections.unmodifiableMap(props);
     }
 
     private static String buildMessageText(String ruleId, String reason, String details,
@@ -580,7 +581,7 @@ public final class SarifReportBuilder {
             Map<String, Object> properties = new LinkedHashMap<>();
             properties.put("tags", List.copyOf(tags));
             properties.put("security-severity", String.format(Locale.ROOT, "%.1f", maxSeverity));
-            return new SarifRule(ruleId, new SarifMessage(description), Map.copyOf(properties));
+            return new SarifRule(ruleId, new SarifMessage(description), Collections.unmodifiableMap(properties));
         }
     }
 }

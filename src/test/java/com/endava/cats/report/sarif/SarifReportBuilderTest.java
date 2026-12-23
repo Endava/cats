@@ -109,6 +109,19 @@ class SarifReportBuilderTest {
     }
 
     @Test
+    void shouldKeepTheSamePropertyOrderInEveryRun() {
+        CatsTestCaseSummary finding = summary("Test 2", "BypassAuthenticationFuzzer", "/pets", "POST", "error", 200,
+                "Unexpected behaviour: 200", "Endpoint accepted unauthenticated POST", FindingConfidence.CONFIRMED, "prob1234");
+
+        SarifLog log = SarifReportBuilder.build(List.of(finding), new SarifBuildContext("1", null, null, new ReportingArguments()));
+
+        Assertions.assertThat(log.runs().getFirst().tool().driver().rules().getFirst().properties().keySet())
+                .containsExactly("tags", "security-severity");
+        Assertions.assertThat(log.runs().getFirst().results().getFirst().properties().keySet())
+                .containsExactly("testId", "httpMethod", "path", "httpStatusCode", "resultReason", "wfcFaultCode", "problemId");
+    }
+
+    @Test
     void shouldMaskSecretsInMessagesAndReasons() {
         ReportingArguments reportingArguments = new ReportingArguments();
         reportingArguments.registerSensitiveField("apiKey", "SERVICE_KEY", "super-secret-value-999");
