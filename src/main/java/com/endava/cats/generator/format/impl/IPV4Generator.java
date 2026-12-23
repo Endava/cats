@@ -5,6 +5,7 @@ import com.endava.cats.generator.format.api.OpenAPIFormat;
 import com.endava.cats.generator.format.api.PropertySanitizer;
 import com.endava.cats.generator.format.api.ValidDataFormatGenerator;
 import com.endava.cats.util.CatsRandom;
+import com.endava.cats.util.WordUtils;
 import io.swagger.v3.oas.models.media.Schema;
 import jakarta.inject.Singleton;
 
@@ -21,6 +22,7 @@ import java.util.stream.IntStream;
 @Singleton
 public class IPV4Generator implements ValidDataFormatGenerator, InvalidDataFormatGenerator, OpenAPIFormat {
     private static final Set<String> EXCLUDED_FORMATS = Set.of("cidr", "ipv4cidr", "ipv6cidr", "ipv6", "iprange");
+    private static final Set<String> IP_NAME_WORDS = Set.of("ip", "ipaddress");
 
     @Override
     public Object generate(Schema<?> schema) {
@@ -37,13 +39,25 @@ public class IPV4Generator implements ValidDataFormatGenerator, InvalidDataForma
         if (EXCLUDED_FORMATS.contains(PropertySanitizer.sanitize(format))) {
             return false;
         }
-        String[] propertyParts = propertyName.split("#", -1);
-        String partToTest = propertyParts[propertyParts.length - 1];
-        String lowerPart = partToTest.toLowerCase(Locale.ROOT);
+        return isIpAddressName(propertyName);
+    }
 
-        return (lowerPart.endsWith("ip") && !lowerPart.startsWith("zip")
-                && !lowerPart.endsWith("citizenship")) ||
-                PropertySanitizer.sanitize(partToTest).endsWith("ipaddress");
+    /**
+     * Checks whether the last segment of a property path names an IP address, matching {@code ip} only as a whole word,
+     * such as {@code ip}, {@code sourceIp}, {@code floating_ip}, {@code ipAddress} or {@code privateIpAddress}.
+     *
+     * @param propertyName the property name or {@code #}-separated property path
+     * @return true if the property names an IP address
+     */
+    public static boolean isIpAddressName(String propertyName) {
+        String lastSegment = propertyName.substring(propertyName.lastIndexOf('#') + 1);
+        List<String> words = WordUtils.splitWords(lastSegment).stream().map(word -> word.toLowerCase(Locale.ROOT)).toList();
+        if (words.isEmpty()) {
+            return false;
+        }
+        String lastWord = words.getLast();
+        String lastTwoWords = words.size() > 1 ? words.get(words.size() - 2) + lastWord : lastWord;
+        return IP_NAME_WORDS.contains(lastWord) || IP_NAME_WORDS.contains(lastTwoWords);
     }
 
     @Override

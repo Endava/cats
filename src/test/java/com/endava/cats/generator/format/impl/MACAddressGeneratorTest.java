@@ -117,4 +117,10 @@ class MACAddressGeneratorTest {
                     .contains("mac", "macAddress");
         }
     }
+
+    @ParameterizedTest
+    @CsvSource({"mac,true", "macAddress,true", "device#mac_address,true", "hardwareAddress,true", "physical-address,true", "ipAddress,false", "address,false"})
+    void shouldRecognizeMacAddressNames(String propertyName, boolean expected) {
+        Assertions.assertThat(MACAddressGenerator.isMacAddressName(propertyName)).isEqualTo(expected);
+    }
 }

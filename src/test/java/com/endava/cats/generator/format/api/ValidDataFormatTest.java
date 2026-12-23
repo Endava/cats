@@ -12,6 +12,7 @@ import org.mockito.Mockito;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Stream;
@@ -24,6 +25,51 @@ class ValidDataFormatTest {
     @Inject
     Instance<OpenAPIFormat> openAPIFormats;
 
+
+    @ParameterizedTest
+    @CsvSource({"ipAddress,IPV4Generator", "ip_address,IPV4Generator", "privateIpAddress,IPV4Generator", "IpAddress,IPV4Generator",
+            "macAddress,MACAddressGenerator", "mac_address,MACAddressGenerator", "hardwareAddress,MACAddressGenerator",
+            "walletAddress,HexAddressGenerator", "contract_address,HexAddressGenerator",
+            "homeAddress,AddressGenerator", "sip_address,AddressGenerator", "DigestTipAddress,AddressGenerator"})
+    void shouldResolveAddressLikeNamesToASingleGenerator(String propertyName, String expectedGenerator) {
+        List<ValidDataFormatGenerator> matching = validDataFormat.getGenerators(new Schema<>(), "parent#" + propertyName);
+
+        Assertions.assertThat(matching).singleElement()
+                .satisfies(generator -> Assertions.assertThat(generator.getClass().getSimpleName()).startsWith(expectedGenerator));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldSelectGeneratorsInTheSameOrderRegardlessOfRegistrationOrder() {
+        ValidDataFormatGenerator first = new NamedGenerator.First();
+        ValidDataFormatGenerator second = new NamedGenerator.Second();
+        Instance<ValidDataFormatGenerator> forward = Mockito.mock(Instance.class);
+        Mockito.when(forward.stream()).thenAnswer(_ -> Stream.of(first, second));
+        Instance<ValidDataFormatGenerator> backward = Mockito.mock(Instance.class);
+        Mockito.when(backward.stream()).thenAnswer(_ -> Stream.of(second, first));
+
+        Assertions.assertThat(new ValidDataFormat(forward).getGenerators(new Schema<>(), "shared")).containsExactly(first, second);
+        Assertions.assertThat(new ValidDataFormat(backward).getGenerators(new Schema<>(), "shared")).containsExactly(first, second);
+        Assertions.assertThat(new ValidDataFormat(backward).generate(new Schema<>(), "shared")).isEqualTo("first");
+    }
+
+    private abstract static class NamedGenerator implements ValidDataFormatGenerator {
+        @Override
+        public boolean appliesTo(String format, String propertyName) {
+            return "shared".equals(propertyName);
+        }
+
+        @Override
+        public Object generate(Schema<?> schema) {
+            return getClass().getSimpleName().toLowerCase(Locale.ROOT);
+        }
+
+        private static final class First extends NamedGenerator {
+        }
+
+        private static final class Second extends NamedGenerator {
+        }
+    }
 
     @ParameterizedTest
     @CsvSource({"city,true", "CITY,true", "cityName,true", "city_name,true", "other#city,true",

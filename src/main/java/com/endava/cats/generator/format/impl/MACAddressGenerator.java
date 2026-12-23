@@ -18,15 +18,24 @@ import java.util.List;
 public class MACAddressGenerator implements ValidDataFormatGenerator, InvalidDataFormatGenerator, OpenAPIFormat {
 
     private static final String HEX_CHARS = "0123456789ABCDEF";
+    private static final List<String> MAC_NAME_SUFFIXES = List.of("mac", "macaddress", "physicaladdress", "hardwareaddress");
 
     @Override
     public boolean appliesTo(String format, String propertyName) {
         return "mac".equalsIgnoreCase(PropertySanitizer.sanitize(format)) ||
                 "macaddress".equalsIgnoreCase(PropertySanitizer.sanitize(format)) ||
-                PropertySanitizer.sanitize(propertyName).endsWith("mac") ||
-                PropertySanitizer.sanitize(propertyName).endsWith("macaddress") ||
-                PropertySanitizer.sanitize(propertyName).endsWith("physicaladdress") ||
-                PropertySanitizer.sanitize(propertyName).endsWith("hardwareaddress");
+                isMacAddressName(propertyName);
+    }
+
+    /**
+     * Checks whether a property name names a MAC address, such as {@code mac}, {@code macAddress} or {@code hardwareAddress}.
+     *
+     * @param propertyName the property name or {@code #}-separated property path
+     * @return true if the property names a MAC address
+     */
+    public static boolean isMacAddressName(String propertyName) {
+        String sanitized = PropertySanitizer.sanitize(propertyName);
+        return MAC_NAME_SUFFIXES.stream().anyMatch(sanitized::endsWith);
     }
 
     @Override

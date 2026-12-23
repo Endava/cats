@@ -19,12 +19,16 @@ class AddressGeneratorTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"contractAddress", "owner_address", "walletAddress"})
-    void shouldGenerateHexAddressForBlockchainProperties(String property) {
-        CatsRandom.initRandom(0);
-        AddressGenerator addressGenerator = new AddressGenerator();
-        Assertions.assertThat(addressGenerator.appliesTo("", property)).isTrue();
-        Assertions.assertThat(addressGenerator.generate(new Schema<>()).toString()).matches("^0x[0-9a-f]{40}$");
+    @CsvSource({"'',contractAddress", "'',ipAddress", "'',private_ip_address", "'',macAddress", "'',hardwareAddress",
+            "address,walletAddress", "'',billingEmailAddress"})
+    void shouldLeaveSpecializedAddressNamesToTheirGenerators(String format, String property) {
+        Assertions.assertThat(new AddressGenerator().appliesTo(format, property)).isFalse();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"'',homeAddress", "'',sip_address", "'',DigestTipAddress", "address,ipAddress", "address,macAddress"})
+    void shouldApplyToPostalAddressNamesAndExplicitAddressFormat(String format, String property) {
+        Assertions.assertThat(new AddressGenerator().appliesTo(format, property)).isTrue();
     }
 
     @ParameterizedTest

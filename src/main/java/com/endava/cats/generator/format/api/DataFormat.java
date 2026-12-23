@@ -3,6 +3,7 @@ package com.endava.cats.generator.format.api;
 import io.swagger.v3.oas.models.media.Schema;
 import jakarta.enterprise.inject.Instance;
 
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.regex.PatternSyntaxException;
@@ -14,7 +15,10 @@ import java.util.regex.PatternSyntaxException;
  */
 public abstract class DataFormat<T extends DataFormatGenerator> {
 
+    private static final Comparator<DataFormatGenerator> GENERATOR_ORDER = Comparator.comparing(generator -> generator.getClass().getName());
+
     final Instance<T> generators;
+    private volatile List<T> orderedGenerators;
 
     /**
      * Constructs a new data format with the specified set of data format generators.
@@ -35,7 +39,7 @@ public abstract class DataFormat<T extends DataFormatGenerator> {
     List<T> getGenerators(Schema<?> schema, String propertyName) {
         String format = Optional.ofNullable(schema.getFormat()).orElse("");
         String name = Optional.ofNullable(propertyName).orElse("");
-        List<T> matching = generators.stream()
+        List<T> matching = orderedGenerators().stream()
                 .filter(generator -> generator.appliesTo(format, name))
                 .toList();
         if (!format.isBlank() && matching.size() > 1) {
@@ -47,6 +51,20 @@ public abstract class DataFormat<T extends DataFormatGenerator> {
             }
         }
         return matching;
+    }
+
+    /**
+     * Returns the registered generators in a fixed order, so the first matching generator is the same in every run.
+     *
+     * @return the generators sorted by class name
+     */
+    List<T> orderedGenerators() {
+        List<T> ordered = orderedGenerators;
+        if (ordered == null) {
+            ordered = generators == null ? List.of() : generators.stream().sorted(GENERATOR_ORDER).toList();
+            orderedGenerators = ordered;
+        }
+        return ordered;
     }
 
     public static Object matchesPatternOrNull(Schema<?> schema, Object generated) {

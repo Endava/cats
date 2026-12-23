@@ -102,6 +102,7 @@ public class TemplateFuzzer implements Fuzzer {
 
     private void runRandomFuzzing(FuzzingData data) {
         long startTime = System.currentTimeMillis();
+        List<BodyMutator> orderedMutators = mutators.stream().sorted().toList();
 
         boolean shouldStop = false;
         Set<String> allCatsFields = data.getTargetFields();
@@ -114,7 +115,7 @@ public class TemplateFuzzer implements Fuzzer {
             String targetField = CatsUtil.selectRandom(allCatsFields);
             logger.debug("Selected field to be mutated: [{}]", targetField);
 
-            Mutator selectedRandomMutator = CatsUtil.selectRandom(mutators);
+            Mutator selectedRandomMutator = CatsUtil.selectRandom(orderedMutators);
             logger.debug("Selected mutator [{}]", selectedRandomMutator.getClass().getSimpleName());
 
             String fakeMutatedPayload = selectedRandomMutator.mutate(fakePayloadToMutate, FAKE_FUZZ);

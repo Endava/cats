@@ -47,8 +47,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -315,7 +317,7 @@ public class RandomFuzzer implements Fuzzer {
 
     private List<Mutator> getMutators() {
         if (filesArguments.getMutatorsFolder() == null) {
-            return mutators.stream().toList();
+            return mutators.stream().sorted().toList();
         }
 
         return this.parseMutators();
@@ -331,6 +333,7 @@ public class RandomFuzzer implements Fuzzer {
             logger.error("Invalid custom Mutators folder {}", filesArguments.getMutatorsFolder().getAbsolutePath());
             return Collections.emptyList();
         }
+        Arrays.sort(customMutatorsFiles, Comparator.comparing(File::getName));
 
         for (File customMutatorFile : Objects.requireNonNull(customMutatorsFiles)) {
             try {

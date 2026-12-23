@@ -11,7 +11,6 @@ import jakarta.inject.Singleton;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.Base64;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -164,13 +163,8 @@ public class ValidDataFormat extends DataFormat<ValidDataFormatGenerator> {
     }
 
     private Map<String, FormatBinding> buildShorthandIndex() {
-        if (generators == null) {
-            return Map.of();
-        }
         Map<String, FormatBinding> index = new LinkedHashMap<>();
-        generators.stream()
-                .sorted(Comparator.comparing(g -> g.getClass().getSimpleName()))
-                .forEach(generator -> indexGeneratorFormats(generator, index));
+        orderedGenerators().forEach(generator -> indexGeneratorFormats(generator, index));
         return Map.copyOf(index);
     }
 

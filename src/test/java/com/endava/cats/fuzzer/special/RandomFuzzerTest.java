@@ -162,6 +162,35 @@ class RandomFuzzerTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void shouldOrderMutatorsTheSameWayRegardlessOfRegistrationOrder() {
+        List<Mutator> registered = List.of(new RandomMinValuesMutator(), new DuplicateJsonFieldKeyMutator(), new RandomBoundaryNumbersMutator());
+        Instance<Mutator> forward = Mockito.mock(Instance.class);
+        Mockito.when(forward.stream()).thenAnswer(_ -> registered.stream());
+        Instance<Mutator> backward = Mockito.mock(Instance.class);
+        Mockito.when(backward.stream()).thenAnswer(_ -> registered.reversed().stream());
+
+        List<Mutator> fromForward = ReflectionTestUtils.invokeMethod(new RandomFuzzer(simpleExecutor, testCaseListener,
+                executionStatisticsListener, matchArguments, forward, stopArguments, filesArguments), "getMutators");
+        List<Mutator> fromBackward = ReflectionTestUtils.invokeMethod(new RandomFuzzer(simpleExecutor, testCaseListener,
+                executionStatisticsListener, matchArguments, backward, stopArguments, filesArguments), "getMutators");
+
+        Assertions.assertThat(fromForward).containsExactlyElementsOf(fromBackward)
+                .extracting(mutator -> mutator.getClass().getSimpleName())
+                .containsExactly("DuplicateJsonFieldKeyMutator", "RandomBoundaryNumbersMutator", "RandomMinValuesMutator");
+    }
+
+    @Test
+    void shouldLoadCustomMutatorsInFileNameOrder() {
+        Mockito.when(filesArguments.getMutatorsFolder()).thenReturn(new File("src/test/resources/mutators"));
+
+        List<Mutator> customMutators = ReflectionTestUtils.invokeMethod(randomFuzzer, "getMutators");
+
+        Assertions.assertThat(customMutators).extracting(Mutator::description)
+                .containsExactly("xss mutator", "unicode mutator", "xss from file");
+    }
+
+    @Test
     void shouldRunCustomMutatorsFromValidFolder() throws Exception {
         Mockito.when(filesArguments.getMutatorsFolder()).thenReturn(new File("src/test/resources/mutators"));
         FuzzingData data = mockData();
