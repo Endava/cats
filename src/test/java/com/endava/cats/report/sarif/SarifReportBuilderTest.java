@@ -17,6 +17,8 @@ import com.endava.cats.report.sarif.SarifModels.SarifRule;
 import com.endava.cats.report.sarif.SarifReportBuilder.SarifBuildContext;
 import com.endava.cats.util.KeyValuePair;
 import com.endava.cats.util.SensitiveDataPolicy;
+import com.endava.cats.report.wfc.WfcFaultClassifier;
+import com.webfuzzing.commons.faults.DefinedFaultCategory;
 import io.quarkus.test.junit.QuarkusTest;
 import org.assertj.core.api.Assertions;
 import org.assertj.core.api.InstanceOfAssertFactories;
@@ -119,6 +121,18 @@ class SarifReportBuilderTest {
                 .containsExactly("tags", "security-severity");
         Assertions.assertThat(log.runs().getFirst().results().getFirst().properties().keySet())
                 .containsExactly("testId", "httpMethod", "path", "httpStatusCode", "resultReason", "wfcFaultCode", "problemId");
+    }
+
+    @Test
+    void shouldReportTheSameFaultCodeInEveryRunWhenATestHasSeveralFaults() {
+        CatsTestCaseSummary finding = summary("Test 2", "CheckSecurityHeadersFuzzer", "/pets", "GET", "error", 201,
+                "Missing recommended security headers", "", null, null);
+        Assertions.assertThat(WfcFaultClassifier.classify(finding, null)).hasSizeGreaterThan(1);
+
+        SarifLog log = SarifReportBuilder.build(List.of(finding), new SarifBuildContext("1", null, null, new ReportingArguments()));
+
+        Assertions.assertThat(log.runs().getFirst().results().getFirst().properties())
+                .containsEntry("wfcFaultCode", DefinedFaultCategory.HTTP_STATUS_NO_201_IF_GET.getCode());
     }
 
     @Test
