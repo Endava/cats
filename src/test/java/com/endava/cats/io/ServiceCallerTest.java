@@ -1106,6 +1106,22 @@ class ServiceCallerTest {
         Assertions.assertThat(response.getResponseBodyLimit()).isEqualTo(10);
     }
 
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {"true|{\"id\":1}|8", "false|{}|0"})
+    void shouldSendTheActualBodyLengthWhenTheContractDeclaresContentLength(boolean hasRequestBody, String payload, String expectedLength) {
+        serviceCaller.initHttpClient();
+        String path = "/declared-content-length-" + hasRequestBody;
+        wireMockServer.stubFor(WireMock.post(path).willReturn(WireMock.ok("{}")));
+
+        CatsResponse response = serviceCaller.call(ServiceData.builder().relativePath(path).contractPath(path)
+                .httpMethod(HttpMethod.POST).headers(Set.of(CatsHeader.from("content-length", "83", true, null)))
+                .payload(payload).sendsRequestBody(hasRequestBody).contentType("application/json").build());
+
+        Assertions.assertThat(response.responseCodeAsString()).isEqualTo("200");
+        wireMockServer.verify(WireMock.postRequestedFor(WireMock.urlEqualTo(path))
+                .withHeader("Content-Length", WireMock.equalTo(expectedLength)));
+    }
+
     @Test
     void shouldNotOverwriteProtectedFlowHeadersWithSuppliedHeadersFile() {
         ServiceData data = ServiceData.builder()

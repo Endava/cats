@@ -20,6 +20,8 @@ import io.quarkus.test.junit.QuarkusTest;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mockito;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -51,6 +53,38 @@ class RequestHeadersAssemblerTest {
                 new RequestHeadersAssembler.Observers(new ReportingArguments(), listener, pool),
                 () -> null,
                 () -> null);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"content-length", "Content-Length"})
+    void shouldNotSendTheGeneratedValueOfADeclaredContentLengthHeader(String headerName) {
+        ServiceData data = withDeclaredHeader(headerName).build();
+
+        Assertions.assertThat(assembler.buildHeaders(data, "application/json"))
+                .noneMatch(header -> HttpHeaders.CONTENT_LENGTH.equalsIgnoreCase(header.getKey()));
+    }
+
+    @Test
+    void shouldKeepContentLengthWhenFuzzedProtectedOrSuppliedByTheUser() {
+        ServiceData fuzzed = withDeclaredHeader("Content-Length").mutationTargets(Set.of(RequestTarget.header("content-length"))).build();
+        ServiceData setInFlowStep = withDeclaredHeader("Content-Length").protectedHeaders(Set.of("content-length")).build();
+        Assertions.assertThat(contentLengths(fuzzed)).containsExactly("83");
+        Assertions.assertThat(contentLengths(setInFlowStep)).containsExactly("83");
+
+        ReflectionTestUtils.setField(filesArguments, "headers", Map.of("/items", Map.of("Content-Length", "7")));
+        Assertions.assertThat(contentLengths(withDeclaredHeader("content-length").build())).containsExactly("7");
+        Assertions.assertThat(contentLengths(withDeclaredHeader("X-Other").build())).containsExactly("7");
+    }
+
+    private List<String> contentLengths(ServiceData data) {
+        return assembler.buildHeaders(data, "application/json").stream()
+                .filter(header -> HttpHeaders.CONTENT_LENGTH.equalsIgnoreCase(header.getKey()))
+                .map(header -> String.valueOf(header.getValue())).toList();
+    }
+
+    private static ServiceData.ServiceDataBuilder withDeclaredHeader(String headerName) {
+        return ServiceData.builder().relativePath("/items").contractPath("/items").httpMethod(HttpMethod.POST)
+                .headers(Set.of(CatsHeader.from(headerName, "83", true, null))).contentType("application/json");
     }
 
     @Test

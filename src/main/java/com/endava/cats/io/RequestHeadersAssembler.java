@@ -66,6 +66,7 @@ final class RequestHeadersAssembler {
         String effectiveContentType = getContentType(data.getHttpMethod(), contentType);
 
         addMandatoryHeaders(data, effectiveContentType, headers);
+        removeGeneratedContentLength(data, headers);
         addSuppliedHeaders(data, headers);
         if (!data.isFuzzedHeader(HttpHeaders.CONTENT_TYPE)) {
             replaceHeaderWithUserSuppliedHeader(headers, HttpHeaders.CONTENT_TYPE, effectiveContentType);
@@ -250,6 +251,16 @@ final class RequestHeadersAssembler {
                 && !data.isFuzzedHeader("Authorization")
                 && !isSkippedHeader(data, "Authorization")) {
             headers.add(new KeyValuePair<>("Authorization", arguments.auth().getBasicAuthHeader()));
+        }
+    }
+
+    /**
+     * The value generated for a declared {@code Content-Length} header does not match the body, which makes servers wait for
+     * missing bytes. Without it, the HTTP client sends the actual length.
+     */
+    private static void removeGeneratedContentLength(ServiceData data, List<KeyValuePair<String, Object>> headers) {
+        if (!data.isFuzzedHeader(HttpHeaders.CONTENT_LENGTH) && !isProtectedHeader(data, HttpHeaders.CONTENT_LENGTH)) {
+            headers.removeIf(header -> HttpHeaders.CONTENT_LENGTH.equalsIgnoreCase(header.getKey()));
         }
     }
 
