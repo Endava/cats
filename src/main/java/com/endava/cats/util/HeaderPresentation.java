@@ -6,6 +6,7 @@ import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.CatsTestCase;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 
 /** Shared request/response header presentation, without changing the recorded request. */
@@ -61,17 +62,21 @@ public final class HeaderPresentation {
 
     /** Uses the same shell quoting as replay and triage, with the report's effective URL. */
     public String curl(CatsTestCase testCase) {
+        return presentedRequest(testCase).toCurlCommand();
+    }
+
+    /** Returns a masked copy of the request, as shown in reports. */
+    public CatsRequest presentedRequest(CatsTestCase testCase) {
         CatsRequest source = request(testCase);
         String maskedPayload = requestPayload(testCase);
-        boolean payloadMasked = !java.util.Objects.equals(source.getPayload(), maskedPayload);
+        boolean payloadMasked = !Objects.equals(source.getPayload(), maskedPayload);
         return source.toBuilder()
                 .headers(requestHeaders(testCase))
                 .payload(maskedPayload)
                 .encodedBody(payloadMasked ? null : source.getEncodedBody())
                 .rawRequestTarget(SensitiveDataPolicy.maskUrlPreservingPathForDisplay(source.getRawRequestTarget(), arguments))
                 .url(Optional.ofNullable(testCase.getFullRequestPath()).orElse(source.getUrl()))
-                .build()
-                .toCurlCommand();
+                .build();
     }
 
     private static CatsRequest request(CatsTestCase testCase) {

@@ -756,7 +756,9 @@ public abstract class TestCaseExporter {
         testCase.setMaskingSerializer(maskingSerializer);
         context.put("TEST_CASE", testCase);
         context.put("REQUEST_HEADERS", testCaseRenderer.headersJson(testCase));
-        context.put("REQUEST_CURL", testCaseRenderer.curl(testCase));
+        testCaseRenderer.omittedBodySize(testCase).ifPresentOrElse(
+                size -> context.put("OMITTED_BODY_SIZE", size),
+                () -> context.put("REQUEST_CURL", testCaseRenderer.curl(testCase)));
         context.put("TIMESTAMP", currentIsoTimestamp());
         context.put("VERSION", appVersion);
         context.put("JS", this.isJavascript());

@@ -69,7 +69,7 @@ public class CatsRequest {
     }
 
     private String toCurlCommand(HttpMethod method) {
-        boolean hasBody = !omitRequestBody && (HttpMethod.requiresBody(method) || sendBody);
+        boolean hasBody = sendsBody(method);
         boolean binaryBody = hasBody && StringUtils.isNotBlank(encodedBody);
         StringBuilder cmd = new StringBuilder();
         if (binaryBody) {
@@ -92,6 +92,20 @@ public class CatsRequest {
         }
         cmd.append(" ").append(shellQuote(effectiveUrl()));
         return cmd.toString();
+    }
+
+    private boolean sendsBody(HttpMethod method) {
+        return !omitRequestBody && (HttpMethod.requiresBody(method) || sendBody);
+    }
+
+    /**
+     * Returns the decoded size of the binary body embedded by {@link #toCurlCommand()}.
+     *
+     * @return the size in bytes, or {@code 0} when the command carries no binary body
+     */
+    public long binaryBodySize() {
+        boolean binaryBody = StringUtils.isNotBlank(encodedBody) && HttpMethod.fromString(httpMethod).filter(this::sendsBody).isPresent();
+        return binaryBody ? encodedBody.length() / 4 * 3L - StringUtils.countMatches(StringUtils.right(encodedBody, 2), '=') : 0;
     }
 
     /**

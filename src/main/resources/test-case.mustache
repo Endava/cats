@@ -165,7 +165,16 @@
                 <pre><code>{{REQUEST_HEADERS}}</code></pre>
             </div>
             <div class="code-area" id="request-curl">
+                {{#OMITTED_BODY_SIZE}}
+                <pre>The request body is {{OMITTED_BODY_SIZE}}, too large to show here.
+It is stored in <a href="{{testKey}}.json">{{testKey}}.json</a>.
+
+Run it again:          {{catsReplay}}
+Get the full command:  {{catsReplay}} --curl</pre>
+                {{/OMITTED_BODY_SIZE}}
+                {{^OMITTED_BODY_SIZE}}
                 <pre><code>{{REQUEST_CURL}}</code></pre>
+                {{/OMITTED_BODY_SIZE}}
             </div>
         </div>
 
@@ -244,7 +253,16 @@
             </div>
         </div>
         <div class="code-area active">
+            {{#OMITTED_BODY_SIZE}}
+            <pre>The request body is {{OMITTED_BODY_SIZE}}, too large to show here.
+It is stored in <a href="{{testKey}}.json">{{testKey}}.json</a>.
+
+Run it again:          {{catsReplay}}
+Get the full command:  {{catsReplay}} --curl</pre>
+            {{/OMITTED_BODY_SIZE}}
+            {{^OMITTED_BODY_SIZE}}
             <pre><code>{{REQUEST_CURL}}</code></pre>
+            {{/OMITTED_BODY_SIZE}}
         </div>
     </div>
     <div class="section-response">
