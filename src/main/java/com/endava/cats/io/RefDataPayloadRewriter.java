@@ -16,10 +16,15 @@ import com.endava.cats.strategy.FuzzingStrategy;
 import com.endava.cats.util.CatsUtil;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.SensitiveDataPolicy;
+import com.jayway.jsonpath.DocumentContext;
+import com.jayway.jsonpath.InvalidPathException;
+import com.jayway.jsonpath.JsonPath;
+import com.jayway.jsonpath.JsonPathException;
 import com.jayway.jsonpath.PathNotFoundException;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -31,6 +36,8 @@ import static com.endava.cats.util.CatsDSLWords.ADDITIONAL_PROPERTIES;
 
 final class RefDataPayloadRewriter {
     private static final Object SUBSTITUTE_FOR_NULL = "SET_TO_NULL";
+    private record RefDataEntry(String target, String field, Object value, boolean allowInsertion) {
+    }
 
     private final PrettyLogger logger = PrettyLoggerFactory.getLogger(RefDataPayloadRewriter.class);
     private final FilesArguments filesArguments;
@@ -56,15 +63,31 @@ final class RefDataPayloadRewriter {
         logger.debug("Payload reference data replacement: path {} has the following reference data: {}",
                 data.getRelativePath(), SensitiveDataPolicy.maskFieldsForDisplay(refDataForCurrentPath, reportingArguments));
 
-        Map<String, Object> effectiveRefData = extractRefDataWithoutAdditionalProperties(refDataForCurrentPath, data);
-        String payload = initialPayload;
-        for (Map.Entry<String, Object> entry : effectiveRefData.entrySet()) {
-            payload = replaceRefDataEntry(data, entry, payload);
-        }
+        String payload = applyRefData(data, initialPayload, refDataForCurrentPath);
         payload = CatsUtil.setAdditionalPropertiesToPayload(refDataForCurrentPath, payload);
         logger.debug("Final payload after reference data replacement: {}",
                 SensitiveDataPolicy.maskPayloadForDisplay(payload, reportingArguments));
         return payload;
+    }
+
+    private String applyRefData(ServiceData data, String payload, Map<String, Object> refData) {
+        Map<String, Object> fields = extractRefDataWithoutAdditionalProperties(refData);
+        Map<String, String> pooled = runtimeResourcePool == null ? Map.of() : runtimeResourcePool.resolvePathParameters(data);
+        // DELETE requests use fresh pooled IDs in place of saved path parameters.
+        fields.putAll(pooled);
+        if (fields.isEmpty()) {
+            return payload;
+        }
+        RefDataMapInserter inserter = new RefDataMapInserter(data);
+        String rewritten = payload;
+        for (Map.Entry<String, Object> field : fields.entrySet()) {
+            String target = resolveTargetKey(rewritten, field.getKey());
+            Object value = resolveRefDataValue(field.getValue(), target, rewritten);
+            RefDataEntry entry = new RefDataEntry(target, FieldCorrelationEvaluator.normalizeFieldPath(target),
+                    value, !pooled.containsKey(field.getKey()));
+            rewritten = applyEntry(data, entry, rewritten, inserter);
+        }
+        return rewritten;
     }
 
     String applyConfiguredFieldCorrelations(ServiceData data, String payload) {
@@ -97,45 +120,77 @@ final class RefDataPayloadRewriter {
                 .ifPresent(envVar -> reportingArguments.registerSensitiveField(fieldPath, envVar, resolvedValue, rawExpression));
     }
 
-    private Map<String, Object> extractRefDataWithoutAdditionalProperties(Map<String, Object> refDataForCurrentPath,
-                                                                          ServiceData data) {
-        Map<String, Object> refData = refDataForCurrentPath.entrySet().stream()
+    private static Map<String, Object> extractRefDataWithoutAdditionalProperties(Map<String, Object> refDataForCurrentPath) {
+        return refDataForCurrentPath.entrySet().stream()
                 .filter(e -> !e.getKey().matches(ADDITIONAL_PROPERTIES))
                 .collect(Collectors.toMap(
                         Map.Entry::getKey,
-                        e -> Objects.requireNonNullElse(e.getValue(), SUBSTITUTE_FOR_NULL)));
-        /*this will override refData for DELETE requests in order to provide valid entities that will get deleted*/
-        if (runtimeResourcePool != null) {
-            refData.putAll(runtimeResourcePool.resolvePathParameters(data));
-        }
-        return refData;
+                        e -> Objects.requireNonNullElse(e.getValue(), SUBSTITUTE_FOR_NULL),
+                        (_, last) -> last,
+                        LinkedHashMap::new));
     }
 
-    private String replaceRefDataEntry(ServiceData data, Map.Entry<String, Object> entry, String payload) {
-        String rawKey = entry.getKey();
-        String targetKey = resolveTargetKey(payload, rawKey);
-        Object refDataValue = resolveRefDataValue(entry.getValue(), targetKey, payload);
+    private String applyEntry(ServiceData data, RefDataEntry entry, String payload, RefDataMapInserter inserter) {
+        boolean fuzzedTarget = isFuzzedTarget(data, entry.target(), entry.field());
+        // Direct matches retain the strategy's value merge. Related selectors must leave the mutation intact.
+        if (!fuzzedTarget && inserter.protectsExistingValue(entry.field())) {
+            logger.debug("Skipping refData key {} because a related field is deliberately mutated", entry.target());
+            return payload;
+        }
+        if (ServiceCaller.CATS_REMOVE_FIELD.equalsIgnoreCase(String.valueOf(entry.value()))) {
+            return fuzzedTarget ? payload : inserter.omit(payload, entry.target(), entry.field());
+        }
+        if (RefDataMapInserter.selectsRootArrayEntry(entry.field(), payload)) {
+            return fuzzedTarget ? payload : rewriteRootArray(entry, payload, inserter);
+        }
+        return replaceExisting(entry, payload, fuzzedTarget, inserter);
+    }
+
+    private String rewriteRootArray(RefDataEntry entry, String payload, RefDataMapInserter inserter) {
+        // The general replacement strategy prefixes root arrays with [*]. This path already selects its items.
+        String result = payload;
         try {
-            String fuzzedFieldKey = FieldCorrelationEvaluator.normalizeFieldPath(targetKey);
-            if (isAncestorOfFuzzedField(data, fuzzedFieldKey) || isDescendantOfFuzzedField(data, fuzzedFieldKey)) {
-                logger.debug("Skipping refData key {} because a related field is deliberately mutated", targetKey);
-                return payload;
-            }
-            boolean fuzzedTarget = isFuzzedTarget(data, targetKey, fuzzedFieldKey);
-            if (ServiceCaller.CATS_REMOVE_FIELD.equalsIgnoreCase(String.valueOf(refDataValue))) {
-                return fuzzedTarget ? payload : JsonUtils.deleteNode(payload, targetKey);
-            }
-            logger.debug("Replacing field {} with value {}", targetKey,
-                    SensitiveDataPolicy.maskFieldValueForDisplay(targetKey, refDataValue, reportingArguments));
-            FuzzingStrategy fuzzingStrategy = FuzzingStrategy.replace().withData(refDataValue);
-            return FuzzingStrategy.replaceField(payload, targetKey, fuzzingStrategy, fuzzedTarget).json();
+            DocumentContext document = JsonPath.parse(payload);
+            CatsUtil.replaceOldValueWithNewOne(RefDataPath.escapeWhitespaceKeys(entry.target()), document, entry.value());
+            result = document.jsonString();
         } catch (PathNotFoundException _) {
-            logger.debug("Ref data key {} was not found within the payload!", targetKey);
+            // Missing map entries still have to pass the schema and omission checks below.
+        } catch (InvalidPathException _) {
+            return payload;
+        }
+        return entry.allowInsertion() ? insertMissing(entry, result, inserter) : result;
+    }
+
+    private String replaceExisting(RefDataEntry entry, String payload, boolean fuzzedTarget, RefDataMapInserter inserter) {
+        try {
+            logger.debug("Replacing field {} with value {}", entry.target(),
+                    SensitiveDataPolicy.maskFieldValueForDisplay(entry.target(), entry.value(), reportingArguments));
+            FuzzingStrategy strategy = FuzzingStrategy.replace().withData(entry.value());
+            String selector = RefDataPath.escapeWhitespaceKeys(entry.target());
+            String replaced = FuzzingStrategy.replaceField(payload, selector, strategy, fuzzedTarget).json();
+            return entry.allowInsertion() && entry.field().contains("[*]") ? insertMissing(entry, replaced, inserter) : replaced;
+        } catch (PathNotFoundException _) {
+            logger.debug("Ref data key {} was not found within the payload!", entry.target());
+            return entry.allowInsertion() ? insertMissing(entry, payload, inserter) : payload;
+        } catch (InvalidPathException _) {
+            logger.debug("Ref data key {} is not a valid selector", entry.target());
+            return payload;
+        }
+    }
+
+    private String insertMissing(RefDataEntry entry, String payload, RefDataMapInserter inserter) {
+        try {
+            return inserter.insert(payload, entry.field(), entry.value());
+        } catch (JsonPathException _) {
+            logger.debug("Ref data key {} could not be added to the payload", entry.field());
             return payload;
         }
     }
 
     private static String resolveTargetKey(String payload, String rawKey) {
+        if (rawKey != null && RefDataPath.startsWithArraySelector(rawKey) && JsonUtils.isJsonArray(payload)) {
+            return "$" + rawKey;
+        }
         return (!JsonUtils.isFieldInJson(payload, rawKey) && rawKey != null && rawKey.contains("."))
                 ? FieldCorrelationEvaluator.normalizeFieldPath(rawKey)
                 : rawKey;
@@ -176,29 +231,5 @@ final class RefDataPayloadRewriter {
         return data.isFuzzedField(fieldKey, RequestTarget.Location.BODY)
                 || data.isFuzzedField(fieldKey, RequestTarget.Location.PATH)
                 || data.isFuzzedField(fieldKey, RequestTarget.Location.QUERY);
-    }
-
-    private static boolean isAncestorOfFuzzedField(ServiceData data, String normalizedKey) {
-        if (StringUtils.isBlank(normalizedKey)) {
-            return false;
-        }
-        String prefix = normalizedKey + "#";
-        return data.getAllMutationTargets().stream()
-                .filter(target -> target.location() == RequestTarget.Location.BODY
-                        || target.location() == RequestTarget.Location.QUERY)
-                .map(target -> FieldCorrelationEvaluator.normalizeFieldPath(target.name()))
-                .anyMatch(targetPath -> targetPath.regionMatches(true, 0, prefix, 0, prefix.length()));
-    }
-
-    private static boolean isDescendantOfFuzzedField(ServiceData data, String normalizedKey) {
-        if (StringUtils.isBlank(normalizedKey)) {
-            return false;
-        }
-        return data.getAllMutationTargets().stream()
-                .filter(target -> target.location() == RequestTarget.Location.BODY
-                        || target.location() == RequestTarget.Location.QUERY)
-                .map(target -> FieldCorrelationEvaluator.normalizeFieldPath(target.name()))
-                .filter(StringUtils::isNotBlank)
-                .anyMatch(targetPath -> normalizedKey.regionMatches(true, 0, targetPath + "#", 0, targetPath.length() + 1));
     }
 }

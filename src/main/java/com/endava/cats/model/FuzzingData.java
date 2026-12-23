@@ -47,6 +47,8 @@ public class FuzzingData {
     private final String payload;
     private final Set<String> responseCodes;
     private final Schema reqSchema;
+    /** Schema of the selected request media type, including the container for a root array. */
+    private final Schema<?> requestBodySchema;
     private final PathItem pathItem;
     private final Map<String, Schema> schemaMap;
     private final Map<String, List<String>> responses;

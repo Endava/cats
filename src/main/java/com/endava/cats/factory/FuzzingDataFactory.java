@@ -444,6 +444,7 @@ public class FuzzingDataFactory {
                                         path, method, generatedPayload.payload(), generatedPayload.requiredFields(), correlationRules))
                                 .responseCodes(operation.getResponses().keySet())
                                 .reqSchema(requestSchema)
+                                .requestBodySchema(mediaType.getSchema())
                                 .pathItem(item).responseContentTypes(responsesContentTypes)
                                 .requestContentTypes(requestContentTypes)
                                 .selectedRequestContentType(selectedMediaType.contentType())

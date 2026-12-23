@@ -98,6 +98,7 @@ public class ServiceData {
     @Builder.Default
     private final Set<String> discriminatorFields = Set.of();
     private final Schema<?> reqSchema;
+    private final Schema<?> requestBodySchema;
     @Builder.Default
     private final Map<String, Schema> schemaMap = Map.of();
     @Builder.Default
@@ -158,6 +159,7 @@ public class ServiceData {
                 .enumValuesByField(extractEnumValuesByField(data))
                 .discriminatorFields(extractDiscriminatorFields(data))
                 .reqSchema(data.getReqSchema())
+                .requestBodySchema(data.getRequestBodySchema())
                 .schemaMap(data.getSchemaMap() == null ? Map.of() : data.getSchemaMap())
                 .requestPropertyTypes(data.getRequestPropertyTypes() == null ? Map.of() : data.getRequestPropertyTypes())
                 .parameterPropertyTypes(data.getParameterPropertyTypes() == null ? Map.of() : data.getParameterPropertyTypes())
@@ -207,7 +209,7 @@ public class ServiceData {
         return allowed;
     }
 
-    private static Schema<?> resolveLeafSchema(Schema<?> rawSchema, Map<String, Schema> schemas) {
+    static Schema<?> resolveLeafSchema(Schema<?> rawSchema, Map<String, Schema> schemas) {
         Schema<?> resolved = CatsModelUtils.resolveSchema(rawSchema, schemas);
         if (resolved != null && CatsModelUtils.isArraySchema(resolved) && resolved.getItems() != null) {
             return CatsModelUtils.resolveSchema(resolved.getItems(), schemas);
@@ -215,7 +217,7 @@ public class ServiceData {
         return resolved;
     }
 
-    private Schema<?> lookupFieldSchema(String fieldPath, RequestTarget.Location location) {
+    Schema<?> lookupFieldSchema(String fieldPath, RequestTarget.Location location) {
         if (fieldPath == null) {
             return null;
         }

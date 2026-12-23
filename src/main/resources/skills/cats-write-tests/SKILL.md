@@ -355,7 +355,7 @@ Both `refData.yml` and `headers.yml` support:
 - **`all`** — applied to all paths
 - **Exact contract path templates (`"/customers/{customerId}/orders"`) and wildcard prefixes (`"/orders*"`)**
 - **HTTP method scoping (`"POST /orders"`, `"PUT /orders*"`)** — applied only to the specified HTTP method. Precedence: exact method+path > exact path > method+wildcard > wildcard > `all`.
-- **Nested fields**: standard dot notation (`shippingAddress.country`), normalized identically across all fuzzers and runtime resource reuse
+- **Nested fields and new map entries** use dot notation, such as `-R authParams.key1=value1`. Insertion applies the map's key constraints and coerces values using the applicable schema types, including local component and root `$defs` references. Use an index or `[*]` to add keys to existing array items, such as `-R 'items[*].labels.region=EU'`. Supply the whole value in YAML when a missing parent needs multiple properties, an array needs creating, or the schema depends on a separate `$id` scope, an unresolved reference, a tuple wildcard, a conditional rule, or an ambiguous union.
 - **Dynamic expressions (`#(...)`, `$$ENV_VAR`)** and **`omit: [...]`** to remove fields from payloads and skip fuzzing them
 
 **refData notes:**

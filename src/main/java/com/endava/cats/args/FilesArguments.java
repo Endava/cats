@@ -473,7 +473,7 @@ public class FilesArguments {
         if (filesArguments == null) {
             return Map.of();
         }
-        Map<String, Object> merged = new HashMap<>();
+        Map<String, Object> merged = new LinkedHashMap<>();
         Optional.ofNullable(filesArguments.getRefData(path, method)).orElse(Map.of())
                 .forEach((k, v) -> merged.putIfAbsent(normalizeRefDataKey(k), v));
         Optional.ofNullable(filesArguments.getRefData(path)).orElse(Map.of())
@@ -678,9 +678,9 @@ public class FilesArguments {
 
     Map<String, Object> mergePathAndAll(Map<String, Map<String, Object>> collection, String path, HttpMethod method, boolean normalizeFieldPaths) {
         if (collection == null || collection.isEmpty()) {
-            return new HashMap<>();
+            return new LinkedHashMap<>();
         }
-        Map<String, Object> result = new HashMap<>();
+        Map<String, Object> result = new LinkedHashMap<>();
         if (path != null) {
             if (method != null) {
                 putMatchingEntries(collection, key -> isExactMethodPathMatch(key, path, method), result, normalizeFieldPaths);
