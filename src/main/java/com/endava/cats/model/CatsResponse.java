@@ -1,5 +1,6 @@
 package com.endava.cats.model;
 
+import com.endava.cats.http.ResponseCodeFamily;
 import com.endava.cats.model.ann.Exclude;
 import com.endava.cats.util.KeyValuePair;
 import com.endava.cats.util.WordUtils;
@@ -17,6 +18,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.Optional;
 
 /**
@@ -28,6 +30,10 @@ public class CatsResponse {
     private static final String UNKNOWN_MEDIA_TYPE = "unknown/unknown";
     private static final int INVALID_ERROR_CODE = 999;
     private final int responseCode;
+    private final Integer wireResponseCode;
+    private final String statusMappedFrom;
+    // Retain table provenance without recording the application's value vocabulary in reports.
+    private final Boolean statusMappingUsesTable;
     private final String httpMethod;
     private final long responseTimeInMs;
     private final long numberOfWordsInResponse;
@@ -205,6 +211,132 @@ public class CatsResponse {
      */
     public String responseCodeAsResponseRange() {
         return responseCodeAsString().charAt(0) + "XX";
+    }
+
+    /**
+     * Returns the raw wire HTTP status code received over the network before any response-body status remapping.
+     *
+     * @return the wire HTTP status code (same as {@link #getResponseCode()} when not remapped)
+     */
+    public int effectiveWireResponseCode() {
+        return wireResponseCode != null ? wireResponseCode : responseCode;
+    }
+
+    /**
+     * Returns the wire HTTP status code as a string.
+     *
+     * @return wire HTTP status code as string
+     */
+    public String wireResponseCodeAsString() {
+        return String.valueOf(effectiveWireResponseCode());
+    }
+
+    /**
+     * Returns the wire HTTP status code family range (e.g. {@code "2XX"}).
+     *
+     * @return wire status range
+     */
+    public String wireResponseCodeAsResponseRange() {
+        return wireResponseCodeAsString().charAt(0) + "XX";
+    }
+
+    /**
+     * Indicates whether the effective status code was remapped from a response body field.
+     *
+     * @return {@code true} when {@link #wireResponseCode} differs from {@link #responseCode}
+     */
+    public boolean isStatusRemapped() {
+        return wireResponseCode != null && wireResponseCode != responseCode;
+    }
+
+    /**
+     * Human-readable HTTP status display for reports and TUI (e.g. {@code "400 (wire: 200 via result.providerCode)"}
+     * when remapped, or {@code "200"} otherwise).
+     *
+     * @return formatted status label
+     */
+    public String getResponseCodeDisplay() {
+        if (!isStatusRemapped()) {
+            return String.valueOf(responseCode);
+        }
+        if (statusMappedFrom != null && !statusMappedFrom.isBlank()) {
+            return "%d (wire: %d via %s)".formatted(responseCode, wireResponseCode, statusMappedFrom);
+        }
+        return "%d (wire: %d)".formatted(responseCode, wireResponseCode);
+    }
+
+    /**
+     * Finds the contract entry for the effective status, falling back to the wire status for envelopes.
+     *
+     * @param response observed response
+     * @param codes documented response keys
+     * @return the exact or range key as written in the contract
+     */
+    public static Optional<String> contractKey(CatsResponse response, Set<String> codes) {
+        return effectiveContractKey(response, codes).or(() -> response.isStatusRemapped()
+                ? matchingKey(codes, response.wireResponseCodeAsString(), response.wireResponseCodeAsResponseRange())
+                : Optional.empty());
+    }
+
+    /**
+     * @param response observed response
+     * @param codes documented response keys
+     * @return the effective status key without falling back to the wire status
+     */
+    public static Optional<String> effectiveContractKey(CatsResponse response, Set<String> codes) {
+        return matchingKey(codes, response.responseCodeAsString(), response.responseCodeAsResponseRange());
+    }
+
+    private static Optional<String> matchingKey(Set<String> codes, String code, String range) {
+        if (codes.contains(code)) {
+            return Optional.of(code);
+        }
+        return codes.stream().filter(key -> key.equalsIgnoreCase(range)).findFirst();
+    }
+
+    /**
+     * Null- and mock-safe helper returning the wire HTTP status code of {@code response}.
+     *
+     * @param response the HTTP response
+     * @return the original wire HTTP status code when remapped, otherwise {@link #getResponseCode()}
+     */
+    public static int wireCode(CatsResponse response) {
+        if (response == null) {
+            return 0;
+        }
+        return response.isStatusRemapped() ? response.effectiveWireResponseCode() : response.getResponseCode();
+    }
+
+    /**
+     * Status used for learning resources and replaying producers. A successful transport
+     * can carry an application failure in its envelope. A failed transport supplies no new resource.
+     *
+     * @param response the HTTP response
+     * @return the effective status for a successful wire response, or the wire status otherwise
+     */
+    public static int resourceReuseCode(CatsResponse response) {
+        int wireStatus = wireCode(response);
+        return ResponseCodeFamily.is2xxCode(wireStatus) ? response.getResponseCode() : wireStatus;
+    }
+
+    /**
+     * Null- and mock-safe helper returning the human-readable status display for {@code response}.
+     *
+     * @param response the HTTP response
+     * @return the remapped display label when remapped, otherwise {@link #responseCodeAsString()}
+     */
+    public static String displayCode(CatsResponse response) {
+        if (response == null) {
+            return "";
+        }
+        if (response.isStatusRemapped()) {
+            String display = response.getResponseCodeDisplay();
+            if (display != null && !display.isBlank()) {
+                return display;
+            }
+        }
+        String asString = response.responseCodeAsString();
+        return asString != null ? asString : String.valueOf(response.getResponseCode());
     }
 
     /**

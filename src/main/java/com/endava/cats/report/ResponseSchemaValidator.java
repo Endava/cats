@@ -50,11 +50,14 @@ final class ResponseSchemaValidator {
     }
 
     ValidationResult validate(CatsResponse response, FuzzingData data) {
+        return validate(response, data, response.responseCodeAsString(), response.responseCodeAsResponseRange());
+    }
+
+    ValidationResult validate(CatsResponse response, FuzzingData data, String statusCode, String statusRange) {
         if (data == null || data.getOpenApi() == null) {
             return ValidationResult.notPerformed();
         }
-        Optional<Schema<?>> responseSchema = data.getResponseSchema(response.responseCodeAsString(),
-                response.responseCodeAsResponseRange(), response.getResponseContentType());
+        Optional<Schema<?>> responseSchema = data.getResponseSchema(statusCode, statusRange, response.getResponseContentType());
         if (responseSchema.isEmpty()) {
             return ValidationResult.notPerformed();
         }

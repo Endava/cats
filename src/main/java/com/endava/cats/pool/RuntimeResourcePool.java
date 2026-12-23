@@ -319,6 +319,7 @@ public class RuntimeResourcePool {
 
     public synchronized void observe(ServiceData data, CatsRequest request, CatsResponse response,
                                      ResolvedRequest resolvedRequest) {
+        response = responseForResourceReuse(response);
         volatileFieldRegistry.observeExchange(data, request, response);
         if (!processingArguments.isReuseSuccessfulResources()) {
             return;
@@ -359,6 +360,11 @@ public class RuntimeResourcePool {
             return;
         }
         observeResponseObjects(data, request.getUrl(), effectiveRequestPayload, response, resolvedRequest, pathValues, requestObjects);
+    }
+
+    private static CatsResponse responseForResourceReuse(CatsResponse response) {
+        int status = CatsResponse.resourceReuseCode(response);
+        return status == response.getResponseCode() ? response : response.toBuilder().responseCode(status).build();
     }
 
     private List<TargetField> diagnosticTargets(ServiceData data) {
@@ -1189,9 +1195,15 @@ public class RuntimeResourcePool {
 
     /**
      * Small in-memory evidence snapshot for second-phase checks. Request headers are never copied into this record.
+     * The effective status describes the outcome, and the wire status preserves the HTTP semantics.
      */
     public record SuccessfulExchange(String path, HttpMethod method, String url, String requestBody,
-                                     int status, String responseBody, String location, String etag) {
+                                     int status, int wireStatus, String responseBody, String location, String etag) {
+        public SuccessfulExchange(String path, HttpMethod method, String url, String requestBody,
+                                  int status, String responseBody, String location, String etag) {
+            this(path, method, url, requestBody, status, status, responseBody, location, etag);
+        }
+
         @Override
         public String toString() {
             return "SuccessfulExchange[method=%s, path=%s, status=%d]".formatted(method, path, status);

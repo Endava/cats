@@ -186,6 +186,11 @@ public class ProcessingArguments {
             description = "The casing convention used for discriminator values when no explicit enum or mapping is defined. Supported values: @|bold PascalCase|@, @|bold camelCase|@, @|bold UPPER_SNAKE_CASE|@, @|bold lower_snake_case|@, @|bold kebab-case|@, @|bold UPPERCASE|@, @|bold lowercase|@. Default: @|bold,underline ${DEFAULT-VALUE}|@")
     private String discriminatorCasing = "UPPER_SNAKE_CASE";
 
+    @Setter
+    @CommandLine.Option(names = {"--responseStatusField"},
+            description = "Dot-separated JSON response field (e.g. @|bold result.providerCode|@) containing the effective HTTP status code (100-599) when an API wraps errors inside HTTP 200 envelopes. For non-HTTP vendor codes or custom wire statuses, configure @|bold responseStatusMapping:|@ in @|bold cats.yml|@.")
+    private String responseStatusField;
+
     /**
      * Rejects a negative preseed request budget before fuzzing begins.
      *

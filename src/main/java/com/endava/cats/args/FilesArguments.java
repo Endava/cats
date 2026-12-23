@@ -2,6 +2,7 @@ package com.endava.cats.args;
 
 import com.endava.cats.command.model.ConfigOptions;
 import com.endava.cats.config.CatsProjectConfig;
+import com.endava.cats.config.ResponseStatusMappingConfig;
 import com.endava.cats.dsl.LegacyExpressions;
 import com.endava.cats.exception.CatsException;
 import com.endava.cats.fuzzer.special.FieldCorrelationEvaluator;
@@ -638,6 +639,17 @@ public class FilesArguments {
             log.debug("Unable to parse correlations file {}", file, e);
             return List.of();
         }
+    }
+
+    /**
+     * Returns the configured {@code responseStatusMapping:} section from {@code cats.yml}, or
+     * {@link ResponseStatusMappingConfig#EMPTY} when not configured.
+     *
+     * @return immutable response status mapping configuration
+     */
+    public ResponseStatusMappingConfig getResponseStatusMapping() {
+        CatsProjectConfig projectConfig = getProjectConfig();
+        return projectConfig != null ? projectConfig.responseStatusMapping() : ResponseStatusMappingConfig.EMPTY;
     }
 
     private CatsProjectConfig getProjectConfig() {

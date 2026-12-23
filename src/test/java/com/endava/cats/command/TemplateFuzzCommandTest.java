@@ -4,6 +4,7 @@ import com.endava.cats.args.AuthArguments;
 import com.endava.cats.args.FilesArguments;
 import com.endava.cats.args.IgnoreArguments;
 import com.endava.cats.args.MatchArguments;
+import com.endava.cats.args.ProcessingArguments;
 import com.endava.cats.args.QualityGateArguments;
 import com.endava.cats.args.ReportingArguments;
 import com.endava.cats.args.StopArguments;
@@ -455,5 +456,32 @@ class TemplateFuzzCommandTest {
         var json = JsonParser.parseString(output.getValue()).getAsJsonObject();
         Assertions.assertThat(json.get("exitCode").getAsInt()).isEqualTo(CatsExitCode.RUNTIME_ERROR);
         Assertions.assertThat(json.get("status").getAsString()).isEqualTo("FAILED");
+    }
+
+    @Test
+    void shouldAcceptResponseStatusFieldOptionForwardToProcessingArgumentsAndRestoreAfterRun() {
+        ProcessingArguments processingArguments = new ProcessingArguments();
+        processingArguments.setResponseStatusField("original.code");
+        ReflectionTestUtils.setField(templateFuzzCommand, "processingArguments", processingArguments);
+
+        new CommandLine(templateFuzzCommand).parseArgs(
+                "--data", "{\"field\":\"value\"}",
+                "--responseStatusField=result.providerCode",
+                "http://localhost/items");
+
+        String[] observedDuringFuzz = new String[1];
+        Mockito.doAnswer(_ -> {
+            observedDuringFuzz[0] = processingArguments.getResponseStatusField();
+            return null;
+        }).when(templateFuzzer).fuzz(Mockito.any());
+
+        try {
+            templateFuzzCommand.run();
+        } finally {
+            templateFuzzCommand.responseStatusField = null;
+        }
+
+        Assertions.assertThat(observedDuringFuzz[0]).isEqualTo("result.providerCode");
+        Assertions.assertThat(processingArguments.getResponseStatusField()).isEqualTo("original.code");
     }
 }

@@ -1,6 +1,8 @@
 package com.endava.cats.report;
 
 import com.endava.cats.command.model.ComparisonResult;
+import com.endava.cats.config.ResponseStatusMappingConfig;
+import com.endava.cats.io.ResponseStatusMapper;
 import com.endava.cats.model.CatsRequest;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.CatsTestCase;
@@ -35,7 +37,9 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -888,6 +892,43 @@ class MessageGroupingTest {
         assertThat(fixed.fixedOccurrences()).hasSize(reason == null ? 1 : 0);
         assertThat(Stream.concat(added.notComparable().stream(), fixed.notComparable().stream())).map(OccurrenceDelta::reason)
                 .containsOnly(reason == null ? new NotComparableReason[0] : new NotComparableReason[]{reason});
+    }
+
+    @ParameterizedTest
+    @CsvSource({"401,200", "404,200", "429,200", "503,200", "200,401", "200,404", "200,429", "200,503"})
+    void shouldNotConfirmAFixOrRegressionFromBlockedMappedEvidence(int wire, int effective) {
+        var crash = report(List.of(exchange(500, "/pets/7", "{}", "Ledger write failed")));
+        var blocked = report(List.of(mappedExchange(wire, effective)));
+
+        ComparisonResult fixed = compare(crash, blocked);
+        ComparisonResult added = compare(blocked, crash);
+
+        assertThat(fixed.fixedOccurrences()).isEmpty();
+        assertThat(added.newOccurrences()).isEmpty();
+        assertThat(Stream.concat(fixed.notComparable().stream(), added.notComparable().stream()))
+                .extracting(OccurrenceDelta::reason).containsExactly(NotComparableReason.PRECONDITION_NOT_MET,
+                        NotComparableReason.PRECONDITION_NOT_MET);
+    }
+
+    private static CatsTestCase mappedExchange(int wire, int effective) {
+        var test = exchange(200, "/pets/7", "{}", "");
+        var mapping = new ResponseStatusMappingConfig("code", Set.of(wire), Map.of());
+        var response = CatsResponse.builder().responseCode(wire).body("{\"code\":%d}".formatted(effective)).build();
+        test.setResponse(ResponseStatusMapper.resolve(response, mapping));
+        test.recordExpectedResponse(new ExpectedResponse(List.of("200")));
+        return test;
+    }
+
+    @Test
+    void shouldTreatAMappedAuthBlockedSeedAsEvidenceThatTheOperationWasBlocked() {
+        var seed = mappedExchange(403, 200);
+        seed.setFuzzer("HappyPath");
+        seed.setScenario("Happy path");
+        var blocked = report(List.of(seed, mappedExchange(403, 200)));
+        var crash = report(List.of(exchange(500, "/pets/7", "{}", "Ledger write failed")));
+
+        assertThat(compare(crash, blocked).notComparable()).singleElement()
+                .satisfies(item -> assertThat(item.reason()).isEqualTo(NotComparableReason.PRECONDITION_NOT_MET));
     }
 
     @Test

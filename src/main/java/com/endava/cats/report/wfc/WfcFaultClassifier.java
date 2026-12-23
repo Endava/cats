@@ -42,6 +42,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * Classifies CATS test case outcomes into standardized Web Fuzzing Commons ({@link DefinedFaultCategory})
@@ -116,7 +117,7 @@ public final class WfcFaultClassifier {
         if (summary == null) {
             return false;
         }
-        int code = summary.getHttpResponseCode();
+        int code = summary.effectiveWireHttpResponseCode();
         if (code == ResponseCodeFamily.STATUS_UNAUTHORIZED
                 || code == ResponseCodeFamily.STATUS_METHOD_NOT_ALLOWED
                 || code == ResponseCodeFamily.STATUS_PAYLOAD_TOO_LARGE
@@ -163,20 +164,20 @@ public final class WfcFaultClassifier {
             return Set.of();
         }
         Set<FaultCategoryId> faults = new LinkedHashSet<>();
-        int code = summary.getHttpResponseCode();
+        int wireCode = summary.effectiveWireHttpResponseCode();
         String method = optionalUpper(summary.getHttpMethod());
         OperationAuthContract effectiveContract = authContract != null ? authContract : OperationAuthContract.UNKNOWN;
         PathAllowContract effectiveAllowContract = allowContract != null ? allowContract : PathAllowContract.UNKNOWN;
 
-        classifyPassiveProtocolFaults(summary, fullTestCase, code, method, faults);
-        classifyAuthSchemaFaults(code, effectiveContract, faults);
+        classifyPassiveProtocolFaults(summary, fullTestCase, wireCode, method, faults);
+        classifyAuthSchemaFaults(wireCode, effectiveContract, faults);
         if ((summary.getError() || summary.getWarning())
                 && !isNonFaultTransportReason(summary.getResultReason())) {
-            findingFaults(FindingEvidence.from(summary)).stream()
+            findingFaults(FindingEvidence.from(summary), wireCode).stream()
                     .map(fault -> contextualFault(fault, summary))
                     .forEach(faults::add);
         }
-        classifyPassiveAllowHeaderContractFault(fullTestCase, code, method, effectiveAllowContract, faults);
+        classifyPassiveAllowHeaderContractFault(fullTestCase, wireCode, method, effectiveAllowContract, faults);
 
         if (faults.isEmpty() && summary.getError() && !summary.is9xxResponse()
                 && !isNonFaultTransportReason(summary.getResultReason())) {
@@ -192,12 +193,14 @@ public final class WfcFaultClassifier {
 
     /** Returns the shared finding categories, without report-specific contexts or passive protocol checks. */
     public static Set<FaultCategory> categoriesOf(FindingEvidence evidence) {
-        return findingFaults(evidence).stream().map(FindingFault::category).collect(java.util.stream.Collectors.toUnmodifiableSet());
+        return findingFaults(evidence, evidence.responseCode()).stream()
+                .map(FindingFault::category)
+                .collect(Collectors.toUnmodifiableSet());
     }
 
-    private static Set<FindingFault> findingFaults(FindingEvidence evidence) {
+    private static Set<FindingFault> findingFaults(FindingEvidence evidence, int wireStatusCode) {
         Set<FindingFault> faults = new LinkedHashSet<>();
-        classifyStatusCodeFaults(evidence.responseCode(), faults);
+        classifyStatusCodeFaults(wireStatusCode, faults);
         classifySecondPhaseFuzzers(evidence, evidence.responseCode(), faults);
         SecurityFindingClassifier.fromFuzzer(evidence).map(type -> fuzzerSecurityFault(evidence, type)).ifPresent(faults::add);
         if (evidence.confidence() != FindingConfidence.TENTATIVE) {

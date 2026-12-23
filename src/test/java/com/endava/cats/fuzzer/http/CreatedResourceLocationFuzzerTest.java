@@ -1,14 +1,19 @@
 package com.endava.cats.fuzzer.http;
 
 import com.endava.cats.args.ApiArguments;
+import com.endava.cats.args.FilesArguments;
 import com.endava.cats.args.FilterArguments;
+import com.endava.cats.args.ProcessingArguments;
 import com.endava.cats.fuzzer.executor.SimpleExecutor;
 import com.endava.cats.fuzzer.executor.SimpleExecutorContext;
 import com.endava.cats.http.HttpMethod;
+import com.endava.cats.io.ServiceData;
+import com.endava.cats.model.CatsRequest;
 import com.endava.cats.pool.RuntimeResourcePool;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.report.TestCaseListener;
+import com.endava.cats.util.KeyValuePair;
 import io.quarkus.test.junit.QuarkusTest;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.Operation;
@@ -17,16 +22,21 @@ import io.swagger.v3.oas.models.Paths;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
 import java.util.List;
+import java.util.Optional;
 
 @QuarkusTest
 class CreatedResourceLocationFuzzerTest {
     private SimpleExecutor executor;
     private RuntimeResourcePool pool;
     private TestCaseListener listener;
+    private ApiArguments args;
+    private FilterArguments filters;
     private CreatedResourceLocationFuzzer fuzzer;
     private FuzzingData data;
 
@@ -35,9 +45,9 @@ class CreatedResourceLocationFuzzerTest {
         executor = Mockito.mock(SimpleExecutor.class);
         pool = Mockito.mock(RuntimeResourcePool.class);
         listener = Mockito.mock(TestCaseListener.class);
-        ApiArguments args = new ApiArguments();
+        args = new ApiArguments();
         args.setServer("https://api.example.com/v1");
-        FilterArguments filters = Mockito.mock(FilterArguments.class);
+        filters = Mockito.mock(FilterArguments.class);
         Mockito.when(filters.isHttpMethodSupplied(HttpMethod.GET)).thenReturn(true);
         fuzzer = new CreatedResourceLocationFuzzer(executor, pool, args, filters, listener);
         OpenAPI spec = new OpenAPI().paths(new Paths()
@@ -46,6 +56,39 @@ class CreatedResourceLocationFuzzerTest {
         Mockito.when(filters.getPathsToRun(spec)).thenReturn(List.of("/users", "/users/{id}"));
         data = FuzzingData.builder().method(HttpMethod.POST).path("/users")
                 .contractPath("/users").openApi(spec).payload("{}").build();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"201, 200, true", "200, 201, false", "201, 201, true", "201, 403, false", "403, 201, false"})
+    void followsLocationOnlyForSuccessfulWire201(int wireStatus, int effectiveStatus, boolean follows) {
+        RuntimeResourcePool realPool = new RuntimeResourcePool(new ProcessingArguments(), new FilesArguments());
+        ServiceData post = ServiceData.builder().relativePath("/users").httpMethod(HttpMethod.POST).build();
+        realPool.observe(post, CatsRequest.builder().httpMethod("POST").url("https://api.example.com/v1/users").payload("{}").build(),
+                CatsResponse.builder().wireResponseCode(wireStatus).responseCode(effectiveStatus).body("{}")
+                        .headers(List.of(new KeyValuePair<>("Location", "/v1/users/new"))).build());
+
+        new CreatedResourceLocationFuzzer(executor, realPool, args, filters, listener).fuzz(data);
+        Assertions.assertThat(ObservedHttpTarget.ownedPaths(realPool, args, "/users/{id}"))
+                .containsExactlyElementsOf(follows ? List.of("/users/new") : List.of());
+        if (follows) {
+            ArgumentCaptor<SimpleExecutorContext> captor = ArgumentCaptor.forClass(SimpleExecutorContext.class);
+            Mockito.verify(executor).execute(captor.capture());
+            Assertions.assertThat(captor.getValue().getPath()).isEqualTo("/users/new");
+        } else {
+            Mockito.verifyNoInteractions(executor);
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"201, 200, true", "200, 201, false", "201, 201, true"})
+    void treatsPutAsCreatingTheResourceOnlyForWire201(int wireStatus, int effectiveStatus, boolean created) {
+        RuntimeResourcePool realPool = new RuntimeResourcePool(new ProcessingArguments(), new FilesArguments());
+        realPool.observe(ServiceData.builder().relativePath("/users/{id}").httpMethod(HttpMethod.PUT).build(),
+                CatsRequest.builder().httpMethod("PUT").url("https://api.example.com/v1/users/new").payload("{}").build(),
+                CatsResponse.builder().wireResponseCode(wireStatus).responseCode(effectiveStatus).body("{}").build());
+
+        Assertions.assertThat(ObservedHttpTarget.latestPutTarget(realPool, args, "/users/{id}")
+                .map(ObservedHttpTarget.OwnedWrite::path)).isEqualTo(created ? Optional.of("/users/new") : Optional.empty());
     }
 
     @Test

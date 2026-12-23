@@ -1,5 +1,7 @@
 package com.endava.cats.command;
 
+import com.endava.cats.command.model.ConfigOptions;
+import com.endava.cats.config.CatsProjectConfigLoader;
 import com.endava.cats.args.ApiArguments;
 import com.endava.cats.args.AuthArguments;
 import com.endava.cats.exception.CatsException;
@@ -38,6 +40,7 @@ import picocli.CommandLine;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collections;
@@ -1040,6 +1043,477 @@ class ReplayCommandTest {
         Assertions.assertThat(sent.getLast().toCurlCommand())
                 .contains("https://staging.example.com/v2/decoy/../admin")
                 .doesNotContain("/v1/");
+    }
+
+    @Test
+    void shouldCompareMappedStatusLikeForLikeInReplayErrorsStatsAndSupportCliOption(@TempDir Path reportDir) throws Exception {
+        new CommandLine(replayCommand).parseArgs("--responseStatusField=result.providerCode", "--errors", "-r", reportDir.toString());
+        Assertions.assertThat(replayCommand.responseStatusField).isEqualTo("result.providerCode");
+        replayCommand.responseStatusField = null;
+
+        Files.writeString(reportDir.resolve("cats-summary-report.json"), """
+                {"testCases": [
+                  {"id": "Test 1", "result": "error"},
+                  {"id": "Test 2", "result": "error"}
+                ]}
+                """);
+        for (int i = 1; i <= 2; i++) {
+            Files.writeString(reportDir.resolve("Test" + i + ".json"), """
+                    {
+                      "testId": "Test %d",
+                      "result": "error",
+                      "request": {"httpMethod": "POST", "url": "http://localhost:8080/orders", "headers": [], "payload": "{}"},
+                      "response": {
+                        "responseCode": 500,
+                        "wireResponseCode": 200,
+                        "statusMappedFrom": "result.providerCode",
+                        "body": "{\\"result\\":{\\"providerCode\\":500}}"
+                      }
+                    }
+                    """.formatted(i));
+        }
+
+        Mockito.when(replayCommand.authArguments.getDynamicVariablesContext()).thenReturn(Map.of());
+        String stillBrokenBody = "{\"result\":{\"providerCode\":500}}";
+        Mockito.when(serviceCaller.callService(Mockito.any(), Mockito.anySet()))
+                .thenReturn(CatsResponse.builder().responseCode(200).body(stillBrokenBody)
+                        .jsonBody(JsonParser.parseString(stillBrokenBody)).build());
+
+        ReplayCommand.ReplayStats unchangedStats = new ReplayCommand.ReplayStats();
+        List<String> files = ReflectionTestUtils.invokeMethod(replayCommand, "parseTestCases", unchangedStats);
+        ReflectionTestUtils.invokeMethod(replayCommand, "executeReplayTests", files, unchangedStats);
+
+        Assertions.assertThat(unchangedStats.initialErrors).isEqualTo(2);
+        Assertions.assertThat(unchangedStats.unchanged).isEqualTo(2);
+        Assertions.assertThat(unchangedStats.improved).isZero();
+        Assertions.assertThat(unchangedStats.regressed).isZero();
+
+        String fixedBody = "{\"result\":{\"providerCode\":200}}";
+        Mockito.when(serviceCaller.callService(Mockito.any(), Mockito.anySet()))
+                .thenReturn(CatsResponse.builder().responseCode(200).body(fixedBody)
+                        .jsonBody(JsonParser.parseString(fixedBody)).build());
+
+        ReplayCommand.ReplayStats fixedStats = new ReplayCommand.ReplayStats();
+        List<String> fixedFiles = ReflectionTestUtils.invokeMethod(replayCommand, "parseTestCases", fixedStats);
+        ReflectionTestUtils.invokeMethod(replayCommand, "executeReplayTests", fixedFiles, fixedStats);
+
+        Assertions.assertThat(fixedStats.improved).isEqualTo(2);
+        Assertions.assertThat(fixedStats.unchanged).isZero();
+        Assertions.assertThat(fixedStats.regressed).isZero();
+    }
+
+    @Test
+    void shouldNotClaimImprovementForUnmappedSymbolicReplayStatus(@TempDir Path reportDir) throws Exception {
+        Files.writeString(reportDir.resolve("cats-summary-report.json"), """
+                {"testCases": [{"id": "Test 1", "result": "error"}]}
+                """);
+        Files.writeString(reportDir.resolve("Test1.json"), """
+                {
+                  "testId": "Test 1",
+                  "result": "error",
+                  "request": {"httpMethod": "POST", "url": "http://localhost:8080/orders", "headers": [], "payload": "{}"},
+                  "response": {
+                    "responseCode": 500,
+                    "wireResponseCode": 200,
+                    "statusMappedFrom": "result.code",
+                    "jsonBody": {"result": {"code": "ERR_INTERNAL"}}
+                  }
+                }
+                """);
+        ReflectionTestUtils.setField(replayCommand, "errors", true);
+        ReflectionTestUtils.setField(replayCommand, "reportFolder", reportDir.toString());
+        Mockito.when(replayCommand.authArguments.getDynamicVariablesContext()).thenReturn(Map.of());
+
+        String sameSymbolic = "{\"result\":{\"code\":\"ERR_INTERNAL\"}}";
+        Mockito.when(serviceCaller.callService(Mockito.any(), Mockito.anySet()))
+                .thenReturn(CatsResponse.builder().responseCode(200).body(sameSymbolic)
+                        .jsonBody(JsonParser.parseString(sameSymbolic)).build());
+        ReplayCommand.ReplayStats sameStats = new ReplayCommand.ReplayStats();
+        List<String> files = ReflectionTestUtils.invokeMethod(replayCommand, "parseTestCases", sameStats);
+        ReflectionTestUtils.invokeMethod(replayCommand, "executeReplayTests", files, sameStats);
+        Assertions.assertThat(sameStats.unchanged).isEqualTo(1);
+        Assertions.assertThat(sameStats.improved).isZero();
+
+        String differentSymbolic = "{\"result\":{\"code\":\"ERR_OTHER\"}}";
+        Mockito.when(serviceCaller.callService(Mockito.any(), Mockito.anySet()))
+                .thenReturn(CatsResponse.builder().responseCode(200).body(differentSymbolic)
+                        .jsonBody(JsonParser.parseString(differentSymbolic)).build());
+        ReplayCommand.ReplayStats diffStats = new ReplayCommand.ReplayStats();
+        List<String> diffFiles = ReflectionTestUtils.invokeMethod(replayCommand, "parseTestCases", diffStats);
+        ReflectionTestUtils.invokeMethod(replayCommand, "executeReplayTests", diffFiles, diffStats);
+        Assertions.assertThat(diffStats.improved).isZero();
+        Assertions.assertThat(diffStats.unchanged).isZero();
+
+        // Omitted status field on wire 200 must NOT report improvement
+        String omitted = "{\"other\":\"ok\"}";
+        Mockito.when(serviceCaller.callService(Mockito.any(), Mockito.anySet()))
+                .thenReturn(CatsResponse.builder().responseCode(200).body(omitted)
+                        .jsonBody(JsonParser.parseString(omitted)).build());
+        ReplayCommand.ReplayStats omittedStats = new ReplayCommand.ReplayStats();
+        List<String> omittedFiles = ReflectionTestUtils.invokeMethod(replayCommand, "parseTestCases", omittedStats);
+        ReflectionTestUtils.invokeMethod(replayCommand, "executeReplayTests", omittedFiles, omittedStats);
+        Assertions.assertThat(omittedStats.improved).isZero();
+        Assertions.assertThat(omittedStats.unchanged).isZero();
+
+        // Malformed JSON on wire 200 must NOT throw and must NOT report improvement
+        Mockito.when(serviceCaller.callService(Mockito.any(), Mockito.anySet()))
+                .thenReturn(CatsResponse.builder().responseCode(200).body("{broken").build());
+        ReplayCommand.ReplayStats malformedStats = new ReplayCommand.ReplayStats();
+        List<String> malformedFiles = ReflectionTestUtils.invokeMethod(replayCommand, "parseTestCases", malformedStats);
+        ReflectionTestUtils.invokeMethod(replayCommand, "executeReplayTests", malformedFiles, malformedStats);
+        Assertions.assertThat(malformedStats.improved).isZero();
+        Assertions.assertThat(malformedStats.unchanged).isZero();
+    }
+
+    @Test
+    void shouldKeepUnchangedVendorNumericCodeUnchangedAndNotSubstituteFailedProducerId(@TempDir Path reportDir) throws Exception {
+        // 1. Saved vendor numeric "404" mapped to 500 replayed without original config stays unchanged (not improved)
+        Files.writeString(reportDir.resolve("cats-summary-report.json"), """
+                {"testCases": [{"id": "Test 1", "result": "error"}]}
+                """);
+        Files.writeString(reportDir.resolve("Test1.json"), """
+                {
+                  "testId": "Test 1",
+                  "result": "error",
+                  "request": {"httpMethod": "POST", "url": "http://localhost:8080/orders", "headers": [], "payload": "{}"},
+                  "response": {
+                    "responseCode": 500,
+                    "wireResponseCode": 200,
+                    "statusMappedFrom": "result.code",
+                    "jsonBody": {"result": {"code": "404"}}
+                  }
+                }
+                """);
+        ReflectionTestUtils.setField(replayCommand, "errors", true);
+        ReflectionTestUtils.setField(replayCommand, "reportFolder", reportDir.toString());
+        Mockito.when(replayCommand.authArguments.getDynamicVariablesContext()).thenReturn(Map.of());
+
+        String sameVendor404 = "{\"result\":{\"code\":\"404\"}}";
+        Mockito.when(serviceCaller.callService(Mockito.any(), Mockito.anySet()))
+                .thenReturn(CatsResponse.builder().responseCode(200).body(sameVendor404)
+                        .jsonBody(JsonParser.parseString(sameVendor404)).build());
+        ReplayCommand.ReplayStats vendorStats = new ReplayCommand.ReplayStats();
+        List<String> vendorFiles = ReflectionTestUtils.invokeMethod(replayCommand, "parseTestCases", vendorStats);
+        ReflectionTestUtils.invokeMethod(replayCommand, "executeReplayTests", vendorFiles, vendorStats);
+        Assertions.assertThat(vendorStats.unchanged).isEqualTo(1);
+        Assertions.assertThat(vendorStats.improved).isZero();
+
+        // 2. Stateful replay MUST NOT substitute an ID returned by a producer whose mapped status is 500
+        Path statefulDir = reportDir.resolve("stateful");
+        Files.createDirectories(statefulDir);
+        Files.writeString(statefulDir.resolve("Test1.json"), """
+                {
+                  "testId": "Test 1",
+                  "result": "success",
+                  "contractPath": "/orders",
+                  "path": "/orders",
+                  "request": {"httpMethod": "POST", "url": "http://localhost:8080/orders", "headers": [], "payload": "{}"},
+                  "response": {"responseCode": 200, "body": "{\\"id\\":\\"old-order-1\\"}", "jsonBody": {"id": "old-order-1"}}
+                }
+                """);
+        Files.writeString(statefulDir.resolve("Test2.json"), """
+                {
+                  "testId": "Test 2",
+                  "result": "error",
+                  "contractPath": "/orders/{id}",
+                  "path": "/orders/old-order-1",
+                  "request": {"httpMethod": "GET", "url": "http://localhost:8080/orders/old-order-1", "headers": [], "payload": "{}"},
+                  "response": {"responseCode": 500, "wireResponseCode": 200, "statusMappedFrom": "result.providerCode",
+                               "jsonBody": {"result": {"providerCode": 500}}}
+                }
+                """);
+        ReflectionTestUtils.setField(replayCommand, "stateful", true);
+        ReflectionTestUtils.setField(replayCommand, "responseStatusField", "result.providerCode");
+        List<String> requestedUrls = new ArrayList<>();
+        Mockito.doAnswer(inv -> {
+            CatsRequest req = inv.getArgument(0);
+            requestedUrls.add(req.getUrl());
+            if ("POST".equalsIgnoreCase(req.getHttpMethod())) {
+                String failedProd = "{\"result\":{\"providerCode\":500},\"id\":\"failed-producer\"}";
+                return CatsResponse.builder().responseCode(200).body(failedProd)
+                        .jsonBody(JsonParser.parseString(failedProd)).build();
+            }
+            String targetBody = "{\"result\":{\"providerCode\":500}}";
+            return CatsResponse.builder().responseCode(200).body(targetBody)
+                    .jsonBody(JsonParser.parseString(targetBody)).build();
+        }).when(serviceCaller).callService(Mockito.any(), Mockito.anySet());
+        ReflectionTestUtils.invokeMethod(replayCommand, "executeTestCase",
+                statefulDir.resolve("Test2.json").toString(), new ReplayCommand.ReplayStats());
+        Assertions.assertThat(requestedUrls).containsExactly(
+                "http://localhost:8080/orders",
+                "http://localhost:8080/orders/old-order-1");
+        Assertions.assertThat(requestedUrls).noneMatch(u -> u.contains("failed-producer"));
+
+        // 3. Explicit mapping: a live producer response without the status field keeps its 2XX wire status
+        //    (as during fuzzing) and supplies its fresh ID, whether or not the saved producer was enveloped
+        Files.writeString(statefulDir.resolve("Test1.json"), """
+                {
+                  "testId": "Test 1",
+                  "result": "success",
+                  "contractPath": "/orders",
+                  "path": "/orders",
+                  "request": {"httpMethod": "POST", "url": "http://localhost:8080/orders", "headers": [], "payload": "{}"},
+                  "response": {"responseCode": 200, "body": "{\\"result\\":{\\"providerCode\\":200},\\"id\\":\\"old-order-1\\"}",
+                               "jsonBody": {"result": {"providerCode": 200}, "id": "old-order-1"}}
+                }
+                """);
+        requestedUrls.clear();
+        Mockito.doAnswer(inv -> {
+            CatsRequest req = inv.getArgument(0);
+            requestedUrls.add(req.getUrl());
+            if ("POST".equalsIgnoreCase(req.getHttpMethod())) {
+                String missingStatusProd = "{\"id\":\"plain-producer\"}";
+                return CatsResponse.builder().responseCode(200).body(missingStatusProd)
+                        .jsonBody(JsonParser.parseString(missingStatusProd)).build();
+            }
+            String targetBody = "{\"result\":{\"providerCode\":500}}";
+            return CatsResponse.builder().responseCode(200).body(targetBody)
+                    .jsonBody(JsonParser.parseString(targetBody)).build();
+        }).when(serviceCaller).callService(Mockito.any(), Mockito.anySet());
+        ReflectionTestUtils.invokeMethod(replayCommand, "executeTestCase",
+                statefulDir.resolve("Test2.json").toString(), new ReplayCommand.ReplayStats());
+        Assertions.assertThat(requestedUrls).containsExactly(
+                "http://localhost:8080/orders",
+                "http://localhost:8080/orders/plain-producer");
+
+        Path plainProdDir = reportDir.resolve("stateful-plain-producer");
+        Files.createDirectories(plainProdDir);
+        Files.writeString(plainProdDir.resolve("Test1.json"), """
+                {
+                  "testId": "Test 1",
+                  "result": "success",
+                  "contractPath": "/orders",
+                  "path": "/orders",
+                  "request": {"httpMethod": "POST", "url": "http://localhost:8080/orders", "headers": [], "payload": "{}"},
+                  "response": {"responseCode": 200, "body": "{\\"id\\":\\"old-order-1\\"}", "jsonBody": {"id": "old-order-1"}}
+                }
+                """);
+        Files.writeString(plainProdDir.resolve("Test2.json"), """
+                {
+                  "testId": "Test 2",
+                  "result": "error",
+                  "contractPath": "/orders/{id}",
+                  "path": "/orders/old-order-1",
+                  "request": {"httpMethod": "GET", "url": "http://localhost:8080/orders/old-order-1", "headers": [], "payload": "{}"},
+                  "response": {"responseCode": 500, "wireResponseCode": 200, "statusMappedFrom": "result.providerCode",
+                               "body": "{\\"result\\":{\\"providerCode\\":500}}", "jsonBody": {"result": {"providerCode": 500}}}
+                }
+                """);
+        requestedUrls.clear();
+        Mockito.doAnswer(inv -> {
+            CatsRequest req = inv.getArgument(0);
+            requestedUrls.add(req.getUrl());
+            if ("POST".equalsIgnoreCase(req.getHttpMethod())) {
+                String plainFresh = "{\"id\":\"fresh-plain-order\"}";
+                return CatsResponse.builder().responseCode(200).body(plainFresh)
+                        .jsonBody(JsonParser.parseString(plainFresh)).build();
+            }
+            String targetBody = "{\"result\":{\"providerCode\":500}}";
+            return CatsResponse.builder().responseCode(200).body(targetBody)
+                    .jsonBody(JsonParser.parseString(targetBody)).build();
+        }).when(serviceCaller).callService(Mockito.any(), Mockito.anySet());
+        ReflectionTestUtils.invokeMethod(replayCommand, "executeTestCase",
+                plainProdDir.resolve("Test2.json").toString(), new ReplayCommand.ReplayStats());
+        Assertions.assertThat(requestedUrls).containsExactly(
+                "http://localhost:8080/orders",
+                "http://localhost:8080/orders/fresh-plain-order");
+
+        // 4. Without explicit mapping, even when target was recorded on wire 201 and producer runs on wire 200,
+        //    an embedded 500 on live producer replay MUST NOT substitute its ID, while embedded 200 DOES substitute it
+        Path inheritedDir = reportDir.resolve("stateful-inherited");
+        Files.createDirectories(inheritedDir);
+        Files.writeString(inheritedDir.resolve("Test1.json"), """
+                {
+                  "testId": "Test 1",
+                  "result": "success",
+                  "contractPath": "/orders",
+                  "path": "/orders",
+                  "request": {"httpMethod": "POST", "url": "http://localhost:8080/orders", "headers": [], "payload": "{}"},
+                  "response": {"responseCode": 200, "body": "{\\"result\\":{\\"providerCode\\":200},\\"id\\":\\"old-order-1\\"}",
+                               "jsonBody": {"result": {"providerCode": 200}, "id": "old-order-1"}}
+                }
+                """);
+        Files.writeString(inheritedDir.resolve("Test2.json"), """
+                {
+                  "testId": "Test 2",
+                  "result": "error",
+                  "contractPath": "/orders/{id}",
+                  "path": "/orders/old-order-1",
+                  "request": {"httpMethod": "GET", "url": "http://localhost:8080/orders/old-order-1", "headers": [], "payload": "{}"},
+                  "response": {"responseCode": 500, "wireResponseCode": 201, "statusMappedFrom": "result.providerCode",
+                               "body": "{\\"result\\":{\\"providerCode\\":500}}", "jsonBody": {"result": {"providerCode": 500}}}
+                }
+                """);
+        ReflectionTestUtils.setField(replayCommand, "responseStatusField", null);
+        requestedUrls.clear();
+        Mockito.doAnswer(inv -> {
+            CatsRequest req = inv.getArgument(0);
+            requestedUrls.add(req.getUrl());
+            if ("POST".equalsIgnoreCase(req.getHttpMethod())) {
+                String failedProd = "{\"result\":{\"providerCode\":500},\"id\":\"failed-inherited\"}";
+                return CatsResponse.builder().responseCode(200).body(failedProd)
+                        .jsonBody(JsonParser.parseString(failedProd)).build();
+            }
+            String targetBody = "{\"result\":{\"providerCode\":500}}";
+            return CatsResponse.builder().responseCode(200).body(targetBody)
+                    .jsonBody(JsonParser.parseString(targetBody)).build();
+        }).when(serviceCaller).callService(Mockito.any(), Mockito.anySet());
+        ReflectionTestUtils.invokeMethod(replayCommand, "executeTestCase",
+                inheritedDir.resolve("Test2.json").toString(), new ReplayCommand.ReplayStats());
+        Assertions.assertThat(requestedUrls).containsExactly(
+                "http://localhost:8080/orders",
+                "http://localhost:8080/orders/old-order-1");
+        Assertions.assertThat(requestedUrls).noneMatch(u -> u.contains("failed-inherited"));
+
+        requestedUrls.clear();
+        Mockito.doAnswer(inv -> {
+            CatsRequest req = inv.getArgument(0);
+            requestedUrls.add(req.getUrl());
+            if ("POST".equalsIgnoreCase(req.getHttpMethod())) {
+                String okProd = "{\"result\":{\"providerCode\":200},\"id\":\"fresh-order-2\"}";
+                return CatsResponse.builder().responseCode(200).body(okProd)
+                        .jsonBody(JsonParser.parseString(okProd)).build();
+            }
+            String targetBody = "{\"result\":{\"providerCode\":500}}";
+            return CatsResponse.builder().responseCode(200).body(targetBody)
+                    .jsonBody(JsonParser.parseString(targetBody)).build();
+        }).when(serviceCaller).callService(Mockito.any(), Mockito.anySet());
+        ReflectionTestUtils.invokeMethod(replayCommand, "executeTestCase",
+                inheritedDir.resolve("Test2.json").toString(), new ReplayCommand.ReplayStats());
+        Assertions.assertThat(requestedUrls).containsExactly(
+                "http://localhost:8080/orders",
+                "http://localhost:8080/orders/fresh-order-2");
+    }
+
+    @Test
+    void shouldCheckProducerEffectiveStatusBeforeSubstitutingFreshIds(@TempDir Path reportDir) throws Exception {
+        Mockito.when(replayCommand.authArguments.getDynamicVariablesContext()).thenReturn(Map.of());
+        ReflectionTestUtils.setField(replayCommand, "stateful", true);
+        Files.writeString(reportDir.resolve("Test1.json"), """
+                {
+                  "testId": "Test 1", "result": "success", "contractPath": "/orders", "path": "/orders",
+                  "request": {"httpMethod": "POST", "url": "http://localhost:8080/orders", "headers": [], "payload": "{}"},
+                  "response": {"responseCode": 202, "wireResponseCode": 201, "statusMappedFrom": "result.providerCode",
+                               "body": "{\\"result\\":{\\"providerCode\\":202},\\"id\\":\\"old-order-1\\"}"}
+                }
+                """);
+        String target = writeStatefulTarget(reportDir);
+
+        CatsResponse failedOnOtherWireStatus = CatsResponse.builder().responseCode(200)
+                .body("{\"result\":{\"providerCode\":500}}")
+                .headers(List.of(new KeyValuePair<>("Location", "failed-order"))).build();
+        Assertions.assertThat(replayStatefulTarget(target, failedOnOtherWireStatus).getLast()).endsWith("/old-order-1");
+
+        CatsResponse bodylessCreated = CatsResponse.builder().responseCode(201).body("")
+                .headers(List.of(new KeyValuePair<>("Location", "fresh-order"))).build();
+        Assertions.assertThat(replayStatefulTarget(target, bodylessCreated).getLast()).endsWith("/fresh-order");
+
+        Path config = reportDir.resolve("cats.yml");
+        Files.writeString(config, """
+                responseStatusMapping:
+                  field: result.providerCode
+                  whenHttpStatus: [200, 201, 401, 403, 404, 500]
+                  values: {}
+                """);
+        ConfigOptions configured = new ConfigOptions();
+        configured.setProjectConfig(CatsProjectConfigLoader.load(config, true));
+        ConfigOptions previous = replayCommand.configOptions;
+        try {
+            replayCommand.configOptions = configured;
+            assertRejectedProducerKeepsTheOriginalId(target);
+        } finally {
+            replayCommand.configOptions = previous;
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"201, 202, true", "302, 201, false", "401, 201, false", "403, 201, false",
+            "500, 201, false", "200, 400, false", "legacy, 201, true"})
+    void shouldRequireRecordedWireAndEffectiveSuccessBeforeExecutingProducer(String savedWireStatus, int savedStatus,
+                                                                               boolean runProducer, @TempDir Path reportDir) throws Exception {
+        Mockito.when(replayCommand.authArguments.getDynamicVariablesContext()).thenReturn(Map.of());
+        replayCommand.stateful = true;
+        Files.writeString(reportDir.resolve("Test1.json"), """
+                {
+                  "testId": "Test 1", "result": "success", "contractPath": "/orders", "path": "/orders",
+                  "request": {"httpMethod": "POST", "url": "http://localhost:8080/orders", "headers": [], "payload": "{}"},
+                  "response": {"responseCode": %d, %s "body": "", "headers": [{"key": "Location", "value": "old-order-1"}]}
+                }
+                """.formatted(savedStatus, "legacy".equals(savedWireStatus) ? "" : "\"wireResponseCode\": " + savedWireStatus + ","));
+        String target = writeStatefulTarget(reportDir);
+        CatsResponse liveProducer = CatsResponse.builder().responseCode(201).body("")
+                .headers(List.of(new KeyValuePair<>("Location", "fresh-order"))).build();
+
+        Assertions.assertThat(replayStatefulTarget(target, liveProducer)).containsExactlyElementsOf(runProducer
+                ? List.of("http://localhost:8080/orders", "http://localhost:8080/orders/fresh-order")
+                : List.of("http://localhost:8080/orders/old-order-1"));
+    }
+
+    private static String writeStatefulTarget(Path reportDir) throws IOException {
+        return Files.writeString(reportDir.resolve("Test2.json"), """
+                {
+                  "testId": "Test 2", "result": "error", "contractPath": "/orders/{id}", "path": "/orders/old-order-1",
+                  "request": {"httpMethod": "GET", "url": "http://localhost:8080/orders/old-order-1", "headers": [], "payload": "{}"},
+                  "response": {"responseCode": 500, "wireResponseCode": 200, "statusMappedFrom": "result.providerCode",
+                               "body": "{\\"result\\":{\\"providerCode\\":500}}"},
+                  "requestProvenance": {"runtimeCorrelations": [{"sourceMethod": "POST", "sourcePath": "/orders",
+                    "sourceLocation": "response.header.Location", "target": {"location": "PATH", "name": "id"},
+                    "value": "old-order-1"}]}
+                }
+                """).toString();
+    }
+
+    private void assertRejectedProducerKeepsTheOriginalId(String target) throws Exception {
+        for (int wireStatus : List.of(401, 403, 404, 500)) {
+            CatsResponse rejected = CatsResponse.builder().responseCode(wireStatus)
+                    .body("{\"result\":{\"providerCode\":200}}")
+                    .headers(List.of(new KeyValuePair<>("Location", "failed-order"))).build();
+            Assertions.assertThat(replayStatefulTarget(target, rejected).getLast()).endsWith("/old-order-1");
+        }
+    }
+
+    @Test
+    void shouldExportOnlyConclusiveReplaysSoLiveRequestsAreNeverPairedWithHistoricalResponses(@TempDir Path reportDir) throws Exception {
+        Files.writeString(reportDir.resolve("Test1.json"), """
+                {
+                  "testId": "Test 1", "result": "error", "resultReason": "Unexpected response code: 500",
+                  "request": {"httpMethod": "POST", "url": "http://localhost:8080/orders", "headers": [], "payload": "{}"},
+                  "response": {"responseCode": 500, "wireResponseCode": 200, "statusMappedFrom": "status", "jsonBody": {"status": "404"}}
+                }
+                """);
+        Mockito.when(replayCommand.authArguments.getDynamicVariablesContext()).thenReturn(Map.of());
+        Mockito.when(serviceCaller.callService(Mockito.any(), Mockito.anySet()))
+                .thenReturn(CatsResponse.builder().responseCode(200).body("{\"other\":1}").build());
+        ReflectionTestUtils.setField(replayCommand, "outputReportFolder", reportDir.resolve("out").toString());
+
+        ReflectionTestUtils.invokeMethod(replayCommand, "executeTestCase",
+                reportDir.resolve("Test1.json").toString(), new ReplayCommand.ReplayStats());
+
+        Mockito.verify(testCaseListener, Mockito.never()).writeIndividualTestCase(Mockito.any());
+
+        CatsResponse liveVendorCode = CatsResponse.builder().responseCode(200).body("{\"status\":\"404\"}").build();
+        Mockito.when(serviceCaller.callService(Mockito.any(), Mockito.anySet())).thenReturn(liveVendorCode);
+        ReflectionTestUtils.invokeMethod(replayCommand, "executeTestCase",
+                reportDir.resolve("Test1.json").toString(), new ReplayCommand.ReplayStats());
+
+        ArgumentCaptor<CatsTestCase> exported = ArgumentCaptor.forClass(CatsTestCase.class);
+        Mockito.verify(testCaseListener).writeIndividualTestCase(exported.capture());
+        CatsResponse exportedResponse = exported.getValue().getResponse();
+        Assertions.assertThat(exportedResponse.getResponseCode()).isEqualTo(500);
+        Assertions.assertThat(exportedResponse.effectiveWireResponseCode()).isEqualTo(200);
+        Assertions.assertThat(exportedResponse.getBody()).isEqualTo("{\"status\":\"404\"}");
+    }
+
+    private List<String> replayStatefulTarget(String targetFile, CatsResponse producerResponse) throws Exception {
+        List<String> requestedUrls = new ArrayList<>();
+        Mockito.doAnswer(inv -> {
+            CatsRequest req = inv.getArgument(0);
+            requestedUrls.add(req.getUrl());
+            return "POST".equalsIgnoreCase(req.getHttpMethod()) ? producerResponse
+                    : CatsResponse.builder().responseCode(200).body("{}").build();
+        }).when(serviceCaller).callService(Mockito.any(), Mockito.anySet());
+        ReflectionTestUtils.invokeMethod(replayCommand, "executeTestCase", targetFile, new ReplayCommand.ReplayStats());
+        return requestedUrls;
     }
 
     private static MultipartEncoder.Result binaryMultipartBody() {

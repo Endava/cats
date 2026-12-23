@@ -519,6 +519,72 @@ class CatsProjectConfigLoaderTest {
                 .hasMessageContaining("pass repeated CLI flags instead");
     }
 
+    @Test
+    void shouldLoadResponseStatusMappingFromCatsYmlWithDefaultsAndValues() throws IOException {
+        Path fullConfigPath = tempDir.resolve("cats-status-map.yml");
+        Files.writeString(fullConfigPath, """
+                options:
+                  responseStatusField: envelope.status
+                responseStatusMapping:
+                  field: result.providerCode
+                  whenHttpStatus: [200, 201]
+                  values:
+                    "0": 200
+                    "ERR_INVALID": 400
+                """);
+
+        CatsProjectConfig full = CatsProjectConfigLoader.load(fullConfigPath, true);
+        Assertions.assertThat(full.rootOptionDefaults()).containsEntry("responseStatusField", "envelope.status");
+        Assertions.assertThat(full.responseStatusMapping().field()).isEqualTo("result.providerCode");
+        Assertions.assertThat(full.responseStatusMapping().whenHttpStatus()).containsExactly(200, 201);
+        Assertions.assertThat(full.responseStatusMapping().values())
+                .containsEntry("0", 200)
+                .containsEntry("ERR_INVALID", 400);
+
+        Path minimalPath = tempDir.resolve("cats-status-map-minimal.yml");
+        Files.writeString(minimalPath, """
+                responseStatusMapping:
+                  field: result.providerCode
+                """);
+        CatsProjectConfig minimal = CatsProjectConfigLoader.load(minimalPath, true);
+        Assertions.assertThat(minimal.responseStatusMapping().field()).isEqualTo("result.providerCode");
+        Assertions.assertThat(minimal.responseStatusMapping().whenHttpStatus()).containsExactly(200);
+        Assertions.assertThat(minimal.responseStatusMapping().values()).isEmpty();
+    }
+
+    @Test
+    void shouldRejectInvalidResponseStatusMappingInCatsYml() throws IOException {
+        Path blankField = tempDir.resolve("invalid-status-field.yml");
+        Files.writeString(blankField, """
+                responseStatusMapping:
+                  field: "  "
+                """);
+        Assertions.assertThatThrownBy(() -> CatsProjectConfigLoader.load(blankField, true))
+                .isInstanceOf(CatsConfigValidationException.class)
+                .hasMessageContaining("responseStatusMapping");
+
+        Path badTrigger = tempDir.resolve("invalid-status-trigger.yml");
+        Files.writeString(badTrigger, """
+                responseStatusMapping:
+                  field: result.providerCode
+                  whenHttpStatus: [99]
+                """);
+        Assertions.assertThatThrownBy(() -> CatsProjectConfigLoader.load(badTrigger, true))
+                .isInstanceOf(CatsConfigValidationException.class)
+                .hasMessageContaining("whenHttpStatus");
+
+        Path badMappedValue = tempDir.resolve("invalid-status-value.yml");
+        Files.writeString(badMappedValue, """
+                responseStatusMapping:
+                  field: result.providerCode
+                  values:
+                    ERR: 700
+                """);
+        Assertions.assertThatThrownBy(() -> CatsProjectConfigLoader.load(badMappedValue, true))
+                .isInstanceOf(CatsConfigValidationException.class)
+                .hasMessageContaining("values");
+    }
+
     private String resolved(String relativePath) {
         return tempDir.resolve(relativePath).toAbsolutePath().normalize().toString();
     }

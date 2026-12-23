@@ -39,7 +39,7 @@ public final class TriageReportFixtures {
     private static CatsTestCaseSummary summaryOf(TriageTestCase test) {
         CatsTestCase testCase = test.testCase();
         CatsResponse response = testCase.getResponse();
-        testCase.setResponse(CatsResponse.builder().responseCode(response.getResponseCode()).body(test.rawResponseBody()).build());
+        testCase.setResponse(response.toBuilder().body(test.rawResponseBody()).build());
         if (StringUtils.isBlank(testCase.getResultReason())) {
             testCase.setResultReason("Unexpected response code: " + response.getResponseCode());
         }

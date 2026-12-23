@@ -148,6 +148,11 @@ public final class TriageEngine {
                 .collect(Collectors.toSet());
     }
 
+    private static boolean successfulForReuse(CatsTestCaseSummary summary) {
+        return ResponseCodeFamily.is2xxCode(summary.effectiveWireHttpResponseCode())
+                && ResponseCodeFamily.is2xxCode(summary.getHttpResponseCode());
+    }
+
     private static boolean mustLoadUpfront(CatsTestCaseSummary entry, Set<String> problemTestIds) {
         if (entry.getHttpResponseCode() <= 0 || StringUtils.isAnyBlank(entry.getPath(), entry.getHttpMethod(), entry.getResult())) {
             return true;
@@ -158,7 +163,7 @@ public final class TriageEngine {
         if (BaselineFailureRegistry.isSeedFuzzer(entry.getFuzzer())) {
             return true;
         }
-        if (ResponseCodeFamily.is2xxCode(entry.getHttpResponseCode()) && "delete".equalsIgnoreCase(entry.getHttpMethod())) {
+        if (successfulForReuse(entry) && "delete".equalsIgnoreCase(entry.getHttpMethod())) {
             return true;
         }
         return Strings.CI.contains(entry.getResultReason(), "undocumented")
@@ -224,7 +229,8 @@ public final class TriageEngine {
 
     private Optional<LiveClusterVerifier> verifier() {
         return options.verify()
-                ? Optional.of(new LiveClusterVerifier(options.serverUrl(), options.headers(), options.environment()))
+                ? Optional.of(new LiveClusterVerifier(options.serverUrl(), options.headers(), options.environment(),
+                        options.responseStatusMapping()))
                 : Optional.empty();
     }
 
@@ -316,7 +322,7 @@ public final class TriageEngine {
         }
 
         private static boolean needsRefDataSample(CatsTestCaseSummary summary, RefDataMiner miner) {
-            if (!ResponseCodeFamily.is2xxCode(summary.getHttpResponseCode()) || expectsOnly4xx(summary)) {
+            if (!successfulForReuse(summary) || expectsOnly4xx(summary)) {
                 return false;
             }
             String path = summary.getPath();
@@ -334,7 +340,7 @@ public final class TriageEngine {
         }
 
         private static void recordProducerAndDelete(TriageTestCase test, Set<String> successfulPosts, Map<String, Integer> firstDeletes) {
-            if (!ResponseCodeFamily.is2xxCode(test.statusCode())) {
+            if (!test.successfulForReuse()) {
                 return;
             }
             if ("POST".equals(test.method())) {
@@ -345,7 +351,7 @@ public final class TriageEngine {
         }
 
         private static void recordSkippedProducer(CatsTestCaseSummary summary, Set<String> successfulPosts) {
-            if (ResponseCodeFamily.is2xxCode(summary.getHttpResponseCode()) && "post".equalsIgnoreCase(summary.getHttpMethod())) {
+            if (successfulForReuse(summary) && "post".equalsIgnoreCase(summary.getHttpMethod())) {
                 successfulPosts.add(summary.getPath());
             }
         }

@@ -4,6 +4,7 @@ import com.endava.cats.args.ApiArguments;
 import com.endava.cats.args.AuthArguments;
 import com.endava.cats.args.FilesArguments;
 import com.endava.cats.args.FilterArguments;
+import com.endava.cats.args.ProcessingArguments;
 import com.endava.cats.args.ReportingArguments;
 import com.endava.cats.command.model.ConfigOptions;
 import com.endava.cats.fuzzer.http.HappyPathFuzzer;
@@ -79,9 +80,16 @@ public class SmokeCommand implements Runnable, CommandLine.IExitCodeGenerator {
     @CommandLine.ArgGroup(heading = "%n@|bold,underline Reporting Options:|@%n", exclusive = false)
     ReportingArguments reportingArguments;
 
+    @Inject
+    ProcessingArguments processingArguments;
+
     @CommandLine.Option(names = {"--includeDelete"},
             description = "Include DELETE operations during the smoke check. Default: @|bold,underline ${DEFAULT-VALUE}|@")
     boolean includeDelete;
+
+    @CommandLine.Option(names = {"--responseStatusField"},
+            description = "Dot-separated JSON response field (e.g. @|bold result.providerCode|@) containing the effective HTTP status code (100-599) when an API wraps errors inside HTTP 200 envelopes.")
+    String responseStatusField;
 
     @CommandLine.ParentCommand
     CatsCommand catsCommand;
@@ -94,6 +102,7 @@ public class SmokeCommand implements Runnable, CommandLine.IExitCodeGenerator {
 
     @Override
     public void run() {
+        String previousResponseStatusField = processingArguments != null ? processingArguments.getResponseStatusField() : null;
         configureSmokeExecution();
         List<TestResultSnapshot> capturedTests = new ArrayList<>();
         catsCommand.setSuppressJsonSummary(true);
@@ -105,6 +114,9 @@ public class SmokeCommand implements Runnable, CommandLine.IExitCodeGenerator {
             catsCommand.run();
         } finally {
             catsCommand.setSuppressJsonSummary(false);
+            if (processingArguments != null && responseStatusField != null) {
+                processingArguments.setResponseStatusField(previousResponseStatusField);
+            }
         }
         int parentExitCode = catsCommand.getExitCode();
         if (parentExitCode == CatsExitCode.USAGE) {
@@ -135,6 +147,9 @@ public class SmokeCommand implements Runnable, CommandLine.IExitCodeGenerator {
         filterArguments.customFilter(ConsoleUtils.simpleFuzzerName(HappyPathFuzzer.class));
         if (!includeDelete) {
             filterArguments.setSkippedHttpMethods(List.of(HttpMethod.DELETE));
+        }
+        if (processingArguments != null && responseStatusField != null) {
+            processingArguments.setResponseStatusField(responseStatusField);
         }
     }
 

@@ -209,7 +209,13 @@ public final class SarifReportBuilder {
         }
         props.put("httpMethod", method);
         props.put("path", path);
-        props.put("httpStatusCode", summary.getHttpResponseCode());
+        props.put("httpStatusCode", summary.effectiveWireHttpResponseCode());
+        if (summary.isStatusRemapped()) {
+            props.put("effectiveStatusCode", summary.getHttpResponseCode());
+            if (StringUtils.isNotBlank(summary.getStatusMappedFrom())) {
+                props.put("statusMappedFrom", summary.getStatusMappedFrom());
+            }
+        }
         if (StringUtils.isNotBlank(sanitizedReason)) {
             props.put("resultReason", sanitizedReason);
         }

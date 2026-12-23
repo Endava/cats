@@ -64,6 +64,19 @@ class RuntimeResourcePoolTest {
         Assertions.assertThat(result.correlations()).isEmpty();
     }
 
+    @ParameterizedTest
+    @CsvSource({"201,200,true", "200,403,false", "302,200,false", "401,200,false", "403,200,false", "404,200,false", "500,200,false"})
+    void shouldRequireBothTransportAndEffectiveSuccessForResourceReuse(int wireStatus, int effectiveStatus, boolean reusable) {
+        resourcePool.observe(postData("/customers", "{}"), request("POST", "/customers", "{}"),
+                response(effectiveStatus, "{\"id\":\"customer-42\"}").toBuilder().wireResponseCode(wireStatus).build());
+
+        String input = "{\"customerId\":\"generated\"}";
+        RuntimeResourcePool.ResolvedRequest result = resourcePool.enrich(getData("/customers/{customerId}", input), input);
+
+        Assertions.assertThat(result.payload()).isEqualTo(reusable ? "{\"customerId\":\"customer-42\"}" : input);
+        Assertions.assertThat(result.correlations()).hasSize(reusable ? 1 : 0);
+    }
+
     @Test
     void shouldStillEnrichPathParamsPayloadWhenReplaceRefDataIsFalseAndReplaceUrlParamsIsTrue() {
         enableResourceReuse();

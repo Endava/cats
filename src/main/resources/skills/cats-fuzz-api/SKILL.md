@@ -52,7 +52,7 @@ export API_TOKEN='eyJ...'
     "/admin/users":
       X-Admin-Role: "SUPERUSER"
   ```
-  *(In a standalone `--headers headers.yml`, omit the outer `headers:` key. `cats.yml` also unifies `contract`, `server`, `profile`, `options`, `refData`, `queryParams`, `urlParams`, `correlations`, `profiles`, `fuzzersConfig`, `errorLeaksKeywords`, `pathsRunOrder`, `fingerprinting`, `qualityGate`, and per-subcommand sections like `lint:` / `triage:` — explicit CLI flags always override `cats.yml`.)*
+  *(In a standalone `--headers headers.yml`, omit the outer `headers:` key. `cats.yml` also unifies `contract`, `server`, `profile`, `options`, `refData`, `queryParams`, `urlParams`, `correlations`, `profiles`, `fuzzersConfig`, `errorLeaksKeywords`, `pathsRunOrder`, `fingerprinting`, `responseStatusMapping`, `qualityGate`, and per-subcommand sections like `lint:` / `triage:` — explicit CLI flags always override `cats.yml`.)*
 - **Login / token flows (`--wfcAuth auth.yml [--wfcAuthName <name> | --wfcAuthUsers <u1,u2|all>]`)** — Web Fuzzing Commons auth file: `auth: [{name, fixedHeaders: [{name, value}]}]` or `auth: [{name, loginEndpointAuth: {endpoint | externalEndpointURL, verb, payloadRaw | payloadUserPwd, token: {extractFrom, extractSelector, sendIn, sendName}, expectCookies}}]`. Without `--wfcAuthName` or `--wfcAuthUsers`, CATS rotates entries per operation on `401`/`403` for maximum coverage **and** automatically runs multi-identity access-policy oracles (`ResourceExistenceLeakage` WFC 304, `AuthenticatedRejectedAsAnonymous` WFC 305, `AnonymousAccessWhereDenied` WFC 307) across all entries in the file.
 - **Explicit primary/secondary pinning (`--wfcAuth auth.yml --wfcAuthUsers alice,bob` or `--wfcAuthUsers all`)** — disables per-operation fallback rotation so the first listed entry is strictly pinned as the **primary** for all fuzzing and the remaining entries act strictly as **secondaries** for access-policy oracles (mutually exclusive with `--wfcAuthName`). Use `--wfcAuthName <name>` to restrict CATS to a single identity. Each test case records its `identity` in HTML, JSON summary, SARIF, HAR, and TUI. Can also be set under `options.wfcAuthUsers` in `cats.yml`.
 - **Basic auth**: `--basicAuth user:pass`.
@@ -82,6 +82,7 @@ successful setup steps in `cats replay --stateful`. `--srw` (`--skipReportingFor
 - `--no-strictTypes` — type-coercion fuzzers accept `2XX` or `4XX` instead of requiring `4XX`.
 - `--allowDifferentCaseEnumValues` — `EnumCaseVariantFields` expects `2XX` (the default expects `4XX`, i.e. case-sensitive enums).
 - `--allowInvalidEnumValues` — `InvalidValuesInEnumsFields` expects `2XX`.
+- `--responseStatusField <dotPath>` — extracts the effective HTTP status code (`100`–`599`) from a JSON response body field (e.g. `result.providerCode`) when an API wraps errors inside HTTP `200` envelopes; for non-HTTP vendor codes or custom trigger statuses, configure `responseStatusMapping:` (`field`, `whenHttpStatus`, `values`) in `cats.yml`.
 
 ### Built-In Fuzzer Profiles (`--profile`)
 | Profile | When to Use | Command |

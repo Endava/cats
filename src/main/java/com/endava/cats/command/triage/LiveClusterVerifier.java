@@ -1,9 +1,12 @@
 package com.endava.cats.command.triage;
 
+import com.endava.cats.config.ResponseStatusMappingConfig;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.http.ResponseCodeFamily;
 import com.endava.cats.io.EnvironmentProxySelector;
+import com.endava.cats.io.ResponseStatusMapper;
 import com.endava.cats.model.CatsRequest;
+import com.endava.cats.model.CatsResponse;
 import com.endava.cats.util.KeyValuePair;
 import com.endava.cats.util.SensitiveDataPolicy;
 import okhttp3.Headers;
@@ -42,6 +45,7 @@ final class LiveClusterVerifier {
     static final String INCONCLUSIVE = "INCONCLUSIVE";
     private static final Pattern ENV_PLACEHOLDER = SensitiveDataPolicy.ENV_VAR_PATTERN;
     private static final String DEFAULT_CONTENT_TYPE = "application/json";
+    private static final long MAX_MAPPING_BODY_BYTES = 1_048_576L;
 
     /**
      * Outcome of a live replay; all components are {@code null} when verification is disabled.
@@ -59,12 +63,21 @@ final class LiveClusterVerifier {
     private record ResolvedText(String value, Set<String> missingVariables) {
     }
 
+    private record LiveRequest(CatsRequest original, String url, String rawTarget, String payload) {
+    }
+
     private final OkHttpClient client;
     private final String serverOverride;
     private final Map<String, String> headerOverrides;
     private final UnaryOperator<String> environment;
+    private final ResponseStatusMappingConfig responseStatusMapping;
 
     LiveClusterVerifier(String serverOverride, Map<String, String> headerOverrides, UnaryOperator<String> environment) {
+        this(serverOverride, headerOverrides, environment, ResponseStatusMappingConfig.EMPTY);
+    }
+
+    LiveClusterVerifier(String serverOverride, Map<String, String> headerOverrides, UnaryOperator<String> environment,
+                        ResponseStatusMappingConfig responseStatusMapping) {
         EnvironmentProxySelector proxySelector = EnvironmentProxySelector.create();
         this.client = new OkHttpClient.Builder()
                 .proxySelector(proxySelector)
@@ -76,6 +89,7 @@ final class LiveClusterVerifier {
         this.serverOverride = serverOverride;
         this.headerOverrides = Map.copyOf(Optional.ofNullable(headerOverrides).orElse(Map.of()));
         this.environment = environment;
+        this.responseStatusMapping = responseStatusMapping != null ? responseStatusMapping : ResponseStatusMappingConfig.EMPTY;
     }
 
     Verification verify(ClusterClassification classification, TriageTestCase representative) {
@@ -95,8 +109,32 @@ final class LiveClusterVerifier {
         }
         String effectiveRawTarget = resolveTargetRawRequestTarget(
                 rawTarget.value(), representative.testCase().getServer());
-        int code = execute(request, resolveTargetUrl(url.value()), effectiveRawTarget, payload.value(), headers);
-        return judge(classification, representative, code);
+        LiveRequest liveRequest = new LiveRequest(request, resolveTargetUrl(url.value()), effectiveRawTarget, payload.value());
+        CatsResponse liveResponse = execute(liveRequest, headers, representative.testCase().getResponse(), isAuthGap(classification));
+        Verification wireOutcome = checkWireOutcome(classification, representative, CatsResponse.wireCode(liveResponse));
+        if (wireOutcome != null) {
+            return wireOutcome;
+        }
+        return verifyMappedResponse(classification, representative, liveResponse);
+    }
+
+    private Verification verifyMappedResponse(ClusterClassification classification, TriageTestCase representative, CatsResponse liveResponse) {
+        ResponseStatusMapper.ReplayResolution resolution = ResponseStatusMapper.resolveForReplay(
+                liveResponse, representative.testCase().getResponse(), responseStatusMapping);
+        int wireStatus = CatsResponse.wireCode(liveResponse);
+        if (resolution.inconclusive()) {
+            return Verification.inconclusive(wireStatus,
+                    "Live replay returned wire HTTP %d (%s); pass cats.yml responseStatusMapping to verify."
+                            .formatted(wireStatus, resolution.inconclusiveReason()));
+        }
+        int verdictCode = isAuthenticationRejection(wireStatus) ? wireStatus : resolution.response().getResponseCode();
+        if (verdictCode != wireStatus && isAuthenticationRejection(verdictCode) && !isAuthGap(classification)) {
+            return authenticationRejected(verdictCode);
+        }
+        if (verdictCode == 404 && representative.statusCode() != 404) {
+            return resourceMissing(representative, verdictCode);
+        }
+        return verifiedOutcome(classification, representative.expected(), verdictCode);
     }
 
     private static String verificationLimitation(String category) {
@@ -113,19 +151,50 @@ final class LiveClusterVerifier {
         };
     }
 
-    private Verification judge(ClusterClassification classification, TriageTestCase representative, int code) {
+    private Verification checkWireOutcome(ClusterClassification classification, TriageTestCase representative, int code) {
         if (code == 0) {
             return Verification.inconclusive(null, "The request could not be sent (connection or I/O error).");
         }
-        boolean authCluster = "AUTH_CONFIGURATION_GAP".equals(classification.category());
-        if ((code == 401 || code == 403) && !authCluster) {
-            return Verification.inconclusive(code, "Replay was rejected by authentication; export the masked credentials or pass -H.");
+        if (isAuthenticationRejection(code)) {
+            return checkAuthenticationRejection(classification, representative.testCase().getResponse(), code);
         }
-        if (code == 404 && representative.statusCode() != 404) {
-            return Verification.inconclusive(code, "Resource IDs from the original run no longer exist; use `cats replay %s --stateful`."
-                    .formatted(ClusterClassifier.testId(representative)));
+        if (isNewNotFoundResponse(code, representative.testCase().getResponse())) {
+            return resourceMissing(representative, code);
         }
-        return verifiedOutcome(classification, representative.expected(), code);
+        return null;
+    }
+
+    private static Verification resourceMissing(TriageTestCase representative, int code) {
+        return Verification.inconclusive(code, "Resource IDs from the original run no longer exist; use `cats replay %s --stateful`."
+                .formatted(ClusterClassifier.testId(representative)));
+    }
+
+    private static Verification authenticationRejected(int code) {
+        return Verification.inconclusive(code, "Replay was rejected by authentication; export the masked credentials or pass -H.");
+    }
+
+    private Verification checkAuthenticationRejection(ClusterClassification classification, CatsResponse savedResponse, int code) {
+        if (!isAuthGap(classification)) {
+            return authenticationRejected(code);
+        }
+        if (ResponseStatusMapper.hasRecordedMapping(savedResponse)
+                && !ResponseStatusMapper.needsLiveBody(savedResponse, responseStatusMapping, code)) {
+            return Verification.inconclusive(code,
+                    "Replay encountered an authentication rejection outside the recorded response status mapping.");
+        }
+        return null;
+    }
+
+    private static boolean isAuthenticationRejection(int wireCode) {
+        return wireCode == 401 || wireCode == 403;
+    }
+
+    private static boolean isAuthGap(ClusterClassification classification) {
+        return "AUTH_CONFIGURATION_GAP".equals(classification.category());
+    }
+
+    private static boolean isNewNotFoundResponse(int wireCode, CatsResponse savedResponse) {
+        return wireCode == 404 && CatsResponse.wireCode(savedResponse) != 404;
     }
 
     private static Verification verifiedOutcome(ClusterClassification classification, ExpectedCodes expected, int code) {
@@ -199,23 +268,46 @@ final class LiveClusterVerifier {
         return new ResolvedText(result.toString(), Set.copyOf(missing));
     }
 
-    private int execute(CatsRequest request, String url, String rawRequestTarget,
-                        String payload, Map<String, ResolvedText> headers) {
+    private CatsResponse execute(LiveRequest request, Map<String, ResolvedText> headers, CatsResponse savedResponse, boolean authGap) {
         try {
             Headers.Builder headersBuilder = new Headers.Builder();
             headers.forEach((name, value) -> headersBuilder.set(name, value.value()));
-            String method = StringUtils.defaultIfBlank(request.getHttpMethod(), "GET").toUpperCase(Locale.ROOT);
-            Request.Builder requestBuilder = new Request.Builder().url(url).headers(headersBuilder.build())
-                    .method(method, body(request, payload, method, contentType(headers)));
-            if (StringUtils.isNotBlank(rawRequestTarget)) {
-                requestBuilder.rawRequestTarget(rawRequestTarget);
+            String method = StringUtils.defaultIfBlank(request.original().getHttpMethod(), "GET").toUpperCase(Locale.ROOT);
+            Request.Builder requestBuilder = new Request.Builder().url(request.url()).headers(headersBuilder.build())
+                    .method(method, body(request.original(), request.payload(), method, contentType(headers)));
+            if (StringUtils.isNotBlank(request.rawTarget())) {
+                requestBuilder.rawRequestTarget(request.rawTarget());
             }
             try (Response response = client.newCall(requestBuilder.build()).execute()) {
-                return response.code();
+                return buildLiveCatsResponse(response, savedResponse, authGap);
             }
         } catch (IOException | RuntimeException _) {
-            return 0;
+            return null;
         }
+    }
+
+    private CatsResponse buildLiveCatsResponse(Response response, CatsResponse savedResponse, boolean authGap) {
+        int wireStatus = response.code();
+        if (response.body() == null || (isAuthenticationRejection(wireStatus) && !authGap) || isNewNotFoundResponse(wireStatus, savedResponse)
+                || !ResponseStatusMapper.needsLiveBody(savedResponse, responseStatusMapping, wireStatus)) {
+            return CatsResponse.builder().responseCode(wireStatus).build();
+        }
+        try {
+            return captureMappingBody(response);
+        } catch (IOException _) {
+            return CatsResponse.builder().responseCode(wireStatus).bodyTruncated(true).build();
+        }
+    }
+
+    private static CatsResponse captureMappingBody(Response response) throws IOException {
+        byte[] bytes = response.peekBody(MAX_MAPPING_BODY_BYTES + 1).bytes();
+        boolean truncated = bytes.length > MAX_MAPPING_BODY_BYTES;
+        String bodyText = new String(bytes, 0, Math.min(bytes.length, (int) MAX_MAPPING_BODY_BYTES), StandardCharsets.UTF_8);
+        return CatsResponse.builder()
+                .responseCode(response.code())
+                .body(bodyText)
+                .bodyTruncated(truncated)
+                .build();
     }
 
     private static String contentType(Map<String, ResolvedText> headers) {

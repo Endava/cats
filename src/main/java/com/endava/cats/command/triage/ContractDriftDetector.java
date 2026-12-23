@@ -96,8 +96,12 @@ final class ContractDriftDetector {
         this.declaredComponentSchemas = declaredComponentSchemas == null ? null : Set.copyOf(declaredComponentSchemas);
     }
 
+    private static int wireStatus(TriageTestCase testCase) {
+        return CatsResponse.wireCode(testCase.testCase().getResponse());
+    }
+
     void observe(TriageTestCase testCase) {
-        int code = testCase.statusCode();
+        int code = wireStatus(testCase);
         if (StringUtils.isAnyBlank(testCase.path(), testCase.method()) || code < 200 || code >= 500) {
             return;
         }
@@ -121,7 +125,7 @@ final class ContractDriftDetector {
     boolean isUndocumented(TriageTestCase testCase) {
         return undocumented.getOrDefault(testCase.path(), Map.of())
                 .getOrDefault(testCase.method().toLowerCase(Locale.ROOT), Set.of())
-                .contains(testCase.statusCode());
+                .contains(wireStatus(testCase));
     }
 
     String renderPatch() {
@@ -365,7 +369,7 @@ final class ContractDriftDetector {
     private boolean isUndocumentedInContract(TriageTestCase testCase) {
         Optional<Operation> operation = findOperation(testCase.path(), testCase.method());
         return operation.map(Operation::getResponses)
-                .map(responses -> responses.keySet().stream().noneMatch(key -> documentsExplicitly(key, testCase.statusCode()))
+                .map(responses -> responses.keySet().stream().noneMatch(key -> documentsExplicitly(key, wireStatus(testCase)))
                         && (isReportedAsUndocumented(testCase)
                         || responses.keySet().stream().noneMatch("default"::equalsIgnoreCase)))
                 .orElse(false);

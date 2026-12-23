@@ -212,6 +212,27 @@ class SmokeCommandTest {
         Assertions.assertThat(smokeCommand.getExitCode()).isEqualTo(CatsExitCode.RUNTIME_ERROR);
     }
 
+    @Test
+    void shouldAcceptResponseStatusFieldOptionForwardToProcessingArgumentsAndRestoreAfterRun() {
+        ProcessingArguments processingArguments = new ProcessingArguments();
+        processingArguments.setResponseStatusField("previous.field");
+        ReflectionTestUtils.setField(smokeCommand, "processingArguments", processingArguments);
+        new CommandLine(smokeCommand).parseArgs("--responseStatusField=result.providerCode");
+
+        String[] observedDuringRun = new String[1];
+        Mockito.doAnswer(_ -> {
+            observedDuringRun[0] = processingArguments.getResponseStatusField();
+            catsCommand.executionEventPublisher.publish(new CatsExecutionEvent.TestCompleted(
+                    Instant.now(), snapshot("GET", "/pets", 200, 10, "success")));
+            return null;
+        }).when(catsCommand).run();
+
+        smokeCommand.run();
+
+        Assertions.assertThat(observedDuringRun[0]).isEqualTo("result.providerCode");
+        Assertions.assertThat(processingArguments.getResponseStatusField()).isEqualTo("previous.field");
+    }
+
     private static TestResultSnapshot snapshot(String method, String path, int code, long timeMs, String result) {
         return new TestResultSnapshot("Test 1", "trace", "scenario", "2XX", result, "reason", "details", "",
                 "HappyPath", path, path, path, "http://localhost", true,

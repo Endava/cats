@@ -236,8 +236,9 @@ public interface CatsResultFactory {
 
     private static CatsResult createUnexpectedBehaviour(CatsResponse response, String receivedResponseCode,
                                                         String expectedResponseCode, String maskedLocation) {
+        String displayedCode = response != null ? CatsResponse.displayCode(response) : receivedResponseCode;
         String base = "Unexpected behaviour: expected %s, actual [%s] (response code is neither expected for this fuzzer nor documented in the OpenAPI contract)"
-                .formatted(expectedResponseCode, receivedResponseCode);
+                .formatted(expectedResponseCode, displayedCode);
         base += unexpectedStatusHint(response, receivedResponseCode, expectedResponseCode, maskedLocation);
         String reason = Reason.UNEXPECTED_BEHAVIOUR.value() + " %s".formatted(receivedResponseCode);
 
@@ -261,8 +262,9 @@ public interface CatsResultFactory {
 
     private static CatsResult createUnexpectedResponseCode(CatsResponse response, String receivedResponseCode,
                                                            String expectedResponseCode, String maskedLocation) {
+        String displayedCode = response != null ? CatsResponse.displayCode(response) : receivedResponseCode;
         String message = "Response does NOT match expected result. Response code is NOT from a list of expected codes for this FUZZER: expected %s, actual [%s] (response code is documented in the contract, but unexpected for this scenario)"
-                .formatted(expectedResponseCode, receivedResponseCode);
+                .formatted(expectedResponseCode, displayedCode);
         message += unexpectedStatusHint(response, receivedResponseCode, expectedResponseCode, maskedLocation);
         String reason = Reason.UNEXPECTED_RESPONSE_CODE.value() + ": %s".formatted(receivedResponseCode);
 
@@ -307,7 +309,18 @@ public interface CatsResultFactory {
      * @return a CatsResult to use in reporting
      */
     static CatsResult createUndocumentedResponseCode(String receivedResponseCode, String expectedResponseCode, String documentedResponseCodes) {
-        String message = "Response does NOT match expected result. Response code is from a list of expected codes for this FUZZER, but it is undocumented: expected %s, actual [%s], documented response codes: %s".formatted(expectedResponseCode, receivedResponseCode, documentedResponseCodes);
+        return createUndocumentedResponseCode(receivedResponseCode, receivedResponseCode, expectedResponseCode, documentedResponseCodes);
+    }
+
+    static CatsResult createUndocumentedResponseCode(CatsResponse response, String expectedResponseCode, String documentedResponseCodes) {
+        return createUndocumentedResponseCode(response.responseCodeAsString(), CatsResponse.displayCode(response),
+                expectedResponseCode, documentedResponseCodes);
+    }
+
+    private static CatsResult createUndocumentedResponseCode(String receivedResponseCode, String displayedResponseCode,
+                                                             String expectedResponseCode, String documentedResponseCodes) {
+        String message = "Response does NOT match expected result. Response code is from a list of expected codes for this FUZZER, but it is undocumented: expected %s, actual [%s], documented response codes: %s"
+                .formatted(expectedResponseCode, displayedResponseCode, documentedResponseCodes);
         String reason = Reason.UNDOCUMENTED_RESPONSE_CODE.value() + ": %s".formatted(receivedResponseCode);
 
         return new CatsResult(message, reason);

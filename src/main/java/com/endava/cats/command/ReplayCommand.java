@@ -4,6 +4,8 @@ import com.endava.cats.args.ApiArguments;
 import com.endava.cats.args.AuthArguments;
 import com.endava.cats.args.ReportingArguments;
 import com.endava.cats.command.model.ConfigOptions;
+import com.endava.cats.config.CatsProjectConfig;
+import com.endava.cats.config.ResponseStatusMappingConfig;
 import com.endava.cats.dsl.DynamicValueResolver;
 import com.endava.cats.dsl.impl.EnvVariableParser;
 import com.endava.cats.exception.CatsException;
@@ -11,6 +13,7 @@ import com.endava.cats.fuzzer.special.FieldCorrelationEvaluator;
 import com.endava.cats.fuzzer.special.FunctionalFlowFuzzer;
 import com.endava.cats.http.ResponseCodeFamily;
 import com.endava.cats.io.HttpRedirectHandler;
+import com.endava.cats.io.ResponseStatusMapper;
 import com.endava.cats.io.ServiceCaller;
 import com.endava.cats.model.CatsRequest;
 import com.endava.cats.model.CatsResponse;
@@ -100,6 +103,7 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
                     "otherwise it will look for that test in the cats-report folder. Not required when using --errors or --warnings", split = ",", arity = "0..")
     String[] tests;
 
+    @Inject
     @CommandLine.Mixin
     ConfigOptions configOptions;
 
@@ -181,6 +185,10 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
     @CommandLine.Option(names = {"--exportHar"},
             description = "Export the selected test case(s) to a standard HAR 1.2 file without executing HTTP calls")
     File exportHarFile;
+
+    @CommandLine.Option(names = {"--responseStatusField"},
+            description = "Dot-separated JSON response field (e.g. @|bold result.providerCode|@) containing the effective HTTP status code (100-599) when replaying envelope APIs")
+    String responseStatusField;
 
     @ConfigProperty(name = "quarkus.application.version", defaultValue = "1.0.0")
     String appVersion = "1.0.0";
@@ -307,13 +315,29 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
                 ConsoleStyleUtils.httpMethod(StringUtils.defaultIfBlank(testCase.getRequest().getHttpMethod(), "")),
                 testCase.getRequest().effectiveUrl());
 
-        CatsResponse response = invokeWithRecordedRedirectPolicy(testCase);
+        CatsResponse rawResponse = invokeWithRecordedRedirectPolicy(testCase);
+        ResponseStatusMapper.ReplayResolution resolution = ResponseStatusMapper.resolveForReplay(
+                rawResponse, testCase.getResponse(), effectiveResponseStatusMapping());
+        CatsResponse response = resolution.response();
         if (isVerbose()) {
             logger.noFormat("  {}  {}", AnsiUtils.dim("Response"), response.getBody());
         }
         this.showResponseCodesDifferences(testCase, response);
-        this.updateStats(testCase, response, stats);
+        this.updateStats(testCase, resolution, stats);
+        if (resolution.inconclusive()) {
+            logger.warning("  Live response returned wire HTTP {} ({}); pass cats.yml responseStatusMapping to classify improvement. "
+                    + "Not written to the output folder; verify again from the original report.",
+                    response.getResponseCode(), resolution.inconclusiveReason());
+            return;
+        }
         this.writeTestJsonsIfSupplied(testCase, response);
+    }
+
+    private ResponseStatusMappingConfig effectiveResponseStatusMapping() {
+        CatsProjectConfig projectConfig = configOptions != null ? configOptions.getProjectConfig() : null;
+        ResponseStatusMappingConfig base = projectConfig != null
+                ? projectConfig.responseStatusMapping() : ResponseStatusMappingConfig.EMPTY;
+        return base.withFieldOverride(responseStatusField);
     }
 
     private CatsResponse invokeWithRecordedRedirectPolicy(CatsTestCase testCase) {
@@ -456,9 +480,9 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
     }
 
     private static boolean isSuccessfulPost(CatsTestCase tc) {
-        return tc != null && tc.getRequest() != null && tc.getResponse() != null
+        return tc != null && tc.getRequest() != null
                 && "POST".equalsIgnoreCase(tc.getRequest().getHttpMethod())
-                && ResponseCodeFamily.is2xxCode(tc.getResponse().getResponseCode());
+                && ResponseCodeFamily.is2xxCode(CatsResponse.resourceReuseCode(tc.getResponse()));
     }
 
     private void executeStatefulProducersAndSubstitute(CatsTestCase targetTest, List<ProducerLink> links) {
@@ -471,8 +495,15 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
             resolveRequestPayload(copy.getRequest());
             logger.info("Replaying upstream producer [{}] {} {}",
                     link.producerTest().getTestId(), copy.getRequest().getHttpMethod(), copy.getRequest().getUrl());
-            CatsResponse liveResp = invokeWithRecordedRedirectPolicy(copy);
-            if (ResponseCodeFamily.is2xxCode(liveResp.getResponseCode()) && !liveResp.isBodyTruncated()) {
+            CatsResponse rawLiveResp = invokeWithRecordedRedirectPolicy(copy);
+            ResponseStatusMapper.ReplayResolution producerResolution = ResponseStatusMapper.resolveProducerForReplay(
+                    rawLiveResp, link.producerTest().getResponse(), targetTest.getResponse(),
+                    effectiveResponseStatusMapping());
+            if (producerResolution.inconclusive()) {
+                continue;
+            }
+            CatsResponse liveResp = producerResolution.response();
+            if (ResponseCodeFamily.is2xxCode(CatsResponse.resourceReuseCode(liveResp)) && !liveResp.isBodyTruncated()) {
                 String freshVal = FunctionalFlowFuzzer.extractResponseValue(liveResp, link.sourceSelector());
                 if (StringUtils.isNotBlank(freshVal) && !JsonUtils.isNotSet(freshVal)) {
                     replaceCorrelatedValueInRequest(targetTest.getRequest(), link.oldValue(), freshVal);
@@ -617,10 +648,11 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
         return text == null ? "" : text.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n");
     }
 
-    private void updateStats(CatsTestCase testCase, CatsResponse response, ReplayStats stats) {
-        if (stats == null) {
+    private void updateStats(CatsTestCase testCase, ResponseStatusMapper.ReplayResolution resolution, ReplayStats stats) {
+        if (stats == null || resolution.inconclusive()) {
             return;
         }
+        CatsResponse response = resolution.response();
         int oldCode = testCase.getResponse().getResponseCode();
         int newCode = response.getResponseCode();
 
@@ -639,9 +671,8 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
     }
 
     void showResponseCodesDifferences(CatsTestCase catsTestCase, CatsResponse response) {
-        int oldCode = catsTestCase.getResponse() != null ? catsTestCase.getResponse().getResponseCode() : 0;
-        int newCode = response != null ? response.getResponseCode() : 0;
-        logger.noFormat("  {} {} {}", ConsoleStyleUtils.statusCode(oldCode), AnsiUtils.dim("→"), ConsoleStyleUtils.statusCode(newCode));
+        logger.noFormat("  {} {} {}", formatReplayStatusCode(catsTestCase.getResponse()),
+                AnsiUtils.dim("→"), formatReplayStatusCode(response));
         logRedirectSummary("Old", catsTestCase.getResponse());
         logRedirectSummary("New", response);
 
@@ -650,6 +681,20 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
                     catsTestCase.getResponse() != null ? catsTestCase.getResponse().getJsonBody() : "");
             logger.noFormat("  {}  {}", AnsiUtils.dim("New body"), response != null ? response.getJsonBody() : "");
         }
+    }
+
+    private static String formatReplayStatusCode(CatsResponse response) {
+        if (response == null) {
+            return ConsoleStyleUtils.statusCode(0);
+        }
+        String formatted = ConsoleStyleUtils.statusCode(response.getResponseCode());
+        if (!response.isStatusRemapped()) {
+            return formatted;
+        }
+        String origin = StringUtils.isNotBlank(response.getStatusMappedFrom())
+                ? " (wire: %d via %s)".formatted(response.effectiveWireResponseCode(), response.getStatusMappedFrom())
+                : " (wire: %d)".formatted(response.effectiveWireResponseCode());
+        return formatted + AnsiUtils.dim(origin);
     }
 
     private void logRedirectSummary(String label, CatsResponse response) {

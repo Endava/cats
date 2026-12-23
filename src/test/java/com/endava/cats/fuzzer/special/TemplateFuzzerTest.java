@@ -3,9 +3,11 @@ package com.endava.cats.fuzzer.special;
 import com.endava.cats.args.MatchArguments;
 import com.endava.cats.args.StopArguments;
 import com.endava.cats.args.UserArguments;
+import com.endava.cats.config.ResponseStatusMappingConfig;
 import com.endava.cats.exception.CatsExecutionCancelledException;
 import com.endava.cats.fuzzer.special.mutators.api.BodyMutator;
 import com.endava.cats.http.HttpMethod;
+import com.endava.cats.io.ResponseStatusMapper;
 import com.endava.cats.io.ServiceCaller;
 import com.endava.cats.model.CatsHeader;
 import com.endava.cats.model.CatsResponse;
@@ -16,6 +18,7 @@ import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.report.TestReportsGenerator;
 import com.endava.cats.util.CatsRandom;
 import com.endava.cats.util.CatsUtil;
+import com.endava.cats.util.JsonUtils;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.mockito.InjectSpy;
 import jakarta.enterprise.inject.Instance;
@@ -27,11 +30,13 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mockito;
 import org.springframework.test.util.ReflectionTestUtils;
+import picocli.CommandLine;
 
 import java.io.File;
 import java.io.IOException;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -374,5 +379,40 @@ class TemplateFuzzerTest {
         Mockito.verify(testCaseListener, Mockito.atLeastOnce()).reportResultError(
                 Mockito.any(), Mockito.eq(data), Mockito.eq("Check response details"),
                 Mockito.eq("Something went wrong {}"), Mockito.any());
+    }
+
+    @Test
+    void shouldApplyResponseStatusMappingSoTemplateStatusMatchersSeeMappedStatus() throws Exception {
+        MatchArguments realMatchArgs = new MatchArguments();
+        new CommandLine(realMatchArgs).parseArgs("--matchResponseCodes", "500");
+        TemplateFuzzer realMatcherFuzzer = new TemplateFuzzer(
+                serviceCaller, testCaseListener, userArguments, realMatchArgs, stopArguments, mutators, executionStatisticsListener);
+
+        String envelope = "{\"result\":{\"providerCode\":500}}";
+        CatsResponse wire200 = CatsResponse.builder()
+                .responseCode(200)
+                .body(envelope)
+                .jsonBody(JsonUtils.parseAsJsonElement(envelope))
+                .build();
+        ResponseStatusMappingConfig config = new ResponseStatusMappingConfig("result.providerCode", Set.of(200), Map.of());
+        Mockito.when(serviceCaller.callService(Mockito.any(), Mockito.any())).thenReturn(wire200);
+        Mockito.when(serviceCaller.applyResponseStatusMapping(wire200))
+                .thenReturn(ResponseStatusMapper.resolve(wire200, config));
+        Mockito.when(userArguments.getWords()).thenReturn(new File("src/test/resources/dict.txt"));
+
+        FuzzingData data = FuzzingData.builder()
+                .targetFields(Set.of("field"))
+                .processedPayload("{\"field\":\"value\"}")
+                .headers(Collections.emptySet())
+                .path("http://url")
+                .contractPath("http://url")
+                .method(HttpMethod.POST)
+                .build();
+
+        realMatcherFuzzer.fuzz(data);
+
+        Mockito.verify(serviceCaller, Mockito.times(2)).applyResponseStatusMapping(wire200);
+        Mockito.verify(testCaseListener, Mockito.times(2)).reportResultError(
+                Mockito.any(), Mockito.eq(data), Mockito.eq("Response matches arguments"), Mockito.any(), Mockito.any());
     }
 }

@@ -1,10 +1,17 @@
 package com.endava.cats.tui;
 
+import com.endava.cats.args.ReportingArguments;
+import com.endava.cats.config.ResponseStatusMappingConfig;
+import com.endava.cats.io.ResponseStatusMapper;
+import com.endava.cats.model.CatsRequest;
+import com.endava.cats.model.CatsResponse;
+import com.endava.cats.model.CatsTestCase;
 import com.endava.cats.tui.event.CatsExecutionEvent;
 import com.endava.cats.model.ExecutionSummary;
 import com.endava.cats.model.RunOutcome;
 import com.endava.cats.tui.model.RunConfigurationSnapshot;
 import com.endava.cats.tui.model.TestResultSnapshot;
+import com.endava.cats.util.JsonUtils;
 import dev.tamboui.tui.event.KeyCode;
 import dev.tamboui.tui.event.KeyEvent;
 import io.quarkus.test.junit.QuarkusTest;
@@ -127,6 +134,30 @@ class CatsTuiViewTest {
 
     private static ExecutionSummary summary(boolean qualityGatePassed, String description) {
         return summary(qualityGatePassed, description, RunOutcome.completed());
+    }
+
+    @Test
+    void shouldDisplayWireStatusLabelInTuiDetailFormatterWhenRemapped() {
+        CatsResponse remapped = ResponseStatusMapper.resolve(
+                CatsResponse.builder()
+                        .responseCode(200)
+                        .responseTimeInMs(12L)
+                        .body("{\"result\":{\"providerCode\":400}}")
+                        .jsonBody(JsonUtils.parseAsJsonElement("{\"result\":{\"providerCode\":400}}"))
+                        .build(),
+                ResponseStatusMappingConfig.forField("result.providerCode"));
+        CatsTestCase tc = new CatsTestCase();
+        tc.setTestId("Test 1");
+        tc.setFuzzer("NullValuesInFields");
+        tc.setResult("success");
+        tc.setRequest(CatsRequest.builder().httpMethod("POST").url("http://localhost/orders").payload("{}").build());
+        tc.setResponse(remapped);
+
+        TestResultSnapshot snapshot = TestResultSnapshot.from(tc, new ReportingArguments());
+        List<String> lines = CatsTuiDetailFormatter.format(snapshot, 120);
+
+        Assertions.assertThat(lines)
+                .anyMatch(line -> line.contains("HTTP Response Code: 400 (wire: 200 via result.providerCode)"));
     }
 
     private static ExecutionSummary summary(boolean qualityGatePassed, String description, RunOutcome outcome) {

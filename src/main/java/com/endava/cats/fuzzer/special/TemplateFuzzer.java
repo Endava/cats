@@ -311,7 +311,9 @@ public class TemplateFuzzer implements Fuzzer {
             List<RequestTarget> mutationTargets = RequestTargetResolver.resolveTemplateMutation(
                     data, catsRequest, targetField);
             testCaseListener.addMutationTargets(mutationTargets);
-            CatsResponse catsResponse = serviceCaller.callService(catsRequest, Set.of(targetField));
+            CatsResponse rawResponse = serviceCaller.callService(catsRequest, Set.of(targetField));
+            CatsResponse mappedResponse = serviceCaller.applyResponseStatusMapping(rawResponse);
+            CatsResponse catsResponse = mappedResponse != null ? mappedResponse : rawResponse;
             testCaseListener.addResponse(catsResponse);
             checkResponse(catsResponse, data, fuzzedValue);
         } catch (IOException e) {

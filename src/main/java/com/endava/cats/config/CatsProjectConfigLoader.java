@@ -96,7 +96,8 @@ public final class CatsProjectConfigLoader {
                 extractFuzzersConfig(root.get("fuzzersConfig")),
                 extractStringSet(root.get("errorLeaksKeywords")),
                 extractStringList(root.get("pathsRunOrder")),
-                extractFingerprinting(root.get("fingerprinting"), normalizedPath));
+                extractFingerprinting(root.get("fingerprinting"), normalizedPath),
+                extractResponseStatusMapping(root.get("responseStatusMapping"), normalizedPath));
     }
 
     private static final class SchemaHolder {
@@ -456,5 +457,51 @@ public final class CatsProjectConfigLoader {
     private static Set<String> extractTrimmedSet(JsonNode node) {
         return extractStringList(node).stream().map(String::strip).filter(Predicate.not(String::isEmpty))
                 .collect(Collectors.toCollection(LinkedHashSet::new));
+    }
+
+    private static ResponseStatusMappingConfig extractResponseStatusMapping(JsonNode node, Path configPath) {
+        if (node == null || !node.isObject()) {
+            return ResponseStatusMappingConfig.EMPTY;
+        }
+        String field = node.path("field").asText("").strip();
+        if (field.isEmpty()) {
+            throw new CatsConfigValidationException(
+                    "Invalid CATS configuration in %s: responseStatusMapping.field must not be blank".formatted(configPath));
+        }
+        Set<Integer> whenStatuses = extractHttpStatusSet(node.get("whenHttpStatus"), configPath);
+        Map<String, Integer> values = extractStatusValueMap(node.get("values"), configPath);
+        return new ResponseStatusMappingConfig(field, whenStatuses, values, node.has("values"));
+    }
+
+    private static Set<Integer> extractHttpStatusSet(JsonNode node, Path configPath) {
+        if (node == null || !node.isArray() || node.isEmpty()) {
+            return ResponseStatusMappingConfig.DEFAULT_WHEN_HTTP_STATUS;
+        }
+        Set<Integer> codes = new LinkedHashSet<>();
+        for (int i = 0; i < node.size(); i++) {
+            codes.add(requireValidHttpStatus(node.get(i), "responseStatusMapping.whenHttpStatus[%d]".formatted(i), configPath));
+        }
+        return codes;
+    }
+
+    private static Map<String, Integer> extractStatusValueMap(JsonNode node, Path configPath) {
+        if (node == null || !node.isObject()) {
+            return Map.of();
+        }
+        Map<String, Integer> values = new LinkedHashMap<>();
+        node.properties().forEach(entry -> values.put(
+                entry.getKey(),
+                requireValidHttpStatus(entry.getValue(), "responseStatusMapping.values.%s".formatted(entry.getKey()), configPath)));
+        return values;
+    }
+
+    private static int requireValidHttpStatus(JsonNode node, String location, Path configPath) {
+        if (node == null || !node.isIntegralNumber() || !node.canConvertToInt()
+                || !ResponseStatusMappingConfig.isValidHttpStatus(node.intValue())) {
+            throw new CatsConfigValidationException(
+                    "Invalid CATS configuration in %s: %s must be an integer HTTP status between 100 and 599"
+                            .formatted(configPath, location));
+        }
+        return node.intValue();
     }
 }

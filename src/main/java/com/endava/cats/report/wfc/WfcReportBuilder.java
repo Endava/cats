@@ -160,7 +160,7 @@ public final class WfcReportBuilder {
     private static void recordDocumentedCoverage(CatsTestCaseSummary summary, String operationId,
                                                  String testKey, BuildAccumulator acc) {
         acc.exercisedEndpoints().add(operationId);
-        int statusCode = summary.getHttpResponseCode();
+        int statusCode = summary.effectiveWireHttpResponseCode();
         if (ResponseCodeFamily.is2xxCode(statusCode)) {
             acc.covered2xxEndpoints().add(operationId);
         }

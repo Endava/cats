@@ -72,6 +72,43 @@ class SecondPhaseConsistencyFuzzersTest {
     }
 
     @Test
+    void conditionalGetUsesWireStatusSoEmbedded304OnHttp200StillWarnsWhenEtagMatches() {
+        FuzzingData data = getData();
+        Mockito.when(pool.successfulExchanges(data.getPath(), HttpMethod.GET)).thenReturn(List.of(
+                new RuntimeResourcePool.SuccessfulExchange(data.getPath(), HttpMethod.GET,
+                        "https://api.example.com/items/1", "{}", 200, "{}", null, "\"abc\"")));
+        new ConditionalEtagFuzzer(pool, arguments, executor, listener).fuzz(data);
+        ArgumentCaptor<SimpleExecutorContext> captor = ArgumentCaptor.forClass(SimpleExecutorContext.class);
+        Mockito.verify(executor).execute(captor.capture());
+
+        CatsResponse embedded304OnWire200 = CatsResponse.builder()
+                .responseCode(304)
+                .wireResponseCode(200)
+                .statusMappedFrom("result.providerCode")
+                .headers(List.of(new KeyValuePair<>("ETag", "\"abc\"")))
+                .build();
+        captor.getValue().getResponseProcessor().accept(embedded304OnWire200, data);
+        Mockito.verify(listener).reportResultWarn(Mockito.any(), Mockito.eq(data),
+                Mockito.eq("Conditional GET ignored"), Mockito.anyString());
+
+        CatsResponse realWire304 = CatsResponse.builder().responseCode(304).build();
+        captor.getValue().getResponseProcessor().accept(realWire304, data);
+        Mockito.verify(listener).reportResultInfo(Mockito.any(), Mockito.eq(data),
+                Mockito.eq("If-None-Match returned 304 for an unchanged ETag"));
+
+        CatsResponse embedded500OnWire200 = CatsResponse.builder()
+                .responseCode(500)
+                .wireResponseCode(200)
+                .statusMappedFrom("result.providerCode")
+                .headers(List.of(new KeyValuePair<>("ETag", "\"abc\"")))
+                .build();
+        captor.getValue().getResponseProcessor().accept(embedded500OnWire200, data);
+        Mockito.verify(listener).reportResultError(Mockito.any(), Mockito.eq(data),
+                Mockito.eq("Conditional GET caused server error"), Mockito.anyString(),
+                Mockito.eq("500 (wire: 200 via result.providerCode)"));
+    }
+
+    @Test
     void staleIfMatchOnlyReplaysWritesToOwnedResourcesWithTwoDistinctObservedTags() {
         FuzzingData data = writeData(HttpMethod.PUT);
         Mockito.when(pool.successfulExchanges("/items", HttpMethod.POST)).thenReturn(List.of(post()));

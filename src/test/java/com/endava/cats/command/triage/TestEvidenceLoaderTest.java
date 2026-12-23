@@ -57,6 +57,33 @@ class TestEvidenceLoaderTest {
         assertThat(warningsEngine.triage(dir, null, true)).isEqualTo(warningsEngine.triage(dir, null, false));
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void shouldRejectFailedWireProducersAndDeletesWhenMiningMappedReports(boolean selective, @TempDir Path dir) throws IOException {
+        write(dir, 1, mappedSuccess(1, "/orders", "blocked", 401));
+        write(dir, 2, mappedSuccess(2, "/orders", "created", 201));
+        write(dir, 3, mappedSuccess(3, "/orders/{id}", "created", 403));
+        write(dir, 4, json(4, "DummyRequest", "error", "2XX", "GET", "/orders/{id}",
+                "http://localhost/orders/unknown", 404, "{}", null));
+        TriageReportFixtures.writeSummary(dir);
+
+        TriageReport report = new TriageEngine(DEFAULT_OPTIONS).triage(dir, null, selective);
+
+        assertThat(report.minedRefDataYaml()).contains("created").doesNotContain("blocked");
+        assertThat(report.problems()).flatExtracting(TriageProblem::occurrences).extracting(TriageOccurrence::category)
+                .containsExactly("UNRESOLVED_PATH_PARAM_404");
+    }
+
+    private static String mappedSuccess(int number, String path, String id, int wire) {
+        String method = path.contains("{") ? "DELETE" : "POST";
+        String url = path.replace("{id}", id);
+        return """
+                {"testId":"Test %d","fuzzer":"DummyRequest","contractPath":"%s","result":"success","expectedResult":"Should return [2XX]",
+                 "request":{"httpMethod":"%s","url":"http://localhost%s","headers":[]},
+                 "response":{"responseCode":200,"wireResponseCode":%d,"statusMappedFrom":"code","jsonBody":{"id":"%s","code":200}}}
+                """.formatted(number, path, method, url, wire, id);
+    }
+
     @Test
     void shouldStillRejectMissingUntouchedPassingFileInSelectiveMode(@TempDir Path dir) throws IOException {
         writeFixtureSuite(dir);

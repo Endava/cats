@@ -6,7 +6,9 @@ import com.endava.cats.command.triage.TriageEngine;
 import com.endava.cats.command.triage.TriageConsoleRenderer;
 import com.endava.cats.command.triage.TriageOptions;
 import com.endava.cats.command.triage.TriageReport;
+import com.endava.cats.config.CatsProjectConfig;
 import com.endava.cats.config.FingerprintingContext;
+import com.endava.cats.config.ResponseStatusMappingConfig;
 import com.endava.cats.exception.CatsUsageException;
 import com.endava.cats.exception.UnsupportedReportException;
 import com.endava.cats.util.JsonUtils;
@@ -16,6 +18,7 @@ import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
 import io.quarkus.arc.Unremovable;
 import io.swagger.v3.oas.models.OpenAPI;
+import jakarta.inject.Inject;
 import lombok.Getter;
 import org.apache.commons.lang3.StringUtils;
 import picocli.CommandLine;
@@ -31,6 +34,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.UnaryOperator;
 
 /**
@@ -66,6 +70,7 @@ import java.util.function.UnaryOperator;
 public class TriageCommand implements Runnable, CommandLine.IExitCodeGenerator {
     private final PrettyLogger logger = PrettyLoggerFactory.getConsoleLogger();
 
+    @Inject
     @CommandLine.Mixin
     ConfigOptions configOptions;
 
@@ -100,6 +105,10 @@ public class TriageCommand implements Runnable, CommandLine.IExitCodeGenerator {
     @CommandLine.Option(names = {"--verify"},
             description = "Replay 1 representative request per problem occurrence against the server and report FIXED, STILL_FAILING or INCONCLUSIVE.")
     boolean verify;
+
+    @CommandLine.Option(names = {"--responseStatusField"},
+            description = "Dot-separated JSON response field (e.g. @|bold result.providerCode|@) containing the effective HTTP status code (100-599) when verifying envelope APIs with --verify.")
+    String responseStatusField;
 
     @CommandLine.Option(names = {"--showReproducers"},
             description = "Include full curl commands in console output. JSON and --exportReproducers always retain them.")
@@ -160,10 +169,17 @@ public class TriageCommand implements Runnable, CommandLine.IExitCodeGenerator {
     private TriageOptions triageOptions() {
         Map<String, String> responseRefs = StringUtils.isBlank(contractPath)
                 ? Map.of() : OpenApiUtils.readComponentResponseRefs(contractPath);
-        java.util.Set<String> declaredSchemas = StringUtils.isBlank(contractPath)
-                ? java.util.Set.of() : OpenApiUtils.readDeclaredComponentSchemas(contractPath);
+        Set<String> declaredSchemas = StringUtils.isBlank(contractPath)
+                ? Set.of() : OpenApiUtils.readDeclaredComponentSchemas(contractPath);
         return new TriageOptions(includeWarnings, verify, serverUrl, customHeaders, environment,
-                includeResponseFields, responseRefs, declaredSchemas);
+                includeResponseFields, responseRefs, declaredSchemas, effectiveResponseStatusMapping());
+    }
+
+    private ResponseStatusMappingConfig effectiveResponseStatusMapping() {
+        CatsProjectConfig projectConfig = configOptions != null ? configOptions.getProjectConfig() : null;
+        ResponseStatusMappingConfig base = projectConfig != null
+                ? projectConfig.responseStatusMapping() : ResponseStatusMappingConfig.EMPTY;
+        return base.withFieldOverride(responseStatusField);
     }
 
     private OpenAPI loadOpenApiIfSupplied() {

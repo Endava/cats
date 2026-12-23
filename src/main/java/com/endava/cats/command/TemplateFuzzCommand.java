@@ -5,6 +5,7 @@ import com.endava.cats.args.AuthArguments;
 import com.endava.cats.args.FilesArguments;
 import com.endava.cats.args.IgnoreArguments;
 import com.endava.cats.args.MatchArguments;
+import com.endava.cats.args.ProcessingArguments;
 import com.endava.cats.args.QualityGateArguments;
 import com.endava.cats.args.ReportingArguments;
 import com.endava.cats.args.StopArguments;
@@ -153,6 +154,9 @@ public class TemplateFuzzCommand implements Runnable, CommandLine.IExitCodeGener
     FilesArguments filesArguments;
 
     @Inject
+    ProcessingArguments processingArguments;
+
+    @Inject
     ExecutionStopController executionStopController;
 
     @CommandLine.Option(names = {"--correlations", "--correlate"},
@@ -193,6 +197,10 @@ public class TemplateFuzzCommand implements Runnable, CommandLine.IExitCodeGener
             description = "The seed to be used for random number generation. Default: @|bold,underline ${DEFAULT-VALUE}|@")
     private long seed;
 
+    @CommandLine.Option(names = {"--responseStatusField"},
+            description = "Dot-separated JSON response field (e.g. @|bold result.providerCode|@) containing the effective HTTP status code (100-599) when an API wraps errors inside HTTP 200 envelopes.")
+    String responseStatusField;
+
     @Override
     public void run() {
         exitCode = CatsExitCode.OK;
@@ -208,7 +216,11 @@ public class TemplateFuzzCommand implements Runnable, CommandLine.IExitCodeGener
         boolean fuzzerStarted = false;
         boolean parameterError = false;
         String fuzzingPath = null;
+        String previousResponseStatusField = processingArguments != null ? processingArguments.getResponseStatusField() : null;
         try {
+            if (processingArguments != null && responseStatusField != null) {
+                processingArguments.setResponseStatusField(responseStatusField);
+            }
             testCaseListener.startSession();
             sessionStarted = true;
             if (executionStopController != null) {
@@ -246,6 +258,9 @@ public class TemplateFuzzCommand implements Runnable, CommandLine.IExitCodeGener
                 throw e;
             }
         } finally {
+            if (processingArguments != null && responseStatusField != null) {
+                processingArguments.setResponseStatusField(previousResponseStatusField);
+            }
             if (ExecutionCancellation.finish()) {
                 executionStatisticsListener.markCancelled("Execution cancelled by user");
                 exitCode = CatsExitCode.CANCELLED;

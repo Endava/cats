@@ -29,6 +29,32 @@ class ContractDriftDetectorTest {
     private static final ObjectMapper YAML_MAPPER = new ObjectMapper(new YAMLFactory());
 
     @Test
+    void shouldOnlyProposeObservedWireStatusesWhenTheBodyRemapsTheResult() {
+        OpenAPI spec = new OpenAPI().paths(new Paths().addPathItem("/pets",
+                new PathItem().get(new Operation().responses(
+                        new ApiResponses().addApiResponse("200", new ApiResponse().description("OK"))))));
+        ContractDriftDetector detector = new ContractDriftDetector(spec);
+        TriageTestCase envelope = mappedResponse(200, 422);
+        detector.observe(envelope);
+
+        Assertions.assertThat(detector.isUndocumented(envelope)).isFalse();
+        Assertions.assertThat(detector.renderPatch()).contains("actions: []");
+
+        TriageTestCase undocumented = mappedResponse(201, 200);
+        detector.observe(undocumented);
+        Assertions.assertThat(detector.isUndocumented(undocumented)).isTrue();
+        Assertions.assertThat(detector.renderPatch()).contains("201").doesNotContain("422");
+        Assertions.assertThat(undocumented.statusCode()).isEqualTo(200);
+    }
+
+    private static TriageTestCase mappedResponse(int wire, int effective) {
+        TriageTestCase observation = testCase("/pets", "GET", effective, "Undocumented response code");
+        observation.testCase().setResponse(CatsResponse.builder().responseCode(effective)
+                .wireResponseCode(wire).statusMappedFrom("code").build());
+        return observation;
+    }
+
+    @Test
     void shouldRenderValidOpenApiOverlay100ForObservedUndocumentedCodes() throws Exception {
         OpenAPI spec = new OpenAPI().paths(new Paths().addPathItem("/pets",
                 new PathItem().get(new Operation().responses(

@@ -200,6 +200,39 @@
         }
       }
     },
+    "responseStatusMapping": {
+      "type": "object",
+      "description": "Resolve an effective HTTP status code from a JSON response body field for APIs that wrap errors inside HTTP 200 envelopes.",
+      "additionalProperties": false,
+      "required": ["field"],
+      "properties": {
+        "field": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Dot-separated JSON path to the embedded status/error field (e.g. 'result.providerCode')."
+        },
+        "whenHttpStatus": {
+          "type": "array",
+          "minItems": 1,
+          "description": "Wire HTTP status codes eligible for remapping. Defaults to [200].",
+          "items": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 599
+          }
+        },
+        "values": {
+          "type": "object",
+          "description": "Mapping from extracted field values (as strings) to HTTP status codes (100-599). An explicit empty object uses direct HTTP codes during replay. Omitting values allows replay to infer a mapping from the saved response.",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 599
+          }
+        }
+      }
+    },
     "qualityGate": {
       "type": "object",
       "description": "Quality gate and baseline comparison defaults.",

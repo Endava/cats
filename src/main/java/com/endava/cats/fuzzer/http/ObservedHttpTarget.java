@@ -120,7 +120,7 @@ final class ObservedHttpTarget {
                 return fromLocation;
             }
         }
-        if ((exchange.status() != 200 && exchange.status() != 201) || StringUtils.isBlank(exchange.responseBody())) {
+        if ((exchange.wireStatus() != 200 && exchange.wireStatus() != 201) || StringUtils.isBlank(exchange.responseBody())) {
             return Optional.empty();
         }
         Optional<String> collectionPath = relativeRequestPath(arguments, exchange.url())
@@ -134,7 +134,7 @@ final class ObservedHttpTarget {
                                                      String collectionTemplate, String parameterName) {
         String responseBody = exchange.responseBody();
         if (!JsonUtils.isValidJson(responseBody)) {
-            return extractScalarCreatedId(exchange.status(), responseBody);
+            return extractScalarCreatedId(exchange.wireStatus(), responseBody);
         }
         try {
             JsonElement element = JsonUtils.parseAsJsonElement(responseBody);
@@ -205,14 +205,14 @@ final class ObservedHttpTarget {
      * {@code 201 Created} on the path itself, or a {@code PUT} to a resource created by {@code POST}.
      */
     static Optional<OwnedWrite> latestPutTarget(RuntimeResourcePool pool, ApiArguments arguments, String path) {
-        return latestOwnedWrite(pool, arguments, path, HttpMethod.PUT, exchange -> exchange.status() == 201)
+        return latestOwnedWrite(pool, arguments, path, HttpMethod.PUT, exchange -> exchange.wireStatus() == 201)
                 .or(() -> latestCreatedPut(pool, arguments, path))
                 .or(() -> latestOwnedWrite(pool, arguments, path, HttpMethod.PUT));
     }
 
     private static Optional<OwnedWrite> latestCreatedPut(RuntimeResourcePool pool, ApiArguments arguments, String path) {
         return pool.successfulExchanges(path, HttpMethod.PUT).reversed().stream()
-                .filter(write -> write.status() == 201 && JsonUtils.isValidJson(write.requestBody()))
+                .filter(write -> write.wireStatus() == 201 && JsonUtils.isValidJson(write.requestBody()))
                 .map(write -> relativeRequestPath(arguments, write.url())
                         .filter(relative -> matchesTemplate(path, relative))
                         .map(relative -> new OwnedWrite(relative, write.requestBody())))
@@ -227,8 +227,8 @@ final class ObservedHttpTarget {
         return WordUtils.normalizeAlphaNumeric(name);
     }
 
-    private static boolean hasCreatedResourceLocation(RuntimeResourcePool.SuccessfulExchange exchange) {
-        return exchange.status() == 201 && exchange.location() != null;
+    static boolean hasCreatedResourceLocation(RuntimeResourcePool.SuccessfulExchange exchange) {
+        return exchange.wireStatus() == 201 && exchange.location() != null;
     }
 
     /**

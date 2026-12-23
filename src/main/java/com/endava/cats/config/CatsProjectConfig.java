@@ -29,7 +29,28 @@ public record CatsProjectConfig(
         Properties fuzzersConfig,
         Set<String> errorLeaksKeywords,
         List<String> pathsRunOrder,
-        FingerprintingConfig fingerprinting) {
+        FingerprintingConfig fingerprinting,
+        ResponseStatusMappingConfig responseStatusMapping) {
+
+    public CatsProjectConfig(
+            Path sourcePath,
+            boolean explicitlySupplied,
+            Map<String, String> rootOptionDefaults,
+            Map<String, Map<String, String>> subcommandOptionDefaults,
+            Map<String, Map<String, Object>> headers,
+            Map<String, Map<String, Object>> refData,
+            Map<String, Map<String, Object>> queryParams,
+            Map<String, Object> urlParams,
+            List<FieldCorrelationRule> correlations,
+            Map<String, ProfileLoader.Profile> customProfiles,
+            Properties fuzzersConfig,
+            Set<String> errorLeaksKeywords,
+            List<String> pathsRunOrder,
+            FingerprintingConfig fingerprinting) {
+        this(sourcePath, explicitlySupplied, rootOptionDefaults, subcommandOptionDefaults,
+                headers, refData, queryParams, urlParams, correlations, customProfiles,
+                fuzzersConfig, errorLeaksKeywords, pathsRunOrder, fingerprinting, ResponseStatusMappingConfig.EMPTY);
+    }
 
     public CatsProjectConfig(
             Path sourcePath,
@@ -47,7 +68,8 @@ public record CatsProjectConfig(
             List<String> pathsRunOrder) {
         this(sourcePath, explicitlySupplied, rootOptionDefaults, subcommandOptionDefaults,
                 headers, refData, queryParams, urlParams, correlations, customProfiles,
-                fuzzersConfig, errorLeaksKeywords, pathsRunOrder, FingerprintingConfig.EMPTY);
+                fuzzersConfig, errorLeaksKeywords, pathsRunOrder, FingerprintingConfig.EMPTY,
+                ResponseStatusMappingConfig.EMPTY);
     }
 
     public CatsProjectConfig {
@@ -63,6 +85,8 @@ public record CatsProjectConfig(
         errorLeaksKeywords = copyOrderedSet(errorLeaksKeywords);
         pathsRunOrder = pathsRunOrder == null ? List.of() : List.copyOf(pathsRunOrder);
         fingerprinting = fingerprinting == null ? FingerprintingConfig.EMPTY : fingerprinting;
+        responseStatusMapping = responseStatusMapping == null
+                ? ResponseStatusMappingConfig.EMPTY : responseStatusMapping;
     }
 
     @Override
@@ -73,7 +97,8 @@ public record CatsProjectConfig(
     public static CatsProjectConfig empty() {
         return new CatsProjectConfig(
                 null, false, Map.of(), Map.of(), Map.of(), Map.of(), Map.of(),
-                Map.of(), List.of(), Map.of(), new Properties(), Set.of(), List.of(), FingerprintingConfig.EMPTY);
+                Map.of(), List.of(), Map.of(), new Properties(), Set.of(), List.of(),
+                FingerprintingConfig.EMPTY, ResponseStatusMappingConfig.EMPTY);
     }
 
     private static Map<String, String> copyStringMap(Map<String, String> source) {

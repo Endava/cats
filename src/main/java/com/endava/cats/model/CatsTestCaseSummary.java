@@ -30,6 +30,8 @@ public class CatsTestCaseSummary implements Comparable<CatsTestCaseSummary> {
     private boolean switchedResult;
     private boolean diagnosticOnly;
     private int httpResponseCode;
+    private Integer wireHttpResponseCode;
+    private String statusMappedFrom;
     private FindingConfidence confidence;
     private String identity;
     private String errorTemplateId;
@@ -73,12 +75,14 @@ public class CatsTestCaseSummary implements Comparable<CatsTestCaseSummary> {
         summary.switchedResult = testCase.getResultIgnoreDetails() != null;
         summary.diagnosticOnly = "SEED_ONLY".equals(testCase.getResultIgnoreDetails());
         summary.httpResponseCode = testCase.getResponse().getResponseCode();
+        summary.wireHttpResponseCode = testCase.getResponse().getWireResponseCode();
+        summary.statusMappedFrom = testCase.getResponse().getStatusMappedFrom();
         summary.confidence = testCase.getConfidence();
         summary.identity = testCase.getIdentity();
         summary.sameErrorAsBaselineTest = testCase.getSameErrorAsBaselineTest();
         summary.sameErrorAsBaselineFuzzer = testCase.getSameErrorAsBaselineFuzzer();
         String response = Optional.ofNullable(testCase.getResponse().getBody()).orElse("[Empty response body]");
-        if (summary.getError() || summary.getWarning() || isNoBodyStatus(summary.httpResponseCode) || "head".equals(summary.httpMethod)) {
+        if (summary.getError() || summary.getWarning() || isNoBodyStatus(summary.effectiveWireHttpResponseCode()) || "head".equals(summary.httpMethod)) {
             summary.responseBody = response.substring(0, Math.min(response.length(), 1000));
         }
         summary.mutatedFields = testCase.mutationTargetLabels();
@@ -89,6 +93,21 @@ public class CatsTestCaseSummary implements Comparable<CatsTestCaseSummary> {
 
     private static boolean isNoBodyStatus(int statusCode) {
         return statusCode == 204 || statusCode == 205 || statusCode == 304;
+    }
+
+    /**
+     * Returns the wire HTTP status code received over the network, falling back to {@link #httpResponseCode}
+     * when no response status mapping was applied.
+     */
+    public int effectiveWireHttpResponseCode() {
+        return wireHttpResponseCode != null ? wireHttpResponseCode : httpResponseCode;
+    }
+
+    /**
+     * Returns {@code true} when {@link #httpResponseCode} was remapped from a different wire HTTP status.
+     */
+    public boolean isStatusRemapped() {
+        return wireHttpResponseCode != null && wireHttpResponseCode != httpResponseCode;
     }
 
     private void captureRequestVocabulary(CatsTestCase testCase) {

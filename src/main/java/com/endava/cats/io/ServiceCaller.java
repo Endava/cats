@@ -7,6 +7,7 @@ import com.endava.cats.args.FilesArguments;
 import com.endava.cats.args.FilterArguments;
 import com.endava.cats.args.ProcessingArguments;
 import com.endava.cats.args.ReportingArguments;
+import com.endava.cats.config.ResponseStatusMappingConfig;
 import com.endava.cats.auth.session.AccessOutcomeLedger;
 import com.endava.cats.auth.session.SessionHealthMonitor;
 import com.endava.cats.auth.wfc.WfcAuthProvider;
@@ -84,6 +85,7 @@ public class ServiceCaller {
     private static final String URL_PATH_SEPARATOR = "/";
     private final PrettyLogger logger = PrettyLoggerFactory.getLogger(ServiceCaller.class);
     private final TestCaseListener testCaseListener;
+    private final FilesArguments filesArguments;
     private final AuthArguments authArguments;
     private final ApiArguments apiArguments;
     private final ProcessingArguments processingArguments;
@@ -117,6 +119,7 @@ public class ServiceCaller {
                          ReportingArguments reportingArguments, WfcAuthProvider wfcAuthProvider, RuntimeResourcePool runtimeResourcePool, FilterArguments filterArguments,
                          SessionHealthMonitor sessionHealthMonitor, AccessOutcomeLedger accessOutcomeLedger) {
         this.testCaseListener = lr;
+        this.filesArguments = filesArguments;
         this.authArguments = authArguments;
         this.apiArguments = apiArguments;
         this.processingArguments = processingArguments;
@@ -229,6 +232,7 @@ public class ServiceCaller {
             RetryOutcome acceptOutcome = applyWildcardAcceptRetry(data, catsRequest, response);
             CatsRequest effectiveRequest = acceptOutcome.request();
             response = acceptOutcome.response();
+            response = applyResponseStatusMapping(response);
             recordAuthenticationOutcome(data, response);
             this.recordAccessOutcome(data, effectiveRequest, response, requestIdentity, resolvedRequest.pathParamsPayload());
             RetryOutcome authOutcome = applyUnauthenticatedRetry(
@@ -274,17 +278,34 @@ public class ServiceCaller {
         }
     }
 
+    public CatsResponse applyResponseStatusMapping(CatsResponse response) {
+        CatsResponse mapped = ResponseStatusMapper.resolve(response, effectiveResponseStatusMapping());
+        if (mapped != null && mapped.isStatusRemapped()) {
+            logger.note("Mapped HTTP response status {} -> {} via {}",
+                    mapped.effectiveWireResponseCode(), mapped.getResponseCode(), mapped.getStatusMappedFrom());
+        }
+        return mapped;
+    }
+
+    private ResponseStatusMappingConfig effectiveResponseStatusMapping() {
+        ResponseStatusMappingConfig base = filesArguments != null
+                ? filesArguments.getResponseStatusMapping() : ResponseStatusMappingConfig.EMPTY;
+        String fieldOverride = processingArguments != null ? processingArguments.getResponseStatusField() : null;
+        return base.withFieldOverride(fieldOverride);
+    }
+
     private void recordAuthenticationOutcome(ServiceData data, CatsResponse response) {
+        int wireCode = CatsResponse.wireCode(response);
         if (!data.hasDeclaredMutation() && !isExplicitSecondaryIdentity(data)) {
             wfcAuthProvider.recordOutcome(
                     data.getRelativePath(), data.getHttpMethod() == null ? "" : data.getHttpMethod().name(),
-                    response.getResponseCode());
+                    wireCode);
         }
         if (StringUtils.isNotBlank(data.getIdentity())) {
-            sessionHealthMonitor.recordOutcome(data.getRelativePath(), data.getHttpMethod(), response.getResponseCode(),
+            sessionHealthMonitor.recordOutcome(data.getRelativePath(), data.getHttpMethod(), wireCode,
                     hasIntactCredentials(data), data.getIdentity());
         } else {
-            sessionHealthMonitor.recordOutcome(data.getRelativePath(), data.getHttpMethod(), response.getResponseCode(),
+            sessionHealthMonitor.recordOutcome(data.getRelativePath(), data.getHttpMethod(), wireCode,
                     hasIntactCredentials(data));
         }
     }
@@ -303,11 +324,12 @@ public class ServiceCaller {
         if (!hasRequestAuthenticationHeaders(catsRequest)) {
             return false;
         }
+        int wireCode = CatsResponse.wireCode(response);
         if (data.getHttpMethod() == HttpMethod.OPTIONS) {
-            return (response.getResponseCode() == 401 || response.getResponseCode() == 403)
+            return (wireCode == 401 || wireCode == 403)
                     && response.getHeader("Allow") == null;
         }
-        return !data.hasDeclaredMutation() && response.getResponseCode() == 401
+        return !data.hasDeclaredMutation() && wireCode == 401
                 && wfcAuthProvider != null && wfcAuthProvider.isEnabled()
                 && !wfcAuthProvider.hasAnyRequestSucceeded();
     }
@@ -325,8 +347,9 @@ public class ServiceCaller {
         CatsRequest retryRequest = catsRequest.toBuilder()
                 .headers(unauthenticatedHeaders)
                 .build();
-        CatsResponse retryResponse = this.callService(retryRequest, data.getResponseValidationFields());
-        boolean recovered = ResponseCodeFamily.is2xxCode(retryResponse.getResponseCode())
+        CatsResponse retryResponse = applyResponseStatusMapping(
+                this.callService(retryRequest, data.getResponseValidationFields()));
+        boolean recovered = ResponseCodeFamily.is2xxCode(CatsResponse.wireCode(retryResponse))
                 || (data.getHttpMethod() == HttpMethod.OPTIONS && retryResponse.getHeader("Allow") != null);
         if (!recovered) {
             return new RetryOutcome(catsRequest, initialResponse, false);

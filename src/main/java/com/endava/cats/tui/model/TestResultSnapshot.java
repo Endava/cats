@@ -87,9 +87,21 @@ public record TestResultSnapshot(String id, String traceId, String scenario, Str
     public record ResponseSnapshot(int responseCode, String httpMethod, long responseTimeInMs,
                                    long contentLengthInBytes, long declaredContentLength, boolean bodyTruncated,
                                    long numberOfWords, long numberOfLines, String contentType, String body,
-                                   List<HeaderSnapshot> headers, List<String> redirectChain, String redirectStopReason) {
+                                   List<HeaderSnapshot> headers, List<String> redirectChain, String redirectStopReason,
+                                   String responseCodeDisplay) {
         public ResponseSnapshot {
             redirectChain = redirectChain == null ? List.of() : List.copyOf(redirectChain);
+            responseCodeDisplay = responseCodeDisplay == null || responseCodeDisplay.isBlank()
+                    ? String.valueOf(responseCode) : responseCodeDisplay;
+        }
+
+        public ResponseSnapshot(int responseCode, String httpMethod, long responseTimeInMs,
+                                long contentLengthInBytes, long declaredContentLength, boolean bodyTruncated,
+                                long numberOfWords, long numberOfLines, String contentType, String body,
+                                List<HeaderSnapshot> headers, List<String> redirectChain, String redirectStopReason) {
+            this(responseCode, httpMethod, responseTimeInMs, contentLengthInBytes, declaredContentLength, bodyTruncated,
+                    numberOfWords, numberOfLines, contentType, body, headers, redirectChain, redirectStopReason,
+                    String.valueOf(responseCode));
         }
 
         public ResponseSnapshot(int responseCode, String httpMethod, long responseTimeInMs,
@@ -97,7 +109,7 @@ public record TestResultSnapshot(String id, String traceId, String scenario, Str
                                 long numberOfWords, long numberOfLines, String contentType, String body,
                                 List<HeaderSnapshot> headers) {
             this(responseCode, httpMethod, responseTimeInMs, contentLengthInBytes, declaredContentLength, bodyTruncated,
-                    numberOfWords, numberOfLines, contentType, body, headers, List.of(), "");
+                    numberOfWords, numberOfLines, contentType, body, headers, List.of(), "", String.valueOf(responseCode));
         }
 
         private static ResponseSnapshot from(CatsResponse response, HeaderPresentation headers) {
@@ -108,7 +120,8 @@ public record TestResultSnapshot(String id, String traceId, String scenario, Str
                     headers.responseBody(source),
                     snapshotHeaders(headers.responseHeaders(source)),
                     source.getFormattedRedirectChain(),
-                    source.getRedirectStopReasonDisplay());
+                    source.getRedirectStopReasonDisplay(),
+                    CatsResponse.displayCode(source));
         }
     }
 

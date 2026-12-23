@@ -59,7 +59,7 @@ final class SuccessfulExchangeRecorder {
         OperationKey key = new OperationKey(data.getRelativePath(), data.getHttpMethod());
         RuntimeResourcePool.SuccessfulExchange exchange = new RuntimeResourcePool.SuccessfulExchange(
                 key.path(), key.method(), request.getUrl(),
-                request.getPayload(), response.getResponseCode(), response.getBody(),
+                request.getPayload(), response.getResponseCode(), CatsResponse.wireCode(response), response.getBody(),
                 boundedHeader(response, "Location"), boundedHeader(response, "ETag"));
         evictOldestExchangeForOperationIfFull(key);
         successfulExchanges.addLast(exchange);

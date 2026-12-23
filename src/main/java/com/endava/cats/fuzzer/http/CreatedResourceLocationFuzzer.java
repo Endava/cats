@@ -57,7 +57,7 @@ public class CreatedResourceLocationFuzzer implements Fuzzer {
             return;
         }
         Optional<String> location = pool.successfulExchanges(data.getPath(), HttpMethod.POST).stream()
-                .filter(this::isSynchronousCreationWithLocation)
+                .filter(ObservedHttpTarget::hasCreatedResourceLocation)
                 .map(exchange -> ObservedHttpTarget.resolvedLocation(exchange.url(), exchange.location())
                         .flatMap(url -> ObservedHttpTarget.relativePath(apiArguments, url)))
                 .flatMap(Optional::stream)
@@ -73,10 +73,6 @@ public class CreatedResourceLocationFuzzer implements Fuzzer {
                 .expectedResponseCode(ResponseCodeFamilyPredefined.TWOXX)
                 .scenario("Retrieve the resource created by POST using its Location header")
                 .responseProcessor(this::checkResponse).build());
-    }
-
-    private boolean isSynchronousCreationWithLocation(RuntimeResourcePool.SuccessfulExchange exchange) {
-        return exchange.status() == 201 && exchange.location() != null;
     }
 
     /** Requires the Location to match an in-scope GET operation for an item directly below the POST path. */

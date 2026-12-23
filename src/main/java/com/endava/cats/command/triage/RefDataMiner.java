@@ -1,6 +1,5 @@
 package com.endava.cats.command.triage;
 
-import com.endava.cats.http.ResponseCodeFamily;
 import com.endava.cats.util.JsonUtils;
 import com.google.common.base.Splitter;
 import com.google.gson.JsonElement;
@@ -41,7 +40,7 @@ final class RefDataMiner {
     }
 
     void observe(TriageTestCase testCase) {
-        if (!ResponseCodeFamily.is2xxCode(testCase.statusCode()) || testCase.expected().expectsOnly4xx()) {
+        if (!testCase.successfulForReuse() || testCase.expected().expectsOnly4xx()) {
             return;
         }
         String path = testCase.path();

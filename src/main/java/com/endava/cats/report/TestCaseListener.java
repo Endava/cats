@@ -589,7 +589,7 @@ public class TestCaseListener {
         executionStatisticsListener.recordResponseCode(response.getResponseCode());
         boolean expectsRateLimit = testCase.getRequest() != null && testCase.getRequest().isExpectsRateLimit();
         executionStatisticsListener.recordOperationResponse(resolveCurrentOperation(testCase, null),
-                response.getResponseCode(), expectsRateLimit);
+                CatsResponse.wireCode(response), expectsRateLimit);
         if (!ignoreArguments.isIgnoreErrorLeaksCheck()) {
             extractErrorLeaks();
         }
@@ -621,7 +621,7 @@ public class TestCaseListener {
 
     private void recordTargetAvailability(CatsTestCase testCase) {
         if (executionStopController != null && testCase.getResponse() != null) {
-            executionStopController.recordResponse(testCase.getContractPath(), testCase.getResponse().getResponseCode());
+            executionStopController.recordResponse(testCase.getContractPath(), CatsResponse.wireCode(testCase.getResponse()));
         }
     }
 
@@ -1477,7 +1477,7 @@ public class TestCaseListener {
             reportTruncatedResponse(logger, data, response);
         } else if (responseCodeExpected && hasForbiddenNoContentPayload(response)) {
             CatsResultFactory.CatsResult noContentViolation = CatsResultFactory.createNoContentResponseWithBody(
-                    response.getResponseCode(), response.getDeclaredContentLength(), response.getCapturedBodyBytes());
+                    CatsResponse.wireCode(response), response.getDeclaredContentLength(), response.getCapturedBodyBytes());
             this.reportResultWarn(logger, data, noContentViolation.reason(), noContentViolation.message());
         } else {
             reportContractResult(logger, data, response, expectedResultCode, assertions, schemaValidation);
@@ -1487,25 +1487,26 @@ public class TestCaseListener {
     private void reportContractResult(PrettyLogger logger, FuzzingData data, CatsResponse response,
                                       ResponseCodeFamily expectedResultCode, ResponseAssertions assertions,
                                       ResponseSchemaValidator.ValidationResult schemaValidation) {
-        boolean unexpectedRedirect = ResponseCodeFamily.is3xxCode(response.getResponseCode()) && !assertions.responseCodeExpected;
+        boolean unexpectedRedirect = ResponseCodeFamily.is3xxCode(CatsResponse.wireCode(response)) && !assertions.responseCodeExpected;
         if (unexpectedRedirect) {
             reportUnexpectedResponseCode(logger, response, expectedResultCode, assertions);
         } else if (assertions.isNotMatchingContentType() && !ignoreArguments.isIgnoreResponseContentTypeCheck()) {
             this.logger.debug("Response content type not matching contract");
-            CatsResultFactory.CatsResult contentTypeNotMatching = CatsResultFactory.createNotMatchingContentType(data.getContentTypesByResponseCode(response.responseCodeAsString()), response.getResponseContentType());
+            CatsResultFactory.CatsResult contentTypeNotMatching = CatsResultFactory.createNotMatchingContentType(
+                    data.getContentTypesByResponseCode(contractLookupCode(data, response)), response.getResponseContentType());
             this.reportResultWarn(logger, data, contentTypeNotMatching.reason(), contentTypeNotMatching.message());
         } else if (assertions.isResponseCodeExpectedAndDocumentedAndMatchesResponseSchema()) {
             this.logger.debug("Response code expected and documented and matches response schema");
-            this.reportInfo(logger, CatsResultFactory.createExpectedResponse(response.responseCodeAsString()));
+            this.reportInfo(logger, CatsResultFactory.createExpectedResponse(CatsResponse.displayCode(response)));
         } else if (assertions.isResponseCodeExpectedAndDocumentedButDoesntMatchResponseSchema()) {
             this.logger.debug("Response code expected and documented but doesn't match response schema");
             this.reportWarnOrInfoBasedOnCheck(logger, data,
-                    CatsResultFactory.createNotMatchingResponseSchema(response.responseCodeAsString(), schemaValidation.details()),
+                    CatsResultFactory.createNotMatchingResponseSchema(CatsResponse.displayCode(response), schemaValidation.details()),
                     ignoreArguments.isIgnoreResponseBodyCheck());
         } else if (assertions.isResponseCodeExpectedButNotDocumented()) {
             this.logger.debug("Response code expected but not documented");
             this.reportWarnOrInfoBasedOnCheck(logger, data,
-                    CatsResultFactory.createUndocumentedResponseCode(response.responseCodeAsString(), String.valueOf(expectedResultCode.allowedResponseCodes()), String.valueOf(data.getResponseCodes())),
+                    CatsResultFactory.createUndocumentedResponseCode(response, String.valueOf(expectedResultCode.allowedResponseCodes()), String.valueOf(data.getResponseCodes())),
                     ignoreArguments.isIgnoreResponseCodeUndocumentedCheck());
         } else {
             reportUnexpectedResponseCode(logger, response, expectedResultCode, assertions);
@@ -1569,7 +1570,7 @@ public class TestCaseListener {
     }
 
     private static boolean hasForbiddenNoContentPayload(CatsResponse response) {
-        int code = response.getResponseCode();
+        int code = CatsResponse.wireCode(response);
         if (code != ResponseCodeFamily.STATUS_NO_CONTENT && code != ResponseCodeFamily.STATUS_RESET_CONTENT) {
             return false;
         }
@@ -1600,12 +1601,14 @@ public class TestCaseListener {
     }
 
     private boolean isResponseContentTypeMatching(CatsResponse response, FuzzingData data) {
-        boolean declared = data.hasDeclaredContentTypes(response.responseCodeAsString(), response.responseCodeAsResponseRange());
-        if (ResponseCodeFamily.is3xxCode(response.getResponseCode()) && !declared) {
+        String lookupCode = contractLookupCode(data, response);
+        String lookupRange = contractLookupRange(data, response);
+        boolean declared = data.hasDeclaredContentTypes(lookupCode, lookupRange);
+        if (ResponseCodeFamily.is3xxCode(CatsResponse.wireCode(response)) && !declared) {
             return true;
         }
         boolean responseDoesNotHaveContentType = response.getResponseContentType() == null;
-        boolean responseContentTypeDefined = data.getContentTypesByResponseCode(response.responseCodeAsString())
+        boolean responseContentTypeDefined = data.getContentTypesByResponseCode(lookupCode)
                 .stream()
                 .anyMatch(contentType -> areContentTypesEquivalent(response.getResponseContentType(), contentType));
         boolean unknownContentType = response.isUnknownContentType();
@@ -1623,13 +1626,29 @@ public class TestCaseListener {
 
     private boolean isResponseCodeDocumented(FuzzingData data, CatsResponse response) {
         Set<String> responseCodes = Optional.ofNullable(data.getResponseCodes()).orElse(Collections.emptySet());
-        return responseCodes.contains(response.responseCodeAsString()) ||
-                isNotTypicalDocumentedResponseCode(response) ||
-                responseMatchesDocumentedRange(response.responseCodeAsResponseRange(), responseCodes);
+        return CatsResponse.contractKey(response, responseCodes).isPresent() || isNotTypicalDocumentedResponseCode(response);
     }
 
-    private boolean responseMatchesDocumentedRange(String receivedResponseCode, Set<String> documentedResponseCodes) {
-        return documentedResponseCodes.stream().anyMatch(code -> code.equalsIgnoreCase(receivedResponseCode));
+    private boolean hasDocumentedEffectiveCode(FuzzingData data, CatsResponse response) {
+        Set<String> responseCodes = data == null ? Collections.emptySet()
+                : Optional.ofNullable(data.getResponseCodes()).orElse(Collections.emptySet());
+        return CatsResponse.effectiveContractKey(response, responseCodes).isPresent();
+    }
+
+    private String contractLookupCode(FuzzingData data, CatsResponse response) {
+        return isUndocumentedRemappedResponse(response, data)
+                ? response.wireResponseCodeAsString()
+                : response.responseCodeAsString();
+    }
+
+    private String contractLookupRange(FuzzingData data, CatsResponse response) {
+        return isUndocumentedRemappedResponse(response, data)
+                ? response.wireResponseCodeAsResponseRange()
+                : response.responseCodeAsResponseRange();
+    }
+
+    private boolean isUndocumentedRemappedResponse(CatsResponse response, FuzzingData data) {
+        return response.isStatusRemapped() && !hasDocumentedEffectiveCode(data, response);
     }
 
     /**
@@ -1732,13 +1751,16 @@ public class TestCaseListener {
 
     private ResponseSchemaValidator.ValidationResult validateResponseSchema(CatsResponse response, FuzzingData data) {
         try {
+            String lookupCode = contractLookupCode(data, response);
+            String lookupRange = contractLookupRange(data, response);
             if (response.getBody() == null || response.isBodyTruncated() || isResponseContentTypeNotMatchable(response)
-                    || isNotTypicalDocumentedResponseCode(response)
-                    || isBodylessDocumentedRedirect(response, data)) {
+                    || isNotTypicalDocumentedResponseCode(lookupCode)
+                    || isBodylessDocumentedRedirect(response, data, lookupCode, lookupRange)) {
                 return ResponseSchemaValidator.ValidationResult.valid();
             }
 
-            ResponseSchemaValidator.ValidationResult validation = responseSchemaValidator.validate(response, data);
+            ResponseSchemaValidator.ValidationResult validation = responseSchemaValidator.validate(
+                    response, data, lookupCode, lookupRange);
             if (validation.performed()) {
                 if (validation.isValid() && !isFuzzedFieldPresentInResponse(response) && isErrorResponse(response)) {
                     return ResponseSchemaValidator.ValidationResult.invalid(List.of("Error response does not identify the fuzzed field"));
@@ -1746,7 +1768,7 @@ public class TestCaseListener {
                 return validation;
             }
 
-            List<String> responses = this.getExpectedResponsesByResponseCode(response, data);
+            List<String> responses = this.getExpectedResponsesByResponseCode(lookupCode, lookupRange, data);
             boolean matches = isResponseEmpty(response, responses)
                     || isEmptyArray(response.getJsonBody())
                     || isActualResponseMatchingDocumentedResponses(response, responses);
@@ -1759,13 +1781,13 @@ public class TestCaseListener {
         }
     }
 
-    private boolean isBodylessDocumentedRedirect(CatsResponse response, FuzzingData data) {
-        if (!ResponseCodeFamily.isRedirectCode(response.getResponseCode())) {
+    private boolean isBodylessDocumentedRedirect(CatsResponse response, FuzzingData data,
+                                                 String lookupCode, String lookupRange) {
+        if (!ResponseCodeFamily.isRedirectCode(CatsResponse.wireCode(response))) {
             return false;
         }
-        return data.getResponseSchema(response.responseCodeAsString(), response.responseCodeAsResponseRange(),
-                        response.getResponseContentType()).isEmpty()
-                && CatsUtil.isEmpty(this.getExpectedResponsesByResponseCode(response, data));
+        return data.getResponseSchema(lookupCode, lookupRange, response.getResponseContentType()).isEmpty()
+                && CatsUtil.isEmpty(this.getExpectedResponsesByResponseCode(lookupCode, lookupRange, data));
     }
 
     private boolean isResponseContentTypeNotMatchable(CatsResponse response) {
@@ -1778,14 +1800,16 @@ public class TestCaseListener {
         return jsonElement.isJsonArray() && isEmptyBody(jsonElement.toString());
     }
 
-    private List<String> getExpectedResponsesByResponseCode(CatsResponse response, FuzzingData data) {
+    private List<String> getExpectedResponsesByResponseCode(String lookupCode, String lookupRange, FuzzingData data) {
         Map<String, List<String>> responsesMap = Optional.ofNullable(data.getResponses()).orElse(Collections.emptyMap());
-        if (responsesMap.containsKey(response.responseCodeAsString())) {
-            return responsesMap.get(response.responseCodeAsString());
+        if (responsesMap.containsKey(lookupCode)) {
+            return responsesMap.get(lookupCode);
         }
-
-        return responsesMap.getOrDefault(response.responseCodeAsResponseRange(),
-                responsesMap.get(response.responseCodeAsResponseRange().toLowerCase(Locale.ROOT)));
+        if (lookupRange == null) {
+            return null;
+        }
+        return responsesMap.getOrDefault(lookupRange,
+                responsesMap.get(lookupRange.toLowerCase(Locale.ROOT)));
     }
 
     private boolean isActualResponseMatchingDocumentedResponses(CatsResponse response, List<String> responses) {
@@ -1809,7 +1833,11 @@ public class TestCaseListener {
     }
 
     private boolean isNotTypicalDocumentedResponseCode(CatsResponse response) {
-        return NOT_NECESSARILY_DOCUMENTED.contains(response.responseCodeAsString());
+        return isNotTypicalDocumentedResponseCode(response.responseCodeAsString());
+    }
+
+    private boolean isNotTypicalDocumentedResponseCode(String responseCode) {
+        return NOT_NECESSARILY_DOCUMENTED.contains(responseCode);
     }
 
     private boolean isResponseEmpty(CatsResponse response, List<String> responses) {

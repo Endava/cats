@@ -64,8 +64,8 @@ final class CatsTuiDetailFormatter {
     private static void appendResponse(List<String> lines, TestResultSnapshot.ResponseSnapshot response,
                                        int terminalColumns) {
         lines.add("RESPONSE");
-        lines.add("HTTP Response Code: %d    Response Time: %dms".formatted(
-                response.responseCode(), response.responseTimeInMs()));
+        lines.add("HTTP Response Code: %s    Response Time: %dms".formatted(
+                response.responseCodeDisplay(), response.responseTimeInMs()));
         lines.add("Content Type: %s    Content Length: %d bytes".formatted(
                 safe(response.contentType()), response.contentLengthInBytes()));
         if (response.bodyTruncated()) {

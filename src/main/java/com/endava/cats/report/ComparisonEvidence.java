@@ -17,6 +17,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.IntPredicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -98,7 +99,7 @@ final class ComparisonEvidence {
                 .collect(Collectors.toSet());
         this.authBlockedOperations = exercised.stream()
                 .filter(test -> BaselineFailureRegistry.isSeedFuzzer(test.getFuzzer()))
-                .filter(test -> AUTH_CODES.contains(test.getHttpResponseCode()))
+                .filter(ComparisonEvidence::authRejected)
                 .map(ComparisonEvidence::operation).flatMap(Optional::stream).collect(Collectors.toSet());
         this.testOrder = new IdentityHashMap<>(exercised.size());
         this.lastNonAuthOrderByOperation = new HashMap<>();
@@ -110,7 +111,7 @@ final class ComparisonEvidence {
             CatsTestCaseSummary test = exercised.get(index);
             int order = orderOf(test, index);
             testOrder.put(test, order);
-            if (!AUTH_CODES.contains(test.getHttpResponseCode())) {
+            if (!authRejected(test)) {
                 operation(test).ifPresent(op -> lastNonAuthOrderByOperation.merge(op, order, Math::max));
             }
         }
@@ -245,20 +246,19 @@ final class ComparisonEvidence {
     }
 
     private static boolean missedResource(CatsTestCaseSummary evidence, CatsTestCaseSummary observed) {
-        return evidence.getHttpResponseCode() == NOT_FOUND && observed.getHttpResponseCode() != NOT_FOUND
+        return hasStatus(evidence, code -> code == NOT_FOUND) && !hasStatus(observed, code -> code == NOT_FOUND)
                 && Strings.CS.contains(evidence.getPath(), "{") && !probesMissingResource(evidence);
     }
 
     private boolean blockedByAuth(CatsTestCaseSummary evidence, CatsTestCaseSummary observed) {
-        int code = evidence.getHttpResponseCode();
-        if (!AUTH_CODES.contains(code) || AUTH_CODES.contains(observed.getHttpResponseCode()) || expectsExactCode(evidence, code)) {
+        if (authRejected(observed) || !hasStatus(evidence, code -> AUTH_CODES.contains(code) && !expectsExactCode(evidence, code))) {
             return false;
         }
         String op = operation(evidence).orElse("");
         if (authBlockedOperations.contains(op)) {
             return true;
         }
-        if (code != UNAUTHORIZED) {
+        if (!hasStatus(evidence, code -> code == UNAUTHORIZED) || expectsExactCode(evidence, UNAUTHORIZED)) {
             return false;
         }
         int order = testOrder.getOrDefault(evidence, Integer.MAX_VALUE);
@@ -266,8 +266,18 @@ final class ComparisonEvidence {
     }
 
     private static boolean blockedByInfrastructure(CatsTestCaseSummary evidence, CatsTestCaseSummary observed) {
-        int code = evidence.getHttpResponseCode();
-        return isInfrastructureCode(code) && !isInfrastructureCode(observed.getHttpResponseCode()) && !expectsExactCode(evidence, code);
+        return !hasStatus(observed, ComparisonEvidence::isInfrastructureCode)
+                && hasStatus(evidence, code -> isInfrastructureCode(code) && !expectsExactCode(evidence, code));
+    }
+
+    private static boolean authRejected(CatsTestCaseSummary test) {
+        return hasStatus(test, AUTH_CODES::contains);
+    }
+
+    // Either layer can block the operation. Older summaries contain only the effective status.
+    private static boolean hasStatus(CatsTestCaseSummary test, IntPredicate matches) {
+        return matches.test(test.getHttpResponseCode())
+                || (test.isStatusRemapped() && matches.test(test.effectiveWireHttpResponseCode()));
     }
 
     private static boolean isInfrastructureCode(int code) {

@@ -1,5 +1,7 @@
 package com.endava.cats.command.triage;
 
+import com.endava.cats.http.ResponseCodeFamily;
+import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.CatsTestCase;
 import com.endava.cats.model.RequestProvenance;
 import com.endava.cats.model.RequestTarget;
@@ -34,6 +36,10 @@ record TriageTestCase(int number, CatsTestCase testCase) {
 
     int statusCode() {
         return testCase.getResponse().getResponseCode();
+    }
+
+    boolean successfulForReuse() {
+        return ResponseCodeFamily.is2xxCode(CatsResponse.resourceReuseCode(testCase.getResponse()));
     }
 
     String fuzzer() {

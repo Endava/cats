@@ -14,6 +14,8 @@ import io.swagger.v3.oas.models.media.StringSchema;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.AdditionalMatchers;
 import org.mockito.Mockito;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -64,6 +66,27 @@ class  ResponseHeadersMatchContractHeadersFuzzerTest {
         responseHeadersMatchContractHeadersFuzzer.fuzz(data);
 
         Mockito.verifyNoInteractions(testCaseListener);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"201,200,404,Wire", "201,2XX,404,Wire", "422,200,422,Effective", "422,200,4XX,Effective",
+            "201,200,2XX,Effective"})
+    void shouldCheckHeadersUsingTheDocumentedResponse(int effective, String wireKey, String otherKey, String expected) {
+        Map<String, Set<String>> headers = Map.of(wireKey, Set.of("Wire"), otherKey, Set.of("Effective"));
+        FuzzingData data = FuzzingData.builder().responseHeaders(headers).responseCodes(headers.keySet())
+                .requestContentTypes(List.of("application/json")).reqSchema(new StringSchema()).build();
+        CatsResponse response = CatsResponse.builder().body("{}").responseCode(effective).wireResponseCode(200)
+                .statusMappedFrom("code").headers(List.of()).build();
+        Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(response);
+        Mockito.doNothing().when(testCaseListener).reportResult(Mockito.any(), Mockito.eq(data), Mockito.any(),
+                Mockito.eq(ResponseCodeFamilyPredefined.TWOXX));
+        Mockito.doNothing().when(testCaseListener).reportResultError(Mockito.any(), Mockito.any(), Mockito.anyString(),
+                Mockito.anyString(), Mockito.any());
+
+        responseHeadersMatchContractHeadersFuzzer.fuzz(data);
+
+        Mockito.verify(testCaseListener).reportResultError(Mockito.any(), Mockito.eq(data), Mockito.anyString(),
+                Mockito.anyString(), AdditionalMatchers.aryEq(new Object[]{Set.of(expected)}));
     }
 
     @Test
