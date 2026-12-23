@@ -142,12 +142,12 @@ final class AliasMatcherIndex {
     }
 
     /**
-     * The stored aliases similar to a target field, with their similarity.
+     * The stored aliases related to a target field.
      */
     static final class Matcher {
         private final ResourceSemanticNaming.TargetMatchContext context;
         private final Set<LookupKey> keys;
-        private final Map<String, Integer> similarities = new HashMap<>();
+        private final Map<String, ResourceSemanticNaming.NameMatch> matches = new HashMap<>();
         private int checkedAliases;
 
         private Matcher(ResourceSemanticNaming.TargetMatchContext context) {
@@ -160,15 +160,18 @@ final class AliasMatcherIndex {
         }
 
         Set<String> matchingAliases() {
-            return similarities.keySet();
+            return matches.keySet();
         }
 
-        int similarity(StoredValue value) {
-            int best = 0;
+        ResourceSemanticNaming.NameMatch match(StoredValue value) {
+            ResourceSemanticNaming.NameMatch valueMatch = ResourceSemanticNaming.NameMatch.NONE;
             for (String alias : value.aliases()) {
-                best = Math.max(best, similarities.getOrDefault(alias, 0));
+                ResourceSemanticNaming.NameMatch aliasMatch = matches.get(alias);
+                if (aliasMatch != null) {
+                    valueMatch = valueMatch.combine(aliasMatch);
+                }
             }
-            return best;
+            return valueMatch;
         }
 
         private void includeNewAliases(AliasMatcherIndex index) {
@@ -180,13 +183,14 @@ final class AliasMatcherIndex {
             checkedAliases = index.aliases.size();
         }
 
+        private ResourceSemanticNaming.NameMatch matchAlias(String alias) {
+            ResourceSemanticNaming.NameMatch match = ResourceSemanticNaming.matchAlias(alias, context);
+            return match.similarity() > 0 || match.targetSingular() ? match : null;
+        }
+
         private void includeNewAliases(List<Integer> positions, List<String> aliases) {
             for (int i = positions.size() - 1; i >= 0 && positions.get(i) >= checkedAliases; i--) {
-                String alias = aliases.get(positions.get(i));
-                int similarity = similarities.containsKey(alias) ? 0 : ResourceSemanticNaming.aliasSimilarity(alias, context);
-                if (similarity > 0) {
-                    similarities.put(alias, similarity);
-                }
+                matches.computeIfAbsent(aliases.get(positions.get(i)), this::matchAlias);
             }
         }
     }

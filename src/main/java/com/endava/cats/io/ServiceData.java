@@ -31,6 +31,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Predicate;
 
 /**
  * DTO holding all data needed to do a call to a service.
@@ -299,14 +300,29 @@ public class ServiceData {
     }
 
     public boolean isAllowedFieldValue(String fieldPath, RequestTarget.Location location, Object candidateValue) {
-        if (candidateValue == null || fieldPath == null) {
-            return true;
+        return allowedFieldValues(fieldPath, location).test(candidateValue);
+    }
+
+    /**
+     * Checks several values of the same field while looking up its schema only once.
+     *
+     * @param fieldPath field path or parameter name
+     * @param location  request location
+     * @return a check accepting the values allowed by the contract, and {@code null}
+     */
+    public Predicate<Object> allowedFieldValues(String fieldPath, RequestTarget.Location location) {
+        if (fieldPath == null) {
+            return _ -> true;
         }
         Schema<?> leaf = resolveLeafSchema(lookupFieldSchema(fieldPath, location), schemaMap);
         if (leaf == null) {
-            return isAllowedEnumValue(fieldPath, candidateValue);
+            return candidateValue -> isAllowedEnumValue(fieldPath, candidateValue);
         }
         Set<String> allowed = extractAllowedValues(leaf);
+        return candidateValue -> candidateValue == null || isAllowedBySchema(leaf, allowed, candidateValue);
+    }
+
+    private static boolean isAllowedBySchema(Schema<?> leaf, Set<String> allowed, Object candidateValue) {
         String candidateStr = String.valueOf(candidateValue);
         if (!allowed.isEmpty() && !allowed.contains(candidateStr)) {
             return false;

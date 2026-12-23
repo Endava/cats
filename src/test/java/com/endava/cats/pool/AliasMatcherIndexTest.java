@@ -3,6 +3,7 @@ package com.endava.cats.pool;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.model.RequestTarget;
 import com.endava.cats.util.CatsRandom;
+import com.endava.cats.util.WordUtils;
 import io.quarkus.test.junit.QuarkusTest;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -12,10 +13,12 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 @QuarkusTest
@@ -59,7 +62,7 @@ class AliasMatcherIndexTest {
 
         AliasMatcherIndex.Matcher matcher = index.matcherFor(targetPath, target(targetName));
 
-        Assertions.assertThat(matcher.similarity(value)).isEqualTo(similarity);
+        Assertions.assertThat(matcher.match(value).similarity()).isEqualTo(similarity);
     }
 
     @Test
@@ -71,7 +74,7 @@ class AliasMatcherIndexTest {
         store(resource(Map.of("customerId", customer)));
 
         Assertions.assertThat((List<?>) ReflectionTestUtils.getField(index, "aliases")).hasSameSizeAs(customer.aliases());
-        Assertions.assertThat(index.matcherFor("/x", target("customerId")).similarity(customer)).isEqualTo(100);
+        Assertions.assertThat(index.matcherFor("/x", target("customerId")).match(customer).similarity()).isEqualTo(100);
         index.clear();
         Assertions.assertThat(index.matcherFor("/x", target("customerId")).matchingAliases()).isEmpty();
     }
@@ -93,12 +96,20 @@ class AliasMatcherIndexTest {
         for (ResourceInstance resource : resources) {
             List<StoredValue> expected = resource.values().values().stream()
                     .filter(value -> ResourceSemanticNaming.nameSimilarity(value, matcher.context()) > 0).toList();
-            Assertions.assertThat(resource.valuesWithAnyAlias(matcher.matchingAliases())).as("%s %s", targetPath, target).isEqualTo(expected);
-            Assertions.assertThat(expected).allSatisfy(value -> Assertions.assertThat(matcher.similarity(value))
-                    .isEqualTo(ResourceSemanticNaming.nameSimilarity(value, matcher.context())));
+            Assertions.assertThat(resource.valuesWithAnyAlias(matcher.matchingAliases())).as("%s %s", targetPath, target).containsSubsequence(expected);
+            Assertions.assertThat(resource.values().values()).allSatisfy(value ->
+                    Assertions.assertThat(matcher.match(value)).isEqualTo(matchByComparingAllNames(value, matcher.context())));
             similar += expected.size();
         }
         return similar;
+    }
+
+    private static ResourceSemanticNaming.NameMatch matchByComparingAllNames(StoredValue value, ResourceSemanticNaming.TargetMatchContext context) {
+        Set<String> shared = value.aliases().stream().filter(context.targetAliases()::contains).collect(Collectors.toSet());
+        return new ResourceSemanticNaming.NameMatch(ResourceSemanticNaming.nameSimilarity(value, context),
+                shared.stream().mapToInt(String::length).max().orElse(0), !shared.isEmpty(),
+                !Collections.disjoint(value.aliases(), context.targetSingulars()),
+                shared.stream().anyMatch(alias -> Collections.disjoint(WordUtils.nounForms(alias), ResourceSemanticNaming.SIMPLE_IDENTIFIERS)));
     }
 
     private void store(ResourceInstance resource) {

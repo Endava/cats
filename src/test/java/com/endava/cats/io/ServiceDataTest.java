@@ -14,9 +14,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Predicate;
+import java.util.stream.Stream;
 
 @QuarkusTest
 class ServiceDataTest {
@@ -77,6 +81,31 @@ class ServiceDataTest {
         Assertions.assertThat(data.isAllowedFieldValue("settings#code", "abcde")).isTrue();
         Assertions.assertThat(data.isAllowedFieldValue("settings#code", "abcdef")).isFalse();
         Assertions.assertThat(data.isAllowedFieldValue("unknown#key", "K".repeat(89))).isTrue();
+    }
+
+    @Test
+    void shouldLookUpTheFieldSchemaOnceWhenCheckingSeveralValues() {
+        AtomicInteger lookups = new AtomicInteger();
+        Map<String, Schema> propertyTypes = new HashMap<>(Map.of("code", new Schema<>().type("string").maxLength(4))) {
+            @Override
+            public Schema get(Object key) {
+                lookups.incrementAndGet();
+                return super.get(key);
+            }
+        };
+        ServiceData data = ServiceData.builder().requestPropertyTypes(propertyTypes)
+                .enumValuesByField(Map.of("undeclared", Set.of("A"))).build();
+
+        Predicate<Object> allowed = data.allowedFieldValues("code", RequestTarget.Location.BODY);
+
+        Assertions.assertThat(Stream.of("ABCD", "ABCDE", "", 12345).map(allowed::test)).containsExactly(true, false, true, false);
+        Assertions.assertThat(allowed.test(null)).isTrue();
+        Assertions.assertThat(lookups).hasValue(1);
+        Predicate<Object> allowedByEnum = data.allowedFieldValues("undeclared", RequestTarget.Location.BODY);
+        Assertions.assertThat(allowedByEnum.test("A")).isTrue();
+        Assertions.assertThat(allowedByEnum.test("B")).isFalse();
+        Assertions.assertThat(allowedByEnum.test(null)).isTrue();
+        Assertions.assertThat(data.allowedFieldValues(null, RequestTarget.Location.BODY).test("anything")).isTrue();
     }
 
     @Test

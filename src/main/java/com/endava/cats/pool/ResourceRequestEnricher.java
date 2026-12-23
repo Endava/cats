@@ -10,6 +10,7 @@ import com.endava.cats.strategy.FuzzingStrategy;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.OpenApiUtils;
 import com.endava.cats.util.WordUtils;
+import com.google.common.base.Suppliers;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonPrimitive;
@@ -25,6 +26,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.function.ToIntBiFunction;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -412,7 +415,7 @@ final class ResourceRequestEnricher {
     private record ResolutionQuery(String targetPath, TargetField target, AliasMatcherIndex.Matcher matcher,
                                    ResourceInstance boundResource, boolean boundOnly, HttpMethod targetMethod,
                                    boolean destructivePathTarget, Set<String> protectedSelfValues,
-                                   ServiceData data) {
+                                   ServiceData data, Supplier<Predicate<Object>> allowedValues) {
         ResourceSemanticNaming.TargetMatchContext matchCtx() {
             return matcher.context();
         }
@@ -451,7 +454,8 @@ final class ResourceRequestEnricher {
                 (targetMethod == HttpMethod.DELETE || targetMethod == HttpMethod.PUT || targetMethod == HttpMethod.PATCH);
         Set<String> protectedSelfValues = destructivePathTarget ? selfIdentityValues(matcher.context().targetPathSegments()) : Set.of();
         ResolutionQuery query = new ResolutionQuery(targetPath, target, matcher,
-                boundResource, boundOnly, targetMethod, destructivePathTarget, protectedSelfValues, data);
+                boundResource, boundOnly, targetMethod, destructivePathTarget, protectedSelfValues, data,
+                Suppliers.memoize(() -> allowedValues(data, target)));
 
         RankedCandidate best = RankedCandidate.NONE;
         for (ResourceInstance resource : resources) {
@@ -464,6 +468,10 @@ final class ResourceRequestEnricher {
             best = evaluateChildPathFallbacks(query, best);
         }
         return Optional.ofNullable(best.value());
+    }
+
+    private static Predicate<Object> allowedValues(ServiceData data, TargetField target) {
+        return data == null ? _ -> true : data.allowedFieldValues(target.path(), target.location());
     }
 
     private boolean isResourceEligibleForResolve(ResourceInstance resource, ResolutionQuery query) {
@@ -515,20 +523,18 @@ final class ResourceRequestEnricher {
                 !value.aliases().contains(ResourceSemanticNaming.normalize(query.target().name()))) {
             return currentBest;
         }
-        int similarity = matchedSimilarity(value, query.target(), query.matcher());
-        if (similarity == 0 || isIncompatiblePrimitiveType(query.target(), value)) {
-            return currentBest;
-        }
-        if (query.data() != null && !query.data().isAllowedFieldValue(query.target().path(), query.target().location(), value.value())) {
+        ResourceSemanticNaming.NameMatch match = query.matcher().match(value);
+        int similarity = matchedSimilarity(match, value, query.target(), query.matchCtx());
+        if (similarity == 0 || isIncompatiblePrimitiveType(query.target(), value) || !query.allowedValues().get().test(value.value())) {
             return currentBest;
         }
         int feedback = feedbackScore(resource, value, query.targetPath(), query.target());
         int score = affinityScore +
                 similarity * 5 +
-                Math.min(50, ResourceSemanticNaming.matchSpecificity(value, query.matchCtx().targetAliases())) * 10 +
+                Math.min(50, match.specificity()) * 10 +
                 srcPriority + storedValuePriority(value) + feedback;
         ResolvedValue candidate = new ResolvedValue(resource, value, score);
-        int quality = candidateQuality(candidate, similarity, feedback, query.target(), query.matchCtx(), query.boundResource());
+        int quality = candidateQuality(candidate, match, feedback, query.target(), query.matchCtx(), query.boundResource());
         return currentBest.pickBetter(candidate, quality);
     }
 
@@ -555,13 +561,12 @@ final class ResourceRequestEnricher {
         for (ResolvedValue candidate : childPathFallbackCandidates(
                 query.matchCtx().targetPathSegments(), targetLevel, query.boundResource())) {
             if (isIncompatiblePrimitiveType(query.target(), candidate.storedValue())
-                    || (query.data() != null && !query.data().isAllowedFieldValue(
-                    query.target().path(), query.target().location(), candidate.value()))) {
+                    || !query.allowedValues().get().test(candidate.value())) {
                 continue;
             }
-            int similarity = ResourceSemanticNaming.nameSimilarity(candidate.storedValue(), query.matchCtx());
             int feedback = feedbackScore(candidate.resource(), candidate.storedValue(), query.targetPath(), query.target());
-            int quality = candidateQuality(candidate, similarity, feedback, query.target(), query.matchCtx(), query.boundResource());
+            ResourceSemanticNaming.NameMatch match = query.matcher().match(candidate.storedValue());
+            int quality = candidateQuality(candidate, match, feedback, query.target(), query.matchCtx(), query.boundResource());
             best = best.pickBetter(candidate, quality);
         }
         return best;
@@ -615,7 +620,8 @@ final class ResourceRequestEnricher {
     private RankedCandidate evaluateStoredValueForAlternative(ResourceInstance resource, StoredValue value,
                                                               int affinityScore, int srcPriority,
                                                               AlternativeQuery query, RankedCandidate currentBest) {
-        int similarity = matchedSimilarity(value, query.target(), query.matcher());
+        ResourceSemanticNaming.NameMatch match = query.matcher().match(value);
+        int similarity = matchedSimilarity(match, value, query.target(), query.matchCtx());
         if (similarity == 0 || ResourceSemanticNaming.compatibilityQuality(value, query.target()) <= 0) {
             return currentBest;
         }
@@ -625,13 +631,13 @@ final class ResourceRequestEnricher {
         }
         int score = affinityScore +
                 similarity * 5 +
-                Math.min(50, ResourceSemanticNaming.matchSpecificity(value, query.matchCtx().targetAliases())) * 10 +
+                Math.min(50, match.specificity()) * 10 +
                 srcPriority + storedValuePriority(value) + feedback;
         ResolvedValue candidate = new ResolvedValue(resource, value, score);
-        if (ResourceSemanticNaming.semanticConfidence(candidate, similarity, query.matchCtx()) < 2) {
+        if (ResourceSemanticNaming.semanticConfidence(match) < 2) {
             return currentBest;
         }
-        int quality = candidateQuality(candidate, similarity, feedback, query.target(), query.matchCtx(), null);
+        int quality = candidateQuality(candidate, match, feedback, query.target(), query.matchCtx(), null);
         return currentBest.pickBetter(candidate, quality);
     }
 
@@ -758,23 +764,16 @@ final class ResourceRequestEnricher {
         return collectionSource ? srcVars.size() + 1 : srcVars.size();
     }
 
-    private int matchedSimilarity(StoredValue value, TargetField target, AliasMatcherIndex.Matcher matcher) {
-        ResourceSemanticNaming.TargetMatchContext matchCtx = matcher.context();
-        if (!Collections.disjoint(value.aliases(), matchCtx.targetAliases())) {
-            return matcher.similarity(value);
+    private static int matchedSimilarity(ResourceSemanticNaming.NameMatch match, StoredValue value, TargetField target,
+                                         ResourceSemanticNaming.TargetMatchContext matchCtx) {
+        if (match.target()) {
+            return match.similarity();
         }
-        if (!Collections.disjoint(value.aliases(), matchCtx.targetSingulars())) {
-            return ResourceSemanticNaming.compatibilityQuality(value, target) > 0
-                    ? matcher.similarity(value) : 0;
-        }
-        if (matchCtx.digitMatchResource() == null && matchCtx.singleWordTargetPrefix() == null) {
-            return 0;
-        }
-        int similarity = matcher.similarity(value);
-        return similarity >= 30 && ResourceSemanticNaming.compatibilityQuality(value, target) > 0 ? similarity : 0;
+        boolean canMatchPartially = match.targetSingular() || matchCtx.digitMatchResource() != null || matchCtx.singleWordTargetPrefix() != null;
+        return canMatchPartially && ResourceSemanticNaming.compatibilityQuality(value, target) > 0 ? match.similarity() : 0;
     }
 
-    private int candidateQuality(ResolvedValue candidate, int similarity, int feedbackScore, TargetField target,
+    private int candidateQuality(ResolvedValue candidate, ResourceSemanticNaming.NameMatch match, int feedbackScore, TargetField target,
                                  ResourceSemanticNaming.TargetMatchContext matchCtx, ResourceInstance boundResource) {
         int feedbackQuality = feedbackScore < 0 ? feedbackScore - MIN_FEEDBACK_PENALTY : -MIN_FEEDBACK_PENALTY;
         int compatibilityQuality = ResourceSemanticNaming.compatibilityQuality(candidate.storedValue(), target);
@@ -783,7 +782,7 @@ final class ResourceRequestEnricher {
                 hasActiveNonNumericPostResponseForResource(targetResourceFormsForParameter(target, matchCtx))) {
             compatibilityQuality = 1;
         }
-        int semanticConfidence = ResourceSemanticNaming.semanticConfidence(candidate, similarity, matchCtx);
+        int semanticConfidence = ResourceSemanticNaming.semanticConfidence(match);
         int bindingQuality = boundResource != null && candidate.resource().sequence() == boundResource.sequence() ? 1 : 0;
         return feedbackQuality * 10_000 + compatibilityQuality * 1_000 + semanticConfidence * 100 +
                 bindingQuality * 10 + (candidate.resource().fuzzed() ? 0 : 1);

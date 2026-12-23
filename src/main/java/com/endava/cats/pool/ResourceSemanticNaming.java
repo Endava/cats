@@ -672,33 +672,41 @@ final class ResourceSemanticNaming {
         return shorter.length() >= 4 && longer.length() >= shorter.length() + 2 && longer.startsWith(shorter);
     }
 
-    static int matchSpecificity(StoredValue value, Set<String> targetAliases) {
-        int specificity = 0;
-        for (String alias : value.aliases()) {
-            if (alias.length() > specificity && targetAliases.contains(alias)) {
-                specificity = alias.length();
-            }
+    /**
+     * How the names of a stored value relate to a target field.
+     *
+     * @param similarity          the name similarity
+     * @param specificity         the length of the longest name shared with the target
+     * @param target              whether a name is shared with the target
+     * @param targetSingular      whether a name is a singular form of the target
+     * @param nonIdentifierTarget whether a name shared with the target is more than a plain identifier such as {@code id}
+     */
+    record NameMatch(int similarity, int specificity, boolean target, boolean targetSingular, boolean nonIdentifierTarget) {
+        static final NameMatch NONE = new NameMatch(0, 0, false, false, false);
+
+        NameMatch combine(NameMatch other) {
+            return new NameMatch(Math.max(similarity, other.similarity), Math.max(specificity, other.specificity),
+                    target || other.target, targetSingular || other.targetSingular, nonIdentifierTarget || other.nonIdentifierTarget);
         }
-        return specificity;
     }
 
-    static int semanticConfidence(ResolvedValue candidate, int similarity, TargetMatchContext ctx) {
-        if (similarity >= 90) {
+    static NameMatch matchAlias(String alias, TargetMatchContext ctx) {
+        boolean target = ctx.targetAliases().contains(alias);
+        return new NameMatch(aliasSimilarity(alias, ctx), target ? alias.length() : 0, target, ctx.targetSingulars().contains(alias),
+                target && Collections.disjoint(WordUtils.nounForms(alias), SIMPLE_IDENTIFIERS));
+    }
+
+    static int semanticConfidence(NameMatch match) {
+        if (match.similarity() >= 90) {
             return 4;
         }
-        if (similarity >= 80) {
+        if (match.similarity() >= 80) {
             return 3;
         }
-        if (similarity >= 50) {
+        if (match.similarity() >= 50) {
             return 2;
         }
-        if (similarity >= 30) {
-            boolean nonIdFallback = candidate.storedValue().aliases().stream()
-                    .filter(alias -> Collections.disjoint(WordUtils.nounForms(alias), SIMPLE_IDENTIFIERS))
-                    .anyMatch(ctx.targetAliases()::contains);
-            return nonIdFallback ? 1 : 0;
-        }
-        return 0;
+        return match.similarity() >= 30 && match.nonIdentifierTarget() ? 1 : 0;
     }
 
     static int compatibilityQuality(StoredValue candidate, TargetField target) {
