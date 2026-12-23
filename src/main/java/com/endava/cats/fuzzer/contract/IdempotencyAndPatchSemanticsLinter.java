@@ -162,7 +162,8 @@ public class IdempotencyAndPatchSemanticsLinter extends BaseLinter {
     private static boolean isMonitoringEndpoint(FuzzingData data) {
         return data.getOpenApi() != null && data.getOpenApi().getPaths() != null
                 && data.getPath() != null
-                && OpenApiUtils.getMonitoringEndpoints(data.getOpenApi()).contains(data.getPath());
+                && data.getOpenApi().getPaths().containsKey(data.getPath())
+                && OpenApiUtils.isMonitoringEndpoint(data.getPath());
     }
 
     private static boolean isNonCreatingPathOrOperation(String path, String operationId) {

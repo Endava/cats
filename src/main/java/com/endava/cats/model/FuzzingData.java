@@ -27,6 +27,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 /**
  * Represents data used in the fuzzing process.
@@ -71,6 +73,7 @@ public class FuzzingData {
     private Set<Set<String>> allFieldsSetOfSets;
     private List<String> allRequiredFields;
     private Set<CatsField> allFieldsAsCatsFields;
+    private Set<String> generatedFieldPrefixes;
     private Set<String> allReadOnlyFields;
     private Set<String> allWriteOnlyFields;
     private String processedPayload;
@@ -226,8 +229,30 @@ public class FuzzingData {
                     .readOnly(Boolean.TRUE.equals(propValue.getReadOnly()) || Boolean.TRUE.equals(resolvedProp.getReadOnly()))
                     .writeOnly(Boolean.TRUE.equals(propValue.getWriteOnly()) || Boolean.TRUE.equals(resolvedProp.getWriteOnly()))
                     .build());
-            catsFields.addAll(this.getFields(propValue, childPrefix));
+            if (getGeneratedFieldPrefixes().contains(childPrefix)) {
+                catsFields.addAll(this.getFields(propValue, childPrefix));
+            }
         }
+    }
+
+    /**
+     * Only fields present in the generated request are kept, so nested schemas are walked only below the
+     * {@code #}-separated prefixes of generated field names.
+     */
+    private Set<String> getGeneratedFieldPrefixes() {
+        if (generatedFieldPrefixes == null) {
+            generatedFieldPrefixes = Optional.ofNullable(requestPropertyTypes).orElseGet(Map::of).entrySet().stream()
+                    .filter(entry -> entry.getKey() != null && entry.getValue() != null)
+                    .flatMap(entry -> fieldPrefixes(entry.getKey()))
+                    .collect(Collectors.toUnmodifiableSet());
+        }
+        return generatedFieldPrefixes;
+    }
+
+    private static Stream<String> fieldPrefixes(String fieldName) {
+        return IntStream.range(0, fieldName.length())
+                .filter(index -> fieldName.charAt(index) == '#')
+                .mapToObj(index -> fieldName.substring(0, index));
     }
 
     private void addComposedSchemaFields(Schema<?> schema, String prefix, Set<Schema<?>> visitedAtPrefix,

@@ -129,6 +129,7 @@ public class TestCaseListener {
     private final ExecutionStopController executionStopController;
     private final ExecutionSummaryProvider executionSummaryProvider;
     private final ResponseSchemaValidator responseSchemaValidator;
+    private volatile PreparedDiscriminatorPaths preparedDiscriminatorPaths;
     @Inject
     NamingArguments namingArguments;
     final BaselineFailureRegistry baselineFailureRegistry = new BaselineFailureRegistry();
@@ -721,17 +722,24 @@ public class TestCaseListener {
     private void keepSummary(CatsTestCase testCase) {
         CatsTestCaseSummary summary = CatsTestCaseSummary.fromCatsTestCase(testCase);
         summary.attachRequestFingerprint(RequestFingerprint.of(testCase));
-        summary.attachRequestShape(RequestShape.of(testCase, discriminatorKeys()));
+        summary.attachRequestShape(RequestShape.of(testCase, discriminatorPaths()));
         if (summary.getError() || summary.getWarning()) {
             summary.attachErrorSignature(errorSignatureOf(testCase, summary, summary.getRequestVocabulary()));
         }
         testCaseSummaryDetails.add(summary);
     }
 
-    private Set<String> discriminatorKeys() {
-        return Optional.ofNullable(globalContext.getDiscriminatorValues())
-                .map(Map::keySet)
-                .orElse(Set.of());
+    private RequestShape.DiscriminatorPaths discriminatorPaths() {
+        long version = globalContext.getDiscriminatorPathsVersion();
+        PreparedDiscriminatorPaths prepared = preparedDiscriminatorPaths;
+        if (prepared == null || prepared.version() != version) {
+            prepared = new PreparedDiscriminatorPaths(version, RequestShape.DiscriminatorPaths.of(globalContext.getDiscriminatorPaths()));
+            preparedDiscriminatorPaths = prepared;
+        }
+        return prepared.paths();
+    }
+
+    private record PreparedDiscriminatorPaths(long version, RequestShape.DiscriminatorPaths paths) {
     }
 
     private ErrorSignature errorSignatureOf(CatsTestCase testCase, CatsTestCaseSummary summary, RequestVocabulary vocabulary) {

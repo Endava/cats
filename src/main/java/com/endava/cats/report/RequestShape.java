@@ -61,7 +61,18 @@ public final class RequestShape {
      * @return 16 hex characters, or {@code null} when the request has no structured JSON body
      */
     public static String of(CatsTestCase testCase, Collection<String> discriminatorKeys) {
-        return testCase == null ? null : of(testCase.getRequest(), discriminatorKeys);
+        return of(testCase, DiscriminatorPaths.of(discriminatorKeys));
+    }
+
+    /**
+     * Computes the structural shape of the request a test sent, reusing discriminator paths prepared once for many tests.
+     *
+     * @param testCase           the test case, possibly null
+     * @param discriminatorPaths the prepared OpenAPI discriminator paths
+     * @return 16 hex characters, or {@code null} when the request has no structured JSON body
+     */
+    public static String of(CatsTestCase testCase, DiscriminatorPaths discriminatorPaths) {
+        return testCase == null ? null : of(testCase.getRequest(), discriminatorPaths);
     }
 
     /**
@@ -82,6 +93,10 @@ public final class RequestShape {
      * @return 16 hex characters, or {@code null} when the request has no structured JSON body
      */
     public static String of(CatsRequest request, Collection<String> discriminatorKeys) {
+        return of(request, DiscriminatorPaths.of(discriminatorKeys));
+    }
+
+    private static String of(CatsRequest request, DiscriminatorPaths discriminatorPaths) {
         if (request == null) {
             return null;
         }
@@ -89,7 +104,7 @@ public final class RequestShape {
         if (root == null) {
             return null;
         }
-        Walker walker = new Walker(normalizeDiscriminators(discriminatorKeys), new TreeSet<>());
+        Walker walker = new Walker(discriminatorPaths, new TreeSet<>());
         if (!walker.collect(root, "", "", 0)) {
             return null;
         }
@@ -143,6 +158,38 @@ public final class RequestShape {
         return false;
     }
 
+    /**
+     * OpenAPI discriminator keys normalized for matching JSON paths, prepared once so they can be reused across requests.
+     *
+     * @param paths          normalized discriminator paths, using {@code .} as the nesting separator
+     * @param nestedSuffixes nested discriminator paths prefixed with {@code .}, matched against the end of a JSON path
+     */
+    public record DiscriminatorPaths(Set<String> paths, List<String> nestedSuffixes) {
+        public DiscriminatorPaths {
+            paths = Set.copyOf(paths);
+            nestedSuffixes = List.copyOf(nestedSuffixes);
+        }
+
+        /**
+         * Normalizes OpenAPI discriminator keys such as {@code payload#type} or {@code type}.
+         *
+         * @param keys the discriminator keys, possibly null
+         * @return the prepared discriminator paths
+         */
+        public static DiscriminatorPaths of(Collection<String> keys) {
+            Set<String> paths = normalizeDiscriminators(keys);
+            return new DiscriminatorPaths(paths, paths.stream().filter(path -> path.contains(".")).map(path -> "." + path).toList());
+        }
+
+        boolean matches(String plainPath) {
+            if (paths.isEmpty() || plainPath.isEmpty()) {
+                return false;
+            }
+            String lower = plainPath.toLowerCase(Locale.ROOT);
+            return paths.contains(lower) || nestedSuffixes.stream().anyMatch(lower::endsWith);
+        }
+    }
+
     private static Set<String> normalizeDiscriminators(Collection<String> keys) {
         return Optional.ofNullable(keys).orElse(List.of()).stream()
                 .filter(StringUtils::isNotBlank)
@@ -168,7 +215,7 @@ public final class RequestShape {
         return type.trim().toLowerCase(Locale.ROOT);
     }
 
-    private record Walker(Set<String> discriminators, Set<String> features) {
+    private record Walker(DiscriminatorPaths discriminators, Set<String> features) {
         boolean collect(JsonElement element, String structuralPath, String plainPath, int depth) {
             if (depth > MAX_DEPTH || features.size() >= MAX_FEATURES) {
                 return false;
@@ -179,7 +226,7 @@ public final class RequestShape {
             if (element instanceof JsonArray arr) {
                 return collectArray(arr, structuralPath, plainPath, depth);
             }
-            if (element instanceof JsonPrimitive primitive && matchesDiscriminator(plainPath)) {
+            if (element instanceof JsonPrimitive primitive && discriminators.matches(plainPath)) {
                 return addFeature("disc:" + structuralPath + "=" + primitive.getAsString());
             }
             return true;
@@ -217,15 +264,6 @@ public final class RequestShape {
         private boolean addFeature(String feature) {
             features.add(feature);
             return features.size() < MAX_FEATURES;
-        }
-
-        private boolean matchesDiscriminator(String plainPath) {
-            if (discriminators.isEmpty() || plainPath.isEmpty()) {
-                return false;
-            }
-            String lower = plainPath.toLowerCase(Locale.ROOT);
-            return discriminators.contains(lower)
-                    || discriminators.stream().anyMatch(disc -> disc.contains(".") && lower.endsWith("." + disc));
         }
     }
 }

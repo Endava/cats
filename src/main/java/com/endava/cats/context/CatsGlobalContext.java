@@ -31,6 +31,7 @@ import io.swagger.v3.oas.models.parameters.RequestBody;
 import io.swagger.v3.oas.models.responses.ApiResponse;
 import io.swagger.v3.parser.util.OpenAPIDeserializer;
 import jakarta.inject.Singleton;
+import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.Setter;
 import org.apache.commons.lang3.StringUtils;
@@ -39,6 +40,7 @@ import org.slf4j.MDC;
 import java.io.File;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -62,8 +64,8 @@ public class CatsGlobalContext {
     private final Map<String, Schema> schemaMap = new HashMap<>();
     private final Map<String, Example> exampleMap = new HashMap<>();
     private final Map<String, Map<String, Object>> additionalProperties = new HashMap<>();
-    private final Set<Discriminator> discriminators = new HashSet<>();
-    private final Map<String, Set<Object>> discriminatorValues = new HashMap<>();
+    @Getter(AccessLevel.NONE)
+    private final DiscriminatorRegistry discriminatorRegistry = new DiscriminatorRegistry();
     private final Set<String> successfulDeletes = new HashSet<>();
     private final Properties fuzzersConfiguration = new Properties();
     private final Map<String, List<String>> generatedExamplesCache = new HashMap<>();
@@ -112,8 +114,7 @@ public class CatsGlobalContext {
         this.schemaMap.clear();
         this.exampleMap.clear();
         this.additionalProperties.clear();
-        this.discriminators.clear();
-        this.discriminatorValues.clear();
+        this.clearDiscriminators();
         this.successfulDeletes.clear();
         this.fuzzersConfiguration.clear();
         this.generatedExamplesCache.clear();
@@ -167,7 +168,72 @@ public class CatsGlobalContext {
      * @return true if the property is a discriminator, false otherwise
      */
     public boolean isDiscriminator(String propertyName) {
-        return this.discriminatorValues.containsKey(propertyName);
+        return discriminatorRegistry.valuesByPath().containsKey(propertyName);
+    }
+
+    /**
+     * Gets the discriminators recorded so far.
+     *
+     * @return a read-only view of the recorded discriminators
+     */
+    public Set<Discriminator> getDiscriminators() {
+        return Collections.unmodifiableSet(discriminatorRegistry.discriminators());
+    }
+
+    /**
+     * Gets the values recorded for each discriminator property path, using {@code #} as the nesting separator.
+     *
+     * @return a read-only view of the discriminator values by property path
+     */
+    public Map<String, Set<Object>> getDiscriminatorValues() {
+        return Collections.unmodifiableMap(discriminatorRegistry.valuesByPath());
+    }
+
+    /**
+     * Gets the discriminator property paths recorded so far.
+     *
+     * @return an immutable snapshot of the discriminator property paths
+     */
+    public Set<String> getDiscriminatorPaths() {
+        return discriminatorRegistry.paths();
+    }
+
+    /**
+     * Gets a number that changes whenever the set returned by {@link #getDiscriminatorPaths()} changes.
+     *
+     * @return the current version of the discriminator property paths
+     */
+    public long getDiscriminatorPathsVersion() {
+        return discriminatorRegistry.pathsVersion();
+    }
+
+    /**
+     * Finds the discriminator value that the recorded discriminators of a property map to the given schema.
+     *
+     * @param propertyName the discriminator property name
+     * @param schemaName   the simple schema name
+     * @return the mapped discriminator value, or an empty string when none is mapped
+     */
+    public String getDiscriminatorValueMappedToSchema(String propertyName, String schemaName) {
+        return discriminatorRegistry.valueMappedToSchema(propertyName, schemaName);
+    }
+
+    /**
+     * Finds the first mapping key of the recorded discriminators of a property that is part of the given schema name.
+     *
+     * @param propertyName the discriminator property name
+     * @param schemaName   the simple schema name
+     * @return the discriminator value contained in the schema name, or an empty string when there is none
+     */
+    public String getDiscriminatorValueContainedInSchemaName(String propertyName, String schemaName) {
+        return discriminatorRegistry.valueContainedInSchemaName(propertyName, schemaName);
+    }
+
+    /**
+     * Removes all recorded discriminators and discriminator values.
+     */
+    public void clearDiscriminators() {
+        discriminatorRegistry.clear();
     }
 
     /**
@@ -179,8 +245,7 @@ public class CatsGlobalContext {
      */
     public void recordDiscriminator(String currentProperty, Discriminator discriminator, List<Object> examples) {
         String discriminatorKey = (StringUtils.isBlank(currentProperty) ? "" : currentProperty + "#") + discriminator.getPropertyName();
-        Set<Object> discriminatorValuesSet = this.discriminatorValues.computeIfAbsent(discriminatorKey, k -> new HashSet<>());
-        discriminators.add(discriminator);
+        Set<Object> discriminatorValuesSet = discriminatorRegistry.record(discriminatorKey, discriminator);
         if (CatsUtil.isNotEmpty(examples)) {
             discriminatorValuesSet.addAll(examples);
         } else {

@@ -440,4 +440,32 @@ class FuzzingDataTest {
         List<String> fieldNames = data.getAllFieldsAsCatsFields().stream().map(CatsField::getName).toList();
         Assertions.assertThat(fieldNames).containsExactlyInAnyOrder("session", "method", "params");
     }
+    @Test
+    void shouldReturnOnlyGeneratedFieldsFromCyclicAndNestedSchemas() {
+        Schema<?> node = new ObjectSchema()
+                .addProperty("name", new StringSchema())
+                .addProperty("child", new Schema<>().$ref("#/components/schemas/Node"))
+                .addProperty("other", new Schema<>().$ref("#/components/schemas/Other"));
+        Schema<?> other = new ObjectSchema().addProperty("value", new StringSchema());
+        Map<String, Schema> generated = Map.of(
+                "name", new StringSchema(),
+                "child", node,
+                "child#name", new StringSchema(),
+                "child#child", node,
+                "other", other);
+        FuzzingData data = FuzzingData.builder()
+                .reqSchema(node)
+                .schemaMap(Map.of("Node", node, "Other", other))
+                .requestPropertyTypes(generated)
+                .includeFieldTypes(List.of())
+                .skipFieldTypes(List.of())
+                .includeFieldFormats(List.of())
+                .skipFieldFormats(List.of())
+                .skippedFieldsForAllFuzzers(List.of())
+                .selfReferenceDepth(4)
+                .build();
+
+        List<String> fieldNames = data.getAllFieldsAsCatsFields().stream().map(CatsField::getName).toList();
+        Assertions.assertThat(fieldNames).containsExactlyInAnyOrder("name", "child", "child#name", "child#child", "other");
+    }
 }

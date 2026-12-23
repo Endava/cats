@@ -138,7 +138,7 @@ class TestCaseListenerTest {
                 ignoreArguments, reportingArguments, filterArguments, executionEventPublisher, executionStopController,
                 executionSummaryProvider);
         ReflectionTestUtils.setField(testCaseListener, "reportingInitialized", true);
-        catsGlobalContext.getDiscriminators().clear();
+        catsGlobalContext.clearDiscriminators();
         catsGlobalContext.getFuzzersConfiguration().clear();
     }
 
@@ -1790,10 +1790,30 @@ class TestCaseListenerTest {
 
 
     @Test
+    void shouldIncludeDiscriminatorsRecordedAfterEarlierRequestShapes() {
+        CatsTestCase testCase = new CatsTestCase();
+        testCase.setRequest(CatsRequest.builder().httpMethod("POST").payload("{\"payload\":{\"type\":\"CARD\"}}").build());
+        testCase.setResponse(CatsResponse.builder().responseCode(200).body("{}").build());
+        Discriminator discriminator = new Discriminator();
+        discriminator.setPropertyName("type");
+
+        ReflectionTestUtils.invokeMethod(testCaseListener, "keepSummary", testCase);
+        catsGlobalContext.recordDiscriminator("payload", discriminator, List.of("CARD"));
+        ReflectionTestUtils.invokeMethod(testCaseListener, "keepSummary", testCase);
+        catsGlobalContext.clearDiscriminators();
+        ReflectionTestUtils.invokeMethod(testCaseListener, "keepSummary", testCase);
+
+        Assertions.assertThat(testCaseListener.testCaseSummaryDetails).extracting(CatsTestCaseSummary::getRequestShape)
+                .containsExactly(RequestShape.of(testCase), RequestShape.of(testCase, Set.of("payload#type")), RequestShape.of(testCase));
+        Assertions.assertThat(RequestShape.of(testCase, Set.of("payload#type"))).isNotEqualTo(RequestShape.of(testCase));
+        testCaseListener.testCaseSummaryDetails.clear();
+    }
+
+    @Test
     void shouldReturnIsDiscriminator() {
         Discriminator discriminator = new Discriminator();
         discriminator.setPropertyName("field");
-        catsGlobalContext.getDiscriminators().clear();
+        catsGlobalContext.clearDiscriminators();
         catsGlobalContext.recordDiscriminator("", discriminator, List.of());
 
         Assertions.assertThat(testCaseListener.isFieldNotADiscriminator("field")).isFalse();
@@ -1803,8 +1823,8 @@ class TestCaseListenerTest {
     void shouldReturnIsNotDiscriminator() {
         Discriminator discriminator = new Discriminator();
         discriminator.setPropertyName("field");
-        catsGlobalContext.getDiscriminators().clear();
-        catsGlobalContext.getDiscriminators().add(discriminator);
+        catsGlobalContext.clearDiscriminators();
+        catsGlobalContext.recordDiscriminator("", discriminator, List.of());
 
         Assertions.assertThat(testCaseListener.isFieldNotADiscriminator("additionalField")).isTrue();
     }

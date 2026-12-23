@@ -1507,12 +1507,9 @@ public class OpenAPIModelGeneratorV2 {
         previousDiscriminators.forEach(Schema::setDiscriminator);
     }
 
-    private List<Discriminator> candidateDiscriminatorsFor(String propertyName) {
-        return Stream.concat(activeDiscriminators.stream(), globalContext.getDiscriminators().stream())
-                .filter(discriminator -> discriminator != null
-                        && propertyName.equalsIgnoreCase(discriminator.getPropertyName())
-                        && discriminator.getMapping() != null)
-                .distinct()
+    private List<Discriminator> activeDiscriminatorsFor(String propertyName) {
+        return activeDiscriminators.stream()
+                .filter(discriminator -> DiscriminatorMappings.mapsProperty(discriminator, propertyName))
                 .toList();
     }
 
@@ -1546,17 +1543,13 @@ public class OpenAPIModelGeneratorV2 {
 
     private Object matchToEnumOrEmpty(String name, Schema innerSchema, String propertyName, Schema<?> ownerSchema) {
         Schema resolveInnerSchema = Optional.ofNullable(globalContext.getSchemaFromReference(innerSchema.get$ref())).orElse(innerSchema);
-        List<Discriminator> candidateDiscriminators = candidateDiscriminatorsFor(propertyName);
+        List<Discriminator> activeCandidates = activeDiscriminatorsFor(propertyName);
 
         // First, try to find the discriminator value using the mapping (schema name -> enum value).
         // Active union discriminators are searched first so a variant shared across unions uses its
         // owning union's mapping; remaining global discriminators sharing the property name follow.
-        String resultFromMapping = candidateDiscriminators.stream()
-                .flatMap(discriminator -> discriminator.getMapping().entrySet().stream())
-                .filter(entry -> CatsModelUtils.getSimpleRef(entry.getValue()).equalsIgnoreCase(name))
-                .map(Map.Entry::getKey)
-                .findFirst()
-                .orElse("");
+        String resultFromMapping = DiscriminatorMappings.valueMappedToSchema(activeCandidates, name)
+                .orElseGet(() -> globalContext.getDiscriminatorValueMappedToSchema(propertyName, name));
 
         if (!resultFromMapping.isEmpty()) {
             return resultFromMapping;
@@ -1564,11 +1557,8 @@ public class OpenAPIModelGeneratorV2 {
 
         String result = matchDirectEnum(name, resolveInnerSchema);
         if (result.isEmpty()) {
-            result = candidateDiscriminators.stream()
-                    .flatMap(discriminator -> discriminator.getMapping().keySet().stream())
-                    .filter(key -> name.toLowerCase(Locale.ROOT).contains(key.toLowerCase(Locale.ROOT)))
-                    .findFirst()
-                    .orElse("");
+            result = DiscriminatorMappings.valueContainedInSchemaName(activeCandidates, name)
+                    .orElseGet(() -> globalContext.getDiscriminatorValueContainedInSchemaName(propertyName, name));
         }
 
         if (result.isEmpty() && !CatsUtil.isEmpty(resolveInnerSchema.getEnum())) {

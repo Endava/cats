@@ -9,6 +9,7 @@ import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.Operation;
 import io.swagger.v3.oas.models.PathItem;
 import io.swagger.v3.oas.models.Paths;
+import io.swagger.v3.oas.models.media.Discriminator;
 import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.headers.Header;
 import io.swagger.v3.oas.models.parameters.Parameter;
@@ -253,5 +254,62 @@ class CatsGlobalContextTest {
         Assertions.assertThat(resolved).isNotNull();
         Assertions.assertThat(resolved.getTypes()).containsExactlyInAnyOrder("integer", "null");
         Assertions.assertThat(resolved.getExclusiveMinimumValue()).isEqualByComparingTo(BigDecimal.valueOf(12));
+    }
+    @Test
+    void shouldVersionDiscriminatorPathSnapshotsAndKeepViewsReadOnly() {
+        CatsGlobalContext context = new CatsGlobalContext();
+        long initialVersion = context.getDiscriminatorPathsVersion();
+
+        context.recordDiscriminator("payload", discriminator("type", Map.of("CARD", "#/components/schemas/Card")), List.of("CARD"));
+        Set<String> firstSnapshot = context.getDiscriminatorPaths();
+        long firstVersion = context.getDiscriminatorPathsVersion();
+        context.recordDiscriminator("payload", discriminator("type", Map.of("CARD", "#/components/schemas/Card")), List.of("BANK"));
+
+        Assertions.assertThat(firstVersion).isGreaterThan(initialVersion);
+        Assertions.assertThat(context.getDiscriminatorPathsVersion()).isEqualTo(firstVersion);
+        Assertions.assertThat(context.getDiscriminatorPaths()).isSameAs(firstSnapshot).containsExactly("payload#type");
+        Assertions.assertThat(context.getDiscriminatorValues().get("payload#type")).containsExactlyInAnyOrder("CARD", "BANK");
+        Assertions.assertThatThrownBy(() -> context.getDiscriminators().clear()).isInstanceOf(UnsupportedOperationException.class);
+        Assertions.assertThatThrownBy(() -> context.getDiscriminatorValues().clear()).isInstanceOf(UnsupportedOperationException.class);
+        Assertions.assertThatThrownBy(() -> firstSnapshot.add("other")).isInstanceOf(UnsupportedOperationException.class);
+
+        context.recordDiscriminator("", discriminator("kind", null), List.of());
+        Assertions.assertThat(context.getDiscriminatorPathsVersion()).isGreaterThan(firstVersion);
+        Assertions.assertThat(context.getDiscriminatorPaths()).containsExactlyInAnyOrder("payload#type", "kind");
+
+        long beforeClear = context.getDiscriminatorPathsVersion();
+        context.clearDiscriminators();
+        Assertions.assertThat(context.getDiscriminatorPathsVersion()).isGreaterThan(beforeClear);
+        Assertions.assertThat(context.getDiscriminatorPaths()).isEmpty();
+        Assertions.assertThat(context.getDiscriminators()).isEmpty();
+        Assertions.assertThat(context.isDiscriminator("kind")).isFalse();
+    }
+
+    @Test
+    void shouldRefreshDiscriminatorMappingLookupsWhenNewDiscriminatorsAreRecorded() {
+        CatsGlobalContext context = new CatsGlobalContext();
+        context.recordDiscriminator("", discriminator("petType", Map.of("cat", "#/components/schemas/Cat")), List.of());
+
+        Assertions.assertThat(context.getDiscriminatorValueMappedToSchema("PETTYPE", "cat")).isEqualTo("cat");
+        Assertions.assertThat(context.getDiscriminatorValueMappedToSchema("petType", "Dog")).isEmpty();
+        Assertions.assertThat(context.getDiscriminatorValueContainedInSchemaName("petType", "WildCatPayload")).isEqualTo("cat");
+        Assertions.assertThat(context.getDiscriminatorValueContainedInSchemaName("petType", "DogPayload")).isEmpty();
+        Assertions.assertThat(context.getDiscriminatorValueMappedToSchema("otherType", "Cat")).isEmpty();
+
+        context.recordDiscriminator("", discriminator("petType", Map.of("dog", "#/components/schemas/Dog")), List.of());
+
+        Assertions.assertThat(context.getDiscriminatorValueMappedToSchema("petType", "Dog")).isEqualTo("dog");
+        Assertions.assertThat(context.getDiscriminatorValueContainedInSchemaName("petType", "DogPayload")).isEqualTo("dog");
+        Assertions.assertThat(context.getDiscriminatorValueMappedToSchema("petType", "cat")).isEqualTo("cat");
+
+        context.init(new OpenAPI(), List.of(), new Properties(), null, Set.of(), Set.of());
+        Assertions.assertThat(context.getDiscriminatorValueMappedToSchema("petType", "cat")).isEmpty();
+    }
+
+    private static Discriminator discriminator(String propertyName, Map<String, String> mapping) {
+        Discriminator discriminator = new Discriminator();
+        discriminator.setPropertyName(propertyName);
+        discriminator.setMapping(mapping);
+        return discriminator;
     }
 }

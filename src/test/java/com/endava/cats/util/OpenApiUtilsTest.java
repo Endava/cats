@@ -203,6 +203,12 @@ class OpenApiUtilsTest {
         Assertions.assertThat(extensions).hasSize(endpoints);
     }
 
+    @ParameterizedTest
+    @CsvSource({"/status,true", "/v1/health,true", "/api/healthz,true", "/monitoring,true", "/pets,false", "/health/pets,false"})
+    void shouldDetectMonitoringEndpoint(String path, boolean expected) {
+        Assertions.assertThat(OpenApiUtils.isMonitoringEndpoint(path)).isEqualTo(expected);
+    }
+
     @Test
     void shouldReturnMissingPaginationSupport() throws Exception {
         OpenAPI openAPI = OpenApiUtils.readOpenApi("src/test/resources/openapi.yml");

@@ -63,7 +63,7 @@ class OpenAPIModelGeneratorV2Test {
     void setup() {
         CatsRandom.initRandom(0);
         globalContext.getSchemaMap().clear();
-        globalContext.getDiscriminators().clear();
+        globalContext.clearDiscriminators();
         globalContext.setOpenAPI(new OpenAPI());
     }
 

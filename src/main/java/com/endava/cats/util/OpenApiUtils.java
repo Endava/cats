@@ -69,6 +69,7 @@ public abstract class OpenApiUtils {
     private static final Set<String> PAGINATION = Set.of("limit", "offset", "page", "size", "pagesize", "pagenumber", "sort", "perpage", "datefrom", "dateto", "datestart", "dateend");
 
     private static final Set<String> MONITORING_MATCHES = Set.of("[version\\d*\\.?|v\\d+\\.?]/status", "/status", ".*/health", ".*/healthcheck", ".*/health-check", ".*/monitoring/status", ".*/ping", ".*/healthz", ".*/monitor", ".*/monitoring");
+    private static final List<Pattern> MONITORING_PATTERNS = MONITORING_MATCHES.stream().map(Pattern::compile).toList();
 
     static {
         DeserializationUtils.getOptions().setMaxYamlCodePoints(MAX_YAML_CODE_POINTS);
@@ -844,11 +845,18 @@ public abstract class OpenApiUtils {
      */
     public static Set<String> getMonitoringEndpoints(OpenAPI openAPI) {
         return openAPI.getPaths().keySet().stream()
-                .filter(path -> MONITORING_MATCHES.stream().anyMatch(toMatch -> {
-                            Pattern pattern = Pattern.compile(toMatch);
-                            return pattern.matcher(path).matches();
-                        }
-                )).collect(Collectors.toSet());
+                .filter(OpenApiUtils::isMonitoringEndpoint)
+                .collect(Collectors.toSet());
+    }
+
+    /**
+     * Checks if the given path is a monitoring endpoint, such as a health check or status path.
+     *
+     * @param path the path to check
+     * @return true if the path matches one of the predefined monitoring patterns, false otherwise
+     */
+    public static boolean isMonitoringEndpoint(String path) {
+        return MONITORING_PATTERNS.stream().anyMatch(pattern -> pattern.matcher(path).matches());
     }
 
     /**

@@ -1,5 +1,7 @@
 package com.endava.cats.generator.format.api;
 
+import org.apache.commons.lang3.StringUtils;
+
 import java.util.Locale;
 
 /**
@@ -17,6 +19,10 @@ public interface PropertySanitizer {
      * @return The sanitized string
      */
     static String sanitize(String string) {
-        return string.replaceAll("[-_#]+", "").toLowerCase(Locale.ROOT);
+        return SanitizedPropertyCache.computeIfAbsent(string, PropertySanitizer::removeSeparatorsAndLowercase);
+    }
+
+    private static String removeSeparatorsAndLowercase(String string) {
+        return StringUtils.replaceChars(string, "-_#", "").toLowerCase(Locale.ROOT);
     }
 }

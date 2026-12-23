@@ -7,11 +7,29 @@ import io.quarkus.test.junit.QuarkusTest;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 
 @QuarkusTest
 class RequestShapeTest {
+
+    @Test
+    void shouldComputeTheSameShapeFromPreparedDiscriminatorPaths() {
+        CatsRequest card = request("POST", """
+                {"payload":{"type":"CARD","details":{"kind":"VISA"}}}""", "application/json");
+        List<String> keys = Arrays.asList("payload#TYPE", "kind", " ", null);
+        RequestShape.DiscriminatorPaths prepared = RequestShape.DiscriminatorPaths.of(keys);
+        CatsTestCase testCase = new CatsTestCase();
+        testCase.setRequest(card);
+
+        Assertions.assertThat(prepared.paths()).containsExactlyInAnyOrder("payload.type", "kind");
+        Assertions.assertThat(prepared.nestedSuffixes()).containsExactly(".payload.type");
+        Assertions.assertThat(RequestShape.of(testCase, prepared)).isEqualTo(RequestShape.of(card, keys))
+                .isNotEqualTo(RequestShape.of(card));
+        Assertions.assertThat(RequestShape.DiscriminatorPaths.of(null).paths()).isEmpty();
+        Assertions.assertThat(RequestShape.of((CatsTestCase) null, prepared)).isNull();
+    }
 
     @Test
     void shouldIgnoreRandomScalarValuesAndArrayLengthForSameVariant() {
