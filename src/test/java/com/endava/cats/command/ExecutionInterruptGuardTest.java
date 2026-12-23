@@ -18,7 +18,10 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 @QuarkusTest
@@ -53,6 +56,71 @@ class ExecutionInterruptGuardTest {
         }
         Assertions.assertThat(active.get()).isSameAs(previous);
         Assertions.assertThat(ExecutionCancellation.isRequested()).isFalse();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"INT", "TERM"})
+    void shouldCancelOnTheFirstSignalAndForceExitOnlyOnALaterCtrlC(String first) {
+        Map<String, SignalHandler> active = new HashMap<>(Map.of("INT", SignalHandler.SIG_DFL, "TERM", SignalHandler.SIG_DFL));
+        AtomicInteger forcedExits = new AtomicInteger();
+        ExecutionCancellation cancellation = new ExecutionCancellation();
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+
+        try (var _ = new ExecutionInterruptGuard((signal, handler) -> active.put(signal.getName(), handler), cancellation,
+                new PrintStream(output, true, StandardCharsets.UTF_8), forcedExits::incrementAndGet)) {
+            cancellation.run(() -> {
+                active.get(first).handle(new Signal(first));
+                Assertions.assertThat(ExecutionCancellation.finish()).isTrue();
+            });
+            active.get("TERM").handle(new Signal("TERM"));
+            active.get("TERM").handle(new Signal("TERM"));
+            Assertions.assertThat(forcedExits).hasValue(0);
+
+            active.get("INT").handle(new Signal("INT"));
+            Assertions.assertThat(forcedExits).hasValue(1);
+        } finally {
+            Thread.interrupted();
+        }
+
+        Assertions.assertThat(active).containsOnly(Map.entry("INT", SignalHandler.SIG_DFL), Map.entry("TERM", SignalHandler.SIG_DFL));
+        Assertions.assertThat(output.toString(StandardCharsets.UTF_8)).containsOnlyOnce("Writing reports")
+                .contains("INT".equals(first) ? ExecutionInterruptGuard.INTERRUPT_NOTICE : ExecutionInterruptGuard.TERMINATION_NOTICE);
+    }
+
+    @Test
+    void shouldStillHandleCtrlCWhenSigtermIsNotSupported() {
+        AtomicReference<SignalHandler> active = new AtomicReference<>(SignalHandler.SIG_DFL);
+        ExecutionCancellation cancellation = new ExecutionCancellation();
+        ExecutionInterruptGuard.SignalRegistrar registrar = (signal, handler) -> {
+            if ("TERM".equals(signal.getName())) {
+                throw new IllegalArgumentException("Signal already used by VM");
+            }
+            return active.getAndSet(handler);
+        };
+
+        try (var _ = new ExecutionInterruptGuard(registrar, cancellation, null, () -> { })) {
+            cancellation.run(() -> {
+                active.get().handle(new Signal("INT"));
+                Assertions.assertThat(ExecutionCancellation.finish()).isTrue();
+            });
+        } finally {
+            Thread.interrupted();
+        }
+        Assertions.assertThat(active.get()).isSameAs(SignalHandler.SIG_DFL);
+    }
+
+    @Test
+    void shouldExitOnAnySignalReceivedAfterCloseWhenHandlersCannotBeRestored() {
+        Map<String, SignalHandler> active = new HashMap<>();
+        AtomicInteger forcedExits = new AtomicInteger();
+        try (var _ = new ExecutionInterruptGuard((signal, handler) -> active.put(signal.getName(), handler), new ExecutionCancellation(),
+                null, forcedExits::incrementAndGet)) {
+            Assertions.assertThat(forcedExits).hasValue(0);
+        }
+
+        active.get("TERM").handle(new Signal("TERM"));
+
+        Assertions.assertThat(forcedExits).hasValue(1);
     }
 
     @ParameterizedTest

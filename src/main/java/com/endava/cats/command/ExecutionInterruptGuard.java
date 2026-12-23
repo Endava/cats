@@ -5,10 +5,16 @@ import sun.misc.Signal;
 import sun.misc.SignalHandler;
 
 import java.io.PrintStream;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 
-/** Owns the CLI's SIGINT handler for one execution, including report finalization. */
+/** Owns the CLI's SIGINT and SIGTERM handlers for one execution, including report finalization. */
 final class ExecutionInterruptGuard implements AutoCloseable {
     static final String INTERRUPT_NOTICE = "Interrupted (Ctrl+C). Writing reports. Press Ctrl+C again to exit immediately.";
+    static final String TERMINATION_NOTICE = "Terminated (SIGTERM). Writing reports. Press Ctrl+C to exit immediately.";
+    private static final String INTERRUPT = "INT";
+    private static final String TERMINATE = "TERM";
 
     @FunctionalInterface
     interface SignalRegistrar {
@@ -19,16 +25,17 @@ final class ExecutionInterruptGuard implements AutoCloseable {
     private final ExecutionCancellation cancellation;
     private final PrintStream noticeStream;
     private final Runnable forceExit;
-    private Signal signal;
-    private SignalHandler previous;
-    private boolean forceOnNextSignal;
+    private final Map<Signal, SignalHandler> previousHandlers = new LinkedHashMap<>();
+    private boolean cancelling;
+    private boolean closed;
 
     ExecutionInterruptGuard(SignalRegistrar registrar, ExecutionCancellation cancellation, PrintStream noticeStream, Runnable forceExit) {
         this.registrar = registrar;
         this.cancellation = cancellation;
         this.noticeStream = noticeStream;
         this.forceExit = forceExit;
-        install();
+        install(INTERRUPT);
+        install(TERMINATE);
     }
 
     static void run(Runnable command, boolean suppressConsoleNotice) {
@@ -40,58 +47,68 @@ final class ExecutionInterruptGuard implements AutoCloseable {
         }
     }
 
-    private synchronized void install() {
+    private synchronized void install(String name) {
         try {
-            Signal sigint = new Signal("INT");
-            previous = registrar.handle(sigint, this::onInterrupt);
+            Signal signal = new Signal(name);
+            SignalHandler previous = registrar.handle(signal, this::onSignal);
             if (previous == SignalHandler.SIG_IGN) {
-                registrar.handle(sigint, previous);
+                registrar.handle(signal, previous);
             } else {
-                signal = sigint;
+                previousHandlers.put(signal, previous);
             }
         } catch (IllegalArgumentException | UnsupportedOperationException | LinkageError _) {
-            // The runtime owns SIGINT or does not provide signal handling.
+            // The runtime owns the signal or does not provide signal handling.
         }
     }
 
-    private void onInterrupt(Signal ignored) {
+    private void onSignal(Signal received) {
+        boolean terminate = TERMINATE.equals(received.getName());
         synchronized (this) {
-            if (signal == null) {
+            if (!previousHandlers.containsKey(received)) {
                 return;
             }
-            if (forceOnNextSignal) {
-                forceExit.run();
+            if (cancelling || closed) {
+                exitUnlessWritingReports(terminate);
                 return;
             }
-            forceOnNextSignal = true;
+            cancelling = true;
         }
         cancellation.request();
         if (noticeStream != null) {
-            noticeStream.println(System.lineSeparator() + INTERRUPT_NOTICE);
+            noticeStream.println(System.lineSeparator() + (terminate ? TERMINATION_NOTICE : INTERRUPT_NOTICE));
+        }
+    }
+
+    /** CI systems follow up with SIGTERM while reports are still being written, so only the user can force the exit. */
+    private void exitUnlessWritingReports(boolean terminate) {
+        if (closed || !terminate) {
+            forceExit.run();
         }
     }
 
     @Override
     public void close() {
-        if (!restoreHandler() && noticeStream != null) {
+        if (!restoreHandlers() && noticeStream != null) {
             noticeStream.println("Could not restore the previous Ctrl+C handler. Ctrl+C will exit immediately.");
         }
     }
 
-    private synchronized boolean restoreHandler() {
-        if (signal == null) {
-            return true;
+    private synchronized boolean restoreHandlers() {
+        List.copyOf(previousHandlers.keySet()).reversed().forEach(this::restore);
+        closed = true;
+        return previousHandlers.isEmpty();
+    }
+
+    private void restore(Signal signal) {
+        SignalHandler previous = previousHandlers.get(signal);
+        if (previous == null) {
+            return;
         }
         try {
-            if (previous != null) {
-                registrar.handle(signal, previous);
-                signal = null;
-                return true;
-            }
+            registrar.handle(signal, previous);
+            previousHandlers.remove(signal);
         } catch (IllegalArgumentException | UnsupportedOperationException | LinkageError _) {
             // The installed handler remains available to process the next signal.
         }
-        forceOnNextSignal = true;
-        return false;
     }
 }

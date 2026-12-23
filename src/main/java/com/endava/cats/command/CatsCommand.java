@@ -126,7 +126,7 @@ import java.util.concurrent.TimeUnit;
                 "@|bold 1|@:Fuzzing findings violated the quality gate",
                 "@|bold 2|@:Usage error: user input for the command was incorrect",
                 "@|bold 3|@:Runtime error: an internal, configuration, or I/O execution error occurred",
-                "@|bold 130|@:Execution cancelled from the terminal interface"},
+                "@|bold 130|@:Execution cancelled (Ctrl+C, SIGTERM or terminal interface)"},
         footerHeading = "%n@|bold,underline Examples:|@%n",
         footer = {"  Run CATS in blackbox mode: 5XX errors (except 501) and CONFIRMED high-severity security findings:",
                 "    cats -c openapi.yml -s http://localhost:8080 -b -k",

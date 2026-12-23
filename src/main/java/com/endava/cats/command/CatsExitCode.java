@@ -9,7 +9,7 @@ import picocli.CommandLine;
  *     <li>{@code 1} — Execution completed cleanly, but API/spec findings or regressions failed the check or quality gate.</li>
  *     <li>{@code 2} — CLI usage, configuration, or invalid/incompatible input error.</li>
  *     <li>{@code 3} — Runtime, infrastructure, I/O, or unexpected internal execution error.</li>
- *     <li>{@code 130} — Execution cancelled by the user (SIGINT or terminal interface cancel).</li>
+ *     <li>{@code 130} — Execution cancelled by the user (SIGINT, SIGTERM or terminal interface cancel).</li>
  * </ul>
  */
 public final class CatsExitCode {
