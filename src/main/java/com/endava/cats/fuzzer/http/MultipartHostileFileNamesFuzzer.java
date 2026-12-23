@@ -69,7 +69,8 @@ public class MultipartHostileFileNamesFuzzer extends BaseMultipartFuzzer {
                     String header = "Content-Disposition: form-data; name=\"" + name + "\"; filename=\"" + hostileName
                             + "\"\r\nContent-Type: " + part.contentType() + "\r\n";
                     byte[] body = MultipartEncoder.render(encoded.boundary(), encoded.parts(), Map.of(index, header));
-                    return withBody(encoded, body, encoded.contentType());
+                    return withBody(encoded, body, encoded.contentType()).describedAs(
+                            new MultipartEncoder.Part(name, escapeUnprintable(hostileName), part.contentType(), part.bytes()));
                 }
             }
             return encoded;
@@ -77,12 +78,15 @@ public class MultipartHostileFileNamesFuzzer extends BaseMultipartFuzzer {
     }
 
     private static String printable(String hostileName) {
-        String printable = hostileName.replace("\u0000", "\\0")
+        return hostileName.length() > MAX_PRINTABLE_LENGTH ? hostileName.substring(0, MAX_PRINTABLE_LENGTH - 3) + "..."
+                : escapeUnprintable(hostileName);
+    }
+
+    private static String escapeUnprintable(String hostileName) {
+        return hostileName.replace("\u0000", "\\0")
                 .replace("\r", "\\r")
                 .replace("\n", "\\n")
                 .replace("\u202E", "\\u202E");
-        return hostileName.length() > MAX_PRINTABLE_LENGTH ? hostileName.substring(0, MAX_PRINTABLE_LENGTH - 3) + "..."
-                : printable;
     }
 
     @Override

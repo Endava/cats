@@ -115,4 +115,21 @@ class MultipartOversizedFileFuzzerTest {
         Assertions.assertThat(fuzzer).hasToString(fuzzer.getClass().getSimpleName());
         Assertions.assertThat(fuzzer.description()).contains("MultipartOversizedFile.sizeBytes");
     }
+
+    @Test
+    void shouldDescribeTheFileWhichIsActuallySent() {
+        globalContext.getFuzzersConfiguration().setProperty("MultipartOversizedFile.sizeBytes", "2048");
+        FuzzingData data = MultipartFuzzerTestSupport.multipartDataWithBinaryFile(HttpMethod.POST, MultipartFuzzerTestSupport.PAYLOAD);
+        Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(CatsResponse.empty());
+        Mockito.doNothing().when(testCaseListener).reportResult(Mockito.any(), Mockito.eq(data), Mockito.any(),
+                Mockito.any(), Mockito.anyBoolean(), Mockito.anyBoolean());
+
+        fuzzer.fuzz(data);
+
+        ServiceData call = MultipartFuzzerTestSupport.serviceCalls(serviceCaller, 1).getFirst();
+        MultipartEncoder.Result encoded = MultipartFuzzerTestSupport.encoded();
+        Assertions.assertThat(encoded.summary()).contains("name=file.bin size=5 ");
+        Assertions.assertThat(MultipartFuzzerTestSupport.mutate(call, encoded).summary())
+                .contains("name=file.bin size=2048 ").doesNotContain("size=5 ");
+    }
 }

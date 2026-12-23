@@ -10,6 +10,7 @@ import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.report.TestReportsGenerator;
+import com.google.gson.JsonParser;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.mockito.InjectSpy;
 import org.assertj.core.api.Assertions;
@@ -138,5 +139,27 @@ class MultipartHostileFileNamesFuzzerTest {
     void shouldHaveToStringAndDescription() {
         Assertions.assertThat(fuzzer).hasToString(fuzzer.getClass().getSimpleName());
         Assertions.assertThat(fuzzer.description()).isNotBlank();
+    }
+
+    @Test
+    void shouldDescribeTheFileNameWhichIsActuallySentWithoutUnprintableCharacters() {
+        FuzzingData data = MultipartFuzzerTestSupport.multipartDataWithBinaryFile(HttpMethod.POST, MultipartFuzzerTestSupport.PAYLOAD);
+        Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(CatsResponse.empty());
+        Mockito.doNothing().when(testCaseListener).reportResult(Mockito.any(), Mockito.eq(data), Mockito.any(),
+                Mockito.any(), Mockito.anyBoolean(), Mockito.anyBoolean());
+
+        fuzzer.fuzz(data);
+
+        List<String> descriptions = MultipartFuzzerTestSupport.serviceCalls(serviceCaller, 11).stream()
+                .map(call -> MultipartFuzzerTestSupport.mutate(call, MultipartFuzzerTestSupport.encoded()).summary())
+                .map(summary -> JsonParser.parseString(summary).getAsJsonObject().get("file").getAsString())
+                .toList();
+
+        Assertions.assertThat(descriptions).allMatch(description -> description.contains(" size=5 "))
+                .allMatch(description -> description.chars().allMatch(c -> c >= 0x20 && c < 0x7f));
+        Assertions.assertThat(descriptions).element(0).asString().startsWith("<file name=../../../../etc/passwd.pdf size=5 ");
+        Assertions.assertThat(descriptions).element(5).asString().startsWith("<file name=evidence\\r\\nX-Injected: true.pdf size=5 ");
+        Assertions.assertThat(descriptions).element(6).asString().startsWith("<file name=" + "a".repeat(300) + ".pdf size=5 ");
+        Assertions.assertThat(descriptions).element(9).asString().startsWith("<file name=evidence\\u202Efdp.exe size=5 ");
     }
 }

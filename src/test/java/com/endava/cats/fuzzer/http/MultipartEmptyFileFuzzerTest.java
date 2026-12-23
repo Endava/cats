@@ -107,4 +107,18 @@ class MultipartEmptyFileFuzzerTest {
         Assertions.assertThat(fuzzer).hasToString(fuzzer.getClass().getSimpleName());
         Assertions.assertThat(fuzzer.description()).isNotBlank();
     }
+
+    @Test
+    void shouldDescribeTheFileWhichIsActuallySent() {
+        FuzzingData data = MultipartFuzzerTestSupport.multipartDataWithBinaryFile(HttpMethod.POST, MultipartFuzzerTestSupport.PAYLOAD);
+        Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(CatsResponse.empty());
+        Mockito.doNothing().when(testCaseListener).reportResult(Mockito.any(), Mockito.eq(data), Mockito.any(),
+                Mockito.any(), Mockito.anyBoolean(), Mockito.anyBoolean());
+
+        fuzzer.fuzz(data);
+
+        ServiceData call = MultipartFuzzerTestSupport.serviceCalls(serviceCaller, 1).getFirst();
+        Assertions.assertThat(MultipartFuzzerTestSupport.mutate(call, MultipartFuzzerTestSupport.encoded()).summary())
+                .contains("name=file.bin size=0 sha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    }
 }

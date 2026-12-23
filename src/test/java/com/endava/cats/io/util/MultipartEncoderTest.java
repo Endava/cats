@@ -18,6 +18,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
+import java.util.regex.Pattern;
 
 @QuarkusTest
 class MultipartEncoderTest {
@@ -306,5 +307,22 @@ class MultipartEncoderTest {
     }
 
     private record ParsedPart(String name, String headers, byte[] content) {
+    }
+
+    @Test
+    void shouldReplaceOnlyTheDescriptionOfTheGivenFile() {
+        MultipartEncoder.Result encoded = MultipartEncoder.encode(
+                "{\"id\":12345678901234567890,\"price\":1.50,\"tags\":[\"a\",\"<b>\"],\"file\":\"hello\",\"other\":\"hello\"}", true,
+                Map.of("file", new BinarySchema(), "other", new BinarySchema()), _ -> false);
+        MultipartEncoder.Part sent = new MultipartEncoder.Part("file", "x.pdf", "application/pdf", new byte[7]);
+
+        MultipartEncoder.Result described = encoded.describedAs(sent);
+
+        Pattern fileEntry = Pattern.compile("\"file\":\"[^\"]+\"");
+        Assertions.assertThat(fileEntry.matcher(described.summary()).replaceFirst(""))
+                .isEqualTo(fileEntry.matcher(encoded.summary()).replaceFirst(""));
+        Assertions.assertThat(described.summary()).contains("name=x.pdf size=7 ", "name=other.bin size=5 ", "12345678901234567890");
+        Assertions.assertThat(described.body()).isSameAs(encoded.body());
+        Assertions.assertThat(described.parts()).isEqualTo(encoded.parts());
     }
 }

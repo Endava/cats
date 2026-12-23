@@ -278,6 +278,18 @@ public final class MultipartEncoder {
      * @param parts       the parts the body was rendered from; empty when the payload was sent as is
      */
     public record Result(byte[] body, String contentType, String summary, String boundary, List<Part> parts) {
+        /**
+         * Creates a copy whose summary describes the given file instead of the originally encoded one.
+         *
+         * @param file the file part written in {@code body}
+         * @return the same result, with an updated summary
+         */
+        public Result describedAs(Part file) {
+            Map<String, Object> described = new LinkedHashMap<>(parseObject(summary, true));
+            described.put(file.name(), describe(file));
+            return new Result(body, contentType, JsonUtils.GSON_NO_PRETTY_PRINTING.toJson(described), boundary, parts);
+        }
+
         @Override
         public boolean equals(Object o) {
             return o instanceof Result(byte[] otherBody, String otherContentType, String otherSummary, String otherBoundary, List<Part> otherParts)

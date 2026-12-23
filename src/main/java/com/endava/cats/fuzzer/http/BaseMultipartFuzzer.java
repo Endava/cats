@@ -150,8 +150,10 @@ public abstract class BaseMultipartFuzzer implements Fuzzer {
             List<MultipartEncoder.Part> parts = new ArrayList<>(encoded.parts());
             for (int index = 0; index < parts.size(); index++) {
                 if (parts.get(index).name().equals(name) && parts.get(index).isFile()) {
-                    parts.set(index, change.apply(parts.get(index)));
-                    return withBody(encoded, MultipartEncoder.render(encoded.boundary(), parts), encoded.contentType());
+                    MultipartEncoder.Part changed = change.apply(parts.get(index));
+                    parts.set(index, changed);
+                    return withBody(encoded, MultipartEncoder.render(encoded.boundary(), parts), encoded.contentType())
+                            .describedAs(changed);
                 }
             }
             return encoded;
