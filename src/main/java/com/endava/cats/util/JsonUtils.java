@@ -35,6 +35,7 @@ import net.minidev.json.JSONArray;
 import net.minidev.json.JSONValue;
 import net.minidev.json.parser.JSONParser;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.apache.commons.text.StringEscapeUtils;
 
 import java.io.IOException;
@@ -53,6 +54,9 @@ import java.util.Deque;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.regex.Matcher;
@@ -367,9 +371,8 @@ public abstract class JsonUtils {
     private static final int MAX_SERIALIZED_PAYLOAD_CHARS = 512 * 1024;
 
     public static String serialize(Object obj) {
-        try (BoundedStringWriter writer = new BoundedStringWriter(MAX_SERIALIZED_PAYLOAD_CHARS)) {
-            SIMPLE_OBJECT_MAPPER.writeValue(writer, obj);
-            return writer.toString();
+        try {
+            return serializeBounded(SIMPLE_OBJECT_MAPPER, obj);
         } catch (IOException | OutOfMemoryError e) {
             LOGGER.debug("Error serializing object: {}", e.getMessage());
             return null;
@@ -377,13 +380,88 @@ public abstract class JsonUtils {
     }
 
     public static String serializeWithDepthAwareSerializer(Object exampleObject) {
-        try (BoundedStringWriter stringWriter = new BoundedStringWriter(MAX_SERIALIZED_PAYLOAD_CHARS);
-             JsonGenerator jsonGenerator = JsonUtils.getCustomDepthMapper().getFactory().createGenerator(stringWriter)) {
-            JsonUtils.getCustomDepthMapper().writeValue(jsonGenerator, exampleObject);
-            return stringWriter.toString();
+        return Objects.requireNonNullElse(serializeAtLimitedDepth(exampleObject), "{}");
+    }
+
+    /**
+     * Serializes a generated sample and reports why a depth-limited fallback was needed and what it produced.
+     *
+     * @param sample the example to serialize
+     * @param reportFallback consumer of the diagnostic when normal serialization fails
+     * @return the serialized sample, or an empty object when both serializers fail
+     */
+    public static String serializeSample(Object sample, Consumer<String> reportFallback) {
+        try {
+            return serializeBounded(SIMPLE_OBJECT_MAPPER, sample);
         } catch (IOException | OutOfMemoryError e) {
-            LOGGER.debug("Error writing large object as string: {}", e.getMessage());
-            return "{}";
+            return serializeAtLimitedDepth(sample, e, reportFallback);
+        }
+    }
+
+    /**
+     * Serializes a generated sample like {@link #serializeSample(Object, Consumer)}, except that a sample too large to
+     * serialize is not replaced by a depth-limited fallback, so the caller can generate a smaller sample instead.
+     *
+     * @param sample the example to serialize
+     * @param reportFallback consumer of the diagnostic when serialization fails for a reason other than size
+     * @return the serialized sample, or empty when it exceeds the serialization size limit
+     */
+    public static Optional<String> serializeSampleWithinLimit(Object sample, Consumer<String> reportFallback) {
+        try {
+            return Optional.of(serializeBounded(SIMPLE_OBJECT_MAPPER, sample));
+        } catch (IOException | OutOfMemoryError e) {
+            return isTooLarge(e) ? Optional.empty() : Optional.of(serializeAtLimitedDepth(sample, e, reportFallback));
+        }
+    }
+
+    private static String serializeAtLimitedDepth(Object sample, Throwable error, Consumer<String> reportFallback) {
+        LOGGER.debug("Error serializing object: {}", error.getMessage());
+        String fallback = serializeAtLimitedDepth(sample);
+        String outcome = fallback == null ? "Depth-limited serialization also failed. CATS used an empty object."
+                : "CATS used a depth-limited sample that may omit fields.";
+        reportFallback.accept(serializationFailure(error) + " " + outcome);
+        return Objects.requireNonNullElse(fallback, "{}");
+    }
+
+    private static boolean isTooLarge(Throwable error) {
+        return error instanceof OutOfMemoryError || exceedsPayloadSizeLimit(error);
+    }
+
+    private static boolean exceedsPayloadSizeLimit(Throwable error) {
+        return ExceptionUtils.indexOfType(error, PayloadSizeLimitException.class) >= 0;
+    }
+
+    private static String serializationFailure(Throwable error) {
+        if (exceedsPayloadSizeLimit(error)) {
+            return "Generated sample exceeded the serialization limit of %d characters.".formatted(MAX_SERIALIZED_PAYLOAD_CHARS);
+        }
+        if (error instanceof OutOfMemoryError) {
+            return "CATS ran out of memory while serializing the generated sample.";
+        }
+        return "CATS could not serialize the generated sample as JSON.";
+    }
+
+    private static String serializeAtLimitedDepth(Object exampleObject) {
+        try (BoundedStringWriter writer = new BoundedStringWriter(MAX_SERIALIZED_PAYLOAD_CHARS);
+             JsonGenerator generator = CUSTOM_DEPTH_MAPPER.getFactory().createGenerator(writer)) {
+            CUSTOM_DEPTH_MAPPER.writeValue(generator, exampleObject);
+            return writer.toString();
+        } catch (IOException | OutOfMemoryError e) {
+            LOGGER.debug("Error writing object at limited depth: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    private static String serializeBounded(ObjectMapper mapper, Object obj) throws IOException {
+        try (BoundedStringWriter writer = new BoundedStringWriter(MAX_SERIALIZED_PAYLOAD_CHARS)) {
+            mapper.writeValue(writer, obj);
+            return writer.toString();
+        }
+    }
+
+    private static final class PayloadSizeLimitException extends IOException {
+        PayloadSizeLimitException(int maxChars) {
+            super("Serialized JSON exceeds maximum length of " + maxChars + " characters");
         }
     }
 
@@ -397,18 +475,20 @@ public abstract class JsonUtils {
 
         @Override
         public void write(char[] cbuf, int off, int len) throws IOException {
-            if (buffer.length() + len > maxChars) {
-                throw new IOException("Serialized JSON exceeds maximum length of " + maxChars + " characters");
-            }
+            requireCapacity(len);
             buffer.append(cbuf, off, len);
         }
 
         @Override
         public void write(String str, int off, int len) throws IOException {
-            if (buffer.length() + len > maxChars) {
-                throw new IOException("Serialized JSON exceeds maximum length of " + maxChars + " characters");
-            }
+            requireCapacity(len);
             buffer.append(str, off, len);
+        }
+
+        private void requireCapacity(int len) throws PayloadSizeLimitException {
+            if (len > maxChars - buffer.length()) {
+                throw new PayloadSizeLimitException(maxChars);
+            }
         }
 
         @Override

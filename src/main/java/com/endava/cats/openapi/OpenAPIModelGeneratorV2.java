@@ -70,6 +70,9 @@ public class OpenAPIModelGeneratorV2 {
     public static final int REQUEST_TOTAL_DEPTH = 200;
     public static final int RESPONSE_TOTAL_DEPTH = 50;
     private static final int MAX_DISTINCT_ARRAY_ITEM_ATTEMPTS = 20;
+    static final int MAX_COMPLETE_GENERATION_NODES = 200_000;
+    private static final String COMPACT_SAMPLE_NOTICE = "Generated sample for %s was too large to serialize. CATS regenerated it "
+            + "expanding each schema once; repeated occurrences of a schema contain only its required properties.";
     private static final int MAX_STRING_ALL_OF_ATTEMPTS_PER_PATTERN = 10;
     private static final int ISO_UTC_TIMESTAMP_LENGTH = 20;
     private static final String DEFAULT_TEMPORAL_START_VALUE = "2026-01-01T00:00:00Z";
@@ -101,6 +104,9 @@ public class OpenAPIModelGeneratorV2 {
     private record ActiveUnionContext(Schema<?> ownerSchema, List<String> siblingNames) {
     }
 
+    private record GenerationCheckpoint(int propertiesDepth, Map<String, Schema> requestDataTypes, Map<String, Integer> callStackCounter) {
+    }
+
     @Getter
     private final Map<String, Schema> requestDataTypes = new HashMap<>();
 
@@ -113,6 +119,13 @@ public class OpenAPIModelGeneratorV2 {
     private boolean bypassExamplesCache;
     private boolean bypassDeclaredExamples;
     private int arrayItemVariantDepth;
+    private boolean countingGeneratedNodes;
+    private int generatedNodes;
+    private boolean completeGenerationAbandoned;
+    private Set<String> compactAllOfRequirements = Set.of();
+    private boolean compactMode;
+    private boolean requiredPropertiesOnly;
+    private final Set<String> expandedSchemaRefs = new HashSet<>();
     private int maxExamples;
     private final ExampleValueValidator exampleValidator;
     private final ExampleValueValidator.Direction exampleValidationDirection;
@@ -310,20 +323,82 @@ public class OpenAPIModelGeneratorV2 {
             this.globalContext.recordError("Schema is not declared: " + modelName);
             return List.of(new GeneratedPayload("{}", List.of()));
         }
-        List<GeneratedPayload> examples = new ArrayList<>();
-        for (GeneratedExample generatedExample : generateExamplesForSchema(modelName, schema)) {
-            if (examples.size() >= maxExamples) {
-                break;
-            }
-            String example = this.transformInJson(modelName, schema, generatedExample.value());
-            if (example != null) {
-                examples.add(new GeneratedPayload(example, List.copyOf(generatedExample.requiredFields())));
-            }
-        }
+        List<GeneratedPayload> examples = generateCompletePayloads(modelName, schema)
+                .orElseGet(() -> generateCompactPayloads(modelName, schema));
         return examples.isEmpty() ? List.of(new GeneratedPayload("{}", List.of())) : examples;
     }
 
-    private @Nullable String transformInJson(String modelName, Schema<?> schema, Object generatedExample) {
+    private Optional<List<GeneratedPayload>> generateCompletePayloads(String modelName, Schema<?> schema) {
+        GenerationCheckpoint checkpoint = new GenerationCheckpoint(currentPropertiesDepth, new HashMap<>(requestDataTypes), new HashMap<>(callStackCounter));
+        List<GeneratedExample> generated = generateCountingNodes(modelName, schema);
+        Optional<List<GeneratedPayload>> payloads = completeGenerationAbandoned
+                ? Optional.empty() : serializeWithinLimit(modelName, schema, generated);
+        if (payloads.isEmpty()) {
+            restore(checkpoint);
+        }
+        return payloads;
+    }
+
+    private List<GeneratedExample> generateCountingNodes(String modelName, Schema<?> schema) {
+        generatedNodes = 0;
+        completeGenerationAbandoned = false;
+        countingGeneratedNodes = true;
+        try {
+            return generateExamplesForSchema(modelName, schema);
+        } finally {
+            countingGeneratedNodes = false;
+        }
+    }
+
+    private Optional<List<GeneratedPayload>> serializeWithinLimit(String modelName, Schema<?> schema, List<GeneratedExample> generated) {
+        List<Optional<GeneratedPayload>> payloads = limitToMaxExamples(generated).stream()
+                .map(example -> serializeWithinLimit(modelName, schema, example))
+                .toList();
+        return payloads.stream().allMatch(Optional::isPresent)
+                ? Optional.of(payloads.stream().flatMap(Optional::stream).toList()) : Optional.empty();
+    }
+
+    private Optional<GeneratedPayload> serializeWithinLimit(String modelName, Schema<?> schema, GeneratedExample example) {
+        Object sample = unwrapRootExample(modelName, schema, example.value());
+        return JsonUtils.serializeSampleWithinLimit(sample, globalContext::recordError)
+                .map(json -> new GeneratedPayload(json, List.copyOf(example.requiredFields())));
+    }
+
+    private void restore(GenerationCheckpoint checkpoint) {
+        currentPropertiesDepth = checkpoint.propertiesDepth();
+        requestDataTypes.clear();
+        requestDataTypes.putAll(checkpoint.requestDataTypes());
+        callStackCounter.clear();
+        callStackCounter.putAll(checkpoint.callStackCounter());
+        examplesCache.clear();
+        completeGenerationAbandoned = false;
+    }
+
+    private List<GeneratedPayload> generateCompactPayloads(String modelName, Schema<?> schema) {
+        logger.debug("Sample for {} is too large, regenerating it expanding each schema once", modelName);
+        compactMode = true;
+        try {
+            List<GeneratedExample> generated = generateExamplesForSchema(modelName, schema);
+            globalContext.recordError(COMPACT_SAMPLE_NOTICE.formatted(modelName));
+            return limitToMaxExamples(generated).stream()
+                    .map(example -> serializeSample(modelName, schema, example))
+                    .toList();
+        } finally {
+            compactMode = false;
+            expandedSchemaRefs.clear();
+        }
+    }
+
+    private List<GeneratedExample> limitToMaxExamples(List<GeneratedExample> generated) {
+        return generated.stream().limit(maxExamples).toList();
+    }
+
+    private GeneratedPayload serializeSample(String modelName, Schema<?> schema, GeneratedExample example) {
+        Object sample = unwrapRootExample(modelName, schema, example.value());
+        return new GeneratedPayload(JsonUtils.serializeSample(sample, globalContext::recordError), List.copyOf(example.requiredFields()));
+    }
+
+    private Object unwrapRootExample(String modelName, Schema<?> schema, Object generatedExample) {
         if (generatedExample instanceof Map map && map.get(null) != null) {
             generatedExample = map.get(null);
         }
@@ -341,13 +416,7 @@ public class OpenAPIModelGeneratorV2 {
             }
         }
 
-        String example = JsonUtils.serialize(generatedExample);
-
-        if (example == null) {
-            example = JsonUtils.serializeWithDepthAwareSerializer(generatedExample);
-            globalContext.recordError("Generate sample it's too large to be processed in memory. CATS used a limiting depth serializer which might not include all expected fields. Re-run CATS with a smaller --selfReferenceDepth value, like --selfReferenceDepth 2");
-        }
-        return example;
+        return generatedExample;
     }
 
     private <T> Object getExampleFromStringSchema(String propertyName, Schema<T> property) {
@@ -456,9 +525,10 @@ public class OpenAPIModelGeneratorV2 {
             return fromCacheOrExample;
         }
 
-        boolean resolvedFromRef = schema.get$ref() != null;
+        String schemaRef = schema.get$ref();
+        boolean resolvedFromRef = schemaRef != null;
         if (resolvedFromRef) {
-            schema = globalContext.getSchemaFromReference(schema.get$ref());
+            schema = globalContext.getSchemaFromReference(schemaRef);
         }
 
         fromCacheOrExample = getFromCacheOrExample(cacheKey, schema);
@@ -487,7 +557,7 @@ public class OpenAPIModelGeneratorV2 {
 
         List<GeneratedExample> examples;
         try {
-            examples = buildExamplesForSchema(name, schema);
+            examples = buildExamplesForVisit(name, schema, schemaRef);
         } finally {
             if (composed) {
                 activeComposedSchemas.remove(schema);
@@ -497,6 +567,26 @@ public class OpenAPIModelGeneratorV2 {
             examplesCache.put(cacheKey, examples);
         }
 
+        return examples;
+    }
+
+    private List<GeneratedExample> buildExamplesForVisit(String name, Schema schema, String schemaRef) {
+        if (!compactMode || schemaRef == null) {
+            return buildExamplesForSchema(name, schema);
+        }
+        boolean previousRequiredPropertiesOnly = requiredPropertiesOnly;
+        requiredPropertiesOnly = !expandedSchemaRefs.add(schemaRef) && schema.getMinProperties() == null;
+        try {
+            return emptyObjectWhenNothingRequired(buildExamplesForSchema(name, schema), schema);
+        } finally {
+            requiredPropertiesOnly = previousRequiredPropertiesOnly;
+        }
+    }
+
+    private List<GeneratedExample> emptyObjectWhenNothingRequired(List<GeneratedExample> examples, Schema<?> schema) {
+        if (examples.isEmpty() && requiredPropertiesOnly && CatsModelUtils.isObjectSchema(schema)) {
+            return new ArrayList<>(List.of(GeneratedExample.of(new LinkedHashMap<>())));
+        }
         return examples;
     }
 
@@ -670,6 +760,8 @@ public class OpenAPIModelGeneratorV2 {
         logger.trace("traverseSchemaProperties for schema {}, skipDiscriminator: {}", currentSchemaName, skipDiscriminator);
         List<GeneratedExample> examples = new ArrayList<>();
 
+        Set<String> composedRequirements = requiredPropertiesOnly && schema.getAllOf() != null
+                ? collectAllOfRequiredFields(schema, currentRequiredProperty) : Set.of();
         Set<Map.Entry<String, Schema>> properties = schema.getProperties().entrySet();
         Set<String> requiredProperties = new HashSet<>(Optional.ofNullable(schema.getRequired()).orElse(Collections.emptyList()));
         for (Map.Entry<String, Schema> entry : properties) {
@@ -677,10 +769,14 @@ public class OpenAPIModelGeneratorV2 {
             Schema property = entry.getValue();
             String requiredPropertyPath = appendRequiredProperty(currentRequiredProperty, propertyName);
 
-            boolean isRequired = requiredProperties.contains(propertyName);
+            boolean isRequired = requiredProperties.contains(propertyName)
+                    || compactAllOfRequirements.contains(requiredPropertyPath) || composedRequirements.contains(requiredPropertyPath);
             // Cap total cyclic/empty property expansions across self-referential response schemas,
             // while still allowing required sibling properties to be populated.
             if (currentPropertiesDepth >= totalDepth && (!isRequired || currentPropertiesDepth >= totalDepth * 4)) {
+                continue;
+            }
+            if (omitsOptionalPropertyOfRepeatedSchema(schema, propertyName, isRequired)) {
                 continue;
             }
             currentPropertiesDepth++;
@@ -711,6 +807,14 @@ public class OpenAPIModelGeneratorV2 {
         examples.forEach(example -> normalizeNumericPairRelationships(asMap(example), schema.getProperties()));
 
         return examples;
+    }
+
+    private boolean omitsOptionalPropertyOfRepeatedSchema(Schema<?> schema, String propertyName, boolean isRequired) {
+        return requiredPropertiesOnly && !isRequired && !isDiscriminatorProperty(schema, propertyName);
+    }
+
+    private static boolean isDiscriminatorProperty(Schema<?> schema, String propertyName) {
+        return schema.getDiscriminator() != null && propertyName.equalsIgnoreCase(schema.getDiscriminator().getPropertyName());
     }
 
     private static void normalizeNumericPairRelationships(Map<String, Object> map, Map<String, Schema> properties) {
@@ -794,15 +898,13 @@ public class OpenAPIModelGeneratorV2 {
                             || !CatsModelUtils.isEmptyObjectSchema((Schema<?>) iteratingSchema)
                             || ((Schema<?>) iteratingSchema).getMinProperties() != null)
                     .toList();
-            for (Schema subSchema : schemas) {
-                mergeAllOfExamples(subSchema, generateExamplesForSchema(propertyName, subSchema), examples);
-            }
+            Set<String> allOfRequiredFields = collectAllOfRequiredFields(schema, currentRequiredProperty);
+            mergeAllOfBranches(propertyName, schemas, examples, allOfRequiredFields);
 
             // If a discriminator was found, ensure it's populated with the correct value
             if (discriminatorPropertyName != null && !examples.isEmpty()) {
                 applyDiscriminatorValue(propertyName, parentWithDiscriminator, discriminatorPropertyName, examples);
             }
-            Set<String> allOfRequiredFields = collectAllOfRequiredFields(schema, currentRequiredProperty);
             if (!allOfRequiredFields.isEmpty()) {
                 examples = examples.stream()
                         .map(ex -> {
@@ -820,6 +922,23 @@ public class OpenAPIModelGeneratorV2 {
         }
 
         return examples;
+    }
+
+    private void mergeAllOfBranches(String propertyName, List<Schema> schemas, List<GeneratedExample> examples,
+                                    Set<String> requiredFields) {
+        // A branch can require a property declared by a sibling. Keep its full path while pruning repeated refs.
+        Set<String> previous = compactAllOfRequirements;
+        if (compactMode && !requiredFields.isEmpty()) {
+            compactAllOfRequirements = new HashSet<>(previous);
+            compactAllOfRequirements.addAll(requiredFields);
+        }
+        try {
+            for (Schema subSchema : schemas) {
+                mergeAllOfExamples(generateExamplesForSchema(propertyName, subSchema), examples);
+            }
+        } finally {
+            compactAllOfRequirements = previous;
+        }
     }
 
     private IdentityHashMap<Schema<?>, Discriminator> propagateDiscriminatorToAllOfSubSchemas(Schema<?> schema, Discriminator discriminator) {
@@ -854,16 +973,20 @@ public class OpenAPIModelGeneratorV2 {
         return null;
     }
 
-    private void mergeAllOfExamples(Schema subSchema, List<GeneratedExample> subExamples, List<GeneratedExample> examples) {
-        List<GeneratedExample> interimExamples = (CatsModelUtils.isAnyOf(subSchema) || CatsModelUtils.isOneOf(subSchema) || examples.isEmpty())
-                ? new ArrayList<>(subExamples.stream().limit(maxExamples).toList())
-                : crossMergeAllOfExamples(subExamples, examples);
-        if (!interimExamples.isEmpty()) {
-            examples.clear();
+    private void mergeAllOfExamples(List<GeneratedExample> subExamples, List<GeneratedExample> examples) {
+        if (subExamples.isEmpty()) {
+            return;
         }
-        examples.addAll(interimExamples.stream()
-                .limit(Math.min(interimExamples.size(), maxExamples))
-                .toList());
+        // Every object alternative must also satisfy the preceding allOf branches.
+        boolean combine = !examples.isEmpty() && objectExamples(examples) && objectExamples(subExamples);
+        List<GeneratedExample> merged = combine ? crossMergeAllOfExamples(subExamples, examples)
+                : subExamples.stream().limit(maxExamples).toList();
+        examples.clear();
+        examples.addAll(merged);
+    }
+
+    private static boolean objectExamples(List<GeneratedExample> examples) {
+        return examples.stream().allMatch(example -> example.value() instanceof Map<?, ?>);
     }
 
     private List<GeneratedExample> crossMergeAllOfExamples(List<GeneratedExample> subExamples,
@@ -1126,6 +1249,9 @@ public class OpenAPIModelGeneratorV2 {
     private List<GeneratedExample> resolvePropertyToExamples(String propertyName, Schema property, boolean arrayItem) {
         logger.trace("resolvePropertyToExamples for property {}", propertyName);
         List<GeneratedExample> examples = new ArrayList<>();
+        if (abandonsCompleteGeneration()) {
+            return examples;
+        }
         String previousProperty = currentProperty;
         String previousRequiredProperty = currentRequiredProperty;
 
@@ -1169,6 +1295,13 @@ public class OpenAPIModelGeneratorV2 {
                 examples.add(GeneratedExample.of(example));
             }
         }
+    }
+
+    private boolean abandonsCompleteGeneration() {
+        if (countingGeneratedNodes && ++generatedNodes > MAX_COMPLETE_GENERATION_NODES) {
+            completeGenerationAbandoned = true;
+        }
+        return completeGenerationAbandoned;
     }
 
     private GeneratedExample createMapExample(Schema property) {
@@ -2729,9 +2862,26 @@ public class OpenAPIModelGeneratorV2 {
     }
 
     private static GeneratedExample mergeExamples(GeneratedExample first, GeneratedExample second) {
-        Map<String, Object> merged = new HashMap<>(asMap(first));
-        merged.putAll(asMap(second));
+        Object merged = mergeObjectValues(branchObject(first), branchObject(second));
         return new GeneratedExample(merged, unionRequiredFields(first, second));
+    }
+
+    private static Object branchObject(GeneratedExample example) {
+        if (example.value() instanceof SyntheticWrapper wrapper && wrapper.size() == 1
+                && wrapper.values().iterator().next() instanceof Map<?, ?> object) {
+            return object;
+        }
+        return example.value();
+    }
+
+    private static Object mergeObjectValues(Object first, Object second) {
+        if (!(first instanceof Map<?, ?> left) || !(second instanceof Map<?, ?> right)) {
+            return second;
+        }
+        // Branch maps may be cached and reused in another variant.
+        Map<Object, Object> merged = new LinkedHashMap<>(left);
+        right.forEach((key, value) -> merged.put(key, mergeObjectValues(merged.get(key), value)));
+        return merged;
     }
 
     @SuppressWarnings("unchecked")

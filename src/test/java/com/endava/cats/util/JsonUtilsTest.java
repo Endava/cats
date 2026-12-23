@@ -15,6 +15,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
@@ -402,6 +403,58 @@ class JsonUtilsTest {
         String serialized = JsonUtils.serializeWithDepthAwareSerializer(jsonAsMap);
 
         Assertions.assertThat(serialized).isEqualTo("{\"key1\":\"value\",\"key2\":\"value2\",\"key3\":{\"subKey1\":\"subValue1\"}}");
+    }
+
+    @Test
+    void shouldReportTheSizeCapAndTheOutcomeOfDepthLimitedSerialization() {
+        String huge = "x".repeat(524_288);
+        Map<String, Object> nested = Map.of("oversized", huge);
+        for (int i = 0; i < 20; i++) {
+            nested = Map.of("child", nested);
+        }
+        List<String> diagnostics = new ArrayList<>();
+
+        String reduced = JsonUtils.serializeSample(nested, diagnostics::add);
+        Assertions.assertThat(reduced).startsWith("{\"child\":").doesNotContain(huge);
+        Assertions.assertThat(diagnostics).containsExactly("Generated sample exceeded the serialization limit of 524288 characters. "
+                + "CATS used a depth-limited sample that may omit fields.");
+
+        diagnostics.clear();
+        Assertions.assertThat(JsonUtils.serializeSample(Map.of("oversized", huge), diagnostics::add)).isEqualTo("{}");
+        Assertions.assertThat(diagnostics).containsExactly("Generated sample exceeded the serialization limit of 524288 characters. "
+                + "Depth-limited serialization also failed. CATS used an empty object.");
+    }
+
+    @Test
+    void shouldReturnEmptyWithoutFallbackWhenSampleExceedsTheSizeLimit() {
+        List<String> diagnostics = new ArrayList<>();
+
+        Assertions.assertThat(JsonUtils.serializeSampleWithinLimit(Map.of("oversized", "x".repeat(524_288)), diagnostics::add)).isEmpty();
+        Assertions.assertThat(diagnostics).isEmpty();
+        Assertions.assertThat(JsonUtils.serializeSampleWithinLimit(Map.of("name", "example"), diagnostics::add)).contains("{\"name\":\"example\"}");
+        Assertions.assertThat(diagnostics).isEmpty();
+    }
+
+    @Test
+    void shouldFallBackLikeSerializeSampleWhenFailureIsNotCausedBySize() {
+        Map<String, Object> sample = new HashMap<>(Map.of("name", "example"));
+        sample.put(null, "invalid JSON key");
+        List<String> diagnostics = new ArrayList<>();
+
+        Assertions.assertThat(JsonUtils.serializeSampleWithinLimit(sample, diagnostics::add)).contains("{\"name\":\"example\"}");
+        Assertions.assertThat(diagnostics).containsExactly("CATS could not serialize the generated sample as JSON. "
+                + "CATS used a depth-limited sample that may omit fields.");
+    }
+
+    @Test
+    void shouldReportSerializationErrorsSeparatelyFromSizeLimits() {
+        Map<String, Object> sample = new HashMap<>(Map.of("name", "example"));
+        sample.put(null, "invalid JSON key");
+        List<String> diagnostics = new ArrayList<>();
+
+        Assertions.assertThat(JsonUtils.serializeSample(sample, diagnostics::add)).isEqualTo("{\"name\":\"example\"}");
+        Assertions.assertThat(diagnostics).containsExactly("CATS could not serialize the generated sample as JSON. "
+                + "CATS used a depth-limited sample that may omit fields.");
     }
 
     @Test

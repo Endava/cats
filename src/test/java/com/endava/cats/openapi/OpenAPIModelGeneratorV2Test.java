@@ -44,6 +44,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.function.Predicate;
+import java.util.stream.IntStream;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -2469,6 +2470,175 @@ class OpenAPIModelGeneratorV2Test {
         globalContext.getSchemaMap().putAll(OpenApiUtils.getSchemas(openAPI, List.of("application/json")));
         return new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
                 new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"oneOf,true", "oneOf,false", "anyOf,true", "anyOf,false"})
+    void shouldKeepRequiredSiblingsWhenComposingObjectAlternatives(String keyword, boolean commonFirst) {
+        Schema<?> common = requiredObject("accountId");
+        Schema<?> choice = new Schema<>();
+        List<Schema> alternatives = List.of(requiredObject("card"), requiredObject("bank"));
+        if ("oneOf".equals(keyword)) {
+            choice.setOneOf(alternatives);
+        } else {
+            choice.setAnyOf(alternatives);
+        }
+        Schema<?> base = new Schema<>().$ref("#/components/schemas/Account");
+        globalContext.putSchemaReference("Account", common);
+        globalContext.putSchemaReference("Payment", new Schema<>().type("object")
+                .allOf(commonFirst ? List.of(base, choice) : List.of(choice, base)));
+
+        assertPaymentVariants();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true", "false"})
+    void shouldCombineReferencedVariantsAtTheSameObjectLevelAsTheirSiblings(boolean commonFirst) {
+        globalContext.putSchemaReference("Card", requiredObject("card"));
+        globalContext.putSchemaReference("Bank", requiredObject("bank"));
+        Schema<?> common = requiredObject("accountId");
+        Schema<?> choice = new Schema<>().oneOf(List.of(new Schema<>().$ref("#/components/schemas/Card"),
+                new Schema<>().$ref("#/components/schemas/Bank")));
+        Schema<?> payment = new Schema<>().type("object")
+                .allOf(commonFirst ? List.of(common, choice) : List.of(choice, common));
+        globalContext.putSchemaReference("Payment", payment);
+        assertPaymentVariants();
+        globalContext.putSchemaReference("Checkout", new Schema<>().type("object").addProperty("payment", payment));
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(false, false, false, false), 3, true, 2);
+
+        Assertions.assertThat(generator.generate("Checkout")).isNotEmpty().allSatisfy(json ->
+                Assertions.assertThat(JsonParser.parseString(json).getAsJsonObject().getAsJsonObject("payment").keySet())
+                        .contains("accountId").containsAnyOf("card", "bank"));
+    }
+
+    @Test
+    void shouldCombineNestedRequiredPropertiesFromSeparateAllOfBranches() {
+        Schema<?> left = new Schema<>().type("object").required(List.of("payment"))
+                .addProperty("payment", requiredObject("accountId"));
+        Schema<?> right = new Schema<>().type("object").required(List.of("payment"))
+                .addProperty("payment", requiredObject("card"));
+        globalContext.putSchemaReference("Invoice", new Schema<>().type("object").allOf(List.of(left, right)));
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(false, false, false, false), 3, true, 2);
+
+        JsonObject invoice = JsonParser.parseString(generator.generate("Invoice").getFirst()).getAsJsonObject();
+
+        Assertions.assertThat(invoice.getAsJsonObject("payment").keySet()).contains("accountId", "card");
+    }
+
+    private static Schema<?> requiredObject(String field) {
+        return new Schema<>().type("object").addProperty(field, new Schema<>().type("string")).required(List.of(field));
+    }
+
+    private void assertPaymentVariants() {
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(false, false, false, false), 3, true, 2);
+
+        Assertions.assertThat(generator.generate("Payment")).isNotEmpty().allSatisfy(json -> {
+            Set<String> keys = JsonParser.parseString(json).getAsJsonObject().keySet();
+            Assertions.assertThat(keys).contains("accountId").containsAnyOf("card", "bank");
+        });
+    }
+
+    @ParameterizedTest
+    @CsvSource({"270000,true", "16,false"})
+    void shouldPreservePropertiesRequiredByAnotherAllOfBranch(int size, boolean compact) {
+        registerComposedLeaves(size);
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+
+        JsonObject payload = JsonParser.parseString(generator.generate("Root").getFirst()).getAsJsonObject();
+
+        Assertions.assertThat(payload.getAsJsonObject("first").keySet()).contains("id", "big");
+        Assertions.assertThat(payload.getAsJsonObject("second").keySet()).contains("id");
+        JsonObject second = payload.getAsJsonObject("second");
+        Assertions.assertThat(second.has("big")).isEqualTo(!compact);
+        Assertions.assertThat(second.getAsJsonObject("child").has("id")).isEqualTo(!compact);
+    }
+
+    private void registerComposedLeaves(int size) {
+        Schema<?> child = new Schema<>().type("object").addProperty("id", new Schema<>().type("string"))
+                .addProperty("name", new Schema<>().type("string")).required(List.of("name"));
+        Schema<?> base = new Schema<>().type("object").required(List.of("child"))
+                .addProperty("child", child).addProperty("id", new Schema<>().type("string"))
+                .addProperty("big", new Schema<>().type("string").example("a".repeat(size)));
+        Schema<?> leaf = new Schema<>().type("object").allOf(List.of(new Schema<>().$ref("#/components/schemas/Base"),
+                new Schema<>().type("object").required(List.of("id"))));
+        Schema<?> root = new Schema<>().type("object").required(List.of("first", "second"))
+                .addProperty("first", new Schema<>().$ref("#/components/schemas/Leaf"))
+                .addProperty("second", new Schema<>().$ref("#/components/schemas/Leaf"));
+        globalContext.putSchemaReference("Base", base);
+        globalContext.putSchemaReference("Leaf", leaf);
+        globalContext.putSchemaReference("Root", root);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"30,30", "60,60"})
+    void shouldExpandEachSchemaOnceWhenTheCompleteSampleIsTooLarge(int rootProperties, int midProperties) {
+        registerWideNestedSchemas(rootProperties, midProperties);
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(false, false, false, false), 2, false, 2);
+
+        List<String> payloads = generator.generate("WideRoot");
+
+        Assertions.assertThat(payloads).hasSize(1);
+        String payload = payloads.getFirst();
+        Assertions.assertThat(payload.length()).isLessThan(512 * 1024);
+        Assertions.assertThat(payload).contains("\"leafValue0\"", "\"leafValue29\"", "\"midLeaf0\"", "\"midLeaf" + (midProperties - 1) + "\"");
+        JsonObject root = JsonParser.parseString(payload).getAsJsonObject();
+        Assertions.assertThat(root.keySet()).hasSize(rootProperties);
+        JsonObject firstMid = root.getAsJsonArray("rootMids0").get(0).getAsJsonObject();
+        Assertions.assertThat(firstMid.getAsJsonObject("midLeaf0").keySet()).hasSize(31);
+        Assertions.assertThat(firstMid.getAsJsonObject("midLeaf1").keySet()).containsExactly("leafId");
+        Assertions.assertThat(root.getAsJsonArray("rootMids1")).allSatisfy(mid -> Assertions.assertThat(mid.getAsJsonObject().keySet()).isEmpty());
+        Assertions.assertThat(generator.getRequestDataTypes()).hasSizeLessThan(5_000);
+        Assertions.assertThat(globalContext.getRecordedErrors()).anySatisfy(error ->
+                Assertions.assertThat(error.message()).contains("Generated sample for WideRoot was too large to serialize"));
+    }
+
+    @Test
+    void shouldKeepRepeatedSchemasWithMinPropertiesFullyExpandedInCompactSamples() {
+        registerWideNestedSchemas(30, 30);
+        globalContext.getSchemaFromReference("WideLeaf").setMinProperties(2);
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(false, false, false, false), 2, false, 2);
+
+        JsonObject root = JsonParser.parseString(generator.generate("WideRoot").getFirst()).getAsJsonObject();
+
+        JsonObject firstMid = root.getAsJsonArray("rootMids0").get(0).getAsJsonObject();
+        Assertions.assertThat(firstMid.getAsJsonObject("midLeaf1").keySet()).hasSize(31);
+        Assertions.assertThat(root.getAsJsonArray("rootMids1")).allSatisfy(mid -> Assertions.assertThat(mid.getAsJsonObject().keySet()).isEmpty());
+    }
+
+    @Test
+    void shouldKeepTheCompleteSampleWhenItFitsTheSerializationLimit() throws Exception {
+        globalContext.getRecordedErrors().clear();
+        registerWideNestedSchemas(2, 2);
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(false, false, false, false), 2, false, 2);
+
+        JsonObject root = JsonParser.parseString(generator.generate("WideRoot").getFirst()).getAsJsonObject();
+
+        Assertions.assertThat(root.getAsJsonArray("rootMids1")).hasSize(2)
+                .allSatisfy(mid -> Assertions.assertThat(mid.getAsJsonObject().getAsJsonObject("midLeaf1").keySet()).hasSize(31));
+        Assertions.assertThat(setupPayloadGenerator().generate("Pet")).hasSize(2);
+        Assertions.assertThat(globalContext.getRecordedErrors()).noneSatisfy(error ->
+                Assertions.assertThat(error.message()).contains("too large to serialize"));
+    }
+
+    private void registerWideNestedSchemas(int rootProperties, int midProperties) {
+        Schema<?> leaf = new ObjectSchema().addProperty("leafId", new StringSchema());
+        IntStream.range(0, 30).forEach(index -> leaf.addProperty("leafValue" + index, new IntegerSchema()));
+        leaf.setRequired(List.of("leafId"));
+        Schema<?> mid = new ObjectSchema();
+        IntStream.range(0, midProperties).forEach(index -> mid.addProperty("midLeaf" + index, new Schema<>().$ref("#/components/schemas/WideLeaf")));
+        Schema<?> root = new ObjectSchema();
+        IntStream.range(0, rootProperties).forEach(index -> root.addProperty("rootMids" + index,
+                new ArraySchema().items(new Schema<>().$ref("#/components/schemas/WideMid"))));
+        globalContext.putSchemaReference("WideLeaf", leaf);
+        globalContext.putSchemaReference("WideMid", mid);
+        globalContext.putSchemaReference("WideRoot", root);
     }
 
     private OpenAPIModelGeneratorV2 setupPayloadGenerator() throws IOException {
