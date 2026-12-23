@@ -68,6 +68,7 @@ final class ResourceSemanticNaming {
     private static final Pattern DATE_PART = Pattern.compile("^\\d{4}-\\d{2}-\\d{2}$");
     private static final Pattern TIME_PART = Pattern.compile(
             "^\\d{2}:\\d{2}[0-9:.]*(Z|[+-]\\d{2}:?\\d{2})?$");
+    private static final Pattern LEADING_DIGITS = Pattern.compile("^\\d+");
     private static final Splitter SEMANTIC_PATH_SPLITTER = Splitter.on(Pattern.compile("[.#]")).omitEmptyStrings();
 
     private ResourceSemanticNaming() {
@@ -601,57 +602,36 @@ final class ResourceSemanticNaming {
     }
 
     static int nameSimilarity(StoredValue value, TargetMatchContext ctx) {
-        Set<String> sourceAliases = value.aliases();
-        int exactScore = exactAliasSimilarity(sourceAliases, ctx.targetAliases());
-        if (exactScore == 100) {
-            return 100;
+        return value.aliases().stream().mapToInt(alias -> aliasSimilarity(alias, ctx)).max().orElse(0);
+    }
+
+    /**
+     * Scores a single alias using the scale from {@link #nameSimilarity(StoredValue, String, TargetField, Set)}. A value is as
+     * similar to a target as its best alias. {@link AliasMatcherIndex} must be able to find any alias with a positive score.
+     */
+    static int aliasSimilarity(String alias, TargetMatchContext ctx) {
+        boolean exact = ctx.targetAliases().contains(alias);
+        if (!GENERIC_FALLBACK_SUFFIXES.contains(alias)) {
+            int nounSimilarity = exact ? 100 : nounSimilarity(WordUtils.nounForms(alias), ctx.targetSingulars());
+            if (nounSimilarity > 0) {
+                return nounSimilarity;
+            }
         }
-        if (hasSingularNounFormMatch(sourceAliases, ctx.targetSingulars())) {
-            return 90;
-        }
-        if (hasInsertedMiddleQualifierMatch(sourceAliases, ctx.targetSingulars())) {
-            return 85;
-        }
-        if (hasPrimaryOrDigitResourceMatch(sourceAliases, ctx)) {
+        if (ctx.primaryResourceAliases().contains(alias)
+                || hasResourceQualifiedDigitMatch(alias, ctx.digitMatchResource(), ctx.targetAliases())) {
             return 80;
         }
-        if (ctx.singleWordTargetPrefix() != null && hasHeadWordPrefixMatch(sourceAliases, ctx.singleWordTargetPrefix())) {
+        if (ctx.singleWordTargetPrefix() != null && isPrefixCandidate(alias) && isHeadPrefixOf(alias, ctx.singleWordTargetPrefix())) {
             return 50;
         }
-        return exactScore;
+        return exact ? 30 : 0;
     }
 
-    private static int exactAliasSimilarity(Set<String> sourceAliases, Set<String> targetAliases) {
-        boolean hasGenericExact = false;
-        for (String alias : sourceAliases) {
-            if (targetAliases.contains(alias)) {
-                if (!GENERIC_FALLBACK_SUFFIXES.contains(alias)) {
-                    return 100;
-                }
-                hasGenericExact = true;
-            }
+    private static int nounSimilarity(Set<String> aliasForms, Set<String> targetSingulars) {
+        if (!Collections.disjoint(aliasForms, targetSingulars)) {
+            return 90;
         }
-        return hasGenericExact ? 30 : 0;
-    }
-
-    private static boolean hasSingularNounFormMatch(Set<String> sourceAliases, Set<String> targetSingulars) {
-        for (String alias : sourceAliases) {
-            if (!GENERIC_FALLBACK_SUFFIXES.contains(alias) &&
-                    !Collections.disjoint(WordUtils.nounForms(alias), targetSingulars)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static boolean hasInsertedMiddleQualifierMatch(Set<String> sourceAliases, Set<String> targetSingulars) {
-        for (String alias : sourceAliases) {
-            if (!GENERIC_FALLBACK_SUFFIXES.contains(alias) &&
-                    matchesAnyTargetWithMiddleQualifier(WordUtils.nounForms(alias), targetSingulars)) {
-                return true;
-            }
-        }
-        return false;
+        return matchesAnyTargetWithMiddleQualifier(aliasForms, targetSingulars) ? 85 : 0;
     }
 
     private static boolean matchesAnyTargetWithMiddleQualifier(Set<String> aliasForms, Set<String> targetSingulars) {
@@ -665,34 +645,12 @@ final class ResourceSemanticNaming {
         return false;
     }
 
-    private static boolean hasPrimaryOrDigitResourceMatch(Set<String> sourceAliases, TargetMatchContext ctx) {
-        return (!ctx.primaryResourceAliases().isEmpty() && sourceAliases.stream().anyMatch(ctx.primaryResourceAliases()::contains)) ||
-                hasResourceQualifiedDigitMatch(sourceAliases, ctx.digitMatchResource(), ctx.targetAliases());
-    }
-
-    private static boolean hasResourceQualifiedDigitMatch(Set<String> sourceAliases, String resource, Set<String> targetAliases) {
-        if (resource == null) {
+    private static boolean hasResourceQualifiedDigitMatch(String alias, String resource, Set<String> targetAliases) {
+        if (resource == null || !alias.startsWith(resource) || alias.length() == resource.length()
+                || !Character.isDigit(alias.charAt(resource.length()))) {
             return false;
         }
-        for (String alias : sourceAliases) {
-            if (alias.startsWith(resource) && alias.length() > resource.length() &&
-                    Character.isDigit(alias.charAt(resource.length()))) {
-                String stripped = resource + alias.substring(resource.length()).replaceFirst("^\\d+", "");
-                if (targetAliases.contains(stripped)) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    private static boolean hasHeadWordPrefixMatch(Set<String> sourceAliases, String singleWordTargetPrefix) {
-        for (String src : sourceAliases) {
-            if (isPrefixCandidate(src) && isHeadPrefixOf(src, singleWordTargetPrefix)) {
-                return true;
-            }
-        }
-        return false;
+        return targetAliases.contains(resource + LEADING_DIGITS.matcher(alias.substring(resource.length())).replaceFirst(""));
     }
 
     private static boolean isPrefixCandidate(String alias) {
@@ -715,8 +673,13 @@ final class ResourceSemanticNaming {
     }
 
     static int matchSpecificity(StoredValue value, Set<String> targetAliases) {
-        return value.aliases().stream().filter(targetAliases::contains)
-                .mapToInt(String::length).max().orElse(0);
+        int specificity = 0;
+        for (String alias : value.aliases()) {
+            if (alias.length() > specificity && targetAliases.contains(alias)) {
+                specificity = alias.length();
+            }
+        }
+        return specificity;
     }
 
     static int semanticConfidence(ResolvedValue candidate, int similarity, TargetMatchContext ctx) {

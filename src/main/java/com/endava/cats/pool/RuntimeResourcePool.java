@@ -661,11 +661,16 @@ public class RuntimeResourcePool {
         if (!enforcePerPathCap(path, data.getHttpMethod(), fuzzedRequest)) {
             return;
         }
-        resources.add(new ResourceInstance(sequence.incrementAndGet(), path, data.getHttpMethod(),
+        storeResource(new ResourceInstance(sequence.incrementAndGet(), path, data.getHttpMethod(),
                 Collections.unmodifiableMap(enrichedValues), fuzzedRequest, true));
         if (resources.size() > MAX_RESOURCES) {
             evictLeastValuableResource();
         }
+    }
+
+    private void storeResource(ResourceInstance resource) {
+        resources.add(resource);
+        enricher.register(resource);
     }
 
     private static String templatePath(ServiceData data) {
@@ -735,7 +740,7 @@ public class RuntimeResourcePool {
         boolean mergedFuzzed = existing.fuzzed() && fuzzedRequest;
         String mergedPath = existing.sourceMethod() == HttpMethod.POST ? existing.sourcePath() : data.getRelativePath();
         resources.remove(index);
-        resources.add(new ResourceInstance(existing.sequence(), mergedPath, mergedMethod,
+        storeResource(new ResourceInstance(existing.sequence(), mergedPath, mergedMethod,
                 Collections.unmodifiableMap(enrichedValues), mergedFuzzed, true));
         return true;
     }
@@ -892,6 +897,7 @@ public class RuntimeResourcePool {
      */
     public synchronized void clear() {
         resources.clear();
+        enricher.clear();
         baselineStore.clear();
         correlationFeedback.clear();
         pairFeedback.clear();

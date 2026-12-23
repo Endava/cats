@@ -26,6 +26,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.ToIntBiFunction;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -33,10 +34,12 @@ import java.util.stream.Collectors;
  */
 final class ResourceRequestEnricher {
     private static final int MIN_FEEDBACK_PENALTY = -5_000;
+    private static final Pattern RESPONSE_ARRAY_ROOT = Pattern.compile("^\\$(?:\\.[^.\\[]+)?\\[\\]\\.");
 
     private final FilesArguments filesArguments;
     private final List<ResourceInstance> resources;
     private final ToIntBiFunction<ResourceInstance, FeedbackLookup> feedbackLookup;
+    private final AliasMatcherIndex matcherIndex;
 
     record FeedbackLookup(String targetPath, TargetField target, String sourceLocation) {
     }
@@ -47,6 +50,15 @@ final class ResourceRequestEnricher {
         this.filesArguments = filesArguments;
         this.resources = resources;
         this.feedbackLookup = feedbackLookup;
+        this.matcherIndex = new AliasMatcherIndex(resources);
+    }
+
+    void register(ResourceInstance resource) {
+        matcherIndex.register(resource);
+    }
+
+    void clear() {
+        matcherIndex.clear();
     }
 
     String enrichJson(String json, ServiceData data, List<ResourceCorrelation> correlations,
@@ -397,11 +409,13 @@ final class ResourceRequestEnricher {
         return resolve(targetPath, target, boundResource, boundOnly, null);
     }
 
-    private record ResolutionQuery(String targetPath, TargetField target, Set<String> targetAliases,
-                                   ResourceSemanticNaming.TargetMatchContext matchCtx,
+    private record ResolutionQuery(String targetPath, TargetField target, AliasMatcherIndex.Matcher matcher,
                                    ResourceInstance boundResource, boolean boundOnly, HttpMethod targetMethod,
                                    boolean destructivePathTarget, Set<String> protectedSelfValues,
-                                   boolean canSkipByDirectAlias, ServiceData data) {
+                                   ServiceData data) {
+        ResourceSemanticNaming.TargetMatchContext matchCtx() {
+            return matcher.context();
+        }
     }
 
     private record RankedCandidate(ResolvedValue value, int quality) {
@@ -432,15 +446,12 @@ final class ResourceRequestEnricher {
 
     Optional<ResolvedValue> resolve(String targetPath, TargetField target, ResourceInstance boundResource,
                                     boolean boundOnly, HttpMethod targetMethod, ServiceData data) {
-        Set<String> targetAliases = ResourceSemanticNaming.targetAliases(targetPath, target);
-        ResourceSemanticNaming.TargetMatchContext matchCtx =
-                ResourceSemanticNaming.createTargetMatchContext(targetPath, target, targetAliases);
+        AliasMatcherIndex.Matcher matcher = matcherIndex.matcherFor(targetPath, target);
         boolean destructivePathTarget = target.location() == RequestTarget.Location.PATH &&
                 (targetMethod == HttpMethod.DELETE || targetMethod == HttpMethod.PUT || targetMethod == HttpMethod.PATCH);
-        Set<String> protectedSelfValues = destructivePathTarget ? selfIdentityValues(matchCtx.targetPathSegments()) : Set.of();
-        boolean canSkipByDirectAlias = matchCtx.digitMatchResource() == null && matchCtx.singleWordTargetPrefix() == null;
-        ResolutionQuery query = new ResolutionQuery(targetPath, target, targetAliases, matchCtx,
-                boundResource, boundOnly, targetMethod, destructivePathTarget, protectedSelfValues, canSkipByDirectAlias, data);
+        Set<String> protectedSelfValues = destructivePathTarget ? selfIdentityValues(matcher.context().targetPathSegments()) : Set.of();
+        ResolutionQuery query = new ResolutionQuery(targetPath, target, matcher,
+                boundResource, boundOnly, targetMethod, destructivePathTarget, protectedSelfValues, data);
 
         RankedCandidate best = RankedCandidate.NONE;
         for (ResourceInstance resource : resources) {
@@ -462,18 +473,19 @@ final class ResourceRequestEnricher {
         if (query.boundOnly() && (query.boundResource() == null || resource.sequence() != query.boundResource().sequence())) {
             return false;
         }
-        if (query.destructivePathTarget() && isSelfIdentityGetResource(resource)) {
-            return false;
-        }
-        return !query.canSkipByDirectAlias() || resource.hasAnyAlias(query.matchCtx().allDirectAliases());
+        return !query.destructivePathTarget() || !isSelfIdentityGetResource(resource);
     }
 
     private RankedCandidate evaluateResourceForResolve(ResourceInstance resource, ResolutionQuery query,
                                                        RankedCandidate currentBest) {
+        List<StoredValue> matchingValues = resource.valuesWithAnyAlias(query.matcher().matchingAliases());
+        if (matchingValues.isEmpty()) {
+            return currentBest;
+        }
         int affinityScore = computeAffinityScore(resource, query);
         int srcPriority = sourcePriority(resource);
         RankedCandidate best = currentBest;
-        for (StoredValue value : resource.values().values()) {
+        for (StoredValue value : matchingValues) {
             best = evaluateStoredValueForResolve(resource, value, affinityScore, srcPriority, query, best);
         }
         return best;
@@ -503,7 +515,7 @@ final class ResourceRequestEnricher {
                 !value.aliases().contains(ResourceSemanticNaming.normalize(query.target().name()))) {
             return currentBest;
         }
-        int similarity = matchedSimilarity(value, query.target(), query.matchCtx());
+        int similarity = matchedSimilarity(value, query.target(), query.matcher());
         if (similarity == 0 || isIncompatiblePrimitiveType(query.target(), value)) {
             return currentBest;
         }
@@ -513,7 +525,7 @@ final class ResourceRequestEnricher {
         int feedback = feedbackScore(resource, value, query.targetPath(), query.target());
         int score = affinityScore +
                 similarity * 5 +
-                Math.min(50, ResourceSemanticNaming.matchSpecificity(value, query.targetAliases())) * 10 +
+                Math.min(50, ResourceSemanticNaming.matchSpecificity(value, query.matchCtx().targetAliases())) * 10 +
                 srcPriority + storedValuePriority(value) + feedback;
         ResolvedValue candidate = new ResolvedValue(resource, value, score);
         int quality = candidateQuality(candidate, similarity, feedback, query.target(), query.matchCtx(), query.boundResource());
@@ -555,9 +567,11 @@ final class ResourceRequestEnricher {
         return best;
     }
 
-    private record AlternativeQuery(String targetPath, TargetField target, Set<String> targetAliases,
-                                    ResourceSemanticNaming.TargetMatchContext matchCtx,
+    private record AlternativeQuery(String targetPath, TargetField target, AliasMatcherIndex.Matcher matcher,
                                     String currentValue, boolean canSkipByDirectAlias) {
+        ResourceSemanticNaming.TargetMatchContext matchCtx() {
+            return matcher.context();
+        }
     }
 
     Optional<String> alternativePathParameterValue(String targetPath, String parameterName, String currentValue) {
@@ -566,11 +580,10 @@ final class ResourceRequestEnricher {
         }
         TargetField target = new TargetField(parameterName, parameterName, RequestTarget.Location.PATH,
                 ResourceSemanticNaming.stringShape(currentValue));
-        Set<String> targetAliases = ResourceSemanticNaming.targetAliases(targetPath, target);
-        ResourceSemanticNaming.TargetMatchContext matchCtx =
-                ResourceSemanticNaming.createTargetMatchContext(targetPath, target, targetAliases);
+        AliasMatcherIndex.Matcher matcher = matcherIndex.matcherFor(targetPath, target);
+        ResourceSemanticNaming.TargetMatchContext matchCtx = matcher.context();
         boolean canSkipByDirectAlias = matchCtx.digitMatchResource() == null && matchCtx.singleWordTargetPrefix() == null;
-        AlternativeQuery query = new AlternativeQuery(targetPath, target, targetAliases, matchCtx, currentValue, canSkipByDirectAlias);
+        AlternativeQuery query = new AlternativeQuery(targetPath, target, matcher, currentValue, canSkipByDirectAlias);
 
         RankedCandidate best = RankedCandidate.NONE;
         for (ResourceInstance resource : resources) {
@@ -602,7 +615,7 @@ final class ResourceRequestEnricher {
     private RankedCandidate evaluateStoredValueForAlternative(ResourceInstance resource, StoredValue value,
                                                               int affinityScore, int srcPriority,
                                                               AlternativeQuery query, RankedCandidate currentBest) {
-        int similarity = matchedSimilarity(value, query.target(), query.matchCtx());
+        int similarity = matchedSimilarity(value, query.target(), query.matcher());
         if (similarity == 0 || ResourceSemanticNaming.compatibilityQuality(value, query.target()) <= 0) {
             return currentBest;
         }
@@ -612,7 +625,7 @@ final class ResourceRequestEnricher {
         }
         int score = affinityScore +
                 similarity * 5 +
-                Math.min(50, ResourceSemanticNaming.matchSpecificity(value, query.targetAliases())) * 10 +
+                Math.min(50, ResourceSemanticNaming.matchSpecificity(value, query.matchCtx().targetAliases())) * 10 +
                 srcPriority + storedValuePriority(value) + feedback;
         ResolvedValue candidate = new ResolvedValue(resource, value, score);
         if (ResourceSemanticNaming.semanticConfidence(candidate, similarity, query.matchCtx()) < 2) {
@@ -745,19 +758,19 @@ final class ResourceRequestEnricher {
         return collectionSource ? srcVars.size() + 1 : srcVars.size();
     }
 
-    private int matchedSimilarity(StoredValue value, TargetField target,
-                                  ResourceSemanticNaming.TargetMatchContext matchCtx) {
-        if (value.aliases().stream().anyMatch(matchCtx.targetAliases()::contains)) {
-            return ResourceSemanticNaming.nameSimilarity(value, matchCtx);
+    private int matchedSimilarity(StoredValue value, TargetField target, AliasMatcherIndex.Matcher matcher) {
+        ResourceSemanticNaming.TargetMatchContext matchCtx = matcher.context();
+        if (!Collections.disjoint(value.aliases(), matchCtx.targetAliases())) {
+            return matcher.similarity(value);
         }
-        if (value.aliases().stream().anyMatch(matchCtx.targetSingulars()::contains)) {
+        if (!Collections.disjoint(value.aliases(), matchCtx.targetSingulars())) {
             return ResourceSemanticNaming.compatibilityQuality(value, target) > 0
-                    ? ResourceSemanticNaming.nameSimilarity(value, matchCtx) : 0;
+                    ? matcher.similarity(value) : 0;
         }
         if (matchCtx.digitMatchResource() == null && matchCtx.singleWordTargetPrefix() == null) {
             return 0;
         }
-        int similarity = ResourceSemanticNaming.nameSimilarity(value, matchCtx);
+        int similarity = matcher.similarity(value);
         return similarity >= 30 && ResourceSemanticNaming.compatibilityQuality(value, target) > 0 ? similarity : 0;
     }
 
@@ -817,7 +830,7 @@ final class ResourceRequestEnricher {
         }
         if (value.sourceLocation().startsWith("response.body.")) {
             String jsonPath = value.sourceLocation().substring("response.body.".length());
-            String afterArrayRoot = jsonPath.replaceFirst("^\\$(?:\\.[^.\\[]+)?\\[\\]\\.", "\\$.");
+            String afterArrayRoot = RESPONSE_ARRAY_ROOT.matcher(jsonPath).replaceFirst("\\$.");
             return ResourceSemanticNaming.isTopLevelResponseKey(afterArrayRoot) ? 2 : 1;
         }
         return value.sourceLocation().startsWith("response.") ? 1 : 0;

@@ -46,7 +46,7 @@ public abstract class WordUtils {
             Map.entry("foci", "focus"),
             Map.entry("quizzes", "quiz"),
             Map.entry("axes", "axis"));
-    private static final int MAX_FORMS_CACHE_SIZE = 20_000;
+    private static final int MAX_FORMS_CACHE_SIZE = 100_000;
     private static final Map<String, Set<String>> NOUN_FORMS_CACHE = new ConcurrentHashMap<>();
     private static final Splitter WORD_BOUNDARY_SPLITTER = Splitter.on(
             Pattern.compile("(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|[^A-Za-z0-9]+")).omitEmptyStrings();
