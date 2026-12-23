@@ -5,14 +5,22 @@ import io.quarkus.test.junit.QuarkusTest;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 import picocli.CommandLine;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+
 @QuarkusTest
 class ValidateCommandTest {
+
+    private static final Path GITEA_CONTRACT = Path.of("src/test/resources/gitea-swagger2.json");
 
     private ValidateCommand validateCommand;
 
@@ -42,8 +50,54 @@ class ValidateCommandTest {
                 !validContractEntry.valid() && validContractEntry.reasons().getFirst().contains("NoSuchFileException")));
     }
 
+    @ParameterizedTest
+    @CsvSource({
+            "gitea-swagger2.json,V20",
+            "issue127.json,V20",
+            "1password.yaml,V30",
+            "issue_180.yml,V31"
+    })
+    void shouldValidateSupportedContractVersions(String fixture, String version) {
+        ValidateCommand spy = Mockito.spy(validateCommand);
+        int exitCode = new CommandLine(spy).execute("--contract", "src/test/resources/" + fixture, "-j");
+        Assertions.assertThat(exitCode).isEqualTo(CatsExitCode.OK);
+        Mockito.verify(spy).displayJson(new ValidContractEntry(true, version, List.of("valid")));
+    }
+
     @Test
-    void shouldValidateSwagger2() {
+    void shouldRejectSwagger2WithUnresolvedReference(@TempDir Path tempDir) throws IOException {
+        String source = Files.readString(GITEA_CONTRACT).replace("#/definitions/ServerVersion", "#/definitions/Missing");
+        Path contract = Files.writeString(tempDir.resolve("broken-swagger.json"), source);
+        ValidateCommand spy = Mockito.spy(validateCommand);
+        int exitCode = new CommandLine(spy).execute("--contract", contract.toString(), "-j");
+        Assertions.assertThat(exitCode).isEqualTo(CatsExitCode.FINDINGS);
+        Mockito.verify(spy).displayJson(ArgumentMatchers.argThat(entry ->
+                !entry.valid() && entry.reasons().stream().anyMatch(reason -> reason.contains("Missing"))));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "description: Added by overlay,0",
+            "extensions: {custom: true},1"
+    })
+    void shouldValidateSwagger2WithOverlay(String update, int expectedExit, @TempDir Path tempDir) throws IOException {
+        Path overlay = Files.writeString(tempDir.resolve("overlay.yml"), """
+                overlay: 1.0.0
+                info:
+                  title: Gitea validation overlay
+                  version: 1.0.0
+                actions:
+                  - target: $.info
+                    update:
+                      %s
+                """.formatted(update));
+        int exitCode = new CommandLine(validateCommand).execute("--contract", GITEA_CONTRACT.toString(),
+                "--overlay", overlay.toString(), "-j");
+        Assertions.assertThat(exitCode).isEqualTo(expectedExit);
+    }
+
+    @Test
+    void shouldRejectInvalidDependencyTrackSwagger2() {
         ValidateCommand validateCommandSpy = Mockito.spy(validateCommand);
         CommandLine commandLine = new CommandLine(validateCommandSpy);
         commandLine.execute("--contract", "src/test/resources/issue77.json", "--detailed");

@@ -1,6 +1,7 @@
 package com.endava.cats.openapi.handler.index;
 
 import com.endava.cats.util.JsonUtils;
+import com.endava.cats.util.OpenApiUtils;
 import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.JsonLocation;
 import com.fasterxml.jackson.core.JsonParser;
@@ -59,9 +60,14 @@ public class SpecPositionIndex {
      * @throws IOException if an I/O error occurs while reading the file
      */
     private void parseYaml(Path yml) throws IOException {
-        LoadSettings ls = LoadSettings.builder().setUseMarks(true).build();
-        Node root = new Compose(ls).composeInputStream(Files.newInputStream(yml))
-                .orElseThrow();
+        LoadSettings settings = LoadSettings.builder()
+                .setUseMarks(true)
+                .setCodePointLimit(OpenApiUtils.MAX_YAML_CODE_POINTS)
+                .build();
+        Node root;
+        try (var input = Files.newInputStream(yml)) {
+            root = new Compose(settings).composeInputStream(input).orElseThrow();
+        }
         walkYaml(root, new ArrayDeque<>());
     }
 

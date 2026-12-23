@@ -58,6 +58,9 @@ import java.util.stream.Stream;
  * Holds operations for interacting with OpenAPI objects.
  */
 public abstract class OpenApiUtils {
+    /** Maximum number of code points in an OpenAPI YAML document. */
+    public static final int MAX_YAML_CODE_POINTS = 99_999_999;
+
     private static final PrettyLogger LOGGER = PrettyLoggerFactory.getLogger(OpenApiUtils.class);
     private static final Pattern VERSION_PATH = Pattern.compile("(?:v|version)(\\d+(?:\\.\\d+){0,2})");
 
@@ -68,7 +71,7 @@ public abstract class OpenApiUtils {
     private static final Set<String> MONITORING_MATCHES = Set.of("[version\\d*\\.?|v\\d+\\.?]/status", "/status", ".*/health", ".*/healthcheck", ".*/health-check", ".*/monitoring/status", ".*/ping", ".*/healthz", ".*/monitor", ".*/monitoring");
 
     static {
-        DeserializationUtils.getOptions().setMaxYamlCodePoints(99999999);
+        DeserializationUtils.getOptions().setMaxYamlCodePoints(MAX_YAML_CODE_POINTS);
     }
 
     private OpenApiUtils() {
@@ -148,13 +151,31 @@ public abstract class OpenApiUtils {
      * @throws IOException if there is a problem accessing the spec file
      */
     public static OpenApiParseResult readAsParseResult(String location, List<File> overlays, boolean strictOverlay) throws IOException {
-        if (overlays == null || overlays.isEmpty()) {
-            return readBaseAsParseResult(location);
-        }
-        return readWithOverlays(location, overlays, strictOverlay);
+        return readAsParseResult(location, overlays, strictOverlay, false);
     }
 
-    private static OpenApiParseResult readBaseAsParseResult(String location) throws IOException {
+    /**
+     * Reads the effective contract for validation, keeping Swagger 2 conversion metadata out of diagnostics.
+     *
+     * @param location the location of the OpenAPI spec
+     * @param overlays OpenAPI Overlays to apply in order
+     * @param strictOverlay whether unmatched overlay targets are errors
+     * @return the parsed contract and its diagnostics
+     * @throws IOException if the contract or overlays cannot be read
+     */
+    public static OpenApiParseResult readForValidation(String location, List<File> overlays, boolean strictOverlay) throws IOException {
+        return readAsParseResult(location, overlays, strictOverlay, true);
+    }
+
+    private static OpenApiParseResult readAsParseResult(String location, List<File> overlays, boolean strictOverlay,
+                                                        boolean forValidation) throws IOException {
+        if (overlays == null || overlays.isEmpty()) {
+            return readBaseAsParseResult(location, forValidation);
+        }
+        return readWithOverlays(location, overlays, strictOverlay, forValidation);
+    }
+
+    private static OpenApiParseResult readBaseAsParseResult(String location, boolean forValidation) throws IOException {
         OpenApiParseResult openApiParseResult = new OpenApiParseResult();
         ParseOptions options = defaultParseOptions();
 
@@ -169,12 +190,23 @@ public abstract class OpenApiUtils {
             recoverLegacyInlineParameterTypes(parseResult.getOpenAPI(), location);
         } else {
             //it might be a Swagger 2.0 spec
-            parseResult = getOpenAPI(new FormAwareSwaggerConverter(), location, options);
+            parseResult = readSwagger2(location, options, forValidation);
             openApiParseResult.setVersion(OpenApiParseResult.OpenApiVersion.V20);
         }
         LOGGER.debug("Messages {}", parseResult.getMessages());
         openApiParseResult.setSwaggerParseResult(parseResult);
         return openApiParseResult;
+    }
+
+    private static SwaggerParseResult readSwagger2(String location, ParseOptions options, boolean forValidation) throws IOException {
+        FormAwareSwaggerConverter converter = new FormAwareSwaggerConverter();
+        if (!forValidation) {
+            return getOpenAPI(converter, location, options);
+        }
+        ParseOptions conversionOptions = new ParseOptions();
+        conversionOptions.setResolve(true);
+        SwaggerParseResult converted = getOpenAPI(converter, location, conversionOptions);
+        return Swagger2Validation.reparse(converted, options);
     }
 
     private static ParseOptions defaultParseOptions() {
@@ -184,18 +216,20 @@ public abstract class OpenApiUtils {
         return options;
     }
 
-    private static OpenApiParseResult readWithOverlays(String location, List<File> overlays, boolean strictOverlay) throws IOException {
+    private static OpenApiParseResult readWithOverlays(String location, List<File> overlays, boolean strictOverlay,
+                                                       boolean forValidation) throws IOException {
         JsonNode rawTree = readSelfContainedLocalOpenApiV3Tree(location);
         if (rawTree != null) {
             return parseOverlaidTree(rawTree, overlays, strictOverlay, location);
         }
-        OpenApiParseResult flattenedResult = readBaseAsParseResult(location);
+        OpenApiParseResult flattenedResult = readBaseAsParseResult(location, forValidation);
         OpenAPI flattenedApi = flattenedResult.getSwaggerParseResult() != null
                 ? flattenedResult.getSwaggerParseResult().getOpenAPI() : null;
         if (flattenedApi == null) {
             return flattenedResult;
         }
-        JsonNode flattenedTree = serializeOpenApiToTree(flattenedApi);
+        JsonNode flattenedTree = forValidation && flattenedResult.getVersion() == OpenApiParseResult.OpenApiVersion.V20
+                ? Swagger2Validation.serialize(flattenedApi) : serializeOpenApiToTree(flattenedApi);
         return parseOverlaidTree(flattenedTree, overlays, strictOverlay, location);
     }
 

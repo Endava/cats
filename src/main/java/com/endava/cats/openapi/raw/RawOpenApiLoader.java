@@ -3,6 +3,7 @@ package com.endava.cats.openapi.raw;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
 import com.endava.cats.openapi.overlay.OpenApiOverlayApplier;
+import com.endava.cats.util.OpenApiUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
@@ -29,7 +30,6 @@ import java.util.Set;
 
 public final class RawOpenApiLoader {
     private static final PrettyLogger LOGGER = PrettyLoggerFactory.getLogger(RawOpenApiLoader.class);
-    private static final int MAX_YAML_CODE_POINTS = 99_999_999;
     private static final int MAX_FILES = 500;
     private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
     private static final ObjectMapper YAML_MAPPER = createYamlMapper();
@@ -39,7 +39,7 @@ public final class RawOpenApiLoader {
 
     private static ObjectMapper createYamlMapper() {
         LoaderOptions loaderOptions = new LoaderOptions();
-        loaderOptions.setCodePointLimit(MAX_YAML_CODE_POINTS);
+        loaderOptions.setCodePointLimit(OpenApiUtils.MAX_YAML_CODE_POINTS);
         loaderOptions.setMaxAliasesForCollections(1000);
         return new ObjectMapper(YAMLFactory.builder().loaderOptions(loaderOptions).build());
     }

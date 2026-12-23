@@ -73,7 +73,7 @@ public class ValidateCommand implements Runnable, CommandLine.IExitCodeGenerator
         List<String> reasons = List.of("valid");
         String version = "N/A";
         try {
-            OpenApiParseResult parseResult = OpenApiUtils.readAsParseResult(
+            OpenApiParseResult parseResult = OpenApiUtils.readForValidation(
                     contract, Optional.ofNullable(overlays).orElse(Collections.emptyList()), strictOverlay);
             version = parseResult.getVersion().name();
 

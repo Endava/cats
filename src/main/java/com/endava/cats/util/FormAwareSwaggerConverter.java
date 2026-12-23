@@ -7,6 +7,7 @@ import io.swagger.models.Swagger;
 import io.swagger.models.parameters.Parameter;
 import io.swagger.models.parameters.RefParameter;
 import io.swagger.models.parameters.SerializableParameter;
+import io.swagger.parser.util.DeserializationUtils;
 import io.swagger.parser.util.SwaggerDeserializationResult;
 import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.parser.converter.SwaggerConverter;
@@ -28,6 +29,10 @@ import java.util.stream.Stream;
 
 final class FormAwareSwaggerConverter extends SwaggerConverter {
     private static final String FORM_URLENCODED = "application/x-www-form-urlencoded";
+
+    static {
+        DeserializationUtils.getOptions().setMaxYamlCodePoints(OpenApiUtils.MAX_YAML_CODE_POINTS);
+    }
 
     @Override
     public SwaggerParseResult readLocation(String url, List<AuthorizationValue> auth, ParseOptions options) {

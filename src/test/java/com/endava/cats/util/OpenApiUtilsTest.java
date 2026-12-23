@@ -399,6 +399,28 @@ class OpenApiUtilsTest {
     }
 
     @Test
+    void shouldReadSwagger2YamlBeyondTheDefaultSizeLimit(@TempDir Path tempDir) throws Exception {
+        Path spec = tempDir.resolve("large-swagger.yaml");
+        String padding = ("# " + "x".repeat(1024) + "\n").repeat(3_200);
+        Files.writeString(spec, padding + """
+                swagger: '2.0'
+                info:
+                  title: Large contract
+                  version: '1'
+                paths:
+                  /status:
+                    get:
+                      responses:
+                        '200':
+                          description: OK
+                """);
+
+        OpenApiParseResult result = OpenApiUtils.readAsParseResult(spec.toString());
+        Assertions.assertThat(result.getVersion()).isEqualTo(OpenApiParseResult.OpenApiVersion.V20);
+        Assertions.assertThat(result.getSwaggerParseResult().getOpenAPI().getPaths()).containsKey("/status");
+    }
+
+    @Test
     void shouldPreserveSwagger2AllOfRequiredAndExtractPathVarsBeforeFragmentAndSuffix(@TempDir Path tempDir) throws Exception {
         Path spec = tempDir.resolve("swagger2-allof.yaml");
         Files.writeString(spec, """
