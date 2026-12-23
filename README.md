@@ -9,7 +9,7 @@
 
 **CATS helps teams catch API regressions before they disrupt customer workflows or break partner integrations.** Use the OpenAPI spec you already maintain to expand test coverage without writing each case by hand. In CI, compare against a saved baseline to flag new failures. When a check fails, the report shows the request that triggered it so developers can reproduce the problem.
 
-CATS (Contract API Testing and Security) generates deterministic negative, boundary, and security tests for REST APIs from OpenAPI 3.0 or 3.1. It applies the same test rules across services and covers edge cases developers and coding agents can miss. Keep the spec, configuration, and seed fixed to repeat test generation.
+CATS (Contract API Testing and Security) generates deterministic negative, boundary, and security tests for REST APIs from OpenAPI 3.0 or 3.1. It applies the same test rules across services and covers edge cases developers and coding agents can miss. Keep the spec, configuration, and seed fixed to repeat test generation. Generated dates and times still follow the current time, so APIs that reject expired dates keep accepting them.
 
 [Quick Start](#quick-start) · [Terminal UI](#terminal-ui) · [Reports and CI](#reports-and-ci) · [Documentation](https://endava.github.io/cats/)
 
