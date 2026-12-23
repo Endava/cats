@@ -41,6 +41,7 @@ import java.io.File;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -64,7 +65,7 @@ public class CatsGlobalContext {
     private final Map<String, Map<String, Object>> additionalProperties = new HashMap<>();
     @Getter(AccessLevel.NONE)
     private final DiscriminatorRegistry discriminatorRegistry = new DiscriminatorRegistry();
-    private final Set<String> successfulDeletes = new HashSet<>();
+    private final Set<String> successfulDeletes = new LinkedHashSet<>();
     private final Properties fuzzersConfiguration = new Properties();
     private final Map<String, List<String>> generatedExamplesCache = new HashMap<>();
     private final Set<ProcessingError> recordedErrors = new HashSet<>();

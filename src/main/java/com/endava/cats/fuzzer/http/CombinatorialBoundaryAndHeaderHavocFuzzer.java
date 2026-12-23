@@ -20,6 +20,7 @@ import com.endava.cats.util.HttpHeaders;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
+import com.google.common.collect.ImmutableMap;
 import io.swagger.v3.oas.models.media.Schema;
 import jakarta.inject.Singleton;
 
@@ -167,7 +168,7 @@ public class CombinatorialBoundaryAndHeaderHavocFuzzer implements Fuzzer {
             case 0 -> UnicodeGenerator.generateNormalizationDifferentialPayloads(schema).getFirst();
             case 1 -> Base64BoundaryGenerator.randomBoundaryValue();
             case 2 -> BOUNDARY_NUMBERS.get(CatsRandom.instance().nextInt(BOUNDARY_NUMBERS.size()));
-            default -> Map.of("$ne", "", "value", "\u0130\u00DF\uFDFA");
+            default -> ImmutableMap.of("$ne", "", "value", "\u0130\u00DF\uFDFA");
         };
     }
 

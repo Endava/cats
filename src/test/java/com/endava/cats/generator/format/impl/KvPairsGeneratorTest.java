@@ -7,15 +7,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
-import java.util.Map;
-
 @QuarkusTest
 class KvPairsGeneratorTest {
     @Test
     void shouldGenerate() {
         KvPairsGenerator kvPairsGenerator = new KvPairsGenerator();
         Object generated = kvPairsGenerator.generate(new Schema<>());
-        Assertions.assertThat(generated).isInstanceOf(Map.class);
+        Assertions.assertThat(generated).hasToString("{key=value, anotherKey=anotherValue}");
     }
 
     @ParameterizedTest

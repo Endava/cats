@@ -23,7 +23,7 @@ import jakarta.inject.Singleton;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -98,7 +98,7 @@ public class RandomResourcesFuzzer implements Fuzzer {
     }
 
     private void fuzzNonBodyMethods(FuzzingData data, Set<String> pathVariables) {
-        Set<String> payloads = new HashSet<>();
+        Set<String> payloads = new LinkedHashSet<>();
 
         for (int i = 0; i < ITERATIONS; i++) {
             String updatePayload = data.getPayload();

@@ -2,11 +2,11 @@ package com.endava.cats.generator.format.impl;
 
 import com.endava.cats.generator.format.api.OpenAPIFormat;
 import com.endava.cats.generator.format.api.ValidDataFormatGenerator;
+import com.google.common.collect.ImmutableMap;
 import io.swagger.v3.oas.models.media.Schema;
 import jakarta.inject.Singleton;
 
 import java.util.List;
-import java.util.Map;
 
 /**
  * A generator class implementing interfaces for generating valid key-value pairs data formats.
@@ -22,7 +22,7 @@ public class KvPairsGenerator implements ValidDataFormatGenerator, OpenAPIFormat
 
     @Override
     public Object generate(Schema<?> schema) {
-        return Map.of("key", "value", "anotherKey", "anotherValue");
+        return ImmutableMap.of("key", "value", "anotherKey", "anotherValue");
     }
 
     @Override

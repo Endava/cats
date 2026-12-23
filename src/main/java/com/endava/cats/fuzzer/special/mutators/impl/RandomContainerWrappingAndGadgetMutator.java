@@ -4,6 +4,7 @@ import com.endava.cats.fuzzer.special.mutators.api.BodyMutator;
 import com.endava.cats.util.CatsRandom;
 import com.endava.cats.util.CatsUtil;
 import com.endava.cats.util.JsonUtils;
+import com.google.common.collect.ImmutableMap;
 import jakarta.inject.Singleton;
 
 import java.util.List;
@@ -20,9 +21,9 @@ public class RandomContainerWrappingAndGadgetMutator implements BodyMutator {
             (_, current) -> List.of(current),
             (_, current) -> List.of(List.of(current)),
             Map::of,
-            (_, current) -> Map.of("value", current, "$ref", "#/"),
-            (_, _) -> Map.of("@type", "java.lang.AutoCloseable", "@class", "java.lang.AutoCloseable"),
-            (_, _) -> Map.of("__proto__", Map.of("admin", true), "constructor", Map.of("prototype", Map.of())));
+            (_, current) -> ImmutableMap.of("value", current, "$ref", "#/"),
+            (_, _) -> ImmutableMap.of("@type", "java.lang.AutoCloseable", "@class", "java.lang.AutoCloseable"),
+            (_, _) -> ImmutableMap.of("__proto__", Map.of("admin", true), "constructor", Map.of("prototype", Map.of())));
 
     @Override
     public String mutate(String inputJson, String selectedField) {

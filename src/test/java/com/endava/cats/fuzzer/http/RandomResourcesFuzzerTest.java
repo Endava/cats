@@ -2,14 +2,17 @@ package com.endava.cats.fuzzer.http;
 
 import com.endava.cats.args.FilesArguments;
 import com.endava.cats.fuzzer.executor.SimpleExecutor;
+import com.endava.cats.generator.simple.NumberGenerator;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.http.ResponseCodeFamilyPredefined;
 import com.endava.cats.io.ServiceCaller;
+import com.endava.cats.io.ServiceData;
+import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.report.TestReportsGenerator;
-import com.endava.cats.logging.PrettyLogger;
+import com.endava.cats.util.CatsRandom;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.mockito.InjectSpy;
 import io.swagger.v3.oas.models.media.StringSchema;
@@ -18,11 +21,13 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
 import java.util.Set;
+import java.util.stream.IntStream;
 
 import static org.mockito.ArgumentMatchers.argThat;
 
@@ -82,6 +87,25 @@ class RandomResourcesFuzzerTest {
         randomResourcesFuzzer.fuzz(data);
 
         Mockito.verify(testCaseListener, Mockito.times(10)).reportResult(Mockito.any(), Mockito.eq(data), Mockito.eq(catsResponse), Mockito.eq(ResponseCodeFamilyPredefined.FOURXX_NF_AND_VALIDATION), Mockito.anyBoolean(), Mockito.eq(true));
+    }
+
+    @Test
+    void shouldSendTheRandomValuesInTheOrderInWhichTheyWereGenerated() {
+        CatsRandom.initRandom(42);
+        List<String> expected = IntStream.range(0, 10)
+                .mapToObj(_ -> "{\"id\":%s}".formatted(NumberGenerator.generateRandomLong(2345, 22345))).toList();
+        FuzzingData data = FuzzingData.builder().method(HttpMethod.GET).path("/test/{id}").
+                reqSchema(new StringSchema()).requestContentTypes(List.of("application/json")).responseCodes(Set.of("400")).build();
+        ReflectionTestUtils.setField(data, "processedPayload", "{\"id\":12345}");
+        Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(CatsResponse.builder().body("{}").responseCode(404).build());
+        Mockito.doNothing().when(testCaseListener).reportResult(Mockito.any(), Mockito.eq(data), Mockito.any(), Mockito.any(), Mockito.anyBoolean());
+
+        CatsRandom.initRandom(42);
+        randomResourcesFuzzer.fuzz(data);
+
+        ArgumentCaptor<ServiceData> captor = ArgumentCaptor.forClass(ServiceData.class);
+        Mockito.verify(serviceCaller, Mockito.times(10)).call(captor.capture());
+        Assertions.assertThat(captor.getAllValues()).extracting(ServiceData::getPayload).containsExactlyElementsOf(expected);
     }
 
     @Test

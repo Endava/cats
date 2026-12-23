@@ -14,6 +14,7 @@ import com.endava.cats.model.RequestTarget;
 import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.util.ConsoleUtils;
 import com.endava.cats.util.JsonUtils;
+import com.google.common.collect.ImmutableMap;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -51,7 +52,7 @@ public class MassAssignmentFuzzer implements Fuzzer {
      * Sensitive fields that should not be user-controllable.
      * These are common fields that could lead to privilege escalation or data manipulation.
      */
-    private static final Map<String, Object> SENSITIVE_FIELDS = Map.ofEntries(
+    private static final Map<String, Object> SENSITIVE_FIELDS = ImmutableMap.ofEntries(
             // Privilege escalation fields
             Map.entry("role", "admin"),
             Map.entry("roles", List.of("admin", "superuser")),

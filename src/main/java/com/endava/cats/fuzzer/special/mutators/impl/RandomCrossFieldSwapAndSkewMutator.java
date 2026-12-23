@@ -5,6 +5,7 @@ import com.endava.cats.model.FuzzingData;
 import com.endava.cats.util.CatsRandom;
 import com.endava.cats.util.CatsUtil;
 import com.endava.cats.util.JsonUtils;
+import com.google.common.collect.ImmutableMap;
 import com.google.gson.JsonElement;
 import jakarta.inject.Singleton;
 
@@ -33,7 +34,7 @@ public class RandomCrossFieldSwapAndSkewMutator implements BodyMutator {
         if (siblings.isEmpty()) {
             Object current = safeFieldValue(inputJson, selectedField);
             return CatsUtil.justReplaceField(inputJson, selectedField,
-                    Map.of("primary", current, "confirm", current + "\u0130\u00DF")).json();
+                    ImmutableMap.of("primary", current, "confirm", current + "\u0130\u00DF")).json();
         }
         String sibling = siblings.get(CatsRandom.instance().nextInt(siblings.size()));
         return applyCrossFieldStrategy(inputJson, selectedField, sibling);

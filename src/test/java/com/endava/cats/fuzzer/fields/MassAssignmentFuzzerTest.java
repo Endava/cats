@@ -3,6 +3,7 @@ package com.endava.cats.fuzzer.fields;
 import com.endava.cats.fuzzer.executor.SimpleExecutor;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.io.ServiceCaller;
+import com.endava.cats.io.ServiceData;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.report.TestCaseListener;
@@ -18,6 +19,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -107,7 +109,11 @@ class MassAssignmentFuzzerTest {
 
         fuzzer.fuzz(fuzzData);
 
-        Mockito.verify(caller, Mockito.atLeast(1)).call(Mockito.any());
+        ArgumentCaptor<ServiceData> captor = ArgumentCaptor.forClass(ServiceData.class);
+        Mockito.verify(caller, Mockito.atLeast(1)).call(captor.capture());
+        Assertions.assertThat(captor.getAllValues()).extracting(ServiceData::getPayload)
+                .startsWith("{\"username\":\"test\",\"role\":\"admin\"}", "{\"username\":\"test\",\"roles\":[\"admin\",\"superuser\"]}",
+                        "{\"username\":\"test\",\"isAdmin\":true}", "{\"username\":\"test\",\"admin\":true}", "{\"username\":\"test\",\"is_admin\":true}");
     }
 
     static Stream<Arguments> provideTestScenarios() {

@@ -3,6 +3,7 @@ package com.endava.cats.fuzzer.special.mutators.impl;
 import com.endava.cats.fuzzer.special.mutators.api.BodyMutator;
 import com.endava.cats.util.CatsRandom;
 import com.endava.cats.util.CatsUtil;
+import com.google.common.collect.ImmutableMap;
 import jakarta.inject.Singleton;
 
 import java.util.Arrays;
@@ -21,7 +22,7 @@ public class RandomTypeConfusionMutator implements BodyMutator {
             Collections.singletonList(null),
             Arrays.asList(0, -1, "", true),
             Map.of(),
-            Map.of("$ne", "", "$gt", -1),
+            ImmutableMap.of("$ne", "", "$gt", -1),
             Collections.singletonMap("id", null),
             true,
             false);

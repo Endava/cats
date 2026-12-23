@@ -26,6 +26,7 @@ import org.mockito.Mockito;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
+import java.util.stream.IntStream;
 
 @QuarkusTest
 class CheckDeletedResourcesNotAvailableFuzzerTest {
@@ -149,6 +150,21 @@ class CheckDeletedResourcesNotAvailableFuzzerTest {
         Mockito.verify(simpleExecutor, Mockito.times(1)).execute(captor.capture());
         Assertions.assertThat(captor.getValue().getPath()).isEqualTo("/route-owners/1/routing-rules/42");
         Assertions.assertThat(catsGlobalContext.getSuccessfulDeletes()).containsExactly("http://localhost/users/99");
+    }
+
+    @Test
+    void shouldCheckDeletedResourcesInTheOrderInWhichTheyWereDeleted() {
+        FuzzingData data = Mockito.mock(FuzzingData.class);
+        Mockito.when(data.getMethod()).thenReturn(HttpMethod.GET);
+        Mockito.when(data.getPath()).thenReturn("/users/{id}");
+        List<String> paths = IntStream.of(42, 7, 99, 1, 63, 18).mapToObj(id -> "/users/" + id).toList();
+        paths.forEach(path -> catsGlobalContext.getSuccessfulDeletes().add("http://localhost" + path));
+
+        checkDeletedResourcesNotAvailableFuzzer.fuzz(data);
+
+        ArgumentCaptor<SimpleExecutorContext> captor = ArgumentCaptor.forClass(SimpleExecutorContext.class);
+        Mockito.verify(simpleExecutor, Mockito.times(paths.size())).execute(captor.capture());
+        Assertions.assertThat(captor.getAllValues()).extracting(SimpleExecutorContext::getPath).containsExactlyElementsOf(paths);
     }
 
     @Test
