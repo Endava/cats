@@ -54,11 +54,22 @@ final class CatsTuiDetailFormatter {
         appendResponse(lines, test.response(), terminalColumns);
         lines.add("");
         add(lines, "CATS Replay", test.replayCommand(), terminalColumns);
-        if (test.curlCommand() != null && !test.curlCommand().isBlank()) {
-            lines.add("cURL Command:");
-            appendMultiline(lines, test.curlCommand(), terminalColumns);
-        }
+        appendCurl(lines, test, terminalColumns);
         return List.copyOf(lines);
+    }
+
+    private static void appendCurl(List<String> lines, TestResultSnapshot test, int terminalColumns) {
+        if (test.curlCommand() == null || test.curlCommand().isBlank()) {
+            return;
+        }
+        lines.add("cURL Command:");
+        if (test.omittedBodySize() == null) {
+            appendMultiline(lines, test.curlCommand(), terminalColumns);
+            return;
+        }
+        appendWrappedLine(lines, "The request body is %s, too large to show here. It is stored in %s.json."
+                .formatted(test.omittedBodySize(), safe(test.id()).replace(" ", "")), terminalColumns);
+        appendWrappedLine(lines, "Get the full command: " + test.curlCommand(), terminalColumns);
     }
 
     private static void appendResponse(List<String> lines, TestResultSnapshot.ResponseSnapshot response,

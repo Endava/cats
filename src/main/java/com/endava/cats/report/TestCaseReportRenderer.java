@@ -13,15 +13,10 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonSerializer;
 import com.google.gson.Strictness;
 
-import java.util.Locale;
 import java.util.Optional;
 
 /** Cached report serializers; the public-probe adapter applies only inside an eligible request. */
 public final class TestCaseReportRenderer {
-    private static final int KILOBYTE = 1024;
-    private static final int MEGABYTE = KILOBYTE * KILOBYTE;
-    private static final int MAX_INLINE_BODY_BYTES = 64 * KILOBYTE;
-
     private final Gson maskingSerializer;
     private final Gson probeRequestSerializer;
     private final Gson probeTestSerializer;
@@ -53,26 +48,8 @@ public final class TestCaseReportRenderer {
         return headers.curl(testCase);
     }
 
-    /**
-     * Describes the size of a binary body which is too large to be embedded in the HTML report.
-     *
-     * @param testCase the test case being rendered
-     * @return the human-readable body size, or empty when the complete curl command can be shown
-     */
     public Optional<String> omittedBodySize(CatsTestCase testCase) {
-        return Optional.ofNullable(testCase.getRequest())
-                .filter(TestCaseReportRenderer::exceedsInlineLimit)
-                .map(_ -> headers.presentedRequest(testCase))
-                .filter(TestCaseReportRenderer::exceedsInlineLimit)
-                .map(request -> readableSize(request.binaryBodySize()));
-    }
-
-    private static boolean exceedsInlineLimit(CatsRequest request) {
-        return request.binaryBodySize() > MAX_INLINE_BODY_BYTES;
-    }
-
-    private static String readableSize(long bytes) {
-        return bytes < MEGABYTE ? "%d KB".formatted(bytes / KILOBYTE) : String.format(Locale.ROOT, "%.1f MB", (double) bytes / MEGABYTE);
+        return headers.omittedBodySize(testCase);
     }
 
     private static Gson maskingSerializer(ReportingArguments arguments) {

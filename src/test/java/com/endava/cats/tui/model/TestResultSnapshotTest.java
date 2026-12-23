@@ -14,6 +14,7 @@ import io.quarkus.test.junit.QuarkusTest;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.util.Base64;
 import java.util.List;
 import java.util.Set;
 
@@ -101,6 +102,32 @@ class TestResultSnapshotTest {
         assertThat(snapshot.replayCommand()).isEqualTo("cats replay Test4 --followRedirects --maxRedirects 4");
         assertThat(snapshot.response().redirectChain()).containsExactly("301 GET http://api.test/a -> /b");
         assertThat(snapshot.response().redirectStopReason()).isEqualTo("Cross-origin redirect blocked");
+    }
+
+    @Test
+    void shouldNotKeepLargeUploadsInTheCurlCommand() {
+        TestResultSnapshot snapshot = TestResultSnapshot.from(uploadTestCase(10 * 1024 * 1024), automaticMasks());
+
+        assertThat(snapshot.curlCommand()).isEqualTo("cats replay Test5 --curl");
+        assertThat(snapshot.omittedBodySize()).isEqualTo("10.0 MB");
+    }
+
+    @Test
+    void shouldKeepTheCompleteCurlCommandForSmallUploads() {
+        CatsTestCase testCase = uploadTestCase(1024);
+
+        TestResultSnapshot snapshot = TestResultSnapshot.from(testCase, automaticMasks());
+
+        assertThat(snapshot.curlCommand()).isEqualTo(testCase.getRequest().toCurlCommand());
+        assertThat(snapshot.omittedBodySize()).isNull();
+    }
+
+    private static CatsTestCase uploadTestCase(int size) {
+        CatsTestCase testCase = new CatsTestCase();
+        testCase.setTestId("Test 5");
+        testCase.setRequest(CatsRequest.builder().httpMethod("POST").url("https://service.test/files").payload("{}").headers(List.of())
+                .encodedBody(Base64.getEncoder().encodeToString(new byte[size])).build());
+        return testCase;
     }
 
     private static ReportingArguments explicitMasks(String name) {

@@ -18,7 +18,8 @@ public record TestResultSnapshot(String id, String traceId, String scenario, Str
                                  String path, String contractPath, String fullRequestPath, String server,
                                  boolean validJson, RequestSnapshot request, ResponseSnapshot response,
                                  String replayCommand, String curlCommand,
-                                 List<String> mutationTargets, List<String> resourceCorrelations, String identity) {
+                                 List<String> mutationTargets, List<String> resourceCorrelations, String identity,
+                                 String omittedBodySize) {
 
     public TestResultSnapshot(String id, String traceId, String scenario, String expectedResult, String result,
                               String resultReason, String resultDetails, String resultIgnoreDetails, String fuzzer,
@@ -28,7 +29,7 @@ public record TestResultSnapshot(String id, String traceId, String scenario, Str
                               List<String> mutationTargets, List<String> resourceCorrelations) {
         this(id, traceId, scenario, expectedResult, result, resultReason, resultDetails, resultIgnoreDetails,
                 fuzzer, path, contractPath, fullRequestPath, server, validJson, request, response,
-                replayCommand, curlCommand, mutationTargets, resourceCorrelations, null);
+                replayCommand, curlCommand, mutationTargets, resourceCorrelations, null, null);
     }
 
     public TestResultSnapshot(String id, String traceId, String scenario, String expectedResult, String result,
@@ -38,7 +39,7 @@ public record TestResultSnapshot(String id, String traceId, String scenario, Str
                               String replayCommand) {
         this(id, traceId, scenario, expectedResult, result, resultReason, resultDetails, resultIgnoreDetails,
                 fuzzer, path, contractPath, fullRequestPath, server, validJson, request, response,
-                replayCommand, null, List.of(), List.of(), null);
+                replayCommand, null, List.of(), List.of(), null, null);
     }
 
     /**
@@ -58,6 +59,8 @@ public record TestResultSnapshot(String id, String traceId, String scenario, Str
                         corr.getTargetLocation(), corr.getTargetField(),
                         corr.getSourceMethod(), corr.getSourcePath(), corr.getSourceLocation()))
                 .toList();
+        Optional<String> omittedBodySize = headers.omittedBodySize(testCase);
+        String curlCommand = omittedBodySize.map(_ -> testCase.getCatsReplay() + " --curl").orElseGet(() -> headers.curl(testCase));
         RequestSnapshot reqSnapshot = RequestSnapshot.from(testCase, headers);
         return new TestResultSnapshot(testCase.getTestId(), testCase.getTraceId(), testCase.getScenario(),
                 testCase.getExpectedResult(), testCase.getResult(), testCase.getResultReason(),
@@ -65,7 +68,7 @@ public record TestResultSnapshot(String id, String traceId, String scenario, Str
                 testCase.getPath(), testCase.getContractPath(), testCase.getFullRequestPath(), testCase.getServer(),
                 testCase.isValidJson(), reqSnapshot,
                 ResponseSnapshot.from(testCase.getResponse(), headers), testCase.getCatsReplay(),
-                headers.curl(testCase), targets, correlations, testCase.getIdentity());
+                curlCommand, targets, correlations, testCase.getIdentity(), omittedBodySize.orElse(null));
     }
 
     /**

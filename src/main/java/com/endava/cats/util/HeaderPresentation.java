@@ -6,11 +6,16 @@ import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.CatsTestCase;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 
 /** Shared request/response header presentation, without changing the recorded request. */
 public final class HeaderPresentation {
+    private static final int KILOBYTE = 1024;
+    private static final int MEGABYTE = KILOBYTE * KILOBYTE;
+    private static final int MAX_INLINE_BODY_BYTES = 64 * KILOBYTE;
+
     private final ReportingArguments arguments;
 
     public HeaderPresentation(ReportingArguments arguments) {
@@ -65,8 +70,29 @@ public final class HeaderPresentation {
         return presentedRequest(testCase).toCurlCommand();
     }
 
-    /** Returns a masked copy of the request, as shown in reports. */
-    public CatsRequest presentedRequest(CatsTestCase testCase) {
+    /**
+     * Describes the size of a binary body which is too large to be shown as part of the curl command.
+     *
+     * @param testCase the test case being presented
+     * @return the human-readable body size, or empty when the complete curl command can be shown
+     */
+    public Optional<String> omittedBodySize(CatsTestCase testCase) {
+        return Optional.of(request(testCase))
+                .filter(HeaderPresentation::exceedsInlineLimit)
+                .map(_ -> presentedRequest(testCase))
+                .filter(HeaderPresentation::exceedsInlineLimit)
+                .map(request -> readableSize(request.binaryBodySize()));
+    }
+
+    private static boolean exceedsInlineLimit(CatsRequest request) {
+        return request.binaryBodySize() > MAX_INLINE_BODY_BYTES;
+    }
+
+    private static String readableSize(long bytes) {
+        return bytes < MEGABYTE ? "%d KB".formatted(bytes / KILOBYTE) : String.format(Locale.ROOT, "%.1f MB", (double) bytes / MEGABYTE);
+    }
+
+    private CatsRequest presentedRequest(CatsTestCase testCase) {
         CatsRequest source = request(testCase);
         String maskedPayload = requestPayload(testCase);
         boolean payloadMasked = !Objects.equals(source.getPayload(), maskedPayload);

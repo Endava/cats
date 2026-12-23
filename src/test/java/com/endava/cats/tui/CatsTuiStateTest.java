@@ -1,5 +1,8 @@
 package com.endava.cats.tui;
 
+import com.endava.cats.args.ReportingArguments;
+import com.endava.cats.model.CatsRequest;
+import com.endava.cats.model.CatsTestCase;
 import com.endava.cats.tui.event.CatsExecutionEvent;
 import com.endava.cats.model.ExecutionSummary;
 import com.endava.cats.model.RunOutcome;
@@ -12,6 +15,7 @@ import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -685,6 +689,27 @@ class CatsTuiStateTest {
                 .anyMatch(line -> line.contains("Warning: ignored warning"))
                 .anyMatch(line -> line.contains("Declared Content Length: 100 bytes"));
         Assertions.assertThat(CatsTuiDetailFormatter.format(null, 80)).containsExactly("No test selected");
+    }
+
+    @Test
+    void shouldPointToReplayWhenTheRequestBodyIsTooLargeForCurl() {
+        CatsTestCase testCase = new CatsTestCase();
+        testCase.setTestId("Test 7");
+        testCase.setResult("error");
+        testCase.setRequest(CatsRequest.builder().httpMethod("POST").url("http://localhost/files").payload("{}").headers(List.of())
+                .encodedBody(Base64.getEncoder().encodeToString(new byte[2 * 1024 * 1024])).build());
+        TestResultSnapshot upload = TestResultSnapshot.from(testCase, new ReportingArguments());
+        CatsTuiState state = new CatsTuiState();
+        state.accept(new CatsExecutionEvent.TestCompleted(NOW, upload));
+        state.handleKey(KeyEvent.ofChar('2'));
+
+        state.handleKey(KeyEvent.ofChar('c'));
+
+        Assertions.assertThat(state.lastCopiedCurl()).isEqualTo("cats replay Test7 --curl");
+        Assertions.assertThat(state.copyFeedbackMessage()).contains("replay command for Test 7").doesNotContain("cURL");
+        Assertions.assertThat(CatsTuiDetailFormatter.format(upload, 120)).hasSizeLessThan(100)
+                .contains("The request body is 2.0 MB, too large to show here. It is stored in Test7.json.",
+                        "Get the full command: cats replay Test7 --curl");
     }
 
     private static CatsTuiState ordersWaveState() {

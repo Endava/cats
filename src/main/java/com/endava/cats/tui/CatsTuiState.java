@@ -1152,9 +1152,9 @@ final class CatsTuiState {
             copyFeedbackMessage = "✖ No test selected to copy";
             return;
         }
-        String cmd = test.curlCommand() != null && !test.curlCommand().isBlank()
-                ? test.curlCommand()
-                : test.replayCommand();
+        boolean hasCommand = test.curlCommand() != null && !test.curlCommand().isBlank();
+        String cmd = hasCommand ? test.curlCommand() : test.replayCommand();
+        String kind = hasCommand && test.omittedBodySize() == null ? "cURL" : "replay command";
         if (cmd == null || cmd.isBlank()) {
             copyFeedbackMessage = "✖ No cURL command available for " + display(test.id());
             return;
@@ -1162,8 +1162,8 @@ final class CatsTuiState {
         lastCopiedCurl = cmd;
         boolean copied = writeToSystemClipboard(cmd);
         copyFeedbackMessage = copied
-                ? "✔ Copied cURL for " + display(test.id()) + " to clipboard"
-                : "✔ Prepared cURL for " + display(test.id()) + " (clipboard command unavailable)";
+                ? "✔ Copied " + kind + " for " + display(test.id()) + " to clipboard"
+                : "✔ Prepared " + kind + " for " + display(test.id()) + " (clipboard command unavailable)";
     }
 
     private static boolean writeToSystemClipboard(String text) {
