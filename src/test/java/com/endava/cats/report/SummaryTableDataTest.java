@@ -52,4 +52,16 @@ class SummaryTableDataTest {
         Assertions.assertThat(JsonUtils.parseAsJsonElement(json).getAsJsonArray().get(0).getAsJsonArray().get(0).getAsJsonArray().get(4).getAsString())
                 .isEqualTo(attack);
     }
+
+    @Test
+    void shouldMarkOnlyTestsWithoutHtmlPage() {
+        var tests = ProblemReportFixtures.summaries(ProblemReportFixtures.riskApiRun());
+        tests.getFirst().omitHtml();
+
+        JsonArray rows = JsonUtils.parseAsJsonElement(SummaryTableData.of(ProblemPage.of(List.of(), tests, true))).getAsJsonArray().get(0).getAsJsonArray();
+
+        Assertions.assertThat(rows.get(0).getAsJsonArray()).hasSize(10);
+        Assertions.assertThat(rows.get(0).getAsJsonArray().get(9).getAsBoolean()).isTrue();
+        Assertions.assertThat(rows.get(1).getAsJsonArray()).hasSize(9);
+    }
 }

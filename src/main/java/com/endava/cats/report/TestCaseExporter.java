@@ -33,6 +33,7 @@ import io.swagger.v3.oas.models.OpenAPI;
 import jakarta.inject.Inject;
 import lombok.Getter;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.fusesource.jansi.Ansi;
 
@@ -102,6 +103,7 @@ public abstract class TestCaseExporter {
     @Getter
     private final Gson maskingSerializer;
     private final TestCaseReportRenderer testCaseRenderer;
+    private final HtmlPageLimit htmlPageLimit = new HtmlPageLimit();
     @Getter
     @ConfigProperty(name = "quarkus.application.version", defaultValue = "1.0.0")
     String appVersion;
@@ -164,6 +166,7 @@ public abstract class TestCaseExporter {
      * @throws IOException If an I/O error occurs during file or directory operations.
      */
     public void initPath(String folder, ReportCleanupProgressObserver observer) throws IOException {
+        htmlPageLimit.reset();
         String outputFolder = reportingArguments.getOutputReportFolder();
         if (!StringUtils.isBlank(folder)) {
             outputFolder = folder;
@@ -481,6 +484,7 @@ public abstract class TestCaseExporter {
      */
     public void writeSummary(List<CatsTestCaseSummary> summaries, ExecutionSummary executionSummary, List<Problem> problems) {
         Objects.requireNonNull(summaries, "summaries must not be null");
+        summaries.stream().filter(Objects::nonNull).filter(summary -> isOmitted(summary.getPage())).forEach(CatsTestCaseSummary::omitHtml);
         CatsTestReport report = this.createTestReport(summaries, executionSummary, problems);
         double averageResponseTime = summaries.stream().mapToDouble(CatsTestCaseSummary::getTimeToExecuteInMs).average().orElse(0);
 
@@ -706,7 +710,9 @@ public abstract class TestCaseExporter {
      */
     @DryRun
     public void writeTestCase(CatsTestCase testCase) {
-        writeHtmlTestCase(testCase);
+        if (htmlPageLimit.allows(testCase, reportingArguments.getMaxHtmlPerProblem())) {
+            writeHtmlTestCase(testCase);
+        }
         writeJsonTestCase(testCase);
     }
 
@@ -749,6 +755,15 @@ public abstract class TestCaseExporter {
         }
     }
 
+    private boolean isOmitted(String htmlPage) {
+        return reportingArguments.getMaxHtmlPerProblem() > 0 && Files.notExists(reportingPath.resolve(htmlPage));
+    }
+
+    private String baselinePage(CatsTestCase testCase) {
+        String page = testCase.getSameErrorAsBaselineTestPage();
+        return isOmitted(page) ? Strings.CS.removeEnd(page, HTML) + JSON : page;
+    }
+
     private void writeHtmlTestCase(CatsTestCase testCase) {
         StringWriter stringWriter = new StringWriter();
         Map<String, Object> context = new HashMap<>();
@@ -759,6 +774,7 @@ public abstract class TestCaseExporter {
         testCaseRenderer.omittedBodySize(testCase).ifPresentOrElse(
                 size -> context.put("OMITTED_BODY_SIZE", size),
                 () -> context.put("REQUEST_CURL", testCaseRenderer.curl(testCase)));
+        context.put("BASELINE_PAGE", baselinePage(testCase));
         context.put("TIMESTAMP", currentIsoTimestamp());
         context.put("VERSION", appVersion);
         context.put("JS", this.isJavascript());

@@ -30,7 +30,7 @@ public record ProblemMessage(String expectation, List<Token> tokens, ProblemCard
             new Token("STR", "A string hidden for grouping; see the example response for its value"));
 
     static ProblemMessage of(Problem problem, List<CatsTestCaseSummary> tests) {
-        var sample = tests.stream().findFirst().map(test -> new ProblemCard.TestLink(test.getId().replace(" ", ""), test.getId())).orElse(null);
+        var sample = tests.stream().findFirst().map(ProblemCard.TestLink::of).orElse(null);
         String example = tests.stream().findFirst().map(CatsTestCaseSummary::getResponseBody)
                 .map(body -> ErrorBodyExtraction.rootCauseSummary(body, null)).orElse(null);
         return new ProblemMessage(expectation(problem, tests), TOKEN_LEGEND.stream().filter(token -> token.presentIn(problem.errorTemplate())).toList(), sample, example);

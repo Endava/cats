@@ -123,6 +123,8 @@ class ProblemMessageTest {
     private static CatsTestCaseSummary test(String details) {
         CatsTestCaseSummary test = Mockito.mock(CatsTestCaseSummary.class);
         Mockito.when(test.getId()).thenReturn("Test 7");
+        Mockito.when(test.getKey()).thenReturn("Test7");
+        Mockito.when(test.getPage()).thenReturn("Test7.html");
         Mockito.when(test.getResultDetails()).thenReturn(details);
         return test;
     }

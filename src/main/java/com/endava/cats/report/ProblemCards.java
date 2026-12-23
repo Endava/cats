@@ -75,7 +75,7 @@ final class ProblemCards {
         private List<ProblemCard.TestLink> baselineTests(Problem problem) {
             return tests(problem).map(CatsTestCaseSummary::getSameErrorAsBaselineTest)
                     .filter(StringUtils::isNotBlank).distinct().filter(testsById::containsKey)
-                    .map(Context::link).toList();
+                    .map(this::link).toList();
         }
 
         private List<ProblemCard.OperationRow> rows(Problem problem) {
@@ -83,7 +83,7 @@ final class ProblemCards {
         }
 
         private ProblemCard.OperationRow row(Problem problem, Problem.Occurrence occurrence) {
-            List<ProblemCard.TestLink> links = occurrence.testIds().stream().map(Context::link).toList();
+            List<ProblemCard.TestLink> links = occurrence.testIds().stream().map(this::link).toList();
             boolean truncated = links.size() > MAX_LINKS_PER_OPERATION;
             String fields = occurrence.fields().stream().map(field -> "%s (%d)".formatted(field.field(), field.tests())).collect(Collectors.joining(", "));
             return new ProblemCard.OperationRow(occurrence.operation(), problem.id(), links.size(), fields,
@@ -118,8 +118,9 @@ final class ProblemCards {
             return tests(problem).findFirst().map(CatsTestCaseSummary::getResponseBody).filter(StringUtils::isNotBlank).orElse(EmptyBody.PLACEHOLDER);
         }
 
-        private static ProblemCard.TestLink link(String testId) {
-            return new ProblemCard.TestLink(testId.replace(" ", ""), testId);
+        private ProblemCard.TestLink link(String testId) {
+            return Optional.ofNullable(testsById.get(testId)).map(ProblemCard.TestLink::of)
+                    .orElseGet(() -> new ProblemCard.TestLink(testId.replace(" ", ""), testId));
         }
 
         private static String meta(Problem problem) {

@@ -79,6 +79,8 @@ retaining errors and warnings for ordinary triage. Keep successful `2XX` exchang
 successful setup steps in `cats replay --stateful`. `--srw` (`--skipReportingForWarning`) additionally removes warnings;
 `-b -k` filters findings too. Comparison coverage is inferred from saved tests, so filtering can make an occurrence
 `NOT_COMPARABLE` even when its fuzzer ran successfully.
+For large contracts, prefer `--maxHtmlPerProblem 10` to reduce report size: it writes at most 10 HTML pages per operation, result and
+reason, while every `Test*.json` is kept for triage, replay and comparison. Tests without a page link to their JSON file.
 
 ### Expectation Flags (Match the API's Intended Leniency)
 - `--no-strictTypes` — type-coercion fuzzers accept `2XX` or `4XX` instead of requiring `4XX`.

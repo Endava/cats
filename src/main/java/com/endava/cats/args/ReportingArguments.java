@@ -66,6 +66,11 @@ public class ReportingArguments {
             description = "The output folder of the CATS report. Default: @|bold,underline cats-report|@ in the current directory")
     private String outputReportFolder = "cats-report";
 
+    @CommandLine.Option(names = {"--maxHtmlPerProblem"}, defaultValue = "0",
+            description = "Maximum number of HTML test pages written for each combination of operation, result and result reason. Use it to reduce the report size for large contracts. " +
+                    "All @|bold TestN.json|@ files are still written, so replay and triage are not affected; tests without a page link to their JSON file. @|bold 0|@ means no limit. Default: @|bold,underline ${DEFAULT-VALUE}|@")
+    private int maxHtmlPerProblem;
+
     @CommandLine.Option(names = {"-j", "--json"},
             description = "Output structured execution results to stdout in JSON format and suppress human console progress")
     private boolean jsonOutput;

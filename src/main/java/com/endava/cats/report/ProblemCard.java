@@ -1,5 +1,7 @@
 package com.endava.cats.report;
 
+import com.endava.cats.model.CatsTestCaseSummary;
+
 import java.util.List;
 
 /**
@@ -140,10 +142,18 @@ public record ProblemCard(int rank, String id, String anchor, String kind, Strin
     /**
      * A link to a test page.
      *
-     * @param key the test key, e.g. {@code Test12}
-     * @param id  the test id, e.g. {@code Test 12}
+     * @param key  the test key, e.g. {@code Test12}
+     * @param id   the test id, e.g. {@code Test 12}
+     * @param page the linked file, e.g. {@code Test12.html}
      */
-    public record TestLink(String key, String id) {
+    public record TestLink(String key, String id, String page) {
+        public TestLink(String key, String id) {
+            this(key, id, key + ".html");
+        }
+
+        static TestLink of(CatsTestCaseSummary test) {
+            return new TestLink(test.getKey(), test.getId(), test.getPage());
+        }
     }
 
     /**

@@ -118,13 +118,14 @@ function updateTestsRenderStatus() {
 }
 
 function testRowHtml(row) {
-    const [id, fuzzer, method, path, scenario, result, reason, switched, problemId] = row;
+    const [id, fuzzer, method, path, scenario, result, reason, switched, problemId, htmlOmitted] = row;
     const key = id.replace(/ /g, '');
+    const page = key + (htmlOmitted ? '.json' : '.html');
     const problem = testsTable.problems[problemId];
     const problemLink = problem ? '<a href="#' + escapeHtml(problem[1]) + '" class="problem-jump result-problem" title="' + escapeHtml(problem[0]) + '">' + escapeHtml(problem[0]) + '</a>' : '';
     const pathHtml = escapeHtml(path).replace(/&#x2F;/g, '/<wbr>').replace(/(\{[^}]+})/g, '<span class="param-tok">$1</span>');
-    return '<tr data-id="' + escapeHtml(key) + '" data-problem="' + escapeHtml(problemId) + '" data-operation="' + escapeHtml(method.toUpperCase() + ' ' + path) + '">'
-        + '<td><a href="' + encodeURIComponent(key) + '.html" target="_blank" rel="noopener">' + escapeHtml(id) + '</a></td>'
+    return '<tr data-id="' + escapeHtml(key) + '" data-page="' + escapeHtml(page) + '" data-problem="' + escapeHtml(problemId) + '" data-operation="' + escapeHtml(method.toUpperCase() + ' ' + path) + '">'
+        + '<td><a href="' + encodeURIComponent(page) + '" target="_blank" rel="noopener">' + escapeHtml(id) + '</a></td>'
         + '<td class="fuzzer-cell">' + escapeHtml(fuzzer) + '</td><td><span class="active rounded rounded-' + escapeHtml(method) + '">' + escapeHtml(method) + '</span>'
         + '<span class="active rounded path">' + pathHtml + '</span><span class="scenario">' + escapeHtml(scenario) + '</span></td>'
         + '<td><label class="test-result result-' + escapeHtml(result) + '">' + escapeHtml(result) + '</label></td>'
@@ -598,7 +599,7 @@ function copyProblemId(button) {
 document.addEventListener('click', function (event) {
     const row = event.target.closest('#summaryTable tr[data-id]');
     if (row && !event.target.closest('a')) {
-        window.open(row.getAttribute('data-id') + '.html', '_blank');
+        window.open(row.getAttribute('data-page'), '_blank');
         return;
     }
     const target = event.target.closest('.report-tab, .problem-jump, .problem-view-tests, .problem-view-all, .problem-copy, .problem-filter-btn');

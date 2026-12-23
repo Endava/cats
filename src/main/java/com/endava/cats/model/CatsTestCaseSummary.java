@@ -52,6 +52,9 @@ public class CatsTestCaseSummary implements Comparable<CatsTestCaseSummary> {
     // The mutated fields are persisted per problem occurrence, not per test.
     @SuppressWarnings("java:S2065")
     private transient List<String> mutatedFields;
+    // Only affects the links of the current HTML report.
+    @SuppressWarnings("java:S2065")
+    private transient boolean htmlOmitted;
 
     /**
      * Creates a CatsTestCaseSummary object from a CatsTestCase.
@@ -246,6 +249,22 @@ public class CatsTestCaseSummary implements Comparable<CatsTestCaseSummary> {
     private int extractInt(String s) {
         String num = s.replaceAll("\\D", "");
         return num.isEmpty() ? 0 : Integer.parseInt(num);
+    }
+
+    /**
+     * Records that this test has no HTML page, so that reports link to its JSON file.
+     */
+    public void omitHtml() {
+        this.htmlOmitted = true;
+    }
+
+    /**
+     * Returns the report file opened when following a link to this test.
+     *
+     * @return the HTML page, or the JSON file when the page was omitted
+     */
+    public String getPage() {
+        return getKey() + (htmlOmitted ? ".json" : ".html");
     }
 
     /**

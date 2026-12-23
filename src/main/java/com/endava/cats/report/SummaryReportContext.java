@@ -46,6 +46,7 @@ public final class SummaryReportContext {
     private final String totalTestsExecuted;
     private final String skippedFromReporting;
     private final boolean hasSkippedFromReporting;
+    private final String omittedHtmlPages;
     private final String authErrors;
     private final String ioErrors;
     private final String timestamp;
@@ -170,6 +171,7 @@ public final class SummaryReportContext {
                         report.getTotalTestsExecuted() > 0 ? report.getTotalTestsExecuted() : report.getReportedResults() + report.getSkippedFromReporting()))
                 .skippedFromReporting(formatLargeNumber(report.getSkippedFromReporting()))
                 .hasSkippedFromReporting(report.getSkippedFromReporting() > 0)
+                .omittedHtmlPages(omittedHtmlPages(report))
                 .authErrors(formatLargeNumber(report.getAuthErrors()))
                 .ioErrors(formatLargeNumber(report.getIoErrors()))
                 .timestamp(report.getTimestamp())
@@ -227,6 +229,12 @@ public final class SummaryReportContext {
             builder.redirectPolicy("Disabled (default)");
         }
         return builder.build();
+    }
+
+    private static String omittedHtmlPages(CatsTestReport report) {
+        long omitted = Optional.ofNullable(report.getTestCases()).orElse(List.of()).stream()
+                .filter(Objects::nonNull).filter(CatsTestCaseSummary::isHtmlOmitted).count();
+        return omitted == 0 ? null : formatLargeNumber(omitted) + (omitted == 1 ? " test has" : " tests have");
     }
 
     private static String formatLargeNumber(long value) {

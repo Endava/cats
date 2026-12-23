@@ -35,6 +35,17 @@ class ReportingArgumentsTest {
     }
 
     @Test
+    void shouldWriteEveryHtmlPageUnlessALimitIsProvided() {
+        ReportingArguments arguments = new ReportingArguments();
+
+        new CommandLine(arguments).parseArgs();
+        Assertions.assertThat(arguments.getMaxHtmlPerProblem()).isZero();
+
+        new CommandLine(arguments).parseArgs("--maxHtmlPerProblem", "10");
+        Assertions.assertThat(arguments.getMaxHtmlPerProblem()).isEqualTo(10);
+    }
+
+    @Test
     void shouldResolveProgressiveVerbosityLevelsFromRepeatableFlag() {
         ReportingArguments level0 = new ReportingArguments();
         Assertions.assertThat(level0.getVerbosityLevel()).isZero();
