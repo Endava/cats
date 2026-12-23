@@ -266,7 +266,7 @@ public class CatsTestCase {
      * @return the request payload
      */
     public String getRequestJson() {
-        if (!validJson || !JsonUtils.isValidJson(request.getPayload())) {
+        if (!validJson || SimpleJsonFormatter.isNestedBeyondIndentLimit(request.getPayload()) || !JsonUtils.isValidJson(request.getPayload())) {
             return SimpleJsonFormatter.formatJson(request.getPayload());
         }
 

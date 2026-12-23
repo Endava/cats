@@ -3,6 +3,7 @@ package com.endava.cats.model;
 import com.endava.cats.util.KeyValuePair;
 import com.github.mustachejava.DefaultMustacheFactory;
 import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import io.quarkus.test.junit.QuarkusTest;
@@ -224,4 +225,32 @@ class CatsTestCaseTest {
                 .doesNotContain("showReportTab");
     }
 
+    @ParameterizedTest
+    @CsvSource({"100", "1024"})
+    void shouldNotFillTheFormattedRequestWithIndentationForDeeplyNestedPayloads(int depth) {
+        String payload = "{\"n\":".repeat(depth) + "1" + "}".repeat(depth);
+        CatsTestCase testCase = new CatsTestCase();
+        testCase.setMaskingSerializer(new GsonBuilder().setPrettyPrinting().create());
+        testCase.setRequest(CatsRequest.builder().payload(payload).build());
+
+        String formatted = testCase.getRequestJson();
+
+        Assertions.assertThat(formatted.length()).isLessThan(payload.length() + 5_000);
+        Assertions.assertThat(formatted.replaceAll("\\s", "")).isEqualTo(payload);
+    }
+
+    @Test
+    void shouldKeepTheExistingFormattingForRegularPayloads() {
+        CatsTestCase testCase = new CatsTestCase();
+        testCase.setMaskingSerializer(new GsonBuilder().setPrettyPrinting().create());
+        testCase.setRequest(CatsRequest.builder().payload("{\"a\":{\"b\":[],\"c\":1}}").build());
+
+        Assertions.assertThat(testCase.getRequestJson()).isEqualTo("""
+                {
+                  "a": {
+                    "b": [],
+                    "c": 1
+                  }
+                }""");
+    }
 }

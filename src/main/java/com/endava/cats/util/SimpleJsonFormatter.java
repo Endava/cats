@@ -5,6 +5,8 @@ package com.endava.cats.util;
  * It provides methods to check if a string looks like JSON and to format it with indentation.
  */
 public abstract class SimpleJsonFormatter {
+    private static final int MAX_INDENT_LEVEL = 32;
+    private static final String INDENT = "  ";
 
     private SimpleJsonFormatter() {
         // Utility class, no instantiation allowed
@@ -20,7 +22,6 @@ public abstract class SimpleJsonFormatter {
         int indentLevel = 0;
         boolean inString = false;
         boolean escapeNext = false;
-        String indent = "  ";
 
         for (int i = 0; i < jsonStr.length(); i++) {
             char currentChar = jsonStr.charAt(i);
@@ -49,12 +50,12 @@ public abstract class SimpleJsonFormatter {
                         formatted.append(currentChar);
                         indentLevel++;
                         if (nextChar != '}' && nextChar != ']') {
-                            formatted.append('\n').repeat(indent, Math.max(0, indentLevel));
+                            breakLine(formatted, indentLevel, indentLevel);
                         }
                     }
                     case '}', ']' -> {
                         if (prevChar != '{' && prevChar != '[' && prevChar != '\n') {
-                            formatted.append('\n').repeat(indent, Math.max(0, indentLevel - 1));
+                            breakLine(formatted, indentLevel, indentLevel - 1);
                         }
                         indentLevel--;
                         formatted.append(currentChar);
@@ -62,7 +63,7 @@ public abstract class SimpleJsonFormatter {
                     case ',' -> {
                         formatted.append(currentChar);
                         if (nextChar != '\n') {
-                            formatted.append('\n').repeat(indent, Math.max(0, indentLevel));
+                            breakLine(formatted, indentLevel, indentLevel);
                         }
                     }
                     case ':' -> formatted.append(currentChar).append(' ');
@@ -95,6 +96,48 @@ public abstract class SimpleJsonFormatter {
             return formatJsonString(input);
         } else {
             return input;
+        }
+    }
+
+    /**
+     * Checks if a JSON string is nested deeper than the levels which get their own indentation.
+     *
+     * @param json the JSON string to check
+     * @return {@code true} if at least one object or array is nested below the indentation limit
+     */
+    public static boolean isNestedBeyondIndentLimit(String json) {
+        if (json == null) {
+            return false;
+        }
+        int level = 0;
+        boolean inString = false;
+        for (int i = 0; i < json.length() && level <= MAX_INDENT_LEVEL; i++) {
+            char current = json.charAt(i);
+            if (current == '"') {
+                inString = !inString;
+            } else if (inString) {
+                i += current == '\\' ? 1 : 0;
+            } else {
+                level += nestingChange(current);
+            }
+        }
+        return level > MAX_INDENT_LEVEL;
+    }
+
+    private static int nestingChange(char current) {
+        return switch (current) {
+            case '{', '[' -> 1;
+            case '}', ']' -> -1;
+            default -> 0;
+        };
+    }
+
+    /**
+     * Content nested below the limit stays on one line, otherwise indentation grows quadratically with the nesting depth.
+     */
+    private static void breakLine(StringBuilder formatted, int contentLevel, int indentLevel) {
+        if (contentLevel <= MAX_INDENT_LEVEL) {
+            formatted.append('\n').repeat(INDENT, Math.max(0, indentLevel));
         }
     }
 }
