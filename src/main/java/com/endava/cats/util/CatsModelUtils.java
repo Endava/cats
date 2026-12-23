@@ -16,6 +16,7 @@ import io.swagger.v3.oas.models.media.BooleanSchema;
 import io.swagger.v3.oas.models.media.ByteArraySchema;
 import io.swagger.v3.oas.models.media.DateSchema;
 import io.swagger.v3.oas.models.media.DateTimeSchema;
+import io.swagger.v3.oas.models.media.Discriminator;
 import io.swagger.v3.oas.models.media.IntegerSchema;
 import io.swagger.v3.oas.models.media.JsonSchema;
 import io.swagger.v3.oas.models.media.MapSchema;
@@ -41,11 +42,13 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /**
  * Wrapper on top of {@link ModelUtils} in order to accommodate
@@ -789,6 +792,89 @@ public abstract class CatsModelUtils {
                 collectTransitiveDescendants(child, directChildrenByParent, visited);
             }
         }
+    }
+
+    /**
+     * Finds the discriminator whose mapping lists the possible types of an object declared with the given schema. A schema
+     * composed through {@code allOf} might declare the mapping in one of its inline elements, and might repeat a mapping that also
+     * lists its siblings, so only the mapped schemas inheriting from it are kept.
+     *
+     * @param schema      the resolved schema
+     * @param schemaName  the name under which the schema is declared, or {@code null} for inline schemas
+     * @param refResolver resolves a {@code $ref} to its schema
+     * @return the discriminator with a non-empty mapping, if the schema is a polymorphic base
+     */
+    public static Optional<Discriminator> findMappedDiscriminator(Schema<?> schema, String schemaName, Function<String, Schema> refResolver) {
+        if (schema == null || hasOneOf(schema) || hasAnyOf(schema)) {
+            return Optional.empty();
+        }
+        if (!isComposedSchema(schema)) {
+            return Optional.ofNullable(schema.getDiscriminator()).filter(CatsModelUtils::hasMapping);
+        }
+        return Stream.concat(Stream.of(schema), Optional.ofNullable(schema.getAllOf()).orElse(List.of()).stream())
+                .filter(part -> part != null && part.get$ref() == null)
+                .map(Schema::getDiscriminator)
+                .filter(CatsModelUtils::hasMapping)
+                .map(discriminator -> keepDescendants(discriminator, schemaName, refResolver))
+                .filter(CatsModelUtils::hasMapping)
+                .findFirst();
+    }
+
+    /**
+     * Checks whether a declared schema only gives another name to a schema from a discriminator hierarchy: it adds nothing to the
+     * single schema it references and no inherited mapping lists it as a subtype.
+     *
+     * @param schema      the resolved schema
+     * @param schemaName  the name under which the schema is declared
+     * @param refResolver resolves a {@code $ref} to its schema
+     * @return true if the schema stands for the schema it references
+     */
+    public static boolean isUnmappedAlias(Schema<?> schema, String schemaName, Function<String, Schema> refResolver) {
+        if (schema == null || schema.getAllOf() == null || schema.getAllOf().size() != 1 || findAllOfParents(schema).isEmpty()
+                || !CatsUtil.isEmpty(schema.getProperties())) {
+            return false;
+        }
+        List<Discriminator> mappings = inheritedMappings(schema, refResolver, new HashSet<>()).toList();
+        return !mappings.isEmpty() && mappings.stream().noneMatch(discriminator -> mapsSchema(discriminator, schemaName));
+    }
+
+    private static Stream<Discriminator> inheritedMappings(Schema<?> schema, Function<String, Schema> refResolver, Set<String> visited) {
+        if (schema == null) {
+            return Stream.empty();
+        }
+        Stream<Discriminator> declared = Optional.ofNullable(schema.getDiscriminator()).filter(CatsModelUtils::hasMapping).stream();
+        Stream<Discriminator> inherited = Optional.ofNullable(schema.getAllOf()).orElse(List.of()).stream()
+                .filter(part -> part != null && (part.get$ref() == null || visited.add(part.get$ref())))
+                .flatMap(part -> inheritedMappings(part.get$ref() == null ? part : refResolver.apply(part.get$ref()), refResolver, visited));
+        return Stream.concat(declared, inherited);
+    }
+
+    private static boolean mapsSchema(Discriminator discriminator, String schemaName) {
+        return discriminator.getMapping().values().stream().map(CatsModelUtils::getSimpleRef).anyMatch(name -> Objects.equals(name, schemaName));
+    }
+
+    private static boolean hasMapping(Discriminator discriminator) {
+        return discriminator != null && !CatsUtil.isEmpty(discriminator.getMapping());
+    }
+
+    private static Discriminator keepDescendants(Discriminator discriminator, String parentName, Function<String, Schema> refResolver) {
+        Map<String, String> descendants = new LinkedHashMap<>(discriminator.getMapping());
+        descendants.values().removeIf(mappedRef -> !inheritsFrom(mappedRef, parentName, refResolver, new HashSet<>()));
+        if (!descendants.isEmpty()) {
+            discriminator.getMapping().entrySet().stream()
+                    .filter(entry -> Objects.equals(getSimpleRef(entry.getValue()), parentName))
+                    .forEach(entry -> descendants.put(entry.getKey(), entry.getValue()));
+        }
+        return new Discriminator().propertyName(discriminator.getPropertyName()).mapping(descendants);
+    }
+
+    private static boolean inheritsFrom(String reference, String parentName, Function<String, Schema> refResolver, Set<String> visited) {
+        if (reference == null || parentName == null || !visited.add(getSimpleRef(reference))) {
+            return false;
+        }
+        Set<String> parents = findAllOfParents(refResolver.apply(reference));
+        return parents.contains(parentName)
+                || parents.stream().anyMatch(parent -> inheritsFrom(parent, parentName, refResolver, visited));
     }
 
     /**

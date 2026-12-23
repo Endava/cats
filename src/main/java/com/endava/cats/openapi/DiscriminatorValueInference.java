@@ -515,8 +515,7 @@ public final class DiscriminatorValueInference {
         }
         String simple = CatsModelUtils.getSimpleRef(key);
         return CatsModelUtils.isNotGeneratedPattern(simple)
-                && !simple.endsWith(CatsModelUtils.ORIGINAL_SCHEMA_SUFFIX)
-                && !simple.startsWith("CatsChanged");
+                && !simple.endsWith(CatsModelUtils.ORIGINAL_SCHEMA_SUFFIX);
     }
 
     private static String normalizePropertyName(String propertyName) {

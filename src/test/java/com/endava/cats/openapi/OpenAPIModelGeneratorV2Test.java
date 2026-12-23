@@ -12,8 +12,10 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import io.quarkus.test.junit.QuarkusTest;
 import io.swagger.parser.OpenAPIParser;
+import io.swagger.v3.core.util.Json;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.media.ArraySchema;
+import io.swagger.v3.oas.models.media.Discriminator;
 import io.swagger.v3.oas.models.media.IntegerSchema;
 import io.swagger.v3.oas.models.media.NumberSchema;
 import io.swagger.v3.oas.models.media.ObjectSchema;
@@ -303,9 +305,9 @@ class OpenAPIModelGeneratorV2Test {
         globalContext.putSchemaReference("DateOrDateTime", new ObjectSchema().addProperty("createdOn", choice));
 
         OpenAPIModelGeneratorV2 allBranches = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
-                new ProcessingArguments.ExamplesFlags(false, false, false, false), 2, false, 2, true);
+                new ProcessingArguments.ExamplesFlags(false, false, false, false), 2, false, 2);
         OpenAPIModelGeneratorV2 firstBranchOnly = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
-                new ProcessingArguments.ExamplesFlags(false, false, false, false), 2, false, 2, false);
+                new ProcessingArguments.ExamplesFlags(false, false, false, false), 2, false, 2).withMaxExamples(1);
 
         Assertions.assertThat(allBranches.generate("DateOrDateTime")).hasSize(2);
         Assertions.assertThat(allBranches.getRequestDataTypes().get("createdOn")).isSameAs(dateTime);
@@ -323,7 +325,7 @@ class OpenAPIModelGeneratorV2Test {
         globalContext.putSchemaReference("IpAddress", new ObjectSchema().addProperty("ipAddress", choice));
 
         OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
-                new ProcessingArguments.ExamplesFlags(false, false, false, false), 2, false, 2, true);
+                new ProcessingArguments.ExamplesFlags(false, false, false, false), 2, false, 2);
 
         List<String> addresses = generator.generate("IpAddress").stream()
                 .map(payload -> JsonParser.parseString(payload).getAsJsonObject().get("ipAddress").getAsString())
@@ -340,26 +342,13 @@ class OpenAPIModelGeneratorV2Test {
         globalContext.putSchemaReference("OverlappingPatterns", new ObjectSchema().addProperty("code", choice));
 
         OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
-                new ProcessingArguments.ExamplesFlags(false, false, false, false), 2, false, 4, true);
+                new ProcessingArguments.ExamplesFlags(false, false, false, false), 2, false, 4);
 
         List<String> codes = generator.generate("OverlappingPatterns").stream()
                 .map(payload -> JsonParser.parseString(payload).getAsJsonObject().get("code").getAsString())
                 .toList();
 
         Assertions.assertThat(codes).isNotEmpty().noneMatch(code -> code.matches("^a{2,}$"));
-    }
-
-    @Test
-    void shouldLimitInlineStringChoiceToSingleValueWhenResolveAnyOfAsMultipleSchemaIsFalse() {
-        Schema<?> choice = new StringSchema();
-        choice.setAnyOf(List.of(new Schema<>().pattern("^apple$"), new Schema<>().pattern("^banana$")));
-        globalContext.putSchemaReference("SingleChoice", new ObjectSchema().addProperty("fruit", choice));
-
-        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
-                new ProcessingArguments.ExamplesFlags(false, false, false, false), 2, false, 2, false);
-
-        Assertions.assertThat(generator.generate("SingleChoice")).map(JsonParser::parseString)
-                .containsExactly(JsonParser.parseString("{\"fruit\":\"apple\"}"));
     }
 
     @Test
@@ -1076,10 +1065,7 @@ class OpenAPIModelGeneratorV2Test {
             throw new IllegalStateException("fail");
         })).isEqualTo(OpenAPIModelGeneratorV2.DEFAULT_STRING_WHEN_GENERATION_FAILS);
 
-        // Cover 7-arg constructor, collectRequiredFields edge cases, recordRequestSchema with null, and fallbackStringItemValue
-        OpenAPIModelGeneratorV2 gen7 = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
-                new ProcessingArguments.ExamplesFlags(true, true, true, true), 2, true, 2, true);
-        Assertions.assertThat(gen7).isNotNull();
+        // Cover collectRequiredFields edge cases, recordRequestSchema with null, and fallbackStringItemValue
         ReflectionTestUtils.invokeMethod(generator, "recordRequestSchema", "p", (Schema<?>) null);
         Assertions.assertThat((Set<?>) ReflectionTestUtils.invokeMethod(
                 generator, "collectRequiredFields", (Schema<?>) null, "", new HashSet<>())).isEmpty();
@@ -2378,15 +2364,6 @@ class OpenAPIModelGeneratorV2Test {
         Assertions.assertThat(requestPayloads).isNotEmpty();
         Assertions.assertThat(JsonUtils.getVariableFromJson(requestPayloads.getFirst(), "$.mode")).isEqualTo("sample");
         Assertions.assertThat(JsonUtils.getVariableFromJson(requestPayloads.getFirst(), "$.entryCode")).isEqualTo("SECRET-1");
-
-        OpenAPIModelGeneratorV2 responseGenerator = new OpenAPIModelGeneratorV2(
-                globalContext, validDataFormat,
-                new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2, false);
-        List<String> responsePayloads = responseGenerator.generate("WriteOnlyBody");
-
-        Assertions.assertThat(responsePayloads).isNotEmpty();
-        Assertions.assertThat(JsonUtils.getVariableFromJson(responsePayloads.getFirst(), "$.mode")).isEqualTo("sample");
-        Assertions.assertThat(JsonUtils.getVariableFromJson(responsePayloads.getFirst(), "$.entryCode")).isEqualTo("NOT_SET");
     }
 
     @Test
@@ -2458,6 +2435,146 @@ class OpenAPIModelGeneratorV2Test {
 
         Assertions.assertThat(payloads).isNotEmpty();
         Assertions.assertThat(JsonUtils.getVariableFromJson(payloads.getFirst(), "$.options.x-count")).isEqualTo("NOT_SET");
+    }
+
+    @Test
+    void shouldNotChangeSharedSchemasWhenExpandingADiscriminatorMapping() throws Exception {
+        generateReseeded("GrandChild");
+        Map<String, Schema> schemasBefore = Map.copyOf(globalContext.getSchemaMap());
+        String definitionsBefore = definitions(schemasBefore);
+
+        generateReseeded("BaseHolder");
+
+        Assertions.assertThat(definitions(schemasBefore)).isEqualTo(definitionsBefore);
+        Assertions.assertThat(globalContext.getSchemaMap().keySet()).noneMatch(name -> name.contains("CatsChanged"));
+        Assertions.assertThat(JsonParser.parseString(generateReseeded("GrandChild").getFirst()).getAsJsonObject().keySet())
+                .containsExactlyInAnyOrder("id", "kind", "middleProp", "grandProp");
+    }
+
+    @Test
+    void shouldGenerateEveryMappedSubtypeWithInheritedPropertiesWhenTheBaseIsReferenced() throws Exception {
+        for (String holder : List.of("BaseHolder", "NullableBaseHolder", "BaseAliasHolder")) {
+            List<JsonObject> items = generateReseeded(holder).stream().map(OpenAPIModelGeneratorV2Test::item).toList();
+
+            Assertions.assertThat(items).extracting(item -> item.get("kind").getAsString())
+                    .containsOnly("middle", "grand", "other").contains("middle", "grand", "other");
+            Assertions.assertThat(items).filteredOn(item -> "middle".equals(item.get("kind").getAsString()))
+                    .isNotEmpty().allSatisfy(item -> Assertions.assertThat(item.keySet()).containsExactlyInAnyOrder("id", "kind", "middleProp"));
+            Assertions.assertThat(items).filteredOn(item -> "grand".equals(item.get("kind").getAsString()))
+                    .isNotEmpty().allSatisfy(item -> Assertions.assertThat(item.keySet()).containsExactlyInAnyOrder("id", "kind", "middleProp", "grandProp"));
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"PropertyHolder", "WrapperHolder", "GrandChildAliasHolder", "ArrayHolder", "MapHolder"})
+    void shouldGenerateTheReferencedSubtypeInsteadOfItsSiblings(String holder) throws Exception {
+        List<String> payloads = generateReseeded(holder);
+
+        Assertions.assertThat(payloads).hasSize(1);
+        JsonElement item = JsonParser.parseString(payloads.getFirst()).getAsJsonObject().get("item");
+        List<JsonElement> subtypes = switch (holder) {
+            case "ArrayHolder" -> item.getAsJsonArray().asList();
+            case "MapHolder" -> List.of(item.getAsJsonObject().get("key"));
+            default -> List.of(item);
+        };
+        Assertions.assertThat(subtypes).isNotEmpty().allSatisfy(subtype -> {
+            Assertions.assertThat(subtype.getAsJsonObject().keySet()).containsExactlyInAnyOrder("id", "kind", "middleProp", "grandProp");
+            Assertions.assertThat(subtype.getAsJsonObject().get("kind").getAsString()).isEqualTo("grand");
+        });
+    }
+
+    @Test
+    void shouldExpandASeparateComposedHierarchyInsideAMappedSubtype() throws IOException {
+        OpenAPIModelGeneratorV2 generator = generatorFor("test-discriminator-mapping-hierarchy.yaml");
+        Schema<?> subtype = globalContext.getSchemaFromReference("ImplicitSub");
+        subtype.getAllOf().getLast().addProperty("detail", new Schema<>().$ref("#/components/schemas/ComposedBase"));
+
+        List<JsonObject> details = generator.generate("ImplicitHolder").stream()
+                .map(payload -> item(payload).getAsJsonObject("detail")).toList();
+
+        Assertions.assertThat(details).extracting(detail -> detail.get("kind").getAsString()).containsExactlyInAnyOrder("one", "two");
+        Assertions.assertThat(details).filteredOn(detail -> detail.has("oneProp")).hasSize(1);
+        Assertions.assertThat(details).filteredOn(detail -> detail.has("twoProp")).hasSize(1);
+    }
+
+    @Test
+    void shouldExpandAMappingDeclaredInsideTheAllOfOfTheReferencedSchema() throws Exception {
+        List<JsonObject> items = generateReseeded("ComposedBaseHolder").stream().map(OpenAPIModelGeneratorV2Test::item).toList();
+
+        Assertions.assertThat(items).extracting(item -> item.get("kind").getAsString()).containsExactly("one", "two");
+        Assertions.assertThat(items.getFirst().keySet()).containsExactlyInAnyOrder("id", "kind", "oneProp");
+        Assertions.assertThat(items.getLast().keySet()).containsExactlyInAnyOrder("id", "kind", "twoProp");
+        List<String> subtype = generateReseeded("ComposedOneHolder");
+        Assertions.assertThat(subtype).hasSize(1);
+        Assertions.assertThat(item(subtype.getFirst()).keySet()).containsExactlyInAnyOrder("id", "kind", "oneProp");
+    }
+
+    @Test
+    void shouldExpandAComposedBaseOnlyToItselfAndItsDescendants() throws Exception {
+        List<JsonObject> items = generateReseeded("RepeatedMappingHolder").stream().map(OpenAPIModelGeneratorV2Test::item).toList();
+
+        Assertions.assertThat(items).extracting(item -> item.get("kind").getAsString()).containsExactlyInAnyOrder("repeated", "leaf");
+        Assertions.assertThat(items).filteredOn(item -> item.has("leafProp")).singleElement()
+                .satisfies(item -> Assertions.assertThat(item.keySet()).containsExactlyInAnyOrder("id", "kind", "middleProp", "leafProp"));
+    }
+
+    @Test
+    void shouldTreatUnmappedAliasesAsTheSchemaTheyReference() throws Exception {
+        Assertions.assertThat(generateReseeded("BaseAlias")).map(payload -> JsonParser.parseString(payload).getAsJsonObject().get("kind").getAsString())
+                .containsOnly("middle", "grand", "other").contains("middle", "grand", "other");
+        List<String> payloads = generateReseeded("PlainSubtypeHolder");
+        Assertions.assertThat(payloads).hasSize(1);
+        Assertions.assertThat(item(payloads.getFirst()).get("kind").getAsString()).isEqualTo("plain");
+    }
+
+    @Test
+    void shouldUseTheSchemaNameForSubtypesMissingFromTheMapping() throws Exception {
+        List<String> payloads = generateReseeded("UnmappedHolder");
+
+        Assertions.assertThat(payloads).hasSize(1);
+        Assertions.assertThat(item(payloads.getFirst()).keySet()).containsExactlyInAnyOrder("id", "kind", "unmappedProp");
+        Assertions.assertThat(item(payloads.getFirst()).get("kind").getAsString()).isEqualToIgnoringCase("unmapped");
+    }
+
+    @Test
+    void shouldExpandAMappingWhoseDiscriminatorPropertyIsNotDeclared() throws Exception {
+        JsonObject item = item(generateReseeded("ImplicitHolder").getFirst());
+
+        Assertions.assertThat(item.keySet()).containsExactlyInAnyOrder("id", "kind", "subProp");
+        Assertions.assertThat(item.get("kind").getAsString()).isEqualTo("sub");
+    }
+
+    @Test
+    void shouldGenerateTheBaseWhenNoMappedSchemaExists() throws Exception {
+        Assertions.assertThat(item(generateReseeded("DanglingHolder").getFirst()).keySet()).contains("id", "kind");
+        Assertions.assertThat(globalContext.getSchemaMap()).doesNotContainKey("DoesNotExist");
+    }
+
+    @Test
+    void shouldRecordTheMappingValuesAsTheDiscriminatorEnum() throws Exception {
+        OpenAPIModelGeneratorV2 generator = generatorFor("test-discriminator-mapping-hierarchy.yaml");
+
+        generator.generate("BaseHolder");
+
+        Assertions.assertThat((List<Object>) generator.getRequestDataTypes().get("item#kind").getEnum()).containsExactly("middle", "grand", "other");
+        Assertions.assertThat(((Schema<?>) globalContext.getSchemaFromReference("Base").getProperties().get("kind")).getEnum()).isNull();
+    }
+
+    private List<String> generateReseeded(String schemaName) throws IOException {
+        if (!globalContext.getSchemaMap().containsKey("GrandChild")) {
+            generatorFor("test-discriminator-mapping-hierarchy.yaml");
+        }
+        CatsRandom.initRandom(0);
+        return new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2).generate(schemaName);
+    }
+
+    private static String definitions(Map<String, Schema> schemas) {
+        return Json.pretty(schemas).replaceAll(",?\\s*\"%s\" : \"[^\"]*\"".formatted(CatsModelUtils.X_CATS_FIELD_NAME), "");
+    }
+
+    private static JsonObject item(String payload) {
+        return JsonParser.parseString(payload).getAsJsonObject().getAsJsonObject("item");
     }
 
     private OpenAPIModelGeneratorV2 generatorFor(String testResource) throws IOException {
@@ -2595,6 +2712,36 @@ class OpenAPIModelGeneratorV2Test {
         Assertions.assertThat(generator.getRequestDataTypes()).hasSizeLessThan(5_000);
         Assertions.assertThat(globalContext.getRecordedErrors()).anySatisfy(error ->
                 Assertions.assertThat(error.message()).contains("Generated sample for WideRoot was too large to serialize"));
+    }
+
+    @Test
+    void shouldExpandEachUnionVariantOnceWhenTheCompleteSampleIsTooLarge() {
+        globalContext.getRecordedErrors().clear();
+        registerWideNestedSchemas(1, 1);
+        globalContext.putSchemaReference("WideMid", objectWithNullableReferences("midLeaf", "WideLeaf"));
+        globalContext.putSchemaReference("WideRoot", objectWithNullableReferences("rootMid", "WideMid"));
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(false, false, false, false), 2, false, 2).withMaxExamples(1);
+
+        JsonObject root = JsonParser.parseString(generator.generate("WideRoot").getFirst()).getAsJsonObject();
+
+        Assertions.assertThat(root.keySet()).hasSize(60);
+        JsonObject firstMid = root.getAsJsonObject("rootMid0");
+        Assertions.assertThat(firstMid.getAsJsonObject("midLeaf0").keySet()).hasSize(31);
+        Assertions.assertThat(firstMid.getAsJsonObject("midLeaf1").keySet()).containsExactly("leafId");
+        Assertions.assertThat(root.getAsJsonObject("rootMid1").keySet()).isEmpty();
+        Assertions.assertThat(globalContext.getRecordedErrors()).noneSatisfy(error ->
+                Assertions.assertThat(error.message()).contains("exceeded the serialization limit"));
+    }
+
+    private static Schema<?> objectWithNullableReferences(String propertyPrefix, String schemaName) {
+        Schema<?> object = new ObjectSchema();
+        IntStream.range(0, 60).forEach(index -> {
+            Schema<?> nullableReference = new Schema<>();
+            nullableReference.setAnyOf(List.of(new Schema<>().$ref("#/components/schemas/" + schemaName), new ObjectSchema().nullable(true)));
+            object.addProperty(propertyPrefix + index, nullableReference);
+        });
+        return object;
     }
 
     @Test

@@ -147,7 +147,7 @@ public class ProcessingArguments {
     private boolean useDefaults = true;
 
     @CommandLine.Option(names = {"--resolveXxxOfCombinationForResponses"},
-            description = "If set to @|bold true|@, it will resolve oneOf/anyOf combinations also for responses. Default: @|bold,underline ${DEFAULT-VALUE}|@")
+            description = "Deprecated. It has no effect, because responses are validated against all their oneOf/anyOf schemas")
     private boolean resolveXxxOfCombinationForResponses;
 
     @CommandLine.Option(names = {"--reuseSuccessfulResources"}, negatable = true, defaultValue = "true", fallbackValue = "true",

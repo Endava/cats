@@ -41,6 +41,10 @@ public class FuzzingData {
      * Represents an empty string.
      */
     public static final String EMPTY = "";
+    /**
+     * Marks a response body that the contract documents without an example, so there is nothing to compare a response with.
+     */
+    public static final String UNDESCRIBED_BODY = "";
     private final PrettyLogger logger = PrettyLoggerFactory.getLogger(FuzzingData.class);
     private final HttpMethod method;
     private final String contractPath;
@@ -53,6 +57,7 @@ public class FuzzingData {
     private final Schema<?> requestBodySchema;
     private final PathItem pathItem;
     private final Map<String, Schema> schemaMap;
+    /** Documented response examples by response code; see {@link #UNDESCRIBED_BODY}. An empty list means no documented body. */
     private final Map<String, List<String>> responses;
     @Builder.Default
     private final Map<String, Map<String, Schema<?>>> responseSchemaDefinitions = Collections.emptyMap();
@@ -187,31 +192,62 @@ public class FuzzingData {
     }
 
     private Set<CatsField> getFields(Schema<?> schema, String prefix) {
-        return getFields(schema, prefix, Collections.newSetFromMap(new IdentityHashMap<>()), Set.of());
+        return getFields(schema, new FieldScope(prefix, Collections.newSetFromMap(new IdentityHashMap<>()),
+                Collections.newSetFromMap(new IdentityHashMap<>()), false), Set.of());
     }
 
-    private Set<CatsField> getFields(Schema<?> schema, String prefix, Set<Schema<?>> visitedAtPrefix, Set<String> inheritedRequired) {
+    /**
+     * Tracks the schemas already walked for the object found at a {@code #}-separated prefix.
+     *
+     * @param prefix           the prefix of the object
+     * @param visited          schemas whose properties were already collected
+     * @param expandedMappings schemas whose discriminator mapping was already expanded
+     * @param inherited        whether the current schema is reached through the {@code allOf} of a declared schema, in which
+     *                         case its mapped schemas are siblings of the object rather than possible types of it
+     */
+    private record FieldScope(String prefix, Set<Schema<?>> visited, Set<Schema<?>> expandedMappings, boolean inherited) {
+        private FieldScope withInherited(boolean newInherited) {
+            return new FieldScope(prefix, visited, expandedMappings, newInherited);
+        }
+    }
+
+    private Set<CatsField> getFields(Schema<?> schema, FieldScope scope, Set<String> inheritedRequired) {
+        String prefix = scope.prefix();
         logger.trace("Getting fields for prefix: {}", prefix);
         if (schema == null || JsonUtils.isCyclicReference(prefix, selfReferenceDepth)) {
             return Collections.emptySet();
         }
+        String schemaName = declaredSchemaName(schema);
         if (schema.get$ref() != null) {
-            schema = schemaMap.get(CatsModelUtils.getSimpleRef(schema.get$ref()));
+            schema = resolveReference(schema.get$ref());
         }
-        if (schema == null || !visitedAtPrefix.add(schema)) {
+        if (schema == null) {
             return Collections.emptySet();
         }
 
         Set<CatsField> catsFields = new HashSet<>();
-        Set<String> effectiveRequired = collectEffectiveRequired(schema, inheritedRequired);
-
-        addPropertyFields(schema, prefix, effectiveRequired, catsFields);
-        addComposedSchemaFields(schema, prefix, visitedAtPrefix, effectiveRequired, catsFields);
-        addDiscriminatorMappedFields(schema, prefix, visitedAtPrefix, catsFields);
+        if (scope.visited().add(schema)) {
+            Set<String> effectiveRequired = collectEffectiveRequired(schema, inheritedRequired);
+            addPropertyFields(schema, prefix, effectiveRequired, catsFields);
+            addComposedSchemaFields(schema, scope.withInherited(scope.inherited() || schemaName != null), effectiveRequired, catsFields);
+        }
+        addDiscriminatorMappedFields(schema, schemaName, scope, catsFields);
 
         return catsFields.stream()
                 .filter(catsField -> this.getRequestPropertyTypes().get(catsField.getName()) != null)
                 .collect(Collectors.toSet());
+    }
+
+    private String declaredSchemaName(Schema<?> schema) {
+        String reference = schema.get$ref() == null && schema.equals(reqSchema) ? reqSchemaName : schema.get$ref();
+        String name = CatsModelUtils.getSimpleRef(reference);
+        boolean declared = name != null && CatsModelUtils.isNotGeneratedPattern(name)
+                && !CatsModelUtils.isUnmappedAlias(schema.get$ref() == null ? schema : resolveReference(name), name, this::resolveReference);
+        return declared ? name : null;
+    }
+
+    private Schema resolveReference(String reference) {
+        return schemaMap == null ? null : schemaMap.get(CatsModelUtils.getSimpleRef(reference));
     }
 
     private void addPropertyFields(Schema<?> schema, String prefix, Set<String> effectiveRequired, Set<CatsField> catsFields) {
@@ -255,30 +291,27 @@ public class FuzzingData {
                 .mapToObj(index -> fieldName.substring(0, index));
     }
 
-    private void addComposedSchemaFields(Schema<?> schema, String prefix, Set<Schema<?>> visitedAtPrefix,
-                                         Set<String> effectiveRequired, Set<CatsField> catsFields) {
+    private void addComposedSchemaFields(Schema<?> schema, FieldScope scope, Set<String> effectiveRequired, Set<CatsField> catsFields) {
+        FieldScope variantScope = scope.withInherited(false);
         if (schema.getAllOf() != null) {
-            schema.getAllOf().forEach(item -> catsFields.addAll(this.getFields(item, prefix, visitedAtPrefix, effectiveRequired)));
+            schema.getAllOf().forEach(item -> catsFields.addAll(this.getFields(item, scope, effectiveRequired)));
         }
         if (schema.getOneOf() != null) {
-            schema.getOneOf().forEach(item -> catsFields.addAll(this.getFields(item, prefix, visitedAtPrefix, Set.of())));
+            schema.getOneOf().forEach(item -> catsFields.addAll(this.getFields(item, variantScope, Set.of())));
         }
         if (schema.getAnyOf() != null) {
-            schema.getAnyOf().forEach(item -> catsFields.addAll(this.getFields(item, prefix, visitedAtPrefix, Set.of())));
+            schema.getAnyOf().forEach(item -> catsFields.addAll(this.getFields(item, variantScope, Set.of())));
         }
     }
 
-    private void addDiscriminatorMappedFields(Schema<?> schema, String prefix, Set<Schema<?>> visitedAtPrefix,
-                                              Set<CatsField> catsFields) {
-        if (schema.getDiscriminator() == null || schema.getDiscriminator().getMapping() == null) {
+    private void addDiscriminatorMappedFields(Schema<?> schema, String schemaName, FieldScope scope, Set<CatsField> catsFields) {
+        if (scope.inherited() || !scope.expandedMappings().add(schema)) {
             return;
         }
-        for (String mappedRef : schema.getDiscriminator().getMapping().values()) {
-            Schema<?> mappedSchema = schemaMap.get(CatsModelUtils.getSimpleRef(mappedRef));
-            if (mappedSchema != null) {
-                catsFields.addAll(this.getFields(mappedSchema, prefix, visitedAtPrefix, Set.of()));
-            }
-        }
+        CatsModelUtils.findMappedDiscriminator(schema, schemaName, this::resolveReference)
+                .stream().flatMap(discriminator -> discriminator.getMapping().values().stream())
+                .map(mappedRef -> new Schema<>().$ref(mappedRef))
+                .forEach(mapped -> catsFields.addAll(this.getFields(mapped, scope, Set.of())));
     }
 
     @SuppressWarnings("unchecked")

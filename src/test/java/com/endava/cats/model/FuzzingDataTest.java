@@ -408,6 +408,39 @@ class FuzzingDataTest {
         Assertions.assertThat(data.shouldSkipFuzzerForPath("BypassAuthenticationFuzzer")).isTrue();
     }
 
+    @ParameterizedTest
+    @CsvSource({"Dog,false", "Base,true", "inline_body,true", "BaseAlias,true", "DogAlias,false"})
+    void shouldReadFieldFlagsOfMappedSiblingsOnlyWhenTheBaseIsPolymorphic(String root, boolean siblingsIncluded) {
+        Schema<?> base = new ObjectSchema().addProperty("kind", new StringSchema());
+        base.setDiscriminator(new Discriminator().propertyName("kind")
+                .mapping("base", "#/components/schemas/Base")
+                .mapping("cat", "#/components/schemas/Cat").mapping("dog", "#/components/schemas/Dog"));
+        Schema<?> cat = subtypeOfBase(new StringSchema().readOnly(true));
+        Schema<?> dog = subtypeOfBase(new StringSchema());
+        Schema<?> inline = subtypeOfBase(new StringSchema());
+        Map<String, Schema> schemas = Map.of("Base", base, "Cat", cat, "Dog", dog, "inline_body", inline,
+                "BaseAlias", aliasOf("Base"), "DogAlias", aliasOf("Dog"));
+        FuzzingData data = FuzzingData.builder().schemaMap(schemas).reqSchema(schemas.get(root)).reqSchemaName(root)
+                .requestPropertyTypes(Map.of("kind", new StringSchema(), "status", new StringSchema()))
+                .selfReferenceDepth(2).payload("{\"kind\":\"dog\",\"status\":\"ok\"}").build();
+
+        Assertions.assertThat(data.getAllFieldsAsCatsFields().stream().filter(field -> "status".equals(field.getName())))
+                .isNotEmpty().extracting(CatsField::isReadOnly).satisfies(readOnly ->
+                        Assertions.assertThat(readOnly.contains(true)).isEqualTo(siblingsIncluded));
+    }
+
+    private static Schema<?> aliasOf(String schemaName) {
+        Schema<?> alias = new Schema<>();
+        alias.setAllOf(List.of(new Schema<>().$ref("#/components/schemas/" + schemaName)));
+        return alias;
+    }
+
+    private static Schema<?> subtypeOfBase(Schema<?> status) {
+        Schema<?> subtype = new Schema<>();
+        subtype.setAllOf(List.of(new Schema<>().$ref("#/components/schemas/Base"), new ObjectSchema().addProperty("status", status)));
+        return subtype;
+    }
+
     @Test
     void shouldCollectFieldsFromCyclicDiscriminatorAndAllOfWithProperties() {
         Schema<?> baseSchema = new Schema<>().addProperty("session", new Schema<>().type("string"));

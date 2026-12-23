@@ -34,6 +34,7 @@ import io.swagger.v3.oas.models.PathItem;
 import io.swagger.v3.oas.models.examples.Example;
 import io.swagger.v3.oas.models.headers.Header;
 import io.swagger.v3.oas.models.media.Content;
+import io.swagger.v3.oas.models.media.Discriminator;
 import io.swagger.v3.oas.models.media.MediaType;
 import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.parameters.Parameter;
@@ -99,7 +100,7 @@ class FuzzingDataFactoryTest {
 
         Assertions.assertThat(dataList).hasSize(1);
         Assertions.assertThat(dataList.getFirst().getPayload()).contains("QueryRestarted", "MissingItems");
-        Assertions.assertThat(dataList.getFirst().getResponses().get("200")).isNotEmpty();
+        Assertions.assertThat(dataList.getFirst().getResponses()).containsEntry("200", List.of(FuzzingData.UNDESCRIBED_BODY));
     }
 
     @Test
@@ -136,15 +137,10 @@ class FuzzingDataFactoryTest {
 
     @Test
     void shouldGenerateMultiplePayloadsWhenRootOneOfAndDiscriminatorAndAllOfAndMappings() throws Exception {
-        Mockito.when(processingArguments.isResolveXxxOfCombinationForResponses()).thenReturn(true);
         List<FuzzingData> data = setupFuzzingData("/variant", "src/test/resources/issue_69.yml");
         Assertions.assertThat(data).hasSize(3);
 
         FuzzingData firstData = data.get(2);
-        List<String> responses = firstData.getResponses().get("200");
-        Assertions.assertThat(responses).hasSize(2);
-        Assertions.assertThat(responses.getFirst()).doesNotContain("Variant").contains("option1");
-        Assertions.assertThat(responses.get(1)).doesNotContain("Variant").contains("option2");
         assertPropertiesExistInRequestPropertyTypes(firstData);
     }
 
@@ -268,6 +264,36 @@ class FuzzingDataFactoryTest {
         String firstResponse = firstData.getResponses().get("200").getFirst();
         Assertions.assertThat(firstResponse).contains("oneExampleField", "secondExampleField", "exampleValue", "anotherValue");
         assertPropertiesExistInRequestPropertyTypes(firstData);
+    }
+
+    @Test
+    void shouldKeepDocumentedResponseBodiesWithoutGeneratingSamples() {
+        Mockito.when(processingArguments.isUseResponseBodyExamples()).thenReturn(true);
+        Mockito.when(processingArguments.getDefaultContentType()).thenReturn("application/json");
+        Schema<?> withDiscriminator = new Schema<>().type("object").addProperty("kind", new Schema<>().type("string"));
+        withDiscriminator.setDiscriminator(new Discriminator().propertyName("kind"));
+        ApiResponses responses = new ApiResponses()
+                .addApiResponse("200", jsonResponse(new MediaType().schema(withDiscriminator)))
+                .addApiResponse("201", jsonResponse(new MediaType().example(Map.of("id", 1))))
+                .addApiResponse("202", new ApiResponse().$ref("#/components/responses/Missing"))
+                .addApiResponse("204", new ApiResponse());
+        PathItem pathItem = new PathItem().get(new Operation().operationId("getThing").responses(responses));
+        OpenAPI openAPI = new OpenAPI().path("/things", pathItem);
+        catsGlobalContext.getSchemaMap().clear();
+        catsGlobalContext.clearDiscriminators();
+        catsGlobalContext.setOpenAPI(openAPI);
+
+        List<FuzzingData> data = fuzzingDataFactory.fromPathItem("/things", pathItem, openAPI);
+
+        Assertions.assertThat(data.getFirst().getResponses()).containsExactlyInAnyOrderEntriesOf(Map.of(
+                "200", List.of(FuzzingData.UNDESCRIBED_BODY), "201", List.of("{\"id\":1}"),
+                "202", List.of(FuzzingData.UNDESCRIBED_BODY), "204", List.of()));
+        Assertions.assertThat(catsGlobalContext.getDiscriminators()).isEmpty();
+        Assertions.assertThat(catsGlobalContext.getSchemaMap()).doesNotContainKey("getThing200");
+    }
+
+    private static ApiResponse jsonResponse(MediaType mediaType) {
+        return new ApiResponse().content(new Content().addMediaType("application/json", mediaType));
     }
 
     @Test
@@ -881,8 +907,7 @@ class FuzzingDataFactoryTest {
         Assertions.assertThat(dataList).hasSize(1);
         FuzzingData firstData = dataList.getFirst();
         Assertions.assertThat(firstData.getResponses()).hasSize(5);
-        String response200 = firstData.getResponses().get("200").getFirst();
-        Assertions.assertThat(response200).contains("region_slug", "resource_id", "resource_type");
+        Assertions.assertThat(firstData.getResponses()).containsEntry("200", List.of(FuzzingData.UNDESCRIBED_BODY));
         Assertions.assertThat(firstData.getMethod()).isEqualByComparingTo(HttpMethod.GET);
         assertPropertiesExistInRequestPropertyTypes(firstData);
 
@@ -922,11 +947,8 @@ class FuzzingDataFactoryTest {
         Assertions.assertThat(dataList).hasSize(3);
         FuzzingData firstData = dataList.getFirst();
         Assertions.assertThat(firstData.getResponses()).hasSize(2);
-        String response201 = firstData.getResponses().get("201").getFirst();
-        Assertions.assertThat(response201).contains("facebook", "twitter", "business_segment");
+        Assertions.assertThat(firstData.getResponses()).containsEntry("201", List.of(FuzzingData.UNDESCRIBED_BODY)).containsEntry("204", List.of(FuzzingData.UNDESCRIBED_BODY));
         Assertions.assertThat(firstData.getMethod()).isEqualByComparingTo(HttpMethod.POST);
-        String response204 = firstData.getResponses().get("204").getFirst();
-        Assertions.assertThat(response204).isEqualTo("{}");
     }
 
     @Test
@@ -1064,10 +1086,6 @@ class FuzzingDataFactoryTest {
         String payload = dataList.getFirst().getPayload();
 
         Assertions.assertThat(payload).contains("oauth_token");
-        String firstResponse = dataList.getFirst().getResponses().get("200").getFirst();
-        Object additionalProps = JsonUtils.getVariableFromJson(firstResponse, "$#methods#key#parameters#key");
-
-        Assertions.assertThat(additionalProps).doesNotHaveToString("NOT_SET");
         assertPropertiesExistInRequestPropertyTypes(dataList.getFirst());
     }
 
@@ -1151,17 +1169,12 @@ class FuzzingDataFactoryTest {
 
     @Test
     void testAnyOfPrimitiveTypes() throws Exception {
-        Mockito.when(processingArguments.isResolveXxxOfCombinationForResponses()).thenReturn(true);
         List<FuzzingData> dataList = setupFuzzingData("/mfm/v1/services/", "src/test/resources/issue86.json");
 
         Assertions.assertThat(dataList).hasSize(5);
         FuzzingData firstData = dataList.getFirst();
         assertPropertiesExistInRequestPropertyTypes(firstData);
         Assertions.assertThat(firstData.getPayload()).contains("name", "net_price", "billing_interval_id", "price");
-        List<String> responses = dataList.getFirst().getResponses().get("422");
-        Assertions.assertThat(responses).hasSize(2);
-        String responsePayload = responses.getFirst();
-        Assertions.assertThat(responsePayload).contains("loc");
     }
 
     @Test
@@ -1172,17 +1185,14 @@ class FuzzingDataFactoryTest {
     }
 
     @Test
-    void shouldGenerateValidResponseForOneOfNestedCombinations() throws Exception {
-        Mockito.when(processingArguments.isResolveXxxOfCombinationForResponses()).thenReturn(true);
+    void shouldNotGenerateResponseSamplesForOneOfNestedCombinations() throws Exception {
         List<FuzzingData> dataList = setupFuzzingData("/api/groops/{groopId}/StartGroopitPaging", "src/test/resources/nswag_gen_oneof.json");
         Assertions.assertThat(dataList).hasSize(1);
         FuzzingData firstData = dataList.getFirst();
         assertPropertiesExistInRequestPropertyTypes(firstData);
 
-        Assertions.assertThat(firstData.getResponses().get("200")).hasSize(9);
-
-        int pictureDataCount = firstData.getResponses().get("200").stream().filter(response -> response.contains("PictureData")).toList().size();
-        Assertions.assertThat(pictureDataCount).isEqualTo(1);
+        Assertions.assertThat(firstData.getResponses()).containsEntry("200", List.of(FuzzingData.UNDESCRIBED_BODY));
+        Assertions.assertThat(firstData.getResponseSchemaDefinitions().get("200")).isNotEmpty();
     }
 
     @Test
@@ -1190,11 +1200,7 @@ class FuzzingDataFactoryTest {
         List<FuzzingData> dataList = setupFuzzingData("/pets", "src/test/resources/issue94.json");
         Assertions.assertThat(dataList).hasSize(2);
         FuzzingData firstData = dataList.getFirst();
-        Map<String, List<String>> responses = firstData.getResponses();
-        Assertions.assertThat(responses).hasSize(2);
-        String defaultResponses = responses.get("default").getFirst();
-        boolean isArray = JsonUtils.isArray(defaultResponses, "$.code");
-        Assertions.assertThat(isArray).isTrue();
+        Assertions.assertThat(firstData.getResponses()).hasSize(2).containsEntry("default", List.of(FuzzingData.UNDESCRIBED_BODY));
         assertPropertiesExistInRequestPropertyTypes(firstData);
     }
 
@@ -1271,10 +1277,7 @@ class FuzzingDataFactoryTest {
         Assertions.assertThat(dataList).hasSize(1);
         assertPropertiesExistInRequestPropertyTypes(dataList.getFirst());
         FuzzingData data = dataList.getFirst();
-        List<String> responses = data.getResponses().get("200");
-        Assertions.assertThat(responses).hasSize(1);
-        String firstResponse = responses.getFirst();
-        Assertions.assertThat(firstResponse).contains("axes", "chartData", "columnCollection", "axis", "axisDataTypeId");
+        Assertions.assertThat(data.getResponses()).containsEntry("200", List.of(FuzzingData.UNDESCRIBED_BODY));
     }
 
     @Test

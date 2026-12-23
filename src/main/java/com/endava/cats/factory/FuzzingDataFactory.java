@@ -73,7 +73,6 @@ import static com.endava.cats.openapi.OpenAPIModelGeneratorV2.SYNTH_SCHEMA_NAME;
  */
 @ApplicationScoped
 public class FuzzingDataFactory {
-    private static final int RESPONSES_ARRAY_SIZE = 1;
     private static final int REQUEST_ARRAY_SIZE = 2;
     private static final Pattern ISO_DATE_PREFIX = Pattern.compile("\\d{4}-\\d{2}-\\d{2}");
 
@@ -428,7 +427,7 @@ public class FuzzingDataFactory {
                 this.extractQueryParameterSerializations(mergeParameters(item, operation));
         logger.debug("Query params for path {}, method {}: {}", path, method, queryParams);
 
-        Map<String, List<String>> responses = this.getResponsePayloads(operation);
+        Map<String, List<String>> responses = this.getDocumentedResponseBodies(operation);
         Map<String, Map<String, Schema<?>>> responseSchemaDefinitions = this.getResponseSchemaDefinitions(operation);
         Map<String, List<String>> responsesContentTypes = this.getResponseContentTypes(operation);
         List<String> requestContentTypes = this.getRequestContentTypes(operation, openAPI);
@@ -671,7 +670,7 @@ public class FuzzingDataFactory {
 
         GenerationResult generationResult = this.getRequestPayloadsSamples(null, syntheticSchema.getKey());
         Map<String, List<String>> responsesContentTypes = this.getResponseContentTypes(operation);
-        Map<String, List<String>> responses = this.getResponsePayloads(operation);
+        Map<String, List<String>> responses = this.getDocumentedResponseBodies(operation);
         Map<String, Map<String, Schema<?>>> responseSchemaDefinitions = this.getResponseSchemaDefinitions(operation);
         List<String> requestContentTypes = this.getRequestContentTypes(operation, openAPI);
         Map<String, Set<String>> responseHeaders = this.getResponseHeaders(operation);
@@ -1384,106 +1383,61 @@ public class FuzzingDataFactory {
     }
 
     /**
-     * We need to get JSON structural samples for each response code documented into the contract. This includes ONE_OF or ANY_OF combinations.
+     * Collects the response examples documented for each response code. Responses are validated against their schemas, so the
+     * examples are compared with the received responses only when the contract declares no schema for them.
      *
      * @param operation the current OpenAPI operation
-     * @return a list if response payloads associated to each response code
+     * @return the documented examples by response code, {@link FuzzingData#UNDESCRIBED_BODY} when a body is documented without
+     * an example, or an empty list when no body is documented
      */
-    private Map<String, List<String>> getResponsePayloads(Operation operation) {
+    private Map<String, List<String>> getDocumentedResponseBodies(Operation operation) {
         Map<String, List<String>> responses = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat, processingArguments.examplesFlags(),
-                processingArguments.getSelfReferenceDepth(), processingArguments.isUseDefaults(), RESPONSES_ARRAY_SIZE, processingArguments.isResolveXxxOfCombinationForResponses(), processingArguments.getDiscriminatorCasing());
-
-        for (String responseCode : operation.getResponses().keySet()) {
-            List<String> openapiExamples = this.getExamplesFromApiResponseForResponseCode(operation, responseCode);
-            if (!openapiExamples.isEmpty() && processingArguments.isUseResponseBodyExamples()) {
-                responses.put(responseCode, openapiExamples);
-                continue;
-            }
-            String responseSchemaRef = this.extractResponseSchemaRef(operation, responseCode);
-            if (responseSchemaRef != null) {
-                List<String> samples = this.generateSample(responseSchemaRef, generator);
-                responses.put(responseCode, samples);
-            } else {
-                responses.put(responseCode, Collections.emptyList());
-            }
-        }
+        operation.getResponses().forEach((responseCode, response) -> responses.put(responseCode, documentedBodies(resolveResponse(response))));
         return responses;
     }
 
-    private List<String> getExamplesFromApiResponseForResponseCode(Operation operation, String responseCode) {
-        ApiResponse apiResponse = operation.getResponses().get(responseCode);
-        if (apiResponse.get$ref() != null) {
-            Object potentialApiResponse = globalContext.getApiResponseFromReference(apiResponse.get$ref());
-            if (potentialApiResponse instanceof ApiResponse apiResponseCasted) {
-                apiResponse = apiResponseCasted;
-            }
-        }
-        if (apiResponse.getContent() != null) {
-            MediaType matchedMediaType = apiResponse.getContent().get(processingArguments.getDefaultContentType());
-            if (matchedMediaType == null) {
-                for (String configuredCt : processingArguments.getContentType()) {
-                    matchedMediaType = OpenApiUtils.getMediaTypeFromContent(apiResponse.getContent(), configuredCt);
-                    if (matchedMediaType != null) {
-                        break;
-                    }
-                }
-            }
-            Set<Object> examples = extractExamples(matchedMediaType);
-            return examples.stream()
-                    .map(JsonUtils::serialize)
-                    .toList();
-        }
-        return Collections.emptyList();
+    private ApiResponse resolveResponse(ApiResponse response) {
+        return response.get$ref() != null && globalContext.getApiResponseFromReference(response.get$ref()) instanceof ApiResponse resolved
+                ? resolved : response;
     }
 
-    private String extractResponseSchemaRef(Operation operation, String responseCode) {
-        for (String contentType : processingArguments.getContentType()) {
-            ApiResponse apiResponse = operation.getResponses().get(responseCode);
-            if (StringUtils.isNotEmpty(apiResponse.get$ref())) {
-                logger.trace("Getting apiResponse from ref {}", apiResponse.get$ref());
-                Object possibleApiResponseResolved = globalContext.getApiResponseFromReference(apiResponse.get$ref());
-                if (possibleApiResponseResolved instanceof ApiResponse apiResponseCasted) {
-                    apiResponse = apiResponseCasted;
-                } else {
-                    return apiResponse.get$ref();
-                }
-            }
-            if (OpenApiUtils.hasContentType(apiResponse.getContent(), processingArguments.getContentType())) {
-                MediaType mediaType = OpenApiUtils.getMediaTypeFromContent(apiResponse.getContent(), contentType);
-                if (mediaType == null) {
-                    continue;
-                }
-
-                Schema<?> respSchema = Optional.ofNullable(mediaType.getSchema()).orElse(new Schema<>());
-
-                return extractSchemaRef(respSchema, operation, responseCode);
-            }
+    private List<String> documentedBodies(ApiResponse response) {
+        if (response.get$ref() != null) {
+            recordUndeclaredSchema(response.get$ref());
+            return List.of(FuzzingData.UNDESCRIBED_BODY);
         }
-        return null;
+        if (!OpenApiUtils.hasContentType(response.getContent(), processingArguments.getContentType())) {
+            return List.of();
+        }
+        recordUndeclaredSchemas(response.getContent());
+        List<String> examples = processingArguments.isUseResponseBodyExamples() ? responseExamples(response.getContent()) : List.of();
+        return examples.isEmpty() ? List.of(FuzzingData.UNDESCRIBED_BODY) : examples;
     }
 
-    private String extractSchemaRef(Schema<?> respSchema, Operation operation, String responseCode) {
-        String refKey = Optional.ofNullable(operation.getOperationId()).orElse(CatsRandom.alphabetic(5)) + responseCode;
-        String finalRef = refKey;
-
-        if (CatsModelUtils.isArraySchema(respSchema)) {
-            Schema<?> items = respSchema.getItems();
-            if (items == null || items.get$ref() == null) {
-                globalContext.putSchemaReference(refKey, respSchema);
-            } else {
-                finalRef = items.get$ref();
-            }
-        } else {
-            if (respSchema.get$ref() == null) {
-                globalContext.putSchemaReference(refKey, respSchema);
-            } else {
-                finalRef = respSchema.get$ref();
-            }
-        }
-        return finalRef;
+    private void recordUndeclaredSchemas(Content content) {
+        content.values().stream()
+                .filter(Objects::nonNull)
+                .map(MediaType::getSchema)
+                .filter(Objects::nonNull)
+                .map(schema -> schema.getItems() != null ? schema.getItems() : schema)
+                .map(Schema::get$ref)
+                .filter(reference -> reference != null && globalContext.getSchemaFromReference(reference) == null)
+                .forEach(this::recordUndeclaredSchema);
     }
 
+    private void recordUndeclaredSchema(String reference) {
+        globalContext.recordError("Schema is not declared: " + reference);
+    }
+
+    private List<String> responseExamples(Content content) {
+        MediaType mediaType = Optional.ofNullable(content.get(processingArguments.getDefaultContentType()))
+                .orElseGet(() -> processingArguments.getContentType().stream()
+                        .map(contentType -> OpenApiUtils.getMediaTypeFromContent(content, contentType))
+                        .filter(Objects::nonNull)
+                        .findFirst()
+                        .orElse(null));
+        return extractExamples(mediaType).stream().map(JsonUtils::serialize).filter(Objects::nonNull).toList();
+    }
 
     private Set<CatsHeader> extractHeaders(PathItem pathItem, Operation operation) {
         Set<CatsHeader> headers = new HashSet<>();

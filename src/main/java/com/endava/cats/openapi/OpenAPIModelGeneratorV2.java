@@ -68,7 +68,6 @@ public class OpenAPIModelGeneratorV2 {
     public static final int LIMIT_OF_EXAMPLES = 500;
     private static final int MAX_PATTERN_PROPERTIES_ENTRIES = 20;
     public static final int REQUEST_TOTAL_DEPTH = 200;
-    public static final int RESPONSE_TOTAL_DEPTH = 50;
     private static final int MAX_DISTINCT_ARRAY_ITEM_ATTEMPTS = 20;
     static final int MAX_COMPLETE_GENERATION_NODES = 200_000;
     private static final String COMPACT_SAMPLE_NOTICE = "Generated sample for %s was too large to serialize. CATS regenerated it "
@@ -99,9 +98,37 @@ public class OpenAPIModelGeneratorV2 {
     private final Deque<Discriminator> activeDiscriminators = new ArrayDeque<>();
     private final Deque<ActiveUnionContext> activeUnionContexts = new ArrayDeque<>();
     private final Set<Schema<?>> activeComposedSchemas = Collections.newSetFromMap(new IdentityHashMap<>());
+    private final Set<Schema<?>> activeMappingUnions = Collections.newSetFromMap(new IdentityHashMap<>());
+    private String currentSchemaName;
     private DiscriminatorValueInference discriminatorValueInference;
 
     private record ActiveUnionContext(Schema<?> ownerSchema, List<String> siblingNames) {
+    }
+
+    /**
+     * How a schema is used by the object being generated.
+     *
+     * @param subtype the declared schema inheriting this one through {@code allOf}, or {@code null} when it is not inherited
+     * @param variant whether the schema was already selected from a {@code oneOf} or {@code anyOf}
+     */
+    private record SchemaUsage(String subtype, boolean variant) {
+        private static final SchemaUsage DIRECT = new SchemaUsage(null, false);
+        private static final SchemaUsage VARIANT = new SchemaUsage(null, true);
+
+        private static SchemaUsage inheritedBy(String subtype) {
+            return subtype == null ? DIRECT : new SchemaUsage(subtype, false);
+        }
+
+        /**
+         * Inherited schemas contribute only their own properties, and a selected subtype is not replaced by its own subtypes.
+         */
+        private boolean allowsSubtypesOf(Schema<?> schema) {
+            return subtype == null && !(variant && CatsModelUtils.isComposedSchema(schema));
+        }
+
+        private String cacheKey() {
+            return equals(DIRECT) ? "" : "_%s_%s".formatted(subtype, variant);
+        }
     }
 
     private record GenerationCheckpoint(int propertiesDepth, Map<String, Schema> requestDataTypes, Map<String, Integer> callStackCounter) {
@@ -111,9 +138,7 @@ public class OpenAPIModelGeneratorV2 {
     private final Map<String, Schema> requestDataTypes = new HashMap<>();
 
     private String currentProperty = "";
-    private final boolean resolveAnyOfAsMultipleSchema;
     private int currentPropertiesDepth;
-    private final int totalDepth;
     private final String discriminatorCasing;
     private String currentRequiredProperty = "";
     private boolean bypassExamplesCache;
@@ -125,15 +150,13 @@ public class OpenAPIModelGeneratorV2 {
     private Set<String> compactAllOfRequirements = Set.of();
     private boolean compactMode;
     private boolean requiredPropertiesOnly;
-    private final Set<String> expandedSchemaRefs = new HashSet<>();
+    private final Set<String> expandedSchemas = new HashSet<>();
     private int maxExamples;
     private final ExampleValueValidator exampleValidator;
-    private final ExampleValueValidator.Direction exampleValidationDirection;
     private final AdditionalPropertiesPruner additionalPropertiesPruner;
 
     /**
      * Constructs an OpenAPIModelGeneratorV2 with the specified configuration.
-     * The default value for {@code resolveAnyOfAsMultipleSchema=true}. The default value for {@code totalDepth=200}.
      *
      * @param catsGlobalContext   The global context for CATS.
      * @param validDataFormat     The format to use for generating valid data.
@@ -148,7 +171,6 @@ public class OpenAPIModelGeneratorV2 {
 
     /**
      * Constructs an OpenAPIModelGeneratorV2 with the specified configuration.
-     * The default value for {@code resolveAnyOfAsMultipleSchema=true}. The default value for {@code totalDepth=200}.
      *
      * @param catsGlobalContext   The global context for CATS.
      * @param validDataFormat     The format to use for generating valid data.
@@ -170,61 +192,13 @@ public class OpenAPIModelGeneratorV2 {
         this.discriminatorCasing = discriminatorCasing;
         this.maxExamples = LIMIT_OF_EXAMPLES;
 
-        this.resolveAnyOfAsMultipleSchema = true;
-        this.totalDepth = REQUEST_TOTAL_DEPTH;
         this.exampleValidator = ExampleValueValidator.strict(catsGlobalContext.getSchemaMap(), catsGlobalContext::getSchemaFromReference);
-        this.exampleValidationDirection = ExampleValueValidator.Direction.REQUEST;
-        this.additionalPropertiesPruner = new AdditionalPropertiesPruner(catsGlobalContext::getSchemaFromReference, exampleValidator, exampleValidationDirection);
+        this.additionalPropertiesPruner = new AdditionalPropertiesPruner(catsGlobalContext::getSchemaFromReference, exampleValidator, ExampleValueValidator.Direction.REQUEST);
     }
 
     public OpenAPIModelGeneratorV2 withMaxExamples(int customMaxExamples) {
         this.maxExamples = customMaxExamples > 0 ? Math.min(LIMIT_OF_EXAMPLES, customMaxExamples) : LIMIT_OF_EXAMPLES;
         return this;
-    }
-
-    /**
-     * Constructs an OpenAPIModelGeneratorV2 with the specified configuration. The default value for {@code totalDepth=50}
-     *
-     * @param catsGlobalContext            The global context for CATS.
-     * @param validDataFormat              The format to use for generating valid data.
-     * @param useExamplesArgument          Flag indicating whether to use examples from the OpenAPI specification.
-     * @param selfReferenceDepth           The maximum depth for generating self-referencing models.
-     * @param resolveAnyOfAsMultipleSchema If true it will resolve all combinations of oneOf/anyOf schemas
-     * @param useDefaults                  Whether to use default values if available
-     * @param maxArraySize                 The maximum size for arrays
-     */
-    public OpenAPIModelGeneratorV2(CatsGlobalContext catsGlobalContext, ValidDataFormat validDataFormat, ProcessingArguments.ExamplesFlags useExamplesArgument, int selfReferenceDepth, boolean useDefaults, int maxArraySize, boolean resolveAnyOfAsMultipleSchema) {
-        this(catsGlobalContext, validDataFormat, useExamplesArgument, selfReferenceDepth, useDefaults, maxArraySize, resolveAnyOfAsMultipleSchema, "UPPER_SNAKE_CASE");
-    }
-
-    /**
-     * Constructs an OpenAPIModelGeneratorV2 with the specified configuration. The default value for {@code totalDepth=50}
-     *
-     * @param catsGlobalContext            The global context for CATS.
-     * @param validDataFormat              The format to use for generating valid data.
-     * @param useExamplesArgument          Flag indicating whether to use examples from the OpenAPI specification.
-     * @param selfReferenceDepth           The maximum depth for generating self-referencing models.
-     * @param resolveAnyOfAsMultipleSchema If true it will resolve all combinations of oneOf/anyOf schemas
-     * @param useDefaults                  Whether to use default values if available
-     * @param maxArraySize                 The maximum size for arrays
-     * @param discriminatorCasing          The casing convention for discriminator values
-     */
-    public OpenAPIModelGeneratorV2(CatsGlobalContext catsGlobalContext, ValidDataFormat validDataFormat, ProcessingArguments.ExamplesFlags useExamplesArgument, int selfReferenceDepth, boolean useDefaults, int maxArraySize, boolean resolveAnyOfAsMultipleSchema, String discriminatorCasing) {
-        this.globalContext = catsGlobalContext;
-        this.random = CatsRandom.instance();
-        this.examplesFlags = useExamplesArgument;
-        this.selfReferenceDepth = selfReferenceDepth;
-        this.validDataFormat = validDataFormat;
-        this.callStackCounter = new HashMap<>();
-        this.useDefaults = useDefaults;
-        this.maxArraySize = maxArraySize;
-        this.resolveAnyOfAsMultipleSchema = resolveAnyOfAsMultipleSchema;
-        this.discriminatorCasing = discriminatorCasing;
-        this.totalDepth = RESPONSE_TOTAL_DEPTH;
-        this.maxExamples = LIMIT_OF_EXAMPLES;
-        this.exampleValidator = ExampleValueValidator.strict(catsGlobalContext.getSchemaMap(), catsGlobalContext::getSchemaFromReference);
-        this.exampleValidationDirection = ExampleValueValidator.Direction.RESPONSE;
-        this.additionalPropertiesPruner = new AdditionalPropertiesPruner(catsGlobalContext::getSchemaFromReference, exampleValidator, exampleValidationDirection);
     }
 
     private void addExampleAndKeepDepth(String propertyName, Schema<?> propertySchema, GeneratedExample propertyExample,
@@ -385,7 +359,7 @@ public class OpenAPIModelGeneratorV2 {
                     .toList();
         } finally {
             compactMode = false;
-            expandedSchemaRefs.clear();
+            expandedSchemas.clear();
         }
     }
 
@@ -452,45 +426,46 @@ public class OpenAPIModelGeneratorV2 {
         return randomBigDecimal;
     }
 
-    private boolean isAnyComposedSchemaInChain(String schemaChain) {
-        String[] schemaRefs = schemaChain.split("_");
-        return Arrays.stream(schemaRefs).anyMatch(entry -> CatsModelUtils.isComposedSchema(globalContext.getSchemaFromReference(entry)));
+    /**
+     * Turns a schema with a discriminator mapping into a {@code oneOf} of its mapped schemas. The declared schemas are shared
+     * by every operation, so the {@code oneOf} is a new schema and none of them is changed.
+     */
+    private Schema expandDiscriminatorMapping(String schemaName, Schema<?> schema, SchemaUsage usage) {
+        if (!usage.allowsSubtypesOf(schema)) {
+            return schema;
+        }
+        return CatsModelUtils.findMappedDiscriminator(schema, schemaName, globalContext::getSchemaFromReference)
+                .<Schema>map(this::createMappingUnion)
+                .orElse(schema);
     }
 
-    private Schema normalizeDiscriminatorMappingsToOneOf(String name, Schema<?> schema) {
-        logger.trace("normalizeDiscriminatorMappingsToOneOf for schema {}", name);
-        if (schema != null && schema.getDiscriminator() != null && !CatsUtil.isEmpty(schema.getDiscriminator().getMapping())
-                && !CatsModelUtils.isComposedSchema(schema) && !isAnyComposedSchemaInChain(name)) {
-            Schema<?> composedSchema = new Schema<>();
-            composedSchema.setOneOf(schema.getDiscriminator().getMapping().values()
-                    .stream()
-                    .filter(schemaName -> !schemaName.equalsIgnoreCase(name))
-                    .map(schemaName -> new Schema<>().$ref(schemaName))
-                    .toList());
-            composedSchema.setDiscriminator(schema.getDiscriminator());
-            schema.getProperties().get(schema.getDiscriminator().getPropertyName()).setEnum(new ArrayList<>(schema.getDiscriminator().getMapping().keySet()));
-            globalContext.recordDiscriminator(currentProperty, schema.getDiscriminator(), List.of());
-            Schema<?> newSchema = CatsModelUtils.copySchema(schema);
-            newSchema.setName("CatsChanged" + name);
-            newSchema.getDiscriminator().setMapping(null);
-            globalContext.getSchemaMap().put(newSchema.getName(), newSchema);
-            for (String oneOfSchemaRef : schema.getDiscriminator().getMapping().values()) {
-                String oneOfSchema = CatsModelUtils.getSimpleRef(oneOfSchemaRef);
-                Schema<?> currentOneOfSchema = globalContext.getSchemaFromReference(oneOfSchema);
-
-                if (currentOneOfSchema == null) {
-                    currentOneOfSchema = new Schema<>();
-                    currentOneOfSchema.set$ref(oneOfSchemaRef);
-                    globalContext.getSchemaMap().put(oneOfSchema, currentOneOfSchema);
-                }
-                Optional.ofNullable(currentOneOfSchema.getAllOf()).orElse(Collections.emptyList())
-                        .stream()
-                        .filter(innerAllOfSchema -> innerAllOfSchema.get$ref() != null)
-                        .forEach(innerAllOfSchema -> innerAllOfSchema.set$ref(newSchema.getName()));
-            }
-            return composedSchema;
+    private Schema<?> createMappingUnion(Discriminator discriminator) {
+        List<Schema> mappedSchemas = discriminator.getMapping().values().stream()
+                .<Schema>map(mappedRef -> new Schema<>().$ref(mappedRef))
+                .filter(mapped -> globalContext.getSchemaFromReference(mapped.get$ref()) != null)
+                .toList();
+        if (mappedSchemas.isEmpty()) {
+            return null;
         }
-        return schema;
+        Schema<?> mappingUnion = new Schema<>();
+        mappingUnion.setOneOf(mappedSchemas);
+        mappingUnion.setDiscriminator(discriminator);
+        activeMappingUnions.add(mappingUnion);
+        globalContext.recordDiscriminator(currentProperty, discriminator, List.of());
+        return mappingUnion;
+    }
+
+    /**
+     * Finds the name under which the contract declares the schema being generated.
+     *
+     * @return the simple schema name, or {@code null} for inline schemas and for aliases of other schemas
+     */
+    private String declaredSchemaName(String name, String schemaRef, Schema<?> schema) {
+        String candidate = CatsModelUtils.getSimpleRef(schemaRef != null ? schemaRef : name);
+        boolean declared = candidate != null && CatsModelUtils.isNotGeneratedPattern(candidate)
+                && Objects.equals(globalContext.getSchemaMap().get(candidate), schema)
+                && !CatsModelUtils.isUnmappedAlias(schema, candidate, globalContext::getSchemaFromReference);
+        return declared ? candidate : null;
     }
 
     private List<GeneratedExample> getFromCacheOrExample(String cacheKey, Schema schema) {
@@ -508,6 +483,18 @@ public class OpenAPIModelGeneratorV2 {
     }
 
     private List<GeneratedExample> generateExamplesForSchema(String name, Schema schema) {
+        return generateExamplesForSchema(name, schema, SchemaUsage.DIRECT);
+    }
+
+    /**
+     * Generates the examples of a schema.
+     *
+     * @param name    the property or schema name the examples are generated for
+     * @param schema  the schema
+     * @param usage   how the schema is used by the object being generated
+     * @return the generated examples
+     */
+    private List<GeneratedExample> generateExamplesForSchema(String name, Schema schema, SchemaUsage usage) {
         logger.trace("generateExamplesForSchema for schema {}", name);
         /* When checking for cyclic references make sure we exclude schema names. Some OpenAPI specs are generated by frameworks,
         so they might generate schema names that might seem cyclic such as: Body_Create_a_previously_generated_voice_v1_voice_generation_create_voice_post
@@ -518,7 +505,7 @@ public class OpenAPIModelGeneratorV2 {
         Discriminator activeDiscriminator = activeDiscriminators.peek();
         ActiveUnionContext activeUnion = activeUnionContexts.peek();
         String discriminatorCacheKey = buildDiscriminatorCacheKey(activeDiscriminator, activeUnion);
-        String cacheKey = currentRequiredProperty + "_" + name + "_" + schema.hashCode() + discriminatorCacheKey;
+        String cacheKey = currentRequiredProperty + "_" + name + "_" + schema.hashCode() + discriminatorCacheKey + usage.cacheKey();
 
         List<GeneratedExample> fromCacheOrExample = getFromCacheOrExample(cacheKey, schema);
         if (!fromCacheOrExample.isEmpty()) {
@@ -536,7 +523,8 @@ public class OpenAPIModelGeneratorV2 {
             return fromCacheOrExample;
         }
 
-        schema = normalizeDiscriminatorMappingsToOneOf(name, schema);
+        String schemaName = usage.subtype() != null ? usage.subtype() : declaredSchemaName(name, schemaRef, schema);
+        schema = expandDiscriminatorMapping(schemaName, schema, usage);
 
         if (schema == null) {
             return List.of();
@@ -555,14 +543,7 @@ public class OpenAPIModelGeneratorV2 {
         }
         recordRequestSchema(currentProperty, schema);
 
-        List<GeneratedExample> examples;
-        try {
-            examples = buildExamplesForVisit(name, schema, schemaRef);
-        } finally {
-            if (composed) {
-                activeComposedSchemas.remove(schema);
-            }
-        }
+        List<GeneratedExample> examples = buildExamplesOfDeclaredSchema(schemaName, name, schema, usage.variant() ? schemaName : CatsModelUtils.getSimpleRef(schemaRef));
         if (!bypassExamplesCache) {
             examplesCache.put(cacheKey, examples);
         }
@@ -570,12 +551,24 @@ public class OpenAPIModelGeneratorV2 {
         return examples;
     }
 
-    private List<GeneratedExample> buildExamplesForVisit(String name, Schema schema, String schemaRef) {
-        if (!compactMode || schemaRef == null) {
+    private List<GeneratedExample> buildExamplesOfDeclaredSchema(String schemaName, String name, Schema schema, String referencedName) {
+        String previousSchemaName = currentSchemaName;
+        currentSchemaName = schemaName;
+        try {
+            return buildExamplesForVisit(name, schema, referencedName);
+        } finally {
+            currentSchemaName = previousSchemaName;
+            activeComposedSchemas.remove(schema);
+            activeMappingUnions.remove(schema);
+        }
+    }
+
+    private List<GeneratedExample> buildExamplesForVisit(String name, Schema schema, String referencedName) {
+        if (!compactMode || referencedName == null) {
             return buildExamplesForSchema(name, schema);
         }
         boolean previousRequiredPropertiesOnly = requiredPropertiesOnly;
-        requiredPropertiesOnly = !expandedSchemaRefs.add(schemaRef) && schema.getMinProperties() == null;
+        requiredPropertiesOnly = !expandedSchemas.add(referencedName) && schema.getMinProperties() == null;
         try {
             return emptyObjectWhenNothingRequired(buildExamplesForSchema(name, schema), schema);
         } finally {
@@ -752,12 +745,12 @@ public class OpenAPIModelGeneratorV2 {
         };
     }
 
-    private List<GeneratedExample> traverseSchemaProperties(Schema schema, String currentSchemaName) {
-        return traverseSchemaProperties(schema, currentSchemaName, false);
+    private List<GeneratedExample> traverseSchemaProperties(Schema schema, String name) {
+        return traverseSchemaProperties(schema, name, false);
     }
 
-    private List<GeneratedExample> traverseSchemaProperties(Schema schema, String currentSchemaName, boolean skipDiscriminator) {
-        logger.trace("traverseSchemaProperties for schema {}, skipDiscriminator: {}", currentSchemaName, skipDiscriminator);
+    private List<GeneratedExample> traverseSchemaProperties(Schema schema, String name, boolean skipDiscriminator) {
+        logger.trace("traverseSchemaProperties for schema {}, skipDiscriminator: {}", name, skipDiscriminator);
         List<GeneratedExample> examples = new ArrayList<>();
 
         Set<String> composedRequirements = requiredPropertiesOnly && schema.getAllOf() != null
@@ -773,7 +766,7 @@ public class OpenAPIModelGeneratorV2 {
                     || compactAllOfRequirements.contains(requiredPropertyPath) || composedRequirements.contains(requiredPropertyPath);
             // Cap total cyclic/empty property expansions across self-referential response schemas,
             // while still allowing required sibling properties to be populated.
-            if (currentPropertiesDepth >= totalDepth && (!isRequired || currentPropertiesDepth >= totalDepth * 4)) {
+            if (currentPropertiesDepth >= REQUEST_TOTAL_DEPTH && (!isRequired || currentPropertiesDepth >= REQUEST_TOTAL_DEPTH * 4)) {
                 continue;
             }
             if (omitsOptionalPropertyOfRepeatedSchema(schema, propertyName, isRequired)) {
@@ -790,10 +783,10 @@ public class OpenAPIModelGeneratorV2 {
 
             List<GeneratedExample> propertyExamples;
             if (schema.getDiscriminator() != null && schema.getDiscriminator().getPropertyName().equalsIgnoreCase(propertyName)) {
-                Object discriminatorExample = matchToEnumOrEmpty(currentSchemaName, property, propertyName, schema);
+                Object discriminatorExample = matchToEnumOrEmpty(currentSchemaNameOr(name), property, propertyName, schema);
                 propertyExamples = List.of(GeneratedExample.of(discriminatorExample));
                 globalContext.recordDiscriminator(currentProperty, schema.getDiscriminator(), List.of(discriminatorExample));
-                recordRequestSchema(currentProperty + "#" + propertyName, property);
+                recordRequestSchema(currentProperty + "#" + propertyName, withMappingValues(property, schema.getDiscriminator()));
             } else {
                 propertyExamples = resolvePropertyToExamples(propertyName, property);
             }
@@ -807,6 +800,19 @@ public class OpenAPIModelGeneratorV2 {
         examples.forEach(example -> normalizeNumericPairRelationships(asMap(example), schema.getProperties()));
 
         return examples;
+    }
+
+    private String currentSchemaNameOr(String name) {
+        return currentSchemaName != null ? currentSchemaName : name;
+    }
+
+    private static Schema<?> withMappingValues(Schema<?> property, Discriminator discriminator) {
+        if (!hasNonEmptyMapping(discriminator) || property.get$ref() != null) {
+            return property;
+        }
+        Schema<Object> restricted = (Schema<Object>) CatsModelUtils.copySchema(property);
+        restricted.setEnum(new ArrayList<>(discriminator.getMapping().keySet()));
+        return restricted;
     }
 
     private boolean omitsOptionalPropertyOfRepeatedSchema(Schema<?> schema, String propertyName, boolean isRequired) {
@@ -934,7 +940,7 @@ public class OpenAPIModelGeneratorV2 {
         }
         try {
             for (Schema subSchema : schemas) {
-                mergeAllOfExamples(generateExamplesForSchema(propertyName, subSchema), examples);
+                mergeAllOfExamples(generateExamplesForSchema(propertyName, subSchema, SchemaUsage.inheritedBy(currentSchemaName)), examples);
             }
         } finally {
             compactAllOfRequirements = previous;
@@ -1007,7 +1013,7 @@ public class OpenAPIModelGeneratorV2 {
                                           String discriminatorPropertyName, List<GeneratedExample> examples) {
         Schema<?> propertySchema = resolveDiscriminatorPropertySchema(parentWithDiscriminator, discriminatorPropertyName);
         String discriminatorValue = matchToEnumOrEmpty(
-                propertyName,
+                currentSchemaNameOr(propertyName),
                 propertySchema,
                 discriminatorPropertyName,
                 parentWithDiscriminator).toString();
@@ -1041,32 +1047,10 @@ public class OpenAPIModelGeneratorV2 {
         if (isInlineStringChoice(schema)) {
             return generateStringChoices(propertyName, schema).stream().map(GeneratedExample::of).toList();
         }
-        if (resolveAnyOfAsMultipleSchema) {
-            return resolveAnyOfOneOfSchemaPropertiesWithMultipleSchemas(propertyName, schema);
-        }
-        return List.of(flatMap(resolveAnyOfOneOfSchemaPropertiesWithMultipleSchemas(propertyName, schema)));
+        return resolveUnionVariants(propertyName, schema);
     }
 
-    private static GeneratedExample flatMap(List<GeneratedExample> generatedExamples) {
-        Map<String, Object> flattened = new HashMap<>();
-        Set<String> requiredFields = new LinkedHashSet<>();
-        for (GeneratedExample generatedExample : generatedExamples) {
-            requiredFields.addAll(generatedExample.requiredFields());
-            for (Map.Entry<String, Object> entry : asMap(generatedExample).entrySet()) {
-                flattened.merge(entry.getKey(), entry.getValue(), (existing, replacement) -> {
-                    if (existing instanceof List<?> existingList) {
-                        List<Object> values = new ArrayList<>(existingList);
-                        values.add(replacement);
-                        return values;
-                    }
-                    return new ArrayList<>(List.of(existing, replacement));
-                });
-            }
-        }
-        return new GeneratedExample(flattened, requiredFields);
-    }
-
-    private List<GeneratedExample> resolveAnyOfOneOfSchemaPropertiesWithMultipleSchemas(String propertyName, Schema<?> schema) {
+    private List<GeneratedExample> resolveUnionVariants(String propertyName, Schema<?> schema) {
         logger.trace("resolveAnyOfOneOfSchemaProperties for schema {}", propertyName);
         IdentityHashMap<Schema<?>, Discriminator> previousDiscriminators = mapDiscriminator(schema, Optional.ofNullable(schema.getAnyOf()).orElse(schema.getOneOf()));
         boolean pushedDiscriminator = schema.getDiscriminator() != null;
@@ -1077,9 +1061,9 @@ public class OpenAPIModelGeneratorV2 {
         boolean pushedUnionContext = false;
         try {
             List<Schema> branches = CatsModelUtils.getInterfaces(schema);
-            List<Schema> schemas = CatsModelUtils.filterPolymorphicBaseSchemas(
-                    branches.stream().filter(iteratingSchema -> !isNullSchema(iteratingSchema)).toList(),
-                    globalContext::getSchemaFromReference);
+            List<Schema> nonNullBranches = branches.stream().filter(iteratingSchema -> !isNullSchema(iteratingSchema)).toList();
+            List<Schema> schemas = activeMappingUnions.contains(schema) ? nonNullBranches
+                    : CatsModelUtils.filterPolymorphicBaseSchemas(nonNullBranches, globalContext::getSchemaFromReference);
             if (schemas.isEmpty() && branches.stream().anyMatch(this::isExplicitNullSchema)) {
                 examples.add(namedExample(propertyName, NullNode.getInstance()));
             }
@@ -1139,7 +1123,7 @@ public class OpenAPIModelGeneratorV2 {
             return;
         }
         String schemaName = CatsModelUtils.getSimpleRefUsingOAT(subSchema.get$ref());
-        for (GeneratedExample variantExample : generateExamplesForSchema(schemaName, resolved)) {
+        for (GeneratedExample variantExample : generateExamplesForSchema(schemaName, resolved, SchemaUsage.VARIANT)) {
             if (examples.size() >= maxExamples) {
                 return;
             }
@@ -1267,7 +1251,10 @@ public class OpenAPIModelGeneratorV2 {
 
         recordRequestSchema(currentProperty, property);
 
+        String previousSchemaName = currentSchemaName;
+        currentSchemaName = null;
         resolveBySchemaType(propertyName, property, examples);
+        currentSchemaName = previousSchemaName;
 
         currentProperty = previousProperty;
         currentRequiredProperty = previousRequiredProperty;
@@ -1790,7 +1777,7 @@ public class OpenAPIModelGeneratorV2 {
             return true;
         }
         try {
-            return exampleValidator.acceptsExample(Json.mapper().valueToTree(example), schema, exampleValidationDirection);
+            return exampleValidator.acceptsExample(Json.mapper().valueToTree(example), schema, ExampleValueValidator.Direction.REQUEST);
         } catch (IllegalArgumentException _) {
             return true;
         }
@@ -2308,13 +2295,12 @@ public class OpenAPIModelGeneratorV2 {
     private List<String> generateStringChoices(String propertyName, Schema<?> parent) {
         Set<String> values = new LinkedHashSet<>();
         List<Schema> branches = stringChoiceBranches(parent);
-        int limit = resolveAnyOfAsMultipleSchema ? maxExamples : 1;
         boolean oneOf = CatsModelUtils.hasOneOf(parent);
         Schema<?> requestSchema = parent;
         try {
             Predicate<String> validChoice = buildStringChoiceValidator(branches, oneOf);
             for (Schema<?> branch : branches) {
-                if (values.size() >= limit) {
+                if (values.size() >= maxExamples) {
                     break;
                 }
                 Optional<String> value = generateStringChoiceBranch(propertyName, parent, branch, validChoice, oneOf);

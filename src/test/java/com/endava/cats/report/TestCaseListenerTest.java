@@ -2062,6 +2062,22 @@ class TestCaseListenerTest {
         MDC.remove(TestCaseListener.ID);
     }
 
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {"true|{\"any\":{\"nested\":1}}|true", "true|[{\"any\":1}]|true", "false|{\"any\":1}|false"})
+    void shouldNotReportSchemaMismatchWhenTheDocumentedBodyIsNotDescribed(boolean bodyDocumented, String body, boolean matches) {
+        FuzzingData data = FuzzingData.builder().method(HttpMethod.GET).path("/things").contractPath("/things")
+                .openApi(new OpenAPI()).responseCodes(Set.of("200"))
+                .responseContentTypes(Map.of("200", List.of("application/json")))
+                .responses(Map.of("200", bodyDocumented ? List.of(FuzzingData.UNDESCRIBED_BODY) : List.of()))
+                .build();
+        CatsResponse response = CatsResponse.builder().body(body).jsonBody(JsonParser.parseString(body)).responseCode(200)
+                .responseContentType("application/json").build();
+
+        ResponseSchemaValidator.ValidationResult result = ReflectionTestUtils.invokeMethod(testCaseListener, "validateResponseSchema", response, data);
+
+        Assertions.assertThat(result.isValid()).isEqualTo(matches);
+    }
+
     @Test
     void shouldNotInherit3xxFallbackSampleWhenExact302IsDeclaredBodyless() {
         Mockito.when(ignoreArguments.isNotIgnoredResponse(Mockito.any())).thenReturn(true);

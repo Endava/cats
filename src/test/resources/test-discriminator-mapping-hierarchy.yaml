@@ -1,0 +1,205 @@
+openapi: 3.0.1
+info:
+  title: Discriminator mapping hierarchy
+  version: "1.0"
+paths: {}
+components:
+  schemas:
+    Base:
+      type: object
+      required: [kind]
+      properties:
+        id: {type: string}
+        kind: {type: string}
+      discriminator:
+        propertyName: kind
+        mapping:
+          middle: '#/components/schemas/Middle'
+          grand: '#/components/schemas/GrandChild'
+          other: '#/components/schemas/Other'
+    Middle:
+      allOf:
+        - $ref: '#/components/schemas/Base'
+        - type: object
+          properties:
+            middleProp: {type: string}
+    GrandChild:
+      allOf:
+        - $ref: '#/components/schemas/Middle'
+        - type: object
+          properties:
+            grandProp: {type: string}
+    Other:
+      allOf:
+        - $ref: '#/components/schemas/Base'
+        - type: object
+          properties:
+            otherProp: {type: string}
+            friend: {$ref: '#/components/schemas/Base'}
+    Unmapped:
+      allOf:
+        - $ref: '#/components/schemas/Base'
+        - type: object
+          properties:
+            unmappedProp: {type: string}
+    BaseHolder:
+      type: object
+      properties:
+        item: {$ref: '#/components/schemas/Base'}
+    NullableBaseHolder:
+      type: object
+      properties:
+        item:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/Base'
+    PropertyHolder:
+      type: object
+      properties:
+        item: {$ref: '#/components/schemas/GrandChild'}
+    WrapperHolder:
+      type: object
+      properties:
+        item:
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/GrandChild'
+    ArrayHolder:
+      type: object
+      properties:
+        item:
+          type: array
+          items: {$ref: '#/components/schemas/GrandChild'}
+    MapHolder:
+      type: object
+      properties:
+        item:
+          type: object
+          additionalProperties: {$ref: '#/components/schemas/GrandChild'}
+    UnmappedHolder:
+      type: object
+      properties:
+        item: {$ref: '#/components/schemas/Unmapped'}
+    ImplicitBase:
+      type: object
+      properties:
+        id: {type: string}
+      discriminator:
+        propertyName: kind
+        mapping:
+          sub: '#/components/schemas/ImplicitSub'
+    ImplicitSub:
+      allOf:
+        - $ref: '#/components/schemas/ImplicitBase'
+        - type: object
+          properties:
+            subProp: {type: string}
+    ImplicitHolder:
+      type: object
+      properties:
+        item: {$ref: '#/components/schemas/ImplicitBase'}
+    DanglingBase:
+      type: object
+      properties:
+        id: {type: string}
+        kind: {type: string}
+      discriminator:
+        propertyName: kind
+        mapping:
+          gone: '#/components/schemas/DoesNotExist'
+    DanglingHolder:
+      type: object
+      properties:
+        item: {$ref: '#/components/schemas/DanglingBase'}
+    ComposedBase:
+      allOf:
+        - type: object
+          properties:
+            id: {type: string}
+        - type: object
+          properties:
+            kind: {type: string}
+          discriminator:
+            propertyName: kind
+            mapping:
+              one: '#/components/schemas/ComposedOne'
+              two: '#/components/schemas/ComposedTwo'
+    ComposedOne:
+      allOf:
+        - $ref: '#/components/schemas/ComposedBase'
+        - type: object
+          properties:
+            oneProp: {type: string}
+    ComposedTwo:
+      allOf:
+        - $ref: '#/components/schemas/ComposedBase'
+        - type: object
+          properties:
+            twoProp: {type: string}
+    RepeatedMappingBase:
+      allOf:
+        - $ref: '#/components/schemas/Base'
+        - type: object
+          properties:
+            kind: {type: string}
+          discriminator:
+            propertyName: kind
+            mapping:
+              repeated: '#/components/schemas/RepeatedMappingBase'
+              leaf: '#/components/schemas/RepeatedMappingLeaf'
+              other: '#/components/schemas/Other'
+    RepeatedMappingMiddle:
+      allOf:
+        - $ref: '#/components/schemas/RepeatedMappingBase'
+        - type: object
+          properties:
+            middleProp: {type: string}
+    RepeatedMappingLeaf:
+      allOf:
+        - $ref: '#/components/schemas/RepeatedMappingMiddle'
+        - type: object
+          properties:
+            leafProp: {type: string}
+    RepeatedMappingHolder:
+      type: object
+      properties:
+        item: {$ref: '#/components/schemas/RepeatedMappingBase'}
+    ComposedBaseHolder:
+      type: object
+      properties:
+        item: {$ref: '#/components/schemas/ComposedBase'}
+    ComposedOneHolder:
+      type: object
+      properties:
+        item: {$ref: '#/components/schemas/ComposedOne'}
+    BaseAlias:
+      description: Names the base without extending it
+      allOf:
+        - $ref: '#/components/schemas/Base'
+    GrandChildAlias:
+      allOf:
+        - $ref: '#/components/schemas/GrandChild'
+    BaseAliasHolder:
+      type: object
+      properties:
+        item: {$ref: '#/components/schemas/BaseAlias'}
+    GrandChildAliasHolder:
+      type: object
+      properties:
+        item: {$ref: '#/components/schemas/GrandChildAlias'}
+    PlainSubtypeBase:
+      type: object
+      properties:
+        kind: {type: string}
+      discriminator:
+        propertyName: kind
+        mapping:
+          plain: '#/components/schemas/PlainSubtype'
+          broken: ''
+    PlainSubtype:
+      allOf:
+        - $ref: '#/components/schemas/PlainSubtypeBase'
+    PlainSubtypeHolder:
+      type: object
+      properties:
+        item: {$ref: '#/components/schemas/PlainSubtype'}

@@ -1901,7 +1901,7 @@ public class TestCaseListener {
     }
 
     private static boolean doesNotHaveAResponseSchema(String responseSchema) {
-        return responseSchema == null || responseSchema.isEmpty();
+        return responseSchema == null || FuzzingData.UNDESCRIBED_BODY.equals(responseSchema);
     }
 
     private CatsTestCase currentTestCase() {
