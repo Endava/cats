@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
+import java.math.BigDecimal;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -280,5 +281,26 @@ class ServiceDataTest {
 
         Assertions.assertThat(data.isAllowedFieldValue("id", RequestTarget.Location.PATH, "media")).isFalse();
         Assertions.assertThat(data.isAllowedFieldValue("id", RequestTarget.Location.PATH, "99")).isTrue();
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "bounded, 25, true", "bounded, 500, true", "bounded, 100.0, true", "bounded, 24, false", "bounded, 501, false", "bounded, ' 20 ', false",
+            "exclusive30, 1, false", "exclusive30, 1.01, true", "exclusive30, 9.99, true", "exclusive30, 10, false",
+            "exclusive31, 1, false", "exclusive31, 2, true", "exclusive31, 10, false",
+            "text, 5, true"
+    })
+    void shouldOnlyAllowReusedNumbersWithinTheDeclaredBounds(String field, String candidate, boolean expected) {
+        Schema<Object> bounded = new Schema<>().type("integer").minimum(BigDecimal.valueOf(25)).maximum(BigDecimal.valueOf(500));
+        Schema<Object> exclusive30 = new Schema<>().type("number").minimum(BigDecimal.ONE).exclusiveMinimum(true).maximum(BigDecimal.TEN).exclusiveMaximum(true);
+        Schema<Object> exclusive31 = new Schema<>().type("number");
+        exclusive31.setExclusiveMinimumValue(BigDecimal.ONE);
+        exclusive31.setExclusiveMaximumValue(BigDecimal.TEN);
+        ServiceData data = ServiceData.builder().relativePath("/items").contractPath("/items").httpMethod(HttpMethod.GET)
+                .requestPropertyTypes(Map.of("bounded", bounded, "exclusive30", exclusive30, "exclusive31", exclusive31,
+                        "text", new Schema<>().type("string").minimum(BigDecimal.TEN)))
+                .build();
+
+        Assertions.assertThat(data.isAllowedFieldValue(field, candidate)).isEqualTo(expected);
     }
 }
