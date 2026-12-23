@@ -19,10 +19,29 @@ class ContentTypeUtilsTest {
             "application/vnd.api+json, application/.*\\+?json.*, true",
             "application/hal+json, application/.*\\+?json.*, true",
             "application/xml, application/json, false",
-            "application/json, [invalid, false"
+            "application/json, [invalid, false",
+            "application / json, application/json, true",
+            "application / json;charset=UTF-8, application/json, true",
+            "application / vnd.api+json, application/.*\\+?json.*, true",
+            "application / xml, application/json, false",
+            "application json, application/json, false"
     })
     void shouldMatchContentType(String actual, String configured, boolean expected) {
         Assertions.assertThat(ContentTypeUtils.matchesContentType(actual, configured)).isEqualTo(expected);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "application / json, application/json",
+            "' application /json; charset=UTF-8', application/json; charset=UTF-8",
+            "application/json, application/json",
+            "'multipart/form-data; note=a / b', multipart/form-data; note=a / b",
+            "'text; note=a / b', text; note=a / b",
+            "*/*, */*",
+            ","
+    })
+    void shouldRemoveOnlySpacesAroundTheMediaTypeSlash(String declared, String expected) {
+        Assertions.assertThat(ContentTypeUtils.withoutSpacesAroundSlash(declared)).isEqualTo(expected);
     }
 
     @Test

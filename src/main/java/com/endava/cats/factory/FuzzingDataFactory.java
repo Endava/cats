@@ -1296,11 +1296,15 @@ public class FuzzingDataFactory {
         RequestBody requestBody = resolveRequestBody(operation, openAPI);
         if (requestBody != null) {
             Content defaultContent = buildDefaultContent();
-            requests.addAll(new ArrayList<>(Optional.ofNullable(requestBody.getContent()).orElse(defaultContent).keySet()));
+            requests.addAll(declaredMediaTypes(Optional.ofNullable(requestBody.getContent()).orElse(defaultContent)));
         } else {
             requests.add(noBodyRequestContentType(operation));
         }
         return requests;
+    }
+
+    private static List<String> declaredMediaTypes(Content content) {
+        return content.keySet().stream().map(ContentTypeUtils::withoutSpacesAroundSlash).toList();
     }
 
     private Content buildDefaultContent() {
@@ -1346,7 +1350,7 @@ public class FuzzingDataFactory {
             Optional.ofNullable(resolvedResponse.getContent()).orElseGet(Content::new)
                     .forEach((contentType, mediaType) -> {
                         if (mediaType != null && mediaType.getSchema() != null) {
-                            schemasByContentType.put(contentType, mediaType.getSchema());
+                            schemasByContentType.put(ContentTypeUtils.withoutSpacesAroundSlash(contentType), mediaType.getSchema());
                         }
                     });
             responseSchemas.put(responseCode, Map.copyOf(schemasByContentType));
@@ -1372,7 +1376,7 @@ public class FuzzingDataFactory {
                 }
                 content = buildDefaultContent();
             }
-            responses.put(responseCode, new ArrayList<>(content.keySet()));
+            responses.put(responseCode, new ArrayList<>(declaredMediaTypes(content)));
         }
 
         return responses;
@@ -1483,6 +1487,9 @@ public class FuzzingDataFactory {
     }
 
     private record SelectedMediaType(String contentType, MediaType mediaType) {
+        private SelectedMediaType {
+            contentType = ContentTypeUtils.withoutSpacesAroundSlash(contentType);
+        }
     }
 
     public record GenerationResult(List<GeneratedPayload> generatedPayloads, Map<String, Schema> requestDataTypes) {

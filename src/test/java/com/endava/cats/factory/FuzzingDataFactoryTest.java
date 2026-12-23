@@ -507,6 +507,23 @@ class FuzzingDataFactoryTest {
     }
 
     @Test
+    void shouldUseMediaTypesDeclaredWithSpacesAroundSlash() throws Exception {
+        List<FuzzingData> data = setupFuzzingData("/pets", "src/test/resources/petstore.yml", true, openAPI -> {
+            Operation post = openAPI.getPaths().get("/pets").getPost();
+            MediaType json = post.getRequestBody().getContent().get("application/json");
+            post.getRequestBody().setContent(new Content().addMediaType("application / json", json));
+            post.getResponses().values().forEach(response -> response.setContent(new Content().addMediaType("application / json", json)));
+        });
+
+        FuzzingData post = data.stream().filter(entry -> entry.getMethod() == HttpMethod.POST).findFirst().orElseThrow();
+        Assertions.assertThat(post.getFirstRequestContentType()).isEqualTo("application/json");
+        Assertions.assertThat(post.getRequestContentTypes()).containsExactly("application/json");
+        Assertions.assertThat(post.getResponseContentTypes().values()).isNotEmpty().containsOnly(List.of("application/json"));
+        Assertions.assertThat(post.getResponseSchemaDefinitions().values()).isNotEmpty().allSatisfy(schemas -> Assertions.assertThat(schemas).containsOnlyKeys("application/json"));
+        Assertions.assertThat(JsonUtils.isEmptyPayload(post.getPayload())).isFalse();
+    }
+
+    @Test
     void shouldSkipExplicitlySelectedUnsupportedMediaType() throws Exception {
         Mockito.when(processingArguments.getContentType()).thenReturn(List.of("application/octet-stream"));
 

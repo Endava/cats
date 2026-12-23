@@ -8,6 +8,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.regex.Pattern;
 
 /**
  * Shared utility methods for matching, comparing, and negotiating HTTP {@code Content-Type} and {@code Accept} media types.
@@ -18,6 +19,7 @@ public abstract class ContentTypeUtils {
      */
     public static final String WILDCARD_MEDIA_TYPE = "*/*";
     private static final String UNKNOWN_MEDIA_TYPE = "unknown/unknown";
+    private static final Pattern SPACES_AROUND_SLASH = Pattern.compile("^\\s*([^\\s/;]+)\\s*/\\s*");
 
     private ContentTypeUtils() {
         // utility class
@@ -34,17 +36,28 @@ public abstract class ContentTypeUtils {
         if (actual == null || configured == null) {
             return false;
         }
-        if (actual.equalsIgnoreCase(configured)) {
+        String mediaType = withoutSpacesAroundSlash(actual);
+        if (mediaType.equalsIgnoreCase(configured)) {
             return true;
         }
         try {
-            if (MediaType.parse(actual).withoutParameters().is(MediaType.parse(configured).withoutParameters())) {
+            if (MediaType.parse(mediaType).withoutParameters().is(MediaType.parse(configured).withoutParameters())) {
                 return true;
             }
         } catch (IllegalArgumentException _) {
-            return matchesContentTypePattern(actual, configured);
+            return matchesContentTypePattern(mediaType, configured);
         }
-        return matchesContentTypePattern(actual, configured);
+        return matchesContentTypePattern(mediaType, configured);
+    }
+
+    /**
+     * Some contracts declare media types such as {@code application / json}, which are not valid in HTTP headers.
+     *
+     * @param mediaType the media type declared in the contract
+     * @return the media type without spaces before the type and around the slash
+     */
+    public static String withoutSpacesAroundSlash(String mediaType) {
+        return mediaType == null ? null : SPACES_AROUND_SLASH.matcher(mediaType).replaceFirst("$1/");
     }
 
     private static boolean matchesContentTypePattern(String actual, String configured) {
