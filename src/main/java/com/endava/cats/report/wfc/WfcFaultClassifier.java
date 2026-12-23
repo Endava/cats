@@ -36,6 +36,7 @@ import com.webfuzzing.commons.faults.FaultCategory;
 import com.webfuzzing.commons.report.FaultCategoryId;
 import org.apache.commons.lang3.StringUtils;
 
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -183,7 +184,7 @@ public final class WfcFaultClassifier {
                 && !isNonFaultTransportReason(summary.getResultReason())) {
             faults.add(faultId(CatsWfcFaultCategory.CATS_UNEXPECTED_BEHAVIOUR, summary.getResultReason()));
         }
-        return Set.copyOf(faults);
+        return Collections.unmodifiableSet(faults);
     }
 
     private static boolean isNonFaultTransportReason(String resultReason) {
@@ -206,7 +207,7 @@ public final class WfcFaultClassifier {
         if (evidence.confidence() != FindingConfidence.TENTATIVE) {
             classifyReasonBasedFaults(evidence, evidence.responseCode(), faults);
         }
-        return Set.copyOf(faults);
+        return Collections.unmodifiableSet(faults);
     }
 
     private static FaultCategoryId contextualFault(FindingFault fault, CatsTestCaseSummary summary) {

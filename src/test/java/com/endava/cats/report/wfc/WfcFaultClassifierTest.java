@@ -659,4 +659,22 @@ class WfcFaultClassifierTest {
         tc.setResponse(CatsResponse.builder().responseCode(code).body(respBody).build());
         return tc;
     }
+
+    @Test
+    void shouldKeepTheSameFaultOrderInEveryRun() {
+        CatsTestCase testCase = new CatsTestCase();
+        testCase.setTestId("Test 1");
+        testCase.setFuzzer("CheckSecurityHeaders");
+        testCase.setContractPath("/items");
+        testCase.setResult("error");
+        testCase.setResultReason(Reason.MISSING_SECURITY_HEADERS.value());
+        testCase.setRequest(CatsRequest.builder().httpMethod("GET").payload("{}").build());
+        testCase.setResponse(CatsResponse.builder().responseCode(401).body("{}").headers(List.of(new KeyValuePair<>("Content-Type", "application/json"))).build());
+
+        Set<FaultCategoryId> faults = WfcFaultClassifier.classify(CatsTestCaseSummary.fromCatsTestCase(testCase), testCase, new OperationAuthContract(false, false, false));
+
+        Assertions.assertThat(faults).extracting(FaultCategoryId::getCode).containsExactly(
+                DefinedFaultCategory.HTTP_STATUS_NO_401_IF_NO_WWW_AUTHENTICATE.getCode(), DefinedFaultCategory.SCHEMA_STATUS_NO_401_IF_NO_AUTH.getCode(), 316);
+        Assertions.assertThatThrownBy(faults::clear).isInstanceOf(UnsupportedOperationException.class);
+    }
 }
