@@ -2551,6 +2551,21 @@ class OpenAPIModelGeneratorV2Test {
     }
 
     @Test
+    void shouldKeepCacheKeysShortWhenAMappingListsManySchemas() throws Exception {
+        List<String> expected = generateReseeded("BaseHolder");
+        OpenAPIModelGeneratorV2 generator = generatorFor("test-discriminator-mapping-hierarchy.yaml");
+        Map<String, String> mapping = globalContext.getSchemaFromReference("Base").getDiscriminator().getMapping();
+        IntStream.range(0, 2_000).forEach(index -> mapping.put("missing" + index, "#/components/schemas/Missing" + index));
+
+        List<String> payloads = generator.generate("BaseHolder");
+
+        Assertions.assertThat(payloads).extracting(payload -> item(payload).keySet())
+                .containsExactlyInAnyOrderElementsOf(expected.stream().map(payload -> item(payload).keySet()).toList());
+        Map<String, ?> examplesCache = (Map<String, ?>) ReflectionTestUtils.getField(generator, "examplesCache");
+        Assertions.assertThat(examplesCache.keySet()).isNotEmpty().allSatisfy(key -> Assertions.assertThat(key).hasSizeLessThan(200));
+    }
+
+    @Test
     void shouldRecordTheMappingValuesAsTheDiscriminatorEnum() throws Exception {
         OpenAPIModelGeneratorV2 generator = generatorFor("test-discriminator-mapping-hierarchy.yaml");
 

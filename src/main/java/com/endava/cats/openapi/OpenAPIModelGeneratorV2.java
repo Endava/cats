@@ -69,6 +69,7 @@ public class OpenAPIModelGeneratorV2 {
     private static final int MAX_PATTERN_PROPERTIES_ENTRIES = 20;
     public static final int REQUEST_TOTAL_DEPTH = 200;
     private static final int MAX_DISTINCT_ARRAY_ITEM_ATTEMPTS = 20;
+    private static final int MAX_REMEMBERED_DISCRIMINATORS = 1_000;
     static final int MAX_COMPLETE_GENERATION_NODES = 200_000;
     private static final String COMPACT_SAMPLE_NOTICE = "Generated sample for %s was too large to serialize. CATS regenerated it "
             + "expanding each schema once; repeated occurrences of a schema contain only its required properties.";
@@ -95,6 +96,8 @@ public class OpenAPIModelGeneratorV2 {
     private final boolean useDefaults;
     private final int maxArraySize;
     private final Map<String, List<GeneratedExample>> examplesCache = new HashMap<>();
+    private final Map<String, String> shortCacheKeys = new HashMap<>();
+    private final Map<Discriminator, String> discriminatorCacheKeys = new IdentityHashMap<>();
     private final Deque<Discriminator> activeDiscriminators = new ArrayDeque<>();
     private final Deque<ActiveUnionContext> activeUnionContexts = new ArrayDeque<>();
     private final Set<Schema<?>> activeComposedSchemas = Collections.newSetFromMap(new IdentityHashMap<>());
@@ -102,7 +105,7 @@ public class OpenAPIModelGeneratorV2 {
     private String currentSchemaName;
     private DiscriminatorValueInference discriminatorValueInference;
 
-    private record ActiveUnionContext(Schema<?> ownerSchema, List<String> siblingNames) {
+    private record ActiveUnionContext(Schema<?> ownerSchema, List<String> siblingNames, String cacheKey) {
     }
 
     /**
@@ -1069,7 +1072,7 @@ public class OpenAPIModelGeneratorV2 {
             }
             List<String> siblingNames = extractRefSimpleNames(schemas);
             if (!siblingNames.isEmpty()) {
-                activeUnionContexts.push(new ActiveUnionContext(schema, siblingNames));
+                activeUnionContexts.push(new ActiveUnionContext(schema, siblingNames, shortCacheKey("_u_" + siblingNames)));
                 pushedUnionContext = true;
             }
 
@@ -1500,15 +1503,25 @@ public class OpenAPIModelGeneratorV2 {
                 .toList();
     }
 
-    private static String buildDiscriminatorCacheKey(Discriminator activeDiscriminator, ActiveUnionContext activeUnion) {
-        StringBuilder key = new StringBuilder();
-        if (activeDiscriminator != null) {
-            key.append("_").append(activeDiscriminator.getPropertyName()).append("_").append(activeDiscriminator.getMapping());
+    private String buildDiscriminatorCacheKey(Discriminator activeDiscriminator, ActiveUnionContext activeUnion) {
+        return (activeDiscriminator == null ? "" : discriminatorCacheKey(activeDiscriminator))
+                + (activeUnion == null ? "" : activeUnion.cacheKey());
+    }
+
+    private String discriminatorCacheKey(Discriminator discriminator) {
+        if (discriminatorCacheKeys.size() >= MAX_REMEMBERED_DISCRIMINATORS) {
+            discriminatorCacheKeys.clear();
         }
-        if (activeUnion != null && !activeUnion.siblingNames().isEmpty()) {
-            key.append("_u_").append(activeUnion.siblingNames());
-        }
-        return key.toString();
+        return discriminatorCacheKeys.computeIfAbsent(discriminator,
+                current -> shortCacheKey("_" + current.getPropertyName() + "_" + current.getMapping()));
+    }
+
+    /**
+     * Mappings and unions might list thousands of schemas, so each distinct text is replaced by a short key. Schema names cannot
+     * contain {@code #}, which keeps it separate from the other parts of the cache key.
+     */
+    private String shortCacheKey(String text) {
+        return shortCacheKeys.computeIfAbsent(text, _ -> "#" + shortCacheKeys.size());
     }
 
     @SuppressWarnings("rawtypes")
