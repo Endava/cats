@@ -19,11 +19,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.function.Function;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
@@ -65,7 +62,6 @@ public class StringGenerator {
     private static final String[] TLDS = {".com", ".net", ".org", ".io"};
     private static final List<String> URI_SCHEMES = List.of("https", "http", "ftp", "file");
     private static final String DEFAULT_URL_SCHEME = "https";
-    private static final int TIMEOUT_MS = 200;
     private static final long REGEX_MATCH_STACK_SIZE = 16L * 1024 * 1024;
 
     private static final List<String> SIMPLE_REGEXES = List.of("[A-Z]+", "[a-z]+", "[A-Za-z]+", "[0-9]+", "[A-Za-z0-9]+", "[A-Z0-9]+", "[a-z0-9]+", "\\w+", "[A-Za-z0-9_\\-#!]");
@@ -477,7 +473,7 @@ public class StringGenerator {
         Pattern compiledPattern = Pattern.compile(pattern);
 
         for (int i = 0; i < MAX_ATTEMPTS_GENERATE; i++) {
-            String secondVersionBase = generateWithTimeout(compiledPattern, min, max);
+            String secondVersionBase = generateWithinStack(compiledPattern, min, max);
 
             if (matchesPattern(secondVersionBase, originalPattern)) {
                 LOGGER.debug("Generated using CATS generator {} and matches {}", secondVersionBase, pattern);
@@ -493,30 +489,13 @@ public class StringGenerator {
         throw new IllegalStateException("Could not generate regex ");
     }
 
-    public static String generateWithTimeout(Pattern compiledPattern, int min, int max) {
-        CompletableFuture<String> future = CompletableFuture.supplyAsync(() -> {
-            try {
-                return RegexGenerator.generate(compiledPattern, EMPTY, min, max);
-            } catch (Exception e) {
-                LOGGER.trace("Error in RegexGenerator.generate()", e);
-                return EMPTY;
-            }
-        });
-
+    private static String generateWithinStack(Pattern compiledPattern, int min, int max) {
         try {
-            return future.get(TIMEOUT_MS, TimeUnit.MILLISECONDS);
-        } catch (TimeoutException e) {
-            future.cancel(true);
-            LOGGER.trace("RegexGenerator.generate() timed out after " + TIMEOUT_MS + " ms {}", e.getMessage());
-            throw new IllegalStateException("Could not generate regex");
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            LOGGER.debug("RegexGenerator.generate() interrupted {}", e.getMessage());
-        } catch (Exception e) {
-            LOGGER.trace("Error in RegexGenerator.generate(): {}", e.getMessage());
+            return RegexGenerator.generate(compiledPattern, EMPTY, min, max);
+        } catch (StackOverflowError _) {
+            LOGGER.trace("RegexGenerator.generate() exhausted the stack for {}", compiledPattern);
+            return EMPTY;
         }
-
-        return EMPTY;
     }
 
     private static String generateUsingRgxGenerator(GeneratorParams generatorParams) {

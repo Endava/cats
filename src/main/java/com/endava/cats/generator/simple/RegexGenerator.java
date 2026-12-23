@@ -17,6 +17,11 @@ public class RegexGenerator {
      */
     public static final String DEFAULT = "DEFAULT_CATS";
     private static final int MAX_ITERATIONS = 10;
+    /**
+     * Characters the regex engine may read for one generated value. A limit on work rather than on time stops slow
+     * patterns at the same point on every run, so a seed gives the same values regardless of the machine load.
+     */
+    private static final int MAX_CHARACTERS_READ = 20_000_000;
 
     private RegexGenerator() {
         //ntd
@@ -32,21 +37,23 @@ public class RegexGenerator {
      * @return The generated string based on the given pattern, prefix, minimum, and maximum length.
      * If the generated string is equal to the default value and the number of iterations
      * is within the maximum limit, it retries generating the string.
+     * @throws IllegalStateException if the pattern needs too much work
      */
     public static String generate(Pattern pattern, String prefix, int min, int max) {
-        String result = generateString(pattern, prefix, min, max);
+        ReadLimit limit = new ReadLimit(MAX_CHARACTERS_READ);
+        String result = generateString(pattern, limit.on(prefix), min, max);
         int iterations = 0;
         while (result.equalsIgnoreCase(DEFAULT) && iterations < MAX_ITERATIONS) {
-            result = generateString(pattern, prefix, min, max);
+            result = generateString(pattern, limit.on(prefix), min, max);
             iterations++;
         }
 
         return result;
     }
 
-    private static String generateString(Pattern pattern, String prefix, int min, int max) {
+    private static String generateString(Pattern pattern, LimitedText prefix, int min, int max) {
         if (min <= 0 && max >= 0 && pattern.matcher(prefix).matches())
-            return prefix;
+            return prefix.toString();
         if (max <= 0) {
             return DEFAULT;
         }
@@ -56,22 +63,67 @@ public class RegexGenerator {
         return verifyAndReturn(pattern, prefix, min, max, candidates);
     }
 
-    private static void generateCandidates(List<Character> candidates, Pattern p, String prefix) {
+    private static void generateCandidates(List<Character> candidates, Pattern p, LimitedText prefix) {
         for (char c = 0; c <= 255; c++) {
-            Matcher m = p.matcher(prefix + c);
+            Matcher m = p.matcher(prefix.plus(c));
             if (m.matches() || m.hitEnd()) {
                 candidates.add(c);
             }
         }
     }
 
-    private static String verifyAndReturn(Pattern p, String prefix, int min, int max, List<Character> candidates) {
+    private static String verifyAndReturn(Pattern p, LimitedText prefix, int min, int max, List<Character> candidates) {
         for (char candidate : candidates) {
-            String match = generateString(p, prefix + candidate, min - 1, max - 1);
+            String match = generateString(p, prefix.plus(candidate), min - 1, max - 1);
             if (match != null) {
                 return match;
             }
         }
         return DEFAULT;
+    }
+
+    private static final class ReadLimit {
+        private int remaining;
+
+        private ReadLimit(int remaining) {
+            this.remaining = remaining;
+        }
+
+        private LimitedText on(String text) {
+            return new LimitedText(text, this);
+        }
+
+        private void read() {
+            if (--remaining < 0) {
+                throw new IllegalStateException("Pattern needs too much work to generate a value");
+            }
+        }
+    }
+
+    private record LimitedText(String text, ReadLimit limit) implements CharSequence {
+        private LimitedText plus(char next) {
+            return new LimitedText(text + next, limit);
+        }
+
+        @Override
+        public int length() {
+            return text.length();
+        }
+
+        @Override
+        public char charAt(int index) {
+            limit.read();
+            return text.charAt(index);
+        }
+
+        @Override
+        public CharSequence subSequence(int start, int end) {
+            return new LimitedText(text.substring(start, end), limit);
+        }
+
+        @Override
+        public String toString() {
+            return text;
+        }
     }
 }
