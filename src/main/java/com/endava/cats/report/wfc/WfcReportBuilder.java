@@ -136,7 +136,7 @@ public final class WfcReportBuilder {
         PathAllowContract allowContract = acc.allowContracts().getOrDefault(contractPath, PathAllowContract.UNKNOWN);
         boolean loadFullTestCase = faultOperationId != null && WfcFaultClassifier.needsFullTestCase(summary, allowContract);
         return new PreparedSummary(summary, testKey, relativeJsonFile, operationId, isDocumented, faultOperationId,
-                allowContract, new WfcTestFileInspector.InspectionRequest(relativeJsonFile, loadFullTestCase));
+                allowContract, new WfcTestFileInspector.InspectionRequest(relativeJsonFile, loadFullTestCase, summary.getSavedLines()));
     }
 
     private static void processPreparedSummary(PreparedSummary prepared, WfcTestFileInspector.TestFileMetadata fileMeta,

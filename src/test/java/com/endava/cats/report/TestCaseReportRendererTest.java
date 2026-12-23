@@ -7,6 +7,7 @@ import com.endava.cats.context.CatsGlobalContext;
 import com.endava.cats.model.CatsRequest;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.CatsTestCase;
+import com.endava.cats.model.CatsTestCaseSummary;
 import io.quarkus.test.junit.QuarkusTest;
 import org.apache.commons.text.StringEscapeUtils;
 import org.junit.jupiter.api.Test;
@@ -14,6 +15,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.nio.file.Files;
@@ -55,6 +57,19 @@ class TestCaseReportRendererTest {
 
         assertThat(StringEscapeUtils.unescapeHtml4(Files.readString(directory.resolve("Test12.html"))))
                 .contains(testCase.getRequest().toCurlCommand()).doesNotContain("too large to show here");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{}", "{\"message\":\"line\\nbreak\"}", "plain\ntext\r\nwith lines", "猫 lone \uD83D"})
+    void shouldRememberTheNumberOfLinesOfTheSavedJson(String body) throws Exception {
+        CatsTestCase testCase = uploadTestCase(16);
+        testCase.setResponse(CatsResponse.builder().responseCode(400).body(body).build());
+
+        exporter(ReportingArguments.ReportFormat.HTML_JS).writeTestCase(testCase);
+
+        long lines = Files.readString(directory.resolve("Test12.json")).chars().filter(character -> character == '\n').count() + 1;
+        assertThat(CatsTestCaseSummary.fromCatsTestCase(testCase).getSavedLines()).isEqualTo((int) lines);
+        assertThat(Files.readString(directory.resolve("Test12.json"))).doesNotContain("savedLines");
     }
 
     @ParameterizedTest

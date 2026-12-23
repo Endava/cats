@@ -749,7 +749,9 @@ public abstract class TestCaseExporter {
         String testFileName = testCase.getTestId().replace(" ", "").concat(JSON);
         try {
             // Write raw bytes to preserve exact payload for replay - don't sanitize
-            Files.write(Paths.get(reportingPath.toFile().getAbsolutePath(), testFileName), testCaseRenderer.json(testCase).getBytes(StandardCharsets.UTF_8));
+            String json = testCaseRenderer.json(testCase);
+            Files.write(Paths.get(reportingPath.toFile().getAbsolutePath(), testFileName), json.getBytes(StandardCharsets.UTF_8));
+            testCase.setSavedLines(StringUtils.countMatches(json, '\n') + 1);
         } catch (IOException e) {
             throw reportFailure("Unable to write JSON for test case " + testCase.getTestId(), e);
         }

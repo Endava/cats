@@ -52,6 +52,9 @@ public class CatsTestCaseSummary implements Comparable<CatsTestCaseSummary> {
     // The mutated fields are persisted per problem occurrence, not per test.
     @SuppressWarnings("java:S2065")
     private transient List<String> mutatedFields;
+    // Only known in the run which saved the test, otherwise 0.
+    @SuppressWarnings("java:S2065")
+    private transient int savedLines;
     // Only affects the links of the current HTML report.
     @SuppressWarnings("java:S2065")
     private transient boolean htmlOmitted;
@@ -88,6 +91,7 @@ public class CatsTestCaseSummary implements Comparable<CatsTestCaseSummary> {
         if (summary.getError() || summary.getWarning() || isNoBodyStatus(summary.effectiveWireHttpResponseCode()) || "head".equals(summary.httpMethod)) {
             summary.responseBody = response.substring(0, Math.min(response.length(), 1000));
         }
+        summary.savedLines = testCase.getSavedLines();
         summary.mutatedFields = testCase.mutationTargetLabels();
         summary.captureRequestVocabulary(testCase);
 

@@ -35,8 +35,14 @@ final class WfcTestFileInspector {
         Stream<InspectionRequest> stream = requests.size() >= PARALLEL_THRESHOLD
                 ? requests.parallelStream()
                 : requests.stream();
-        return stream.map(request -> inspect(reportingPath, request.relativeJsonFile(), request.loadFullTestCase()))
+        return stream.map(request -> inspect(reportingPath, request))
                 .toList();
+    }
+
+    private static TestFileMetadata inspect(Path reportingPath, InspectionRequest request) {
+        return request.savedLines() > 0 && !request.loadFullTestCase()
+                ? new TestFileMetadata(request.savedLines(), null)
+                : inspect(reportingPath, request.relativeJsonFile(), request.loadFullTestCase());
     }
 
     static TestFileMetadata inspect(Path reportingPath, String relativeJsonFile, boolean loadFullTestCase) {
@@ -90,7 +96,12 @@ final class WfcTestFileInspector {
         return newlines;
     }
 
-    record InspectionRequest(String relativeJsonFile, boolean loadFullTestCase) {
+    /**
+     * @param relativeJsonFile the test file
+     * @param loadFullTestCase whether the content of the test is needed
+     * @param savedLines       the number of lines counted when the file was written, or 0 to count them by reading the file
+     */
+    record InspectionRequest(String relativeJsonFile, boolean loadFullTestCase, int savedLines) {
     }
 
     record TestFileMetadata(int lineCount, CatsTestCase parsedTestCase) {

@@ -75,6 +75,10 @@ public class CatsTestCase {
     @Exclude
     private List<String> errorLeaks = List.of();
 
+    /** Number of lines of the saved JSON file, or 0 when it was not written in this run. */
+    @Exclude
+    private int savedLines;
+
     /** An unmodified request failed and later tests with the same failure link to this test. */
     @Exclude
     private boolean baselineFailure;

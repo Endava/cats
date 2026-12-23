@@ -36,7 +36,7 @@ class WfcTestFileInspectorTest {
     @Test
     void shouldUseOneLineWithNoEvidenceWhenTheReportOrTestFileIsMissing(@TempDir Path dir) {
         var missing = new WfcTestFileInspector.TestFileMetadata(1, null);
-        var request = new WfcTestFileInspector.InspectionRequest("Test1.json", true);
+        var request = new WfcTestFileInspector.InspectionRequest("Test1.json", true, 0);
 
         assertThat(WfcTestFileInspector.inspectAll(List.of(request), null)).containsExactly(missing);
         assertThat(WfcTestFileInspector.inspectAll(List.of(request), dir)).containsExactly(missing);
@@ -206,5 +206,18 @@ class WfcTestFileInspectorTest {
         ParseOptions opts = new ParseOptions();
         opts.setResolve(true);
         return new OpenAPIV3Parser().readContents(yaml, null, opts).getOpenAPI();
+    }
+
+    @Test
+    void shouldNotReadFilesWhoseLinesWereCountedWhenTheyWereSaved(@TempDir Path folder) throws IOException {
+        Files.writeString(folder.resolve("Test1.json"), "{\n}");
+        var known = new WfcTestFileInspector.InspectionRequest("Test1.json", false, 42);
+        var unknown = new WfcTestFileInspector.InspectionRequest("Test1.json", false, 0);
+        var contentNeeded = new WfcTestFileInspector.InspectionRequest("Test1.json", true, 42);
+
+        var metadata = WfcTestFileInspector.inspectAll(List.of(known, unknown, contentNeeded), folder);
+
+        assertThat(metadata).extracting(WfcTestFileInspector.TestFileMetadata::lineCount).containsExactly(42, 2, 2);
+        assertThat(metadata.getLast().parsedTestCase()).isNotNull();
     }
 }
