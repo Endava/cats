@@ -1669,15 +1669,6 @@ class CatsCommandTest {
     }
 
     @Test
-    void shouldRejectMissingOpenApiAndPaths() {
-        OpenAPI apiWithoutPaths = new OpenAPI();
-        Assertions.assertThatThrownBy(() -> ReflectionTestUtils.invokeMethod(catsMain, "checkOpenAPI", (OpenAPI) null))
-                .isInstanceOf(IllegalArgumentException.class);
-        Assertions.assertThatThrownBy(() -> ReflectionTestUtils.invokeMethod(catsMain, "checkOpenAPI", apiWithoutPaths))
-                .isInstanceOf(IllegalArgumentException.class);
-    }
-
-    @Test
     void shouldPrintDocumentedUnresolvedOperationAndConfiguredStopConditions() {
         OpenAPI docApi = new OpenAPI().paths(new Paths().addPathItem("/pets/{id}", new PathItem().get(new Operation())));
         catsMain.globalContext.setOpenAPI(docApi);

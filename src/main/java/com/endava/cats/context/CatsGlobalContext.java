@@ -38,8 +38,6 @@ import org.apache.commons.lang3.StringUtils;
 import org.slf4j.MDC;
 
 import java.io.File;
-import java.net.URLDecoder;
-import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -340,7 +338,7 @@ public class CatsGlobalContext {
      * @return the path item if found, null otherwise
      */
     public PathItem getPathItemFromReference(String reference) {
-        return (PathItem) getObjectFromPathsReference(reference);
+        return OpenApiUtils.resolvePathItem(openAPI, reference);
     }
 
     /**
@@ -396,7 +394,7 @@ public class CatsGlobalContext {
         Object resolvedDefinition = openAPI;
 
         for (String part : parts) {
-            part = decodePointerSegment(part);
+            part = OpenApiUtils.decodePointerSegment(part);
             String finalPart = part;
             resolvedDefinition = switch (resolvedDefinition) {
                 case Map<?, ?> map -> map.get(finalPart);
@@ -573,18 +571,6 @@ public class CatsGlobalContext {
             current = next;
         }
         return current;
-    }
-
-    private static String decodePointerSegment(String rawSegment) {
-        String unescaped = rawSegment.replace("~1", "/").replace("~0", "~");
-        if (!unescaped.contains("%")) {
-            return unescaped;
-        }
-        try {
-            return URLDecoder.decode(unescaped.replace("+", "%2B"), StandardCharsets.UTF_8);
-        } catch (IllegalArgumentException _) {
-            return unescaped;
-        }
     }
 
     private Schema getSchemaFromSimpleReferenceName(String reference) {

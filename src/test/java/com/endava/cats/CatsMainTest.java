@@ -1069,6 +1069,81 @@ class CatsMainTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"paths: {'/empty': {}}", "paths: {'/empty': {summary: Empty}}",
+            "webhooks: {newOrder: {post: {responses: {'200': {description: OK}}}}}",
+            "components: {schemas: {Order: {type: object}}}"})
+    void shouldReturnUsageForContractsWithoutCallableOperations(String section) throws IOException {
+        Path contract = Files.writeString(tempDir.resolve("empty.yml"), """
+                openapi: 3.1.0
+                info: {title: Empty API, version: '1'}
+                %s
+                """.formatted(section));
+        Path report = tempDir.resolve("empty-report");
+        try {
+            int root = catsMain.run("--dryRun", "-c", contract.toString(), "-s", "http://127.0.0.1:1", "-o", report.toString());
+            int generate = catsMain.run("generate", "-c", contract.toString(), "-p", "/empty", "-X", "GET");
+
+            Assertions.assertThat(List.of(root, generate)).containsExactly(CatsExitCode.USAGE, CatsExitCode.USAGE);
+            Assertions.assertThat(report).doesNotExist();
+        } finally {
+            resetSharedSingletons();
+        }
+    }
+
+    @Test
+    void shouldAcceptAReferencedOperationAlongsideAnEmptyPath() throws IOException {
+        Path contract = Files.writeString(tempDir.resolve("referenced.yml"), """
+                openapi: 3.1.0
+                info: {title: API, version: '1'}
+                paths:
+                  /empty: {}
+                  /alpha: {$ref: '#/components/pathItems/Orders'}
+                components:
+                  pathItems:
+                    Orders: {get: {responses: {'200': {description: OK}}}}
+                """);
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = smokeServer(requests);
+        try {
+            String url = "http://127.0.0.1:" + server.getAddress().getPort();
+            int exit = catsMain.run("smoke", "-c", contract.toString(), "-s", url, "-o", tempDir.resolve("report").toString());
+            Assertions.assertThat(requests).hasValue(1);
+            Assertions.assertThat(exit).isEqualTo(CatsExitCode.OK);
+        } finally {
+            server.stop(0);
+            resetSharedSingletons();
+        }
+    }
+
+    @Test
+    void shouldReportNoOperationsForAValidEmptySwaggerContract() throws IOException {
+        Path contract = tempDir.resolve("empty-swagger.yml");
+        Files.writeString(contract, """
+                swagger: '2.0'
+                info: {title: Empty API, version: '1'}
+                paths: {}
+                """);
+        Path report = tempDir.resolve("empty-report");
+
+        PrintStream originalOut = System.out;
+        ByteArrayOutputStream captured = new ByteArrayOutputStream();
+        try {
+            Assertions.assertThat(catsMain.run("validate", "-c", contract.toString())).isEqualTo(CatsExitCode.OK);
+            System.setOut(new PrintStream(captured, true, StandardCharsets.UTF_8));
+
+            int exit = catsMain.run("lint", "-j", "-c", contract.toString(), "-o", report.toString());
+            JsonObject summary = JsonParser.parseString(captured.toString(StandardCharsets.UTF_8)).getAsJsonObject();
+            Assertions.assertThat(exit).isEqualTo(CatsExitCode.USAGE);
+            Assertions.assertThat(summary.get("exitCode").getAsInt()).isEqualTo(CatsExitCode.USAGE);
+            Assertions.assertThat(summary.get("requestsAttempted").getAsInt()).isZero();
+            Assertions.assertThat(report).doesNotExist();
+        } finally {
+            System.setOut(originalOut);
+            resetSharedSingletons();
+        }
+    }
+
     private static File findConfigFile(String[] args) {
         return CatsConfigDiscovery.discover(args)
                 .map(found -> found.path().toFile())

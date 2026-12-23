@@ -104,11 +104,19 @@ class GenerateCommandTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"not_existent", "src/test/resources/empty.yml", "src/test/resources/no-paths.yml", "src/test/resources/empty-paths.yml"})
+    @CsvSource({"not_existent", "src/test/resources/empty.yml", "src/test/resources/no-paths.yml"})
     void shouldThrowExceptionWhenContractIssues(String contract) {
         CommandLine commandLine = new CommandLine(generateCommand);
         commandLine.execute("--contract", contract, "--path", "/pet", "-vv");
         Assertions.assertThat(generateCommand.getExitCode()).isEqualTo(CatsExitCode.RUNTIME_ERROR);
+    }
+
+    @Test
+    void shouldReturnUsageErrorWhenContractDefinesNoOperations() {
+        CommandLine commandLine = new CommandLine(generateCommand);
+        int exitCode = commandLine.execute("-c", "src/test/resources/empty-paths.yml", "-p", "/users/{userId}");
+
+        Assertions.assertThat(exitCode).isEqualTo(CatsExitCode.USAGE);
     }
 
     @Test

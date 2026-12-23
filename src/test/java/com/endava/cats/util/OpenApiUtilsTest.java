@@ -1,10 +1,12 @@
 package com.endava.cats.util;
 
+import com.endava.cats.exception.CatsUsageException;
 import io.quarkus.test.junit.QuarkusTest;
 import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.Operation;
 import io.swagger.v3.oas.models.PathItem;
+import io.swagger.v3.oas.models.Paths;
 import io.swagger.v3.oas.models.info.Info;
 import io.swagger.v3.oas.models.media.Content;
 import io.swagger.v3.oas.models.media.MediaType;
@@ -28,6 +30,30 @@ import java.util.Set;
 
 @QuarkusTest
 class OpenApiUtilsTest {
+
+    @Test
+    void shouldFollowEscapedLocalPathReferencesAndStopAtCycles() {
+        PathItem orders = new PathItem().get(new Operation());
+        PathItem alias = new PathItem().$ref("#/components/pathItems/Orders");
+        OpenAPI api = new OpenAPI().paths(new Paths().addPathItem("/orders", alias))
+                .components(new Components().addPathItem("Orders", orders));
+
+        Assertions.assertThat(OpenApiUtils.resolvePathItem(api, "#/paths/~1orders")).isSameAs(orders);
+        Assertions.assertThatCode(() -> OpenApiUtils.requireOperationPaths(api)).doesNotThrowAnyException();
+
+        orders.set$ref("#/paths/~1orders");
+        Assertions.assertThat(OpenApiUtils.resolvePathItem(api, "#/paths/~1orders")).isNull();
+        Assertions.assertThatThrownBy(() -> OpenApiUtils.requireOperationPaths(api)).isInstanceOf(CatsUsageException.class);
+    }
+
+    @Test
+    void shouldRejectMissingOpenApiAndPaths() {
+        OpenAPI apiWithoutPaths = new OpenAPI();
+        Assertions.assertThatThrownBy(() -> OpenApiUtils.requireOperationPaths(null))
+                .isInstanceOf(IllegalArgumentException.class);
+        Assertions.assertThatThrownBy(() -> OpenApiUtils.requireOperationPaths(apiWithoutPaths))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
 
     @Test
     void shouldReadFromHttpLocationAndReturnNll() throws Exception {

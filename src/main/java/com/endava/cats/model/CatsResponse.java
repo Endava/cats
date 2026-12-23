@@ -279,6 +279,8 @@ public class CatsResponse {
     }
 
     /**
+     * Looks up the effective status and its response range.
+     *
      * @param response observed response
      * @param codes documented response keys
      * @return the effective status key without falling back to the wire status

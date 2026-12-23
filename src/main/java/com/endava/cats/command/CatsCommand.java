@@ -515,7 +515,7 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
         CatsExecutionCancelledException.check();
         OpenAPI openAPI = this.createOpenAPI();
         CatsExecutionCancelledException.check();
-        this.checkOpenAPI(openAPI);
+        OpenApiUtils.requireOperationPaths(openAPI);
         LintRuleDocument customLintRules = parseActiveLintRules();
         SpecDiffScope diffScope = resolveSpecDiffScope(openAPI);
         if (diffScope != null && diffScope.isEmpty()) {
@@ -592,12 +592,6 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
         if (filterArguments.isLinting()) {
             specPositionIndex.parseSpecs(Path.of(apiArguments.getContract()));
             schemaWalker.initHandlers(openAPI);
-        }
-    }
-
-    private void checkOpenAPI(OpenAPI openAPI) {
-        if (openAPI == null || openAPI.getPaths() == null || openAPI.getPaths().isEmpty()) {
-            throw new IllegalArgumentException("Provided OpenAPI specs are invalid!");
         }
     }
 

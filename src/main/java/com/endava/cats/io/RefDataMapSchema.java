@@ -232,6 +232,7 @@ final class RefDataMapSchema {
         };
     }
 
+    @SuppressWarnings("ReferenceEquality") // Structurally equal nested schemas are distinct from the parameter container.
     private boolean allowsImplicitMap(Schema<?> schema) {
         // An empty parameter container is synthetic. It does not declare arbitrary query parameters.
         return (schema != rootSchema || data.hasRequestBody() || data.getRequestBodySchema() != null)

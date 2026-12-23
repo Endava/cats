@@ -1,5 +1,6 @@
 package com.endava.cats.util;
 
+import com.endava.cats.exception.CatsUsageException;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
 import com.endava.cats.openapi.overlay.OpenApiOverlayApplier;
@@ -33,6 +34,7 @@ import org.apache.commons.lang3.StringUtils;
 
 import java.io.File;
 import java.io.IOException;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
@@ -682,6 +684,78 @@ public abstract class OpenApiUtils {
                 .stream()
                 .mapToInt(OpenApiUtils::countPathOperations)
                 .sum();
+    }
+
+    /**
+     * Checks that a parsed contract has paths for commands that operate on documented endpoints.
+     *
+     * @param openAPI the parsed contract
+     */
+    public static void requireOperationPaths(OpenAPI openAPI) {
+        if (openAPI == null || (openAPI.getPaths() == null && !allowsMissingPaths(openAPI))) {
+            throw new IllegalArgumentException("Provided OpenAPI specs are invalid!");
+        }
+        if (openAPI.getPaths() == null || openAPI.getPaths().values().stream()
+                .filter(Objects::nonNull)
+                .map(item -> item.get$ref() == null ? item : resolvePathItem(openAPI, item.get$ref()))
+                .filter(Objects::nonNull).noneMatch(item -> countPathOperations(item) > 0)) {
+            throw new CatsUsageException("No operations defined in the OpenAPI contract.");
+        }
+    }
+
+    /**
+     * Resolves local path item references for both operation discovery and payload generation.
+     *
+     * @param api parsed contract
+     * @param reference local path or component reference
+     * @return the referenced path item, or null for missing or circular references
+     */
+    public static PathItem resolvePathItem(OpenAPI api, String reference) {
+        Set<String> visited = new HashSet<>();
+        String current = reference;
+        while (api != null && current != null && visited.add(current)) {
+            PathItem item = localPathItem(api, current);
+            if (item == null || item.get$ref() == null) {
+                return item;
+            }
+            current = item.get$ref();
+        }
+        return null;
+    }
+
+    private static PathItem localPathItem(OpenAPI api, String reference) {
+        String paths = "#/paths/";
+        String components = "#/components/pathItems/";
+        if (reference.startsWith(paths) && api.getPaths() != null) {
+            return api.getPaths().get(decodePointerSegment(reference.substring(paths.length())));
+        }
+        if (reference.startsWith(components) && api.getComponents() != null && api.getComponents().getPathItems() != null) {
+            return api.getComponents().getPathItems().get(decodePointerSegment(reference.substring(components.length())));
+        }
+        return null;
+    }
+
+    /**
+     * Decodes a JSON pointer segment from a local OpenAPI reference.
+     *
+     * @param rawSegment an escaped JSON pointer segment in a URI fragment
+     * @return the original key, preserving literal plus signs
+     */
+    public static String decodePointerSegment(String rawSegment) {
+        String unescaped = rawSegment.replace("~1", "/").replace("~0", "~");
+        if (!unescaped.contains("%")) {
+            return unescaped;
+        }
+        try {
+            return URLDecoder.decode(unescaped.replace("+", "%2B"), StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException _) {
+            return unescaped;
+        }
+    }
+
+    private static boolean allowsMissingPaths(OpenAPI openAPI) {
+        return openAPI.getSpecVersion() == SpecVersion.V31
+                && (openAPI.getWebhooks() != null || openAPI.getComponents() != null);
     }
 
     /**

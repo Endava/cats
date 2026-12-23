@@ -149,7 +149,7 @@ public class GenerateCommand implements Runnable, CommandLine.IExitCodeGenerator
 
     private List<String> generatePayloads() throws IOException {
         OpenAPI openAPI = OpenApiUtils.readOpenApi(contract, Optional.ofNullable(overlays).orElse(Collections.emptyList()), strictOverlay);
-        checkOpenAPI(openAPI);
+        OpenApiUtils.requireOperationPaths(openAPI);
         globalContext.init(openAPI, List.of(processingArguments.getDefaultContentType()), new Properties(), null, Set.of(), Set.of());
 
         PathItem pathItem = openAPI.getPaths().entrySet().stream()
@@ -187,12 +187,6 @@ public class GenerateCommand implements Runnable, CommandLine.IExitCodeGenerator
             PrettyLogger.enableLevels(PrettyLevel.CONFIG, PrettyLevel.INFO, PrettyLevel.WARNING, PrettyLevel.ERROR, PrettyLevel.FATAL);
         } else {
             PrettyLogger.enableLevels(PrettyLevel.CONFIG, PrettyLevel.FATAL);
-        }
-    }
-
-    private void checkOpenAPI(OpenAPI openAPI) {
-        if (openAPI == null || openAPI.getPaths() == null || openAPI.getPaths().isEmpty()) {
-            throw new IllegalArgumentException("Provided OpenAPI specs are invalid!");
         }
     }
 
