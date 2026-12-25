@@ -15,6 +15,7 @@ import io.swagger.parser.OpenAPIParser;
 import io.swagger.v3.core.util.Json;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.media.ArraySchema;
+import io.swagger.v3.oas.models.media.DateSchema;
 import io.swagger.v3.oas.models.media.Discriminator;
 import io.swagger.v3.oas.models.media.IntegerSchema;
 import io.swagger.v3.oas.models.media.MapSchema;
@@ -3419,6 +3420,20 @@ class OpenAPIModelGeneratorV2Test {
         Assertions.assertThat(recorded).isNotNull();
         Assertions.assertThat(recorded.getEnum().stream().map(String::valueOf).toList())
                 .containsExactlyInAnyOrder("Free Tier", "Premium");
+    }
+
+    @Test
+    void shouldFormatDateSchemaDefaultAsIsoDateNotDateTime() {
+        DateSchema dateWithDateDefault = new DateSchema();
+        dateWithDateDefault.setDefault(Date.from(Instant.parse("2020-06-20T00:00:00Z")));
+        Schema<?> root = new ObjectSchema().addProperty("fromDate", dateWithDateDefault);
+        globalContext.putSchemaReference("DateDefaultRef", root);
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                globalContext, validDataFormat, new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+        JsonObject json = JsonParser.parseString(generator.generate("DateDefaultRef").getFirst()).getAsJsonObject();
+
+        Assertions.assertThat(json.get("fromDate").getAsString()).matches("\\d{4}-\\d{2}-\\d{2}");
     }
 
     private OpenAPIModelGeneratorV2 setupPayloadGenerator() throws IOException {

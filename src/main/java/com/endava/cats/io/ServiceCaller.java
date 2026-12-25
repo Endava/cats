@@ -199,7 +199,8 @@ public class ServiceCaller {
         boolean preserveContentType = data.getAllMutationTargets().stream()
                 .anyMatch(t -> t.location() == RequestTarget.Location.HEADER
                         && HttpHeaders.CONTENT_TYPE.equalsIgnoreCase(t.name()));
-        boolean sendBody = data.hasRequestBody() || data.getAllMutationTargets().contains(RequestTarget.requestBody());
+        boolean sendBody = (data.hasRequestBody() && !encodedBody.omitBody())
+                || data.getAllMutationTargets().contains(RequestTarget.requestBody());
         CatsRequest catsRequest = CatsRequest.builder()
                 .headers(headers).payload(processedPayload)
                 .encodedBody(encodedBody.body() == null ? null : Base64.getEncoder().encodeToString(encodedBody.body()))
@@ -725,6 +726,10 @@ public class ServiceCaller {
     }
 
     private EncodedRequestBody encodeMultipartPayload(String payload, ServiceData data) {
+        if (JsonUtils.isEmptyPayload(payload) && data.isValidJson()
+                && !data.hasDeclaredMutation() && data.getMultipartMutation() == null) {
+            return EncodedRequestBody.omitted(data.getContentType());
+        }
         MultipartEncoder.Result result = MultipartEncoder.encode(payload, data.isValidJson(),
                 data.getRequestPropertyTypes(), field -> data.isFuzzedField(field, RequestTarget.Location.BODY));
         if (data.getMultipartMutation() != null && !result.parts().isEmpty()) {
@@ -960,7 +965,8 @@ public class ServiceCaller {
         String currentBase = baseMediaType(currentContentType);
         String defaultBase = baseMediaType(processingArguments.getDefaultContentType());
         return currentBase.equalsIgnoreCase(defaultBase)
-                || "application/x-www-form-urlencoded".equalsIgnoreCase(currentBase);
+                || "application/x-www-form-urlencoded".equalsIgnoreCase(currentBase)
+                || "multipart/form-data".equalsIgnoreCase(currentBase);
     }
 
     private static String baseMediaType(String contentType) {
@@ -1068,28 +1074,37 @@ public class ServiceCaller {
         refDataPayloadRewriter.registerSensitiveFieldIfPresent(fieldPath, rawExpression, resolvedValue);
     }
 
-    private record EncodedRequestBody(String payload, String contentType, byte[] body) {
+    private record EncodedRequestBody(String payload, String contentType, byte[] body, boolean omitBody) {
         EncodedRequestBody(String payload, String contentType) {
-            this(payload, contentType, null);
+            this(payload, contentType, null, false);
+        }
+
+        EncodedRequestBody(String payload, String contentType, byte[] body) {
+            this(payload, contentType, body, false);
+        }
+
+        static EncodedRequestBody omitted(String contentType) {
+            return new EncodedRequestBody("", contentType, null, true);
         }
 
         @Override
         public boolean equals(Object o) {
-            return o instanceof EncodedRequestBody(String otherPayload, String otherContentType, byte[] otherBody)
+            return o instanceof EncodedRequestBody(String otherPayload, String otherContentType, byte[] otherBody, boolean otherOmit)
                     && Objects.equals(payload, otherPayload)
                     && Objects.equals(contentType, otherContentType)
-                    && Arrays.equals(body, otherBody);
+                    && Arrays.equals(body, otherBody)
+                    && omitBody == otherOmit;
         }
 
         @Override
         public int hashCode() {
-            return 31 * Objects.hash(payload, contentType) + Arrays.hashCode(body);
+            return 31 * Objects.hash(payload, contentType, omitBody) + Arrays.hashCode(body);
         }
 
         @Override
         public String toString() {
             return "EncodedRequestBody[payload=" + payload + ", contentType=" + contentType
-                    + ", body=" + Arrays.toString(body) + "]";
+                    + ", body=" + Arrays.toString(body) + ", omitBody=" + omitBody + "]";
         }
     }
 }

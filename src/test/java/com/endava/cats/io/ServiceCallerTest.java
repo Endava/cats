@@ -836,6 +836,21 @@ class ServiceCallerTest {
         Assertions.assertThat(received.getBody()).isEqualTo(payload.getBytes(StandardCharsets.UTF_8));
     }
 
+    @Test
+    void shouldSendEmptyBodyForUnmutatedEmptyMultipartJsonObject() {
+        wireMockServer.stubFor(WireMock.post("/multipart-empty-obj").willReturn(WireMock.ok("{}")));
+        serviceCaller.initRateLimiter();
+        serviceCaller.initHttpClient();
+
+        serviceCaller.call(ServiceData.builder().relativePath("/multipart-empty-obj").headers(Set.of())
+                .httpMethod(HttpMethod.POST).contentType("multipart/form-data").validJson(true)
+                .payload("{}").build());
+
+        LoggedRequest received = lastRequestTo("/multipart-empty-obj");
+        Assertions.assertThat(received.getHeader("Content-Type")).isNull();
+        Assertions.assertThat(received.getBody()).isEmpty();
+    }
+
     private static LoggedRequest lastRequestTo(String path) {
         List<LoggedRequest> requests = wireMockServer.findAll(WireMock.postRequestedFor(WireMock.urlEqualTo(path)));
         return requests.getLast();

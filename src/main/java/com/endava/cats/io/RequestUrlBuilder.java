@@ -110,10 +110,10 @@ final class RequestUrlBuilder {
                 SensitiveDataPolicy.maskUrlForDisplay(url, reportingArguments));
         Set<String> pathVariables = OpenApiUtils.getPathVariables(url);
         logger.debug("Path variables found in the URL: {}", pathVariables);
+        JsonObject topLevel = readUrlParameters(pathParamsPayload, true).values();
         String updatedUrl = url;
         for (String pathVariable : pathVariables) {
-            Object rawValue = JsonUtils.getVariableFromJson(pathParamsPayload, pathVariable);
-            String pathValue = formatPathVariableValue(rawValue);
+            String pathValue = resolveTopLevelPathValue(topLevel, pathParamsPayload, pathVariable);
             updatedUrl = updatedUrl.replace("{" + pathVariable + "}", CatsUtil.urlEncodePathSegment(pathValue));
         }
         return updatedUrl;
@@ -126,9 +126,14 @@ final class RequestUrlBuilder {
         }
         logger.debug("Adding query params {} from pathParamsPayload {} for body method", queryParams,
                 SensitiveDataPolicy.maskPayloadForDisplay(pathParamsPayload, reportingArguments));
+        JsonObject topLevel = readUrlParameters(pathParamsPayload, true).values();
         HttpUrl.Builder httpUrl = HttpUrl.get(url).newBuilder();
         for (String queryParam : queryParams) {
-            appendQueryParamFromJson(httpUrl, queryParam, pathParamsPayload, data);
+            if (topLevel.has(queryParam)) {
+                appendDirectQueryElement(httpUrl, queryParam, topLevel.get(queryParam), data);
+            } else {
+                appendQueryParamFromJson(httpUrl, queryParam, pathParamsPayload, data);
+            }
         }
         return httpUrl.build().toString();
     }
@@ -175,6 +180,13 @@ final class RequestUrlBuilder {
         return readUrlParameters(payload, data.isValidJson());
     }
 
+    private void appendDirectQueryElement(HttpUrl.Builder httpUrl, String queryParam, JsonElement element, ServiceData data) {
+        if (element != null && !element.isJsonNull()) {
+            buildQueryParameter(queryParam, element, data)
+                    .forEach(param -> httpUrl.addQueryParameter(param.getKey(), param.getValue()));
+        }
+    }
+
     private void appendQueryParamFromJson(HttpUrl.Builder httpUrl, String queryParam,
                                           String pathParamsPayload, ServiceData data) {
         Object paramValue = JsonUtils.getVariableFromJson(pathParamsPayload, queryParam);
@@ -183,8 +195,7 @@ final class RequestUrlBuilder {
         }
         String serializedValue = JsonUtils.serialize(paramValue);
         if (serializedValue != null) {
-            buildQueryParameter(queryParam, JsonParser.parseString(serializedValue), data)
-                    .forEach(param -> httpUrl.addQueryParameter(param.getKey(), param.getValue()));
+            appendDirectQueryElement(httpUrl, queryParam, JsonParser.parseString(serializedValue), data);
         }
     }
 
@@ -230,8 +241,13 @@ final class RequestUrlBuilder {
         String payloadAsJson = parameters.toString();
         String currentPath = path;
         for (String pathVariable : pathVariables) {
-            Object pathElementValue = JsonUtils.getVariableFromJson(payloadAsJson, pathVariable);
             data.getPathParams().add(pathVariable);
+            if (parameters.has(pathVariable)) {
+                currentPath = currentPath.replace("{" + pathVariable + "}",
+                        CatsUtil.urlEncodePathSegment(formatJsonElementPathValue(parameters.get(pathVariable))));
+                continue;
+            }
+            Object pathElementValue = JsonUtils.getVariableFromJson(payloadAsJson, pathVariable);
             if (!JsonUtils.NOT_SET.equals(pathElementValue) || data.isFuzzedField(pathVariable, RequestTarget.Location.PATH)) {
                 currentPath = currentPath.replace("{" + pathVariable + "}",
                         CatsUtil.urlEncodePathSegment(formatPathVariableValue(pathElementValue)));
@@ -290,6 +306,20 @@ final class RequestUrlBuilder {
 
     private static String replaceRemovedParams(String path) {
         return path.replaceAll("\\{(.*?)}", "");
+    }
+
+    private static String resolveTopLevelPathValue(JsonObject topLevel, String pathParamsPayload, String pathVariable) {
+        if (topLevel != null && topLevel.has(pathVariable)) {
+            return formatJsonElementPathValue(topLevel.get(pathVariable));
+        }
+        return formatPathVariableValue(JsonUtils.getVariableFromJson(pathParamsPayload, pathVariable));
+    }
+
+    private static String formatJsonElementPathValue(JsonElement element) {
+        if (element == null || element.isJsonNull()) {
+            return "null";
+        }
+        return element.isJsonPrimitive() ? element.getAsString() : element.toString();
     }
 
     private static String formatPathVariableValue(Object value) {

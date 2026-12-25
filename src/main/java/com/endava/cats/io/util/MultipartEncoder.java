@@ -19,6 +19,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.Collection;
 import java.util.HexFormat;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -38,6 +39,7 @@ public final class MultipartEncoder {
     private static final String FILE_PREFIX = CatsDSLWords.CATS_FILE_PREFIX;
     private static final String BOUNDARY_PREFIX = "cats";
     private static final String OCTET_STREAM = "application/octet-stream";
+    private static final String APPLICATION_JSON = "application/json";
 
     private MultipartEncoder() {
         //ntd
@@ -55,12 +57,12 @@ public final class MultipartEncoder {
      */
     public static Result encode(String payload, boolean validJson, Map<String, Schema> propertyTypes,
                                 Predicate<String> isFuzzedField) {
-        String boundary = BOUNDARY_PREFIX + UUID.randomUUID().toString().replace("-", "");
+        String boundary = nextBoundary();
         Map<String, Object> fields = parseObject(payload, validJson);
         if (fields.isEmpty()) {
-            Result primitiveResult = encodePrimitivePayload(payload, validJson, boundary, propertyTypes, isFuzzedField);
-            if (primitiveResult != null) {
-                return primitiveResult;
+            Result nonObjectResult = encodeNonObjectPayload(payload, validJson, boundary, propertyTypes, isFuzzedField);
+            if (nonObjectResult != null) {
+                return nonObjectResult;
             }
             return new Result(payload == null ? new byte[0] : payload.getBytes(StandardCharsets.UTF_8),
                     contentType(boundary), StringUtils.defaultString(payload), boundary, List.of());
@@ -68,17 +70,8 @@ public final class MultipartEncoder {
 
         Map<String, Object> summary = new LinkedHashMap<>(fields);
         List<Part> parts = new ArrayList<>();
-        for (KeyValuePair<String, Object> field : FormEncoder.flattenParams(fields)) {
-            String name = field.getKey();
-            Object value = field.getValue();
-            if (isFilePart(name, value, propertyTypes)) {
-                Part file = toFilePart(name, value, isFuzzedField.test(name));
-                parts.add(file);
-                summary.put(name, describe(file));
-            } else {
-                parts.add(new Part(name, null, null, String.valueOf(value).getBytes(StandardCharsets.UTF_8)));
-            }
-        }
+        PartCollector collector = new PartCollector(propertyTypes, isFuzzedField, parts, summary);
+        appendObjectParts(fields, collector);
         return new Result(render(boundary, parts), contentType(boundary),
                 JsonUtils.GSON_NO_PRETTY_PRINTING.toJson(summary), boundary, List.copyOf(parts));
     }
@@ -127,7 +120,7 @@ public final class MultipartEncoder {
                     header.append("; filename=\"").append(escape(part.fileName())).append('"');
                 }
                 header.append("\r\n");
-                if (part.isFile()) {
+                if (part.contentType() != null) {
                     header.append("Content-Type: ").append(part.contentType()).append("\r\n");
                 }
             }
@@ -144,25 +137,92 @@ public final class MultipartEncoder {
         return value.replace("\"", "%22").replace("\r", "%0D").replace("\n", "%0A");
     }
 
-    private static Result encodePrimitivePayload(String payload, boolean validJson, String boundary,
+    private record PartCollector(Map<String, Schema> propertyTypes, Predicate<String> isFuzzedField,
+                                 List<Part> parts, Map<String, Object> summary) {
+    }
+
+    private static void appendObjectParts(Map<String, Object> fields, PartCollector collector) {
+        for (Map.Entry<String, Object> entry : fields.entrySet()) {
+            String key = entry.getKey();
+            Object value = entry.getValue();
+            if (value == null) {
+                continue;
+            }
+            if (value instanceof Map<?, ?> map && map.isEmpty()) {
+                collector.parts().add(new Part(key, null, APPLICATION_JSON, "{}".getBytes(StandardCharsets.UTF_8)));
+                continue;
+            }
+            if (value instanceof Collection<?> col && col.isEmpty()) {
+                collector.parts().add(new Part(key, null, APPLICATION_JSON, "[]".getBytes(StandardCharsets.UTF_8)));
+                continue;
+            }
+            appendFlattenedFields(FormEncoder.flattenParams(Map.of(key, value)), collector);
+        }
+    }
+
+    private static void appendFlattenedFields(List<KeyValuePair<String, Object>> flattened, PartCollector collector) {
+        for (KeyValuePair<String, Object> field : flattened) {
+            String name = field.getKey();
+            Object value = field.getValue();
+            if (isFilePart(name, value, collector.propertyTypes())) {
+                Part file = toFilePart(name, value, collector.isFuzzedField().test(name));
+                collector.parts().add(file);
+                if (collector.summary() != null) {
+                    collector.summary().put(name, describe(file));
+                }
+            } else {
+                collector.parts().add(new Part(name, null, null, String.valueOf(value).getBytes(StandardCharsets.UTF_8)));
+            }
+        }
+    }
+
+    private static Result encodeNonObjectPayload(String payload, boolean validJson, String boundary,
                                                  Map<String, Schema> propertyTypes, Predicate<String> isFuzzedField) {
         if (!validJson || StringUtils.isBlank(payload)) {
             return null;
         }
         try {
             Object parsed = JsonUtils.getSimpleObjectMapper().readValue(payload, Object.class);
-            if (!(parsed instanceof String text)) {
-                return null;
+            if (parsed instanceof String text) {
+                return encodeStringPayload(text, boundary, propertyTypes, isFuzzedField);
             }
-            boolean binary = text.startsWith(FILE_PREFIX) || isRootBinarySchema(propertyTypes);
-            Part part = binary
-                    ? toFilePart("file", text, isFuzzedField.test("file"))
-                    : new Part("payload", null, null, text.getBytes(StandardCharsets.UTF_8));
-            String summary = binary ? describe(part) : text;
-            return new Result(render(boundary, List.of(part)), contentType(boundary), summary, boundary, List.of(part));
+            if (parsed instanceof List<?> list && !list.isEmpty() && propertyTypes != null && !propertyTypes.isEmpty()) {
+                return encodeListPayload(list, boundary, new PartCollector(propertyTypes, isFuzzedField, new ArrayList<>(), null));
+            }
+            return null;
         } catch (IOException _) {
             return null;
         }
+    }
+
+    private static Result encodeStringPayload(String text, String boundary, Map<String, Schema> propertyTypes,
+                                              Predicate<String> isFuzzedField) {
+        boolean binary = text.startsWith(FILE_PREFIX) || isRootBinarySchema(propertyTypes);
+        Part part = binary
+                ? toFilePart("file", text, isFuzzedField.test("file"))
+                : new Part("payload", null, null, text.getBytes(StandardCharsets.UTF_8));
+        String summary = binary ? describe(part) : text;
+        return new Result(render(boundary, List.of(part)), contentType(boundary), summary, boundary, List.of(part));
+    }
+
+    private static Result encodeListPayload(List<?> list, String boundary, PartCollector collector) {
+        for (int index = 0; index < list.size(); index++) {
+            Object item = list.get(index);
+            if (item == null) {
+                continue;
+            }
+            String partKey = "file[" + index + "]";
+            if (item instanceof Map<?, ?> map && map.isEmpty()) {
+                collector.parts().add(new Part(partKey, null, APPLICATION_JSON, "{}".getBytes(StandardCharsets.UTF_8)));
+            } else {
+                appendFlattenedFields(FormEncoder.flattenParams(Map.of(partKey, item)), collector);
+            }
+        }
+        if (collector.parts().isEmpty()) {
+            return null;
+        }
+        return new Result(render(boundary, collector.parts()), contentType(boundary),
+                JsonUtils.GSON_NO_PRETTY_PRINTING.toJson(list), boundary, List.copyOf(collector.parts()));
     }
 
     private static boolean isRootBinarySchema(Map<String, Schema> propertyTypes) {
@@ -197,9 +257,18 @@ public final class MultipartEncoder {
             } else if (value instanceof Map<?, ?>) {
                 @SuppressWarnings("unchecked")
                 Map<String, Object> nested = (Map<String, Object>) value;
-                removeNulls(nested);
+                if (!nested.isEmpty()) {
+                    removeNulls(nested);
+                    if (nested.isEmpty()) {
+                        entries.remove();
+                    }
+                }
             }
         }
+    }
+
+    private static String nextBoundary() {
+        return BOUNDARY_PREFIX + UUID.randomUUID().toString().replace("-", "");
     }
 
     private static boolean isFilePart(String name, Object value, Map<String, Schema> propertyTypes) {

@@ -1,6 +1,7 @@
 package com.endava.cats.generator.format.impl;
 
 import io.quarkus.test.junit.QuarkusTest;
+import io.swagger.v3.oas.models.media.StringSchema;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -32,6 +33,18 @@ class URIGeneratorTest {
     @Test
     void givenAURLFormatGeneratorStrategy_whenGettingTheTotallyWrongValue_thenTheValueIsReturnedAsExpected() {
         Assertions.assertThat(uriGenerator.getTotallyWrongValue()).isEqualTo("catsiscool");
+    }
+
+    @Test
+    void shouldGenerateUriMatchingImageExtensionPatternWhenDeclared() {
+        StringSchema schema = new StringSchema();
+        schema.setFormat("uri");
+        schema.setPattern("^(https:)([/|.|\\w|\\s|-])*\\.(?:jpg|gif|png|jpeg)");
+
+        String generated = String.valueOf(uriGenerator.generate(schema));
+
+        Assertions.assertThat(generated).startsWith("https://").endsWith(".png");
+        Assertions.assertThat(generated).matches(".*" + schema.getPattern() + ".*");
     }
 }
 

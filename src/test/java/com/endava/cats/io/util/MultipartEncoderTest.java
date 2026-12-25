@@ -154,6 +154,26 @@ class MultipartEncoderTest {
     }
 
     @Test
+    void shouldEncodeEmptyNestedJsonObjectAndArrayPayloadsAsValidMultipartParts() {
+        MultipartEncoder.Result nestedEmpty = MultipartEncoder.encode("{\"data\":{},\"tags\":[]}", true,
+                Map.of(), _ -> false);
+        List<ParsedPart> nestedParts = parse(nestedEmpty);
+        Assertions.assertThat(nestedParts).hasSize(2);
+        Assertions.assertThat(nestedParts.getFirst().name()).isEqualTo("data");
+        Assertions.assertThat(nestedParts.getFirst().headers()).contains("Content-Type: application/json");
+        Assertions.assertThat(new String(nestedParts.getFirst().content(), StandardCharsets.UTF_8)).isEqualTo("{}");
+        Assertions.assertThat(nestedParts.getLast().name()).isEqualTo("tags");
+        Assertions.assertThat(new String(nestedParts.getLast().content(), StandardCharsets.UTF_8)).isEqualTo("[]");
+
+        MultipartEncoder.Result rootArray = MultipartEncoder.encode("[{\"size\":42}]", true,
+                Map.of("root", new BinarySchema()), _ -> false);
+        List<ParsedPart> arrayParts = parse(rootArray);
+        Assertions.assertThat(arrayParts).hasSize(1);
+        Assertions.assertThat(arrayParts.getFirst().name()).isEqualTo("file[0][size]");
+        Assertions.assertThat(new String(arrayParts.getFirst().content(), StandardCharsets.UTF_8)).isEqualTo("42");
+    }
+
+    @Test
     void shouldSendNullPayloadAsEmptyBody() {
         MultipartEncoder.Result result = MultipartEncoder.encode(null, true, Map.of(), _ -> false);
 

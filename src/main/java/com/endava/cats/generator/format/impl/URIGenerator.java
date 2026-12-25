@@ -11,6 +11,8 @@ import jakarta.inject.Singleton;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
 
 /**
  * A generator class implementing interfaces for generating valid and invalid URI (Uniform Resource Identifier) data formats.
@@ -25,7 +27,31 @@ public class URIGenerator implements ValidDataFormatGenerator, InvalidDataFormat
 
     @Override
     public Object generate(Schema<?> schema) {
-        return generateHttpUrl();
+        String base = generateHttpUrl();
+        if (schema == null || schema.getPattern() == null) {
+            return base;
+        }
+        return firstMatchingUri(base, schema);
+    }
+
+    private static String firstMatchingUri(String base, Schema<?> schema) {
+        Pattern compiled;
+        try {
+            compiled = Pattern.compile(schema.getPattern());
+        } catch (PatternSyntaxException _) {
+            return base;
+        }
+        List<String> candidates = List.of(
+                base,
+                base + ".png",
+                base + ".jpg",
+                base + ".json",
+                base.replaceFirst("^https://", "http://"));
+        return candidates.stream()
+                .filter(candidate -> compiled.matcher(candidate).find())
+                .filter(candidate -> schema.getMaxLength() == null || candidate.length() <= schema.getMaxLength())
+                .findFirst()
+                .orElse(base);
     }
 
     static String generateHttpUrl() {

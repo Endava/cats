@@ -5,7 +5,9 @@ import jakarta.enterprise.inject.Instance;
 
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.PatternSyntaxException;
 
 /**
@@ -15,10 +17,15 @@ import java.util.regex.PatternSyntaxException;
  */
 public abstract class DataFormat<T extends DataFormatGenerator> {
 
+    private static final int MAX_CACHED_LOOKUPS = 4096;
     private static final Comparator<DataFormatGenerator> GENERATOR_ORDER = Comparator.comparing(generator -> generator.getClass().getName());
+
+    private record LookupKey(String format, String propertyName) {
+    }
 
     final Instance<T> generators;
     private volatile List<T> orderedGenerators;
+    private final Map<LookupKey, List<T>> generatorLookupCache = new ConcurrentHashMap<>();
 
     /**
      * Constructs a new data format with the specified set of data format generators.
@@ -39,6 +46,20 @@ public abstract class DataFormat<T extends DataFormatGenerator> {
     List<T> getGenerators(Schema<?> schema, String propertyName) {
         String format = Optional.ofNullable(schema.getFormat()).orElse("");
         String name = Optional.ofNullable(propertyName).orElse("");
+        LookupKey key = new LookupKey(format, name);
+        List<T> cached = generatorLookupCache.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        List<T> resolved = resolveGenerators(format, name);
+        if (generatorLookupCache.size() >= MAX_CACHED_LOOKUPS) {
+            generatorLookupCache.clear();
+        }
+        generatorLookupCache.put(key, resolved);
+        return resolved;
+    }
+
+    private List<T> resolveGenerators(String format, String name) {
         List<T> matching = orderedGenerators().stream()
                 .filter(generator -> generator.appliesTo(format, name))
                 .toList();

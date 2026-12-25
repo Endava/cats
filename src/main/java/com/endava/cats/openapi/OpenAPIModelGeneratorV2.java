@@ -2329,8 +2329,11 @@ public class OpenAPIModelGeneratorV2 {
             }
         }
 
-        if (propertySchema.getDefault() != null && useDefaults && isValidDefaultValue(propertySchema, propertySchema.getDefault())) {
-            return propertySchema.getDefault();
+        if (propertySchema.getDefault() != null && useDefaults) {
+            Object formattedDefault = formatExampleIfNeeded(propertySchema, propertySchema.getDefault());
+            if (formattedDefault != null && isValidDefaultValue(propertySchema, formattedDefault)) {
+                return formattedDefault;
+            }
         }
 
         return null;

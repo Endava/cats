@@ -256,4 +256,26 @@ class RequestUrlBuilderTest {
                 .contains("Version=2010-12-01")
                 .doesNotContain("Version=7.11.30");
     }
+
+    @Test
+    void shouldResolveDottedQueryAndPathParameterNamesDirectlyFromTopLevelPayload() {
+        ServiceData postData = ServiceData.builder()
+                .relativePath("/jobs/{job.id}")
+                .httpMethod(HttpMethod.POST)
+                .queryParams(Set.of("user.name"))
+                .pathParamsPayload("{\"job.id\":\"job-7\",\"user.name\":\"alice\"}")
+                .build();
+        String postUrl = urlBuilder.constructUrl(postData, "{\"cmd\":\"run\"}", postData.getPathParamsPayload(), UnaryOperator.identity());
+
+        Assertions.assertThat(postUrl).isEqualTo("http://localhost:8080/api/jobs/job-7?user.name=alice");
+
+        ServiceData getData = ServiceData.builder()
+                .relativePath("/jobs/{job.id}")
+                .httpMethod(HttpMethod.GET)
+                .queryParams(Set.of("user.name"))
+                .build();
+        String getUrl = urlBuilder.constructUrl(getData, "{\"job.id\":\"job-9\",\"user.name\":\"bob\"}", null, UnaryOperator.identity());
+
+        Assertions.assertThat(getUrl).isEqualTo("http://localhost:8080/api/jobs/job-9?user.name=bob");
+    }
 }

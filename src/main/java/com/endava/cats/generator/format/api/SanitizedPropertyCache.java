@@ -16,6 +16,10 @@ final class SanitizedPropertyCache {
     }
 
     static String computeIfAbsent(String input, UnaryOperator<String> sanitizer) {
+        String cached = CACHE.get(input);
+        if (cached != null) {
+            return cached;
+        }
         if (CACHE.size() >= MAX_ENTRIES) {
             CACHE.clear();
         }

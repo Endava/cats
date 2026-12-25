@@ -222,6 +222,10 @@ public class ValidDataFormat extends DataFormat<ValidDataFormatGenerator> {
     }
 
     private Pattern compilePattern(String regex) {
+        Pattern cached = patternCache.get(regex);
+        if (cached != null) {
+            return cached;
+        }
         if (patternCache.size() >= MAX_CACHED_PATTERNS) {
             patternCache.clear();
         }

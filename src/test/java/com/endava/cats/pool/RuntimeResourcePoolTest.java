@@ -2582,6 +2582,38 @@ class RuntimeResourcePoolTest {
     }
 
     @Test
+    void shouldNeverReuseEmptyStringIntoPathParameterAndPreserveQuotesOnMultipartRootString() {
+        enableResourceReuse();
+        ServiceData postLink = postData("/file_links", "{\"link\":\"\"}");
+        resourcePool.observe(postLink, request("POST", "/file_links", "{\"link\":\"\"}"),
+                response(200, "{\"link\":\"\"}"));
+
+        ServiceData updateLink = ServiceData.builder()
+                .relativePath("/file_links/{link}")
+                .contractPath("/file_links/{link}")
+                .payload("{\"expires_at\":\"now\"}")
+                .pathParamsPayload("{\"link\":\"fl_123\"}")
+                .queryParams(Set.of())
+                .httpMethod(HttpMethod.POST)
+                .contentType("application/x-www-form-urlencoded")
+                .build();
+        RuntimeResourcePool.ResolvedRequest updated = resourcePool.enrich(updateLink, updateLink.getPayload());
+        Assertions.assertThat(updated.pathParamsPayload()).contains("\"link\":\"fl_123\"");
+
+        resourcePool.observe(postData("/uploads", "{}"), request("POST", "/uploads", "{}"),
+                response(201, "{\"id\":\"UPLOAD-42\"}"));
+        ServiceData uploadMultipart = ServiceData.builder()
+                .relativePath("/uploads/enable")
+                .contractPath("/uploads/enable")
+                .payload("\"placeholder\"")
+                .httpMethod(HttpMethod.POST)
+                .contentType("multipart/form-data")
+                .build();
+        RuntimeResourcePool.ResolvedRequest multipartEnriched = resourcePool.enrich(uploadMultipart, uploadMultipart.getPayload());
+        Assertions.assertThat(multipartEnriched.payload()).isEqualTo("\"UPLOAD-42\"");
+    }
+
+    @Test
     void shouldReportLiveResourcesForPathParameters() {
         enableResourceReuse();
         Assertions.assertThat(resourcePool.hasLiveResourceFor("/customers")).isTrue();

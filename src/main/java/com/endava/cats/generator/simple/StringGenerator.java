@@ -17,8 +17,10 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.function.Function;
@@ -63,6 +65,8 @@ public class StringGenerator {
     private static final List<String> URI_SCHEMES = List.of("https", "http", "ftp", "file");
     private static final String DEFAULT_URL_SCHEME = "https";
     private static final long REGEX_MATCH_STACK_SIZE = 16L * 1024 * 1024;
+    private static final int MAX_CACHED_PATTERNS = 1024;
+    private static final Map<String, Pattern> PATTERN_CACHE = new ConcurrentHashMap<>();
 
     private static final List<String> SIMPLE_REGEXES = List.of("[A-Z]+", "[a-z]+", "[A-Za-z]+", "[0-9]+", "[A-Za-z0-9]+", "[A-Z0-9]+", "[a-z0-9]+", "\\w+", "[A-Za-z0-9_\\-#!]");
 
@@ -483,7 +487,7 @@ public class StringGenerator {
         String originalPattern = generatorParams.originalPattern();
         int min = generatorParams.min;
         int max = generatorParams.max;
-        Pattern compiledPattern = Pattern.compile(pattern);
+        Pattern compiledPattern = compileCachedPattern(pattern);
 
         for (int i = 0; i < MAX_ATTEMPTS_GENERATE; i++) {
             String secondVersionBase = stripIsoControlChars(generateWithinStack(compiledPattern, min, max));
@@ -555,7 +559,19 @@ public class StringGenerator {
      * @return whether the value matches the pattern
      */
     public static boolean matchesPattern(String value, String pattern) {
-        return matchWithStackRetry(() -> value.matches(pattern));
+        Pattern compiled = compileCachedPattern(pattern);
+        return matchWithStackRetry(() -> compiled.matcher(value).matches());
+    }
+
+    private static Pattern compileCachedPattern(String pattern) {
+        Pattern cached = PATTERN_CACHE.get(pattern);
+        if (cached != null) {
+            return cached;
+        }
+        if (PATTERN_CACHE.size() >= MAX_CACHED_PATTERNS) {
+            PATTERN_CACHE.clear();
+        }
+        return PATTERN_CACHE.computeIfAbsent(pattern, Pattern::compile);
     }
 
     /**

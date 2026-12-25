@@ -267,7 +267,7 @@ final class ResourceRequestEnricher {
             correlations.add(correlation);
             correlationSources.put(correlation, resolved.resource().sequence());
             String valueStr = String.valueOf(resolved.value());
-            return quotedJsonString && data.getPayloadFormat() == PayloadFormat.JSON
+            return quotedJsonString && data.getPayloadFormat() != PayloadFormat.TEXT
                     ? JsonUtils.GSON.toJson(valueStr) : valueStr;
         });
     }
@@ -526,7 +526,9 @@ final class ResourceRequestEnricher {
         }
         ResourceSemanticNaming.NameMatch match = query.matcher().match(value);
         int similarity = matchedSimilarity(match, value, query.target(), query.matchCtx());
-        if (similarity == 0 || isIncompatiblePrimitiveType(query.target(), value) || !query.allowedValues().get().test(value.value())
+        if (similarity == 0 || isIncompatiblePrimitiveType(query.target(), value)
+                || isInvalidPathValue(query.target(), value)
+                || !query.allowedValues().get().test(value.value())
                 || isUnpaddedRequestText(query, value)) {
             return currentBest;
         }
@@ -547,6 +549,17 @@ final class ResourceRequestEnricher {
         return query.data() != null && value.sourceLocation().startsWith("request.")
                 && String.valueOf(value.value()).length() % 4 != 0
                 && query.data().isBase64Field(query.target().path(), query.target().location());
+    }
+
+    private static boolean isInvalidPathValue(TargetField target, StoredValue value) {
+        if (target.location() != RequestTarget.Location.PATH) {
+            return false;
+        }
+        if (value.value() == null) {
+            return true;
+        }
+        String text = String.valueOf(value.value()).trim();
+        return text.isEmpty() || ".".equals(text) || "..".equals(text);
     }
 
     private static boolean isIncompatiblePrimitiveType(TargetField target, StoredValue value) {
@@ -572,6 +585,7 @@ final class ResourceRequestEnricher {
         for (ResolvedValue candidate : childPathFallbackCandidates(
                 query.matchCtx().targetPathSegments(), targetLevel, query.boundResource())) {
             if (isIncompatiblePrimitiveType(query.target(), candidate.storedValue())
+                    || isInvalidPathValue(query.target(), candidate.storedValue())
                     || !query.allowedValues().get().test(candidate.value())
                     || isUnpaddedRequestText(query, candidate.storedValue())) {
                 continue;
