@@ -180,15 +180,23 @@ public class StringGenerator {
      */
     public static String generate(String pattern, int min, int max) {
         LOGGER.debug("Generate for pattern {} min {} max {}", pattern, min, max);
+        int effectiveMin = min;
+        int effectiveMax = max;
+        if (isAnchoredSingleChar(pattern) && min <= 1 && (max < 0 || max >= 1)) {
+            effectiveMin = 1;
+            effectiveMax = 1;
+        }
         String cleanedPattern = RegexCleaner.cleanPattern(pattern);
         String flattenedPattern = RegexFlattener.flattenRegex(cleanedPattern);
+        int finalMin = effectiveMin;
+        int finalMax = effectiveMax;
 
         List<Supplier<Optional<String>>> attempts = List.of(
-                () -> generateString(pattern, min, max, cleanedPattern, flattenedPattern),
-                () -> generateString(cleanedPattern, min, max, cleanedPattern, flattenedPattern),
-                () -> generateString(cleanedPattern, min, max, cleanedPattern, cleanedPattern),
-                () -> generateString(flattenedPattern, min, max, cleanedPattern, flattenedPattern),
-                () -> generateString(flattenedPattern, min, max, flattenedPattern, flattenedPattern)
+                () -> generateString(pattern, finalMin, finalMax, cleanedPattern, flattenedPattern),
+                () -> generateString(cleanedPattern, finalMin, finalMax, cleanedPattern, flattenedPattern),
+                () -> generateString(cleanedPattern, finalMin, finalMax, cleanedPattern, cleanedPattern),
+                () -> generateString(flattenedPattern, finalMin, finalMax, cleanedPattern, flattenedPattern),
+                () -> generateString(flattenedPattern, finalMin, finalMax, flattenedPattern, flattenedPattern)
         );
 
         return attempts.stream()
@@ -451,8 +459,13 @@ public class StringGenerator {
                 min = 0;
             }
             String generated = generator.generate(CatsRandom.regexpRandomGen(), min, max);
+            String cleaned = stripIsoControlChars(generated);
 
-            if (matchesPattern(generated, originalPattern)) {
+            if (!cleaned.isEmpty() && matchesPattern(cleaned, originalPattern)) {
+                LOGGER.debug("Generated using REGEXP {} matches {}", cleaned, pattern);
+                return cleaned;
+            }
+            if (!containsIsoControlChars(generated) && matchesPattern(generated, originalPattern)) {
                 LOGGER.debug("Generated using REGEXP {} matches {}", generated, pattern);
                 return generated;
             }
@@ -473,15 +486,15 @@ public class StringGenerator {
         Pattern compiledPattern = Pattern.compile(pattern);
 
         for (int i = 0; i < MAX_ATTEMPTS_GENERATE; i++) {
-            String secondVersionBase = generateWithinStack(compiledPattern, min, max);
+            String secondVersionBase = stripIsoControlChars(generateWithinStack(compiledPattern, min, max));
 
-            if (matchesPattern(secondVersionBase, originalPattern)) {
+            if (!secondVersionBase.isEmpty() && matchesPattern(secondVersionBase, originalPattern)) {
                 LOGGER.debug("Generated using CATS generator {} and matches {}", secondVersionBase, pattern);
                 return secondVersionBase;
             }
             String generatedString = composeString(secondVersionBase, min, max);
 
-            if (matchesPattern(generatedString, originalPattern)) {
+            if (!containsIsoControlChars(generatedString) && matchesPattern(generatedString, originalPattern)) {
                 LOGGER.debug("Generated using CATS generator {} and matches {}", generatedString, pattern);
                 return generatedString;
             }
@@ -510,10 +523,18 @@ public class StringGenerator {
             RgxGen rgxGen = RgxGen.parse(pattern);
             do {
                 generatedValue = rgxGen.generate(CatsRandom.instance());
-                if (matchesLength(pattern, min, max, generatedValue) && matchesPattern(generatedValue, originalPattern)) {
+                if (!containsIsoControlChars(generatedValue)
+                        && matchesLength(pattern, min, max, generatedValue)
+                        && matchesPattern(generatedValue, originalPattern)) {
                     return generatedValue;
                 }
-                generatedValue = composeString(generatedValue, min, max);
+                String sanitized = stripIsoControlChars(generatedValue);
+                if (!sanitized.isEmpty()
+                        && matchesLength(pattern, min, max, sanitized)
+                        && matchesPattern(sanitized, originalPattern)) {
+                    return sanitized;
+                }
+                generatedValue = composeString(sanitized, min, max);
                 attempts++;
             } while (attempts < MAX_ATTEMPTS_GENERATE && !matchesPattern(generatedValue, originalPattern));
         } catch (Exception e) {
@@ -622,10 +643,28 @@ public class StringGenerator {
         return groupMatcher.find();
     }
 
+    private static boolean containsIsoControlChars(String value) {
+        return value != null && value.codePoints().anyMatch(Character::isISOControl);
+    }
+
+    private static String stripIsoControlChars(String value) {
+        if (!containsIsoControlChars(value)) {
+            return value;
+        }
+        StringBuilder out = new StringBuilder(value.length());
+        value.codePoints().filter(cp -> !Character.isISOControl(cp)).forEach(out::appendCodePoint);
+        return out.toString();
+    }
+
     static boolean isSingleChar(String pattern) {
         Matcher groupMatcher = SINGLE_CHAR_PATTERN.matcher(pattern);
 
         return groupMatcher.find();
+    }
+
+    static boolean isAnchoredSingleChar(String pattern) {
+        return pattern != null && pattern.startsWith("^") && pattern.endsWith("$")
+                && isSingleChar(pattern.substring(1, pattern.length() - 1));
     }
 
     public static String composeString(String initial, int min, int max) {

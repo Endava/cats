@@ -1423,9 +1423,19 @@ public class OpenAPIModelGeneratorV2 {
             return schemas;
         }
         List<Schema> satisfiable = schemas.stream()
-                .filter(branch -> !isUnsatisfiableClosedComposedSchema(branch, Collections.newSetFromMap(new IdentityHashMap<>())))
+                .filter(branch -> !isUnsatisfiableClosedComposedSchema(branch, Collections.newSetFromMap(new IdentityHashMap<>()))
+                        && !isUnsatisfiablePatternSchema(branch))
                 .toList();
         return satisfiable.isEmpty() ? schemas : satisfiable;
+    }
+
+    private boolean isUnsatisfiablePatternSchema(Schema<?> schema) {
+        Schema<?> resolved = resolveSchemaReference(schema);
+        if (resolved == null || resolved.getPattern() == null) {
+            return false;
+        }
+        String pattern = resolved.getPattern();
+        return ".^".equals(pattern) || "$^".equals(pattern);
     }
 
     private boolean isUnsatisfiableClosedComposedSchema(Schema<?> schema, Set<Schema<?>> visited) {
@@ -1604,15 +1614,24 @@ public class OpenAPIModelGeneratorV2 {
     }
 
     int getArrayLength(Schema<?> property) {
+        Integer declaredMax = property.getMaxItems();
+        if (Integer.valueOf(0).equals(declaredMax)
+                && (property.getMinItems() == null || property.getMinItems() <= 0)) {
+            return 0;
+        }
         int min = Optional.ofNullable(property.getMinItems()).orElse(1);
 
-        int maxFromEnum = Optional.ofNullable(Optional.ofNullable(property.getItems()).
-                orElse(new Schema<>())
-                .getEnum()).map(List::size).orElse(0);
+        int maxFromEnum = Optional.ofNullable(property.getItems())
+                .map(Schema::getEnum)
+                .map(List::size)
+                .orElse(0);
 
-        int max = maxFromEnum == 0 ? Optional.ofNullable(property.getMaxItems())
-                .filter(maxVal -> maxVal != 0)
-                .orElse(min + 1) : maxFromEnum;
+        int max = declaredMax != null && declaredMax > 0
+                ? (maxFromEnum > 0 ? Math.min(declaredMax, maxFromEnum) : declaredMax)
+                : (maxFromEnum > 0 ? maxFromEnum : min + 1);
+        if (max < min) {
+            max = min;
+        }
 
         logger.debug("Clamping array size between {} and {}, array size {}", min, max, this.maxArraySize);
         return Math.clamp(this.maxArraySize, min, max);
@@ -1745,6 +1764,11 @@ public class OpenAPIModelGeneratorV2 {
                     collectRequiredFields(property, currentRequiredProperty, Collections.newSetFromMap(new IdentityHashMap<>()))));
             return;
         }
+        Object arrayEnumValue = extractArrayEnumOrConst(property);
+        if (arrayEnumValue != null) {
+            examples.add(new GeneratedExample(arrayEnumValue, Collections.emptySet()));
+            return;
+        }
 
         Schema itemSchema = getArrayItemsOrDefault(property);
         int arraySize = getArrayLength(property);
@@ -1753,8 +1777,24 @@ public class OpenAPIModelGeneratorV2 {
                 item -> unwrapArrayItem(itemsKey, item, itemSchema), Boolean.TRUE.equals(property.getUniqueItems())));
     }
 
+    private Object extractArrayEnumOrConst(Schema<?> property) {
+        if (property.getConst() instanceof Collection<?> || (property.getConst() instanceof JsonNode node && node.isArray())) {
+            return property.getConst();
+        }
+        if (CatsUtil.isEmpty(property.getEnum())) {
+            return null;
+        }
+        List<?> arrayChoices = property.getEnum().stream()
+                .filter(item -> item instanceof Collection<?> || (item instanceof JsonNode node && node.isArray()))
+                .toList();
+        return arrayChoices.isEmpty() ? null : arrayChoices.get(CatsRandom.instance().nextInt(arrayChoices.size()));
+    }
+
     private List<GeneratedExample> generateArrayExamples(String propertyName, Schema itemSchema, int arraySize,
                                                          UnaryOperator<Object> itemMapper, boolean uniqueItems) {
+        if (arraySize <= 0) {
+            return List.of(new GeneratedExample(List.of(), Collections.emptySet()));
+        }
         if (CatsModelUtils.isFreeFormSchema(itemSchema)) {
             List<Object> items = new ArrayList<>();
             for (int itemIndex = 0; itemIndex < arraySize; itemIndex++) {
@@ -2682,8 +2722,15 @@ public class OpenAPIModelGeneratorV2 {
         if (!definitions.stream().allMatch(definition -> collectScalarConstraints(definition, string, parts, visited))) {
             return;
         }
+        recordSharedAllOfScalarSchema(name, parts, string);
         resolveScalarValidator(parts, string)
                 .ifPresent(matches -> replaceNonMatchingExamples(name, parts, string, matches, examples));
+    }
+
+    private void recordSharedAllOfScalarSchema(String name, List<Schema<?>> parts, boolean string) {
+        String fieldPath = StringUtils.isBlank(currentProperty) || currentProperty.equals(name)
+                ? name : currentProperty + "#" + name;
+        recordRequestSchema(fieldPath, effectiveScalarSchema(parts, string));
     }
 
     private static Optional<Predicate<Object>> resolveScalarValidator(List<Schema<?>> parts, boolean string) {
@@ -3261,8 +3308,8 @@ public class OpenAPIModelGeneratorV2 {
     }
 
     private Object getExampleFromIntegerSchema(String propertyName, Schema<?> property) {
-        Double min = property.getMinimum() == null ? null : property.getMinimum().doubleValue();
-        Double max = property.getMaximum() == null ? null : property.getMaximum().doubleValue();
+        Double min = effectiveIntegerMin(property);
+        Double max = effectiveIntegerMax(property);
         if (max == null) {
             double lower = min != null ? min : 1.0;
             if (propertyName != null && propertyName.toLowerCase(Locale.ROOT).endsWith("offset")) {
@@ -3270,6 +3317,8 @@ public class OpenAPIModelGeneratorV2 {
             }
             min = lower;
             max = isPaginationPageProperty(propertyName) ? lower : lower + 19.0;
+        } else if (min != null && min > max) {
+            min = max;
         }
         double value = randomNumber(min, max);
         BigDecimal snapped = snapToMultipleOf(BigDecimal.valueOf((long) value), property, min, max);
@@ -3281,13 +3330,51 @@ public class OpenAPIModelGeneratorV2 {
         return result;
     }
 
+    private static Double effectiveIntegerMin(Schema<?> property) {
+        Double exclusive = property.getExclusiveMinimumValue() == null ? null
+                : Double.valueOf(Math.floor(property.getExclusiveMinimumValue().doubleValue()) + 1.0);
+        Double inclusive = null;
+        if (property.getMinimum() != null) {
+            double min = property.getMinimum().doubleValue();
+            inclusive = Boolean.TRUE.equals(property.getExclusiveMinimum()) ? Math.floor(min) + 1.0 : Math.ceil(min);
+        }
+        return tighterLowerBound(exclusive, inclusive);
+    }
+
+    private static Double effectiveIntegerMax(Schema<?> property) {
+        Double exclusive = property.getExclusiveMaximumValue() == null ? null
+                : Double.valueOf(Math.ceil(property.getExclusiveMaximumValue().doubleValue()) - 1.0);
+        Double inclusive = null;
+        if (property.getMaximum() != null) {
+            double max = property.getMaximum().doubleValue();
+            inclusive = Boolean.TRUE.equals(property.getExclusiveMaximum()) ? Math.ceil(max) - 1.0 : Math.floor(max);
+        }
+        return tighterUpperBound(exclusive, inclusive);
+    }
+
+    private static Double tighterLowerBound(Double first, Double second) {
+        if (first == null) {
+            return second;
+        }
+        return second == null ? first : Math.max(first, second);
+    }
+
+    private static Double tighterUpperBound(Double first, Double second) {
+        if (first == null) {
+            return second;
+        }
+        return second == null ? first : Math.min(first, second);
+    }
+
     private static boolean isPaginationPageProperty(String propertyName) {
         return propertyName != null && SMALL_POSITIVE_INTEGER_LEAVES.contains(WordUtils.normalizeLeaf(propertyName));
     }
 
     private Object getExampleFromNumberSchema(String propertyName, Schema<?> property) {
-        Double min = property.getMinimum() == null ? null : property.getMinimum().doubleValue();
-        Double max = property.getMaximum() == null ? null : property.getMaximum().doubleValue();
+        Double min = resolveBound(property.getExclusiveMinimumValue(), property.getMinimum());
+        Double max = resolveBound(property.getExclusiveMaximumValue(), property.getMaximum());
+        boolean exclusiveMin = property.getExclusiveMinimumValue() != null || Boolean.TRUE.equals(property.getExclusiveMinimum());
+        boolean exclusiveMax = property.getExclusiveMaximumValue() != null || Boolean.TRUE.equals(property.getExclusiveMaximum());
         if (min == null && max == null && propertyName != null) {
             String leaf = WordUtils.normalizeLeaf(propertyName);
             if (leaf.equals("lat") || leaf.endsWith("latitude")) {
@@ -3299,7 +3386,7 @@ public class OpenAPIModelGeneratorV2 {
             }
         }
 
-        double raw = randomNumber(min, max);
+        double raw = adjustExclusiveNumber(randomNumber(min, max), min, max, exclusiveMin, exclusiveMax);
         BigDecimal snapped = snapToMultipleOf(BigDecimal.valueOf(raw), property, min, max);
         if (snapped != null) {
             return snapped;
@@ -3308,6 +3395,21 @@ public class OpenAPIModelGeneratorV2 {
             return (float) raw;
         }
 
+        return raw;
+    }
+
+    private static Double resolveBound(BigDecimal exclusive, BigDecimal inclusive) {
+        BigDecimal bound = exclusive != null ? exclusive : inclusive;
+        return bound == null ? null : bound.doubleValue();
+    }
+
+    private static double adjustExclusiveNumber(double raw, Double min, Double max, boolean exclusiveMin, boolean exclusiveMax) {
+        if (exclusiveMin && min != null && raw <= min) {
+            return max != null && max > min ? min + (max - min) * 0.5 : min + 1.0;
+        }
+        if (exclusiveMax && max != null && raw >= max) {
+            return min != null && max > min ? min + (max - min) * 0.5 : max - 1.0;
+        }
         return raw;
     }
 

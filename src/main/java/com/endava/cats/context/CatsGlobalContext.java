@@ -398,12 +398,21 @@ public class CatsGlobalContext {
      * @return the object if found, null otherwise
      */
     public Object getObjectFromPathsReference(String reference) {
+        return getObjectFromPathsReference(reference, new HashSet<>());
+    }
+
+    private Object getObjectFromPathsReference(String reference, Set<String> visited) {
         logger.trace("Getting object from reference {}", reference);
-        if (reference == null || !reference.startsWith("#/")) {
+        if (reference == null || !reference.startsWith("#/") || !visited.add(reference)) {
             return null;
         }
         String jsonPointer = reference.substring(2);
         String[] parts = jsonPointer.split("/", -1);
+
+        Parameter rawMatchedParameter = resolveOperationParameterFromRawPointer(reference, parts, visited);
+        if (rawMatchedParameter != null) {
+            return rawMatchedParameter;
+        }
 
         Object resolvedDefinition = openAPI;
 
@@ -443,6 +452,45 @@ public class CatsGlobalContext {
         }
 
         return resolvedDefinition;
+    }
+
+    private Parameter resolveOperationParameterFromRawPointer(String reference, String[] parts, Set<String> visited) {
+        if (parts.length != 5 || !"paths".equals(parts[0]) || !"parameters".equals(parts[3])
+                || openAPI == null || openAPI.getPaths() == null) {
+            return null;
+        }
+        JsonNode rawParam = getRawOpenApiDocument()
+                .map(rawDoc -> resolveRawPointerFollowingRefs(rawDoc.root(), reference.substring(1), new HashSet<>()))
+                .filter(JsonNode::isObject)
+                .orElse(null);
+        if (rawParam == null) {
+            return null;
+        }
+        String rawRef = rawParam.path("$ref").asText(null);
+        if (rawRef != null && rawRef.startsWith("#/")) {
+            return getObjectFromPathsReference(rawRef, visited) instanceof Parameter refParam ? refParam : null;
+        }
+        return findOperationParameter(parts, rawParam.path("name").asText(null), rawParam.path("in").asText(null));
+    }
+
+    private Parameter findOperationParameter(String[] parts, String expectedName, String expectedIn) {
+        if (expectedName == null || expectedIn == null) {
+            return null;
+        }
+        PathItem pathItem = openAPI.getPaths().get(OpenApiUtils.decodePointerSegment(parts[1]));
+        Operation operation = pathItem != null ? extractOperationFromPathItem(OpenApiUtils.decodePointerSegment(parts[2]), pathItem) : null;
+        if (operation == null || operation.getParameters() == null) {
+            return null;
+        }
+        return operation.getParameters().stream()
+                .filter(candidate -> matchesResolvedParameter(candidate, expectedName, expectedIn))
+                .findFirst()
+                .orElse(null);
+    }
+
+    private boolean matchesResolvedParameter(Parameter candidate, String expectedName, String expectedIn) {
+        Parameter resolved = resolveParameterRef(candidate, new HashSet<>());
+        return resolved != null && expectedName.equals(resolved.getName()) && expectedIn.equalsIgnoreCase(resolved.getIn());
     }
 
     private Object extractFromParameter(String part, Parameter parameter) {

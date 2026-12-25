@@ -49,7 +49,12 @@ final class Yaml12OpenApiParser extends OpenAPIV3Parser {
     private static final Pattern MAY_CONTAIN_ARRAY_TYPE = Pattern.compile("(?m)(?:^|[\\s{,])[\"']?type[\"']?\\s*:\\s*(?:\\[|\\R\\s*-\\s)");
     private static final Pattern OPENAPI_30_VERSION = Pattern.compile("(?m)[\"']?openapi[\"']?\\s*:\\s*[\"']?3\\.0\\.");
     private static final Pattern REF_LINE = Pattern.compile("^([ \\t]*)(?:-\\s+)?[\"']?\\$ref[\"']?\\s*:");
-    private static final Pattern REQUIRED_LIST_LINE = Pattern.compile("^([ \\t]*)(?:-\\s+)?[\"']?required[\"']?\\s*:\\s*(?:\\[|$)");
+    private static final Pattern SIBLING_CONSTRAINT_LINE = Pattern.compile(
+            "^([ \\t]*)(?:-\\s+)?[\"']?(?:required|enum|pattern)[\"']?\\s*:");
+    private static final Pattern INLINE_SIBLING_CONSTRAINT = Pattern.compile(
+            "[\"']?(?:required|enum|pattern)[\"']?\\s*:");
+    private static final Pattern NON_SCHEMA_COMPONENT_REF = Pattern.compile(
+            "^#/components/(?:parameters|responses|requestBodies|headers|examples|links|callbacks|securitySchemes)/");
     private static final Set<String> JSON_SCHEMA_TYPES = Set.of(
             "string", "integer", "number", "boolean", "array", "object", "null");
     private static final Set<String> NAMED_MAP_KEYS = Set.of(
@@ -77,11 +82,11 @@ final class Yaml12OpenApiParser extends OpenAPIV3Parser {
                 && OPENAPI_30_VERSION.matcher(contents).find()
                 && (MAY_CONTAIN_CONST.matcher(contents).find()
                         || MAY_CONTAIN_ARRAY_TYPE.matcher(contents).find()
-                        || hasPossibleRefWithSiblingRequired(contents));
+                        || hasPossibleRefWithSiblingConstraints(contents));
     }
 
-    private static boolean hasPossibleRefWithSiblingRequired(String contents) {
-        if (!contents.contains("$ref") || !contents.contains("required")) {
+    private static boolean hasPossibleRefWithSiblingConstraints(String contents) {
+        if (!contents.contains("$ref")) {
             return false;
         }
         String[] lines = contents.split("\\R");
@@ -90,23 +95,23 @@ final class Yaml12OpenApiParser extends OpenAPIV3Parser {
             if (!line.contains("$ref")) {
                 continue;
             }
-            if (line.contains("required")) {
+            if (INLINE_SIBLING_CONSTRAINT.matcher(line).find()) {
                 return true;
             }
             var refMatcher = REF_LINE.matcher(line);
-            if (refMatcher.find() && hasSiblingRequiredLine(lines, i, refMatcher.group(1).length())) {
+            if (refMatcher.find() && hasSiblingConstraintLine(lines, i, refMatcher.group(1).length())) {
                 return true;
             }
         }
         return false;
     }
 
-    private static boolean hasSiblingRequiredLine(String[] lines, int refIndex, int indent) {
-        return scanForSiblingRequired(lines, refIndex - 1, -1, indent)
-                || scanForSiblingRequired(lines, refIndex + 1, 1, indent);
+    private static boolean hasSiblingConstraintLine(String[] lines, int refIndex, int indent) {
+        return scanForSiblingConstraint(lines, refIndex - 1, -1, indent)
+                || scanForSiblingConstraint(lines, refIndex + 1, 1, indent);
     }
 
-    private static boolean scanForSiblingRequired(String[] lines, int start, int step, int indent) {
+    private static boolean scanForSiblingConstraint(String[] lines, int start, int step, int indent) {
         for (int i = start, steps = 0; i >= 0 && i < lines.length && steps < 40; i += step, steps++) {
             String line = lines[i];
             String trimmed = line.trim();
@@ -117,7 +122,7 @@ final class Yaml12OpenApiParser extends OpenAPIV3Parser {
             if (lineIndent < indent) {
                 return false;
             }
-            if (lineIndent == indent && REQUIRED_LIST_LINE.matcher(line).find()) {
+            if (lineIndent == indent && SIBLING_CONSTRAINT_LINE.matcher(line).find()) {
                 return true;
             }
         }
@@ -165,7 +170,7 @@ final class Yaml12OpenApiParser extends OpenAPIV3Parser {
             if (isSchemaLikeObject(obj)) {
                 modified |= markSchemaConst(obj);
                 modified |= normalizeArrayType(obj);
-                modified |= normalizeRefWithSiblingRequired(obj);
+                modified |= normalizeRefWithSiblingConstraints(obj);
             }
             for (Map.Entry<String, JsonNode> entry : obj.properties()) {
                 String key = entry.getKey();
@@ -195,22 +200,37 @@ final class Yaml12OpenApiParser extends OpenAPIV3Parser {
         return true;
     }
 
-    private static boolean normalizeRefWithSiblingRequired(ObjectNode obj) {
+    private static boolean normalizeRefWithSiblingConstraints(ObjectNode obj) {
         JsonNode refNode = obj.get("$ref");
-        JsonNode requiredNode = obj.get("required");
-        if (refNode == null || !refNode.isTextual() || !(requiredNode instanceof ArrayNode reqArray) || reqArray.isEmpty()) {
+        if (refNode == null || !refNode.isTextual() || obj.has("content")) {
             return false;
         }
-        for (JsonNode item : reqArray) {
-            if (!item.isTextual()) {
-                return false;
-            }
-        }
         String ref = refNode.asText();
+        if (NON_SCHEMA_COMPONENT_REF.matcher(ref).find() || !hasSiblingSchemaConstraint(obj)) {
+            return false;
+        }
         obj.remove("$ref");
         ArrayNode allOf = obj.get("allOf") instanceof ArrayNode existing ? existing : obj.putArray("allOf");
         ObjectNode refEntry = allOf.addObject();
         refEntry.put("$ref", ref);
+        return true;
+    }
+
+    private static boolean hasSiblingSchemaConstraint(ObjectNode obj) {
+        return hasTextArrayNode(obj.get("required"))
+                || (obj.get("enum") instanceof ArrayNode enumArray && !enumArray.isEmpty())
+                || (obj.get("pattern") != null && obj.get("pattern").isTextual());
+    }
+
+    private static boolean hasTextArrayNode(JsonNode node) {
+        if (!(node instanceof ArrayNode array) || array.isEmpty()) {
+            return false;
+        }
+        for (JsonNode item : array) {
+            if (!item.isTextual()) {
+                return false;
+            }
+        }
         return true;
     }
 

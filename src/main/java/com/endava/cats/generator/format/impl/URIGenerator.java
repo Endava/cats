@@ -25,6 +25,10 @@ public class URIGenerator implements ValidDataFormatGenerator, InvalidDataFormat
 
     @Override
     public Object generate(Schema<?> schema) {
+        return generateHttpUrl();
+    }
+
+    static String generateHttpUrl() {
         String hero = CatsUtil.catsFaker().ancient().hero().toLowerCase(Locale.ROOT);
         String color = CatsUtil.catsFaker().color().name().toLowerCase(Locale.ROOT);
         return "https://%s-%s.com/cats".formatted(hero, color).replace(" ", "-");

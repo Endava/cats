@@ -3352,6 +3352,75 @@ class OpenAPIModelGeneratorV2Test {
         globalContext.putSchemaReference("WideRoot", root);
     }
 
+    @Test
+    void shouldHonorMaxItemsZeroArrayEnumExclusiveBoundsAndUnsatisfiableUnionPatterns() {
+        Schema<?> emptyArray = new ArraySchema().items(new StringSchema()).maxItems(0);
+        Schema<?> cappedEnumArray = new ArraySchema()
+                .items(new StringSchema()._enum(List.of("a", "b", "c", "d")))
+                .maxItems(1);
+        Schema<Object> arrayWithEnum = new Schema<>();
+        arrayWithEnum.setType("array");
+        arrayWithEnum.setItems(new StringSchema());
+        arrayWithEnum.setEnum(List.of(List.of("abuse"), List.of("bounce")));
+
+        Schema<?> exclusiveInt30 = new IntegerSchema().minimum(BigDecimal.ZERO).exclusiveMinimum(true).maximum(BigDecimal.valueOf(2));
+        Schema<?> exclusiveInt31 = new IntegerSchema().exclusiveMinimumValue(BigDecimal.ZERO).exclusiveMaximumValue(BigDecimal.valueOf(3));
+        Schema<?> exclusiveNum31 = new NumberSchema().exclusiveMinimumValue(BigDecimal.ZERO).exclusiveMaximumValue(BigDecimal.ONE);
+
+        Schema<?> dispositionAction = new Schema<>().anyOf(List.of(
+                new StringSchema()._enum(List.of("permanently_delete", "remove_retention")),
+                new StringSchema().pattern(".^")));
+
+        Schema<?> root = new ObjectSchema()
+                .addProperty("emptyArr", emptyArray)
+                .addProperty("cappedArr", cappedEnumArray)
+                .addProperty("enumArr", arrayWithEnum)
+                .addProperty("exInt30", exclusiveInt30)
+                .addProperty("exInt31", exclusiveInt31)
+                .addProperty("exNum31", exclusiveNum31)
+                .addProperty("disposition_action", dispositionAction);
+        globalContext.putSchemaReference("Batch3ChecksRef", root);
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                globalContext, validDataFormat, new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+        List<String> payloads = generator.generate("Batch3ChecksRef");
+        Assertions.assertThat(payloads).isNotEmpty().allSatisfy(payload -> {
+            JsonObject json = JsonParser.parseString(payload).getAsJsonObject();
+            Assertions.assertThat(json.getAsJsonArray("emptyArr")).isEmpty();
+            Assertions.assertThat(json.getAsJsonArray("cappedArr")).hasSize(1);
+            Assertions.assertThat(json.getAsJsonArray("enumArr").asList())
+                    .extracting(JsonElement::getAsString)
+                    .hasSize(1)
+                    .allMatch(v -> v.equals("abuse") || v.equals("bounce"));
+            Assertions.assertThat(json.get("exInt30").getAsInt()).isBetween(1, 2);
+            Assertions.assertThat(json.get("exInt31").getAsInt()).isBetween(1, 2);
+            Assertions.assertThat(json.get("exNum31").getAsDouble()).isGreaterThan(0.0).isLessThan(1.0);
+            Assertions.assertThat(json.get("disposition_action").getAsString()).isIn("permanently_delete", "remove_retention");
+        });
+    }
+
+    @Test
+    void shouldRecordMergedAllOfEnumConstraintInRequestDataTypes() {
+        Schema<?> baseSub = new ObjectSchema().addProperty("name", new StringSchema());
+        globalContext.putSchemaReference("BaseMergedAllOfRef", baseSub);
+
+        Schema<?> constraints = new ObjectSchema()
+                .addProperty("name", new StringSchema()._enum(List.of("Free Tier", "Premium")));
+        Schema<?> createSub = new Schema<>().allOf(List.of(
+                constraints,
+                new Schema<>().$ref("#/components/schemas/BaseMergedAllOfRef")));
+        globalContext.putSchemaReference("CreateMergedAllOfRef", createSub);
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                globalContext, validDataFormat, new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+        generator.generate("CreateMergedAllOfRef");
+
+        Schema<?> recorded = generator.getRequestDataTypes().get("name");
+        Assertions.assertThat(recorded).isNotNull();
+        Assertions.assertThat(recorded.getEnum().stream().map(String::valueOf).toList())
+                .containsExactlyInAnyOrder("Free Tier", "Premium");
+    }
+
     private OpenAPIModelGeneratorV2 setupPayloadGenerator() throws IOException {
         OpenAPIParser openAPIV3Parser = new OpenAPIParser();
         ParseOptions options = new ParseOptions();

@@ -341,6 +341,43 @@ class YamlTextScalarsTest {
         }
     }
 
+    @Test
+    void shouldPreserveSiblingEnumAndPatternAlongsideRefInOpenApi30Schemas() throws Exception {
+        String spec = """
+                openapi: 3.0.3
+                info:
+                  title: Sibling Constraints
+                  version: '1.0'
+                paths: {}
+                components:
+                  schemas:
+                    When:
+                      type: string
+                    ScheduleKind:
+                      type: string
+                    ConditionInput:
+                      type: object
+                      properties:
+                        scheduleKind:
+                          enum: [absolute, relative]
+                          $ref: '#/components/schemas/ScheduleKind'
+                        startDate:
+                          type: string
+                          pattern: '\\d{4}-\\d{2}-\\d{2}'
+                          $ref: '#/components/schemas/When'
+                """;
+
+        OpenAPI openAPI = OpenApiUtils.readOpenApiFromContents(spec);
+        Map<String, Schema> props = openAPI.getComponents().getSchemas().get("ConditionInput").getProperties();
+        Schema<?> scheduleKind = props.get("scheduleKind");
+        Schema<?> startDate = props.get("startDate");
+
+        Assertions.assertThat(enumOf(scheduleKind)).containsExactly("absolute", "relative");
+        Assertions.assertThat(scheduleKind.getAllOf()).hasSize(1);
+        Assertions.assertThat(startDate.getPattern()).isEqualTo("\\d{4}-\\d{2}-\\d{2}");
+        Assertions.assertThat(startDate.getAllOf()).hasSize(1);
+    }
+
     private static void assertReadAsDeclared(OpenAPI openAPI, String... starts) {
         Operation post = openAPI.getPaths().get("/items").getPost();
         Assertions.assertThat(post.getParameters().getFirst().getRequired()).isTrue();

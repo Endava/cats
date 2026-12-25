@@ -1,5 +1,6 @@
 package com.endava.cats.generator.format.impl;
 
+import com.endava.cats.generator.format.api.DataFormat;
 import com.endava.cats.generator.format.api.InvalidDataFormatGenerator;
 import com.endava.cats.generator.format.api.OpenAPIFormat;
 import com.endava.cats.generator.format.api.ValidDataFormatGenerator;
@@ -17,7 +18,14 @@ import java.util.List;
 public class URIReferenceGenerator implements ValidDataFormatGenerator, InvalidDataFormatGenerator, OpenAPIFormat {
     @Override
     public Object generate(Schema<?> schema) {
-        return "/fuzzing%s/".formatted(CatsRandom.alphabetic(4));
+        String relative = "/fuzzing%s/".formatted(CatsRandom.alphabetic(4));
+        if (schema != null && schema.getPattern() != null && DataFormat.matchesPatternOrNull(schema, relative) == null) {
+            String absolute = URIGenerator.generateHttpUrl();
+            if (DataFormat.matchesPatternOrNull(schema, absolute) != null) {
+                return absolute;
+            }
+        }
+        return relative;
     }
 
     @Override

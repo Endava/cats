@@ -415,12 +415,22 @@ public class ServiceData {
         if (fieldPath == null) {
             return _ -> true;
         }
-        Schema<?> leaf = resolveLeafSchema(lookupFieldSchema(fieldPath, location), schemaMap);
+        Schema<?> rawFieldSchema = lookupFieldSchema(fieldPath, location);
+        Schema<?> resolvedContainer = CatsModelUtils.resolveSchema(rawFieldSchema, schemaMap);
+        if (hasArrayLevelEnumOrConst(resolvedContainer)) {
+            return Objects::isNull;
+        }
+        Schema<?> leaf = resolveLeafSchema(rawFieldSchema, schemaMap);
         if (leaf == null) {
             return candidateValue -> isAllowedEnumValue(fieldPath, candidateValue);
         }
         Set<String> allowed = extractAllowedValues(leaf);
         return candidateValue -> candidateValue == null || isAllowedBySchema(leaf, allowed, candidateValue);
+    }
+
+    private static boolean hasArrayLevelEnumOrConst(Schema<?> schema) {
+        return schema != null && CatsModelUtils.isArraySchema(schema)
+                && (schema.getConst() != null || (schema.getEnum() != null && !schema.getEnum().isEmpty()));
     }
 
     private static boolean isAllowedBySchema(Schema<?> leaf, Set<String> allowed, Object candidateValue) {

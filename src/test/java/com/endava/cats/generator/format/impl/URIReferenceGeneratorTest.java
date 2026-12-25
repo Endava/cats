@@ -16,6 +16,16 @@ class URIReferenceGeneratorTest {
         Assertions.assertThat(uriReferenceGenerator.generate(new Schema<>()).toString()).startsWith("/fuzzing");
     }
 
+    @Test
+    void shouldFallBackToAbsoluteHttpUrlWhenPatternRequiresHttpScheme() {
+        URIReferenceGenerator uriReferenceGenerator = new URIReferenceGenerator();
+        Schema<?> schema = new Schema<>().type("string").format("uri-reference")
+                .pattern("https?:\\/\\/(www\\.)?[-a-zA-Z0-9@:%._\\+~#=]{2,256}\\.[a-z]{2,6}\\b([-a-zA-Z0-9@:%_\\+.~#?&//=]*)");
+
+        String generated = uriReferenceGenerator.generate(schema).toString();
+        Assertions.assertThat(generated).startsWith("https://").endsWith("/cats");
+    }
+
     @ParameterizedTest
     @CsvSource({"uri-reference,true", "other,false"})
     void shouldApply(String format, boolean expected) {

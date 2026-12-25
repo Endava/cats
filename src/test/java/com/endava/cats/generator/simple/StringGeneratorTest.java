@@ -472,6 +472,25 @@ class StringGeneratorTest {
     }
 
     @Test
+    void shouldGenerateSingleCharForAnchoredSingleCharPatternsEvenWithLargeMaxLength() {
+        String drive = StringGenerator.generate("^[A-Z]$", 0, 256);
+        Assertions.assertThat(drive).hasSize(1).matches("^[A-Z]$");
+
+        String token = StringGenerator.generate("^[\\w+=.:@\\-\\/]$", 1, 2048);
+        Assertions.assertThat(token).hasSize(1).matches("^[\\w+=.:@\\-\\/]$");
+    }
+
+    @Test
+    void shouldAvoidIsoControlCharsWhenGeneratingNegatedCharacterClassPatterns() {
+        String pattern = "[^\\s@]+@[^\\s@]+\\.[^\\s@]+";
+        for (int i = 0; i < 10; i++) {
+            String generated = StringGenerator.generate(pattern, 6, 64);
+            Assertions.assertThat(generated).matches(pattern);
+            Assertions.assertThat(generated.codePoints().anyMatch(Character::isISOControl)).isFalse();
+        }
+    }
+
+    @Test
     void shouldRemoveOnlyActualLookaroundAssertionsWhenPreparingFallbackRegex() {
         Assertions.assertThat(StringGenerator.stripLookaroundAssertions("(?i)[a-z]{3}")).isEqualTo("(?i)[a-z]{3}");
         Assertions.assertThat(StringGenerator.stripLookaroundAssertions("a(?=b)(?<!c)b(?!d)"))

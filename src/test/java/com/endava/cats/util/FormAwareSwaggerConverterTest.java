@@ -198,6 +198,34 @@ class FormAwareSwaggerConverterTest {
                 .satisfies(schema -> Assertions.assertThat(schema.getProperties()).containsKey("label"));
     }
 
+    @Test
+    void shouldRestoreIntegerEnumWithoutFormatInSwagger20Definitions() {
+        SwaggerParseResult result = readContents(SPEC_HEADER + """
+                definitions:
+                  KeyRegenerateRequest:
+                    type: object
+                    properties:
+                      serial:
+                        type: integer
+                        enum: [1, 2]
+                        default: 1
+                paths:
+                  /keys:
+                    post:
+                      parameters:
+                        - name: body
+                          in: body
+                          schema:
+                            $ref: '#/definitions/KeyRegenerateRequest'
+                      responses:
+                        '200': {description: OK}
+                """);
+
+        Schema<?> serial = (Schema<?>) result.getOpenAPI().getComponents().getSchemas().get("KeyRegenerateRequest")
+                .getProperties().get("serial");
+        Assertions.assertThat(serial.getEnum().stream().map(Object::toString).toList()).containsExactly("1", "2");
+    }
+
     private static SwaggerParseResult readContents(String spec) {
         return new FormAwareSwaggerConverter().readContents(spec, null, new ParseOptions());
     }

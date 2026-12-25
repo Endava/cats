@@ -155,6 +155,21 @@ class ServiceDataTest {
     }
 
     @Test
+    void shouldRejectScalarPoolReuseWhenArrayParameterDeclaresArrayLevelEnum() {
+        Schema<Object> actionSchema = new Schema<>();
+        actionSchema.setType("array");
+        actionSchema.setItems(new Schema<>().type("string"));
+        actionSchema.setEnum(List.of(List.of("abuse"), List.of("bounce")));
+        ServiceData data = ServiceData.builder()
+                .parameterPropertyTypes(Map.of("action", actionSchema))
+                .build();
+
+        Predicate<Object> allowed = data.allowedFieldValues("action", RequestTarget.Location.QUERY);
+        Assertions.assertThat(allowed.test("signup")).isFalse();
+        Assertions.assertThat(allowed.test(null)).isTrue();
+    }
+
+    @Test
     void shouldKeepMutationAndResponseValidationMetadataSeparate() {
         ServiceData data = ServiceData.builder()
                 .relativePath("/orders/{orderId}")

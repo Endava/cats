@@ -136,9 +136,54 @@ final class FormAwareSwaggerConverter extends SwaggerConverter {
         Map<String, Schema> schemas = result.getOpenAPI().getComponents().getSchemas();
         for (Map.Entry<String, JsonNode> entry : definitions.properties()) {
             JsonNode defNode = entry.getValue();
+            Schema<?> targetSchema = schemas.get(entry.getKey());
             if (defNode != null && defNode.has("allOf") && defNode.has("required") && defNode.get("required").isArray()) {
-                mergeRequiredIntoSchema(schemas.get(entry.getKey()), defNode.get("required"));
+                mergeRequiredIntoSchema(targetSchema, defNode.get("required"));
             }
+            if (defNode != null && targetSchema != null) {
+                restoreMissingIntegerEnums(defNode, targetSchema);
+            }
+        }
+    }
+
+    private static void restoreMissingIntegerEnums(JsonNode rawSchemaNode, Schema<?> convertedSchema) {
+        if (rawSchemaNode == null || !rawSchemaNode.isObject() || convertedSchema == null) {
+            return;
+        }
+        restoreIntegerEnumOnNode(rawSchemaNode, convertedSchema);
+        JsonNode rawProps = rawSchemaNode.get("properties");
+        if (rawProps != null && rawProps.isObject() && convertedSchema.getProperties() != null) {
+            rawProps.properties().forEach(prop ->
+                    restoreMissingIntegerEnums(prop.getValue(), convertedSchema.getProperties().get(prop.getKey())));
+        }
+        restoreMissingIntegerEnums(rawSchemaNode.get("items"), convertedSchema.getItems());
+        if (convertedSchema.getAdditionalProperties() instanceof Schema<?> additionalSchema) {
+            restoreMissingIntegerEnums(rawSchemaNode.get("additionalProperties"), additionalSchema);
+        }
+        JsonNode rawAllOf = rawSchemaNode.get("allOf");
+        if (rawAllOf != null && rawAllOf.isArray() && convertedSchema.getAllOf() != null) {
+            int count = Math.min(rawAllOf.size(), convertedSchema.getAllOf().size());
+            for (int i = 0; i < count; i++) {
+                restoreMissingIntegerEnums(rawAllOf.get(i), convertedSchema.getAllOf().get(i));
+            }
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void restoreIntegerEnumOnNode(JsonNode rawSchemaNode, Schema<?> convertedSchema) {
+        if (!"integer".equals(rawSchemaNode.path("type").asText(null))
+                || !rawSchemaNode.path("enum").isArray()
+                || !CatsUtil.isEmpty(convertedSchema.getEnum())) {
+            return;
+        }
+        List<Object> restored = new ArrayList<>();
+        for (JsonNode enumNode : rawSchemaNode.get("enum")) {
+            if (enumNode.isIntegralNumber()) {
+                restored.add(enumNode.numberValue());
+            }
+        }
+        if (!restored.isEmpty()) {
+            ((Schema<Object>) convertedSchema).setEnum(restored);
         }
     }
 

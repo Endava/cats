@@ -397,7 +397,8 @@ final class RequestUrlBuilder {
                 .orElseGet(Collections::emptyMap)
                 .getOrDefault(name, QueryParameterSerialization.defaults());
         if (value.isJsonObject()) {
-            return buildObjectQueryParameter(name, value.getAsJsonObject(), serialization);
+            Set<String> topLevelQueryParams = Optional.ofNullable(data.getQueryParams()).orElseGet(Collections::emptySet);
+            return buildObjectQueryParameter(name, value.getAsJsonObject(), serialization, topLevelQueryParams);
         }
         if (!value.isJsonArray()) {
             return List.of(new KeyValuePair<>(name, value.getAsString()));
@@ -413,7 +414,8 @@ final class RequestUrlBuilder {
     }
 
     private List<KeyValuePair<String, String>> buildObjectQueryParameter(String name, JsonObject value,
-                                                                         QueryParameterSerialization serialization) {
+                                                                         QueryParameterSerialization serialization,
+                                                                         Set<String> topLevelQueryParams) {
         if (QueryParameterSerialization.DEEP_OBJECT.equals(serialization.style())) {
             List<KeyValuePair<String, String>> parameters = new ArrayList<>();
             value.entrySet().forEach(entry -> addDeepObjectQueryParameters(
@@ -422,7 +424,9 @@ final class RequestUrlBuilder {
         }
         if (QueryParameterSerialization.FORM.equals(serialization.style()) && serialization.explode()) {
             List<KeyValuePair<String, String>> parameters = new ArrayList<>();
-            value.entrySet().forEach(entry -> addFormExplodedObjectProperty(entry.getKey(), entry.getValue(), parameters));
+            value.entrySet().stream()
+                    .filter(entry -> entry.getKey().equals(name) || !topLevelQueryParams.contains(entry.getKey()))
+                    .forEach(entry -> addFormExplodedObjectProperty(entry.getKey(), entry.getValue(), parameters));
             return List.copyOf(parameters);
         }
         List<String> values = new ArrayList<>();

@@ -41,6 +41,10 @@ public class DescriptionGenerator implements ValidDataFormatGenerator, OpenAPIFo
             generated = generated + " " + CatsUtil.catsFaker().chuckNorris().fact();
         }
 
+        if (schema.getMaxLength() != null && generated.length() > schema.getMaxLength()) {
+            return null;
+        }
+
         return DataFormat.matchesPatternOrNull(schema, generated);
     }
 }

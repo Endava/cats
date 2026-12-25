@@ -15,6 +15,7 @@ import io.swagger.v3.oas.models.headers.Header;
 import io.swagger.v3.oas.models.parameters.Parameter;
 import io.swagger.v3.oas.models.responses.ApiResponse;
 import io.swagger.v3.parser.OpenAPIV3Parser;
+import io.swagger.v3.parser.core.models.ParseOptions;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -304,6 +305,56 @@ class CatsGlobalContextTest {
 
         context.init(new OpenAPI(), List.of(), new Properties(), null, Set.of(), Set.of());
         Assertions.assertThat(context.getDiscriminatorValueMappedToSchema("petType", "cat")).isEmpty();
+    }
+
+    @Test
+    void shouldResolveCrossPathOperationParameterPointerEvenWhenPathLevelParamsShiftIndices() {
+        String yaml = """
+                openapi: 3.0.3
+                info:
+                  title: Cross Path Param API
+                  version: '1.0'
+                paths:
+                  /opportunities/{id}:
+                    parameters:
+                      - name: id
+                        in: path
+                        required: true
+                        schema:
+                          type: integer
+                    get:
+                      parameters:
+                        - name: embed
+                          in: query
+                          schema:
+                            type: string
+                            enum: [proformas]
+                        - name: field
+                          in: query
+                          schema:
+                            type: string
+                      responses:
+                        '200':
+                          description: OK
+                  /staffs:
+                    get:
+                      parameters:
+                        - $ref: '#/paths/~1opportunities~1%7Bid%7D/get/parameters/1'
+                      responses:
+                        '200':
+                          description: OK
+                """;
+        ParseOptions options = new ParseOptions();
+        options.setResolve(true);
+        OpenAPI openAPI = new OpenAPIV3Parser().readContents(yaml, null, options).getOpenAPI();
+        CatsGlobalContext context = new CatsGlobalContext();
+        context.init(openAPI, List.of("application/json"), new Properties(),
+                new CatsConfiguration("1", "2", "3", List.of(), 4, 4, 5, 6), Set.of(), Set.of());
+        context.setRawOpenApiDocument(RawOpenApiLoader.loadFromContent(yaml).orElseThrow());
+
+        Object resolved = context.getObjectFromPathsReference("#/paths/~1opportunities~1%7Bid%7D/get/parameters/1");
+        Assertions.assertThat(resolved).isInstanceOf(Parameter.class);
+        Assertions.assertThat(((Parameter) resolved).getName()).isEqualTo("field");
     }
 
     private static Discriminator discriminator(String propertyName, Map<String, String> mapping) {

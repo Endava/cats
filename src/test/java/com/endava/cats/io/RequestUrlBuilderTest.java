@@ -236,4 +236,24 @@ class RequestUrlBuilderTest {
         Assertions.assertThat(url)
                 .isEqualTo("http://localhost:8080/api/spot?SecurityGroupIds=sg-1&SecurityGroupIds=sg-2&EbsOptimized=true");
     }
+
+    @Test
+    void shouldSkipExplodedObjectPropertyThatCollidesWithTopLevelQueryParameter() {
+        ServiceData data = ServiceData.builder()
+                .relativePath("/env")
+                .httpMethod(HttpMethod.GET)
+                .queryParams(Set.of("Tier", "Version"))
+                .queryParameterSerializations(Map.of(
+                        "Tier", QueryParameterSerialization.defaults(),
+                        "Version", QueryParameterSerialization.defaults()))
+                .build();
+        String payload = "{\"Tier\":{\"Name\":\"WebServer\",\"Version\":\"7.11.30\"},\"Version\":\"2010-12-01\"}";
+
+        String url = urlBuilder.constructUrl(data, payload, null, UnaryOperator.identity());
+
+        Assertions.assertThat(url)
+                .contains("Name=WebServer")
+                .contains("Version=2010-12-01")
+                .doesNotContain("Version=7.11.30");
+    }
 }
