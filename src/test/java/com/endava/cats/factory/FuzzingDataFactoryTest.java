@@ -2439,6 +2439,27 @@ class FuzzingDataFactoryTest {
     }
 
     @Test
+    void shouldMergeSiblingRequiredFieldsFromMediaTypeRefSchema() {
+        Mockito.when(filesArguments.isNotUrlParam(Mockito.anyString())).thenReturn(true);
+        OpenAPI openAPI = new OpenAPI();
+        Schema<?> account = new Schema<>().type("object")
+                .addProperty("name", new Schema<>().type("string"))
+                .addProperty("description", new Schema<>().type("string"));
+        catsGlobalContext.getSchemaMap().put("AccountBodyRef", account);
+
+        Schema<?> mediaSchema = new Schema<>().$ref("#/components/schemas/AccountBodyRef");
+        mediaSchema.setRequired(List.of("name"));
+        Operation op = new Operation()
+                .requestBody(new RequestBody().required(true)
+                        .content(new Content().addMediaType("application/json", new MediaType().schema(mediaSchema))))
+                .responses(new ApiResponses().addApiResponse("200", new ApiResponse()));
+
+        List<FuzzingData> results = fuzzingDataFactory.fromPathItem("/accounts", new PathItem().post(op), openAPI);
+        Assertions.assertThat(results).hasSize(1);
+        Assertions.assertThat(results.getFirst().getAllRequiredFields()).contains("name");
+    }
+
+    @Test
     void shouldNotOverwriteContractSchemasWhenBodylessOperationRunsWithReservedSchemaNames() {
         String yaml = """
                 openapi: 3.1.0

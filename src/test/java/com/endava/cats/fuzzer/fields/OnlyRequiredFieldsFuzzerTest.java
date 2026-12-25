@@ -7,6 +7,7 @@ import com.endava.cats.http.ResponseCodeFamilyPredefined;
 import com.endava.cats.model.CatsHeader;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.FuzzingData;
+import com.endava.cats.model.PayloadFormat;
 import com.endava.cats.model.RequestTarget;
 import com.endava.cats.util.JsonUtils;
 import com.google.gson.JsonElement;
@@ -437,6 +438,49 @@ class OnlyRequiredFieldsFuzzerTest {
         Assertions.assertThat(sent.keySet()).containsExactly("features");
         Assertions.assertThat(sent.getAsJsonObject("features").getAsJsonObject("invoice_history").get("enabled").getAsBoolean())
                 .isFalse();
+    }
+
+    @Test
+    void shouldPreserveNestedArrayMinPropertiesRequiredChoiceBranchesAndUniqueItems() {
+        // 1. minProperties inside an array of objects (journy.io pattern)
+        Schema<?> identification = new ObjectSchema().minProperties(1)
+                .addProperty("email", new StringSchema()).addProperty("userId", new StringSchema());
+        Schema<?> userItem = objectSchema(Map.of("identification", identification), List.of("identification"));
+        Schema<?> usersArray = new ArraySchema().items(userItem);
+        ObjectSchema journyRoot = objectSchema(Map.of("users", usersArray), List.of("users"));
+
+        String journyResult = RequiredOnlyPayloadGenerator.generate(
+                "{\"users\":[{\"identification\":{\"email\":\"a@b.io\",\"userId\":\"u1\"}}]}",
+                List.of("users", "users#identification"),
+                new RequiredOnlyPayloadGenerator.GenerationContext("/accounts/users/add", true, journyRoot,
+                        Map.of(), Map.of(), true, PayloadFormat.JSON));
+        var journyIdent = JsonUtils.parseAsJsonElement(journyResult).getAsJsonObject()
+                .getAsJsonArray("users").get(0).getAsJsonObject().getAsJsonObject("identification");
+        Assertions.assertThat(journyIdent.size()).isGreaterThanOrEqualTo(1);
+
+        // 2. anyOf required-only branches (here.com/tracking pattern)
+        Schema<?> trackingRoot = new ObjectSchema()
+                .addProperty("location", new StringSchema())
+                .addProperty("geofenceId", new StringSchema())
+                .anyOf(List.of(new Schema<>().required(List.of("location")), new Schema<>().required(List.of("geofenceId"))));
+        String trackingResult = RequiredOnlyPayloadGenerator.generate(
+                "{\"location\":\"loc1\",\"geofenceId\":\"geo1\"}",
+                List.of(),
+                new RequiredOnlyPayloadGenerator.GenerationContext("/locations/v4", true, trackingRoot,
+                        Map.of(), Map.of(), true, PayloadFormat.JSON));
+        Assertions.assertThat(JsonUtils.parseAsJsonElement(trackingResult).getAsJsonObject().has("location")).isTrue();
+
+        // 3. uniqueItems deduplication when stripping array items to {} (mist.com pattern)
+        Schema<?> switchItem = new ObjectSchema().addProperty("mac", new StringSchema());
+        Schema<?> switchesArray = new ArraySchema().items(switchItem).uniqueItems(true);
+        ObjectSchema mistRoot = objectSchema(Map.of("switches", switchesArray), List.of("switches"));
+        String mistResult = RequiredOnlyPayloadGenerator.generate(
+                "{\"switches\":[{\"mac\":\"aa\"},{\"mac\":\"bb\"}]}",
+                List.of("switches"),
+                new RequiredOnlyPayloadGenerator.GenerationContext("/evpn_topologies", true, mistRoot,
+                        Map.of(), Map.of(), true, PayloadFormat.JSON));
+        var switches = JsonUtils.parseAsJsonElement(mistResult).getAsJsonObject().getAsJsonArray("switches");
+        Assertions.assertThat(switches.size()).isEqualTo(1);
     }
 
     private FuzzingData fuzzingData(String payload, Schema<?> schema, Map<String, Schema> schemaMap,

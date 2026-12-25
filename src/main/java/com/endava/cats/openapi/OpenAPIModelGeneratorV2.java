@@ -114,12 +114,12 @@ public class OpenAPIModelGeneratorV2 {
      * @param subtype the declared schema inheriting this one through {@code allOf}, or {@code null} when it is not inherited
      * @param variant whether the schema was already selected from a {@code oneOf} or {@code anyOf}
      */
-    private record SchemaUsage(String subtype, boolean variant) {
-        private static final SchemaUsage DIRECT = new SchemaUsage(null, false);
-        private static final SchemaUsage VARIANT = new SchemaUsage(null, true);
+    private record SchemaUsage(String subtype, boolean variant, boolean inherited) {
+        private static final SchemaUsage DIRECT = new SchemaUsage(null, false, false);
+        private static final SchemaUsage VARIANT = new SchemaUsage(null, true, false);
 
         private static SchemaUsage inheritedBy(String subtype) {
-            return subtype == null ? DIRECT : new SchemaUsage(subtype, false);
+            return new SchemaUsage(subtype, false, true);
         }
 
         /**
@@ -130,7 +130,7 @@ public class OpenAPIModelGeneratorV2 {
         }
 
         private String cacheKey() {
-            return equals(DIRECT) ? "" : "_%s_%s".formatted(subtype, variant);
+            return equals(DIRECT) ? "" : "_%s_%s_%s".formatted(subtype, variant, inherited);
         }
     }
 
@@ -270,9 +270,26 @@ public class OpenAPIModelGeneratorV2 {
                 && resolved.getEnum().stream().allMatch(Objects::isNull)) {
             return true;
         }
+        if (resolved.getConst() instanceof NullNode) {
+            return true;
+        }
         return (resolved.getType() == null || "null".equalsIgnoreCase(resolved.getType()))
                 && resolved.get$ref() == null && !CatsModelUtils.isComposedSchema(resolved)
-                && resolved.getProperties() == null && CatsUtil.isEmpty(resolved.getTypes());
+                && resolved.getProperties() == null && CatsUtil.isEmpty(resolved.getTypes())
+                && !hasUntypedAssertionKeywords(resolved);
+    }
+
+    private static boolean hasUntypedAssertionKeywords(Schema<?> schema) {
+        return schema.getConst() != null
+                || !CatsUtil.isEmpty(schema.getEnum())
+                || schema.getAdditionalProperties() != null
+                || !CatsUtil.isEmpty(schema.getPatternProperties())
+                || schema.getMinProperties() != null || schema.getMaxProperties() != null
+                || schema.getItems() != null
+                || schema.getPattern() != null || schema.getFormat() != null
+                || schema.getMinLength() != null || schema.getMaxLength() != null
+                || schema.getMinimum() != null || schema.getMaximum() != null
+                || schema.getExample() != null || schema.getDefault() != null;
     }
 
 
@@ -564,7 +581,7 @@ public class OpenAPIModelGeneratorV2 {
         recordRequestSchema(currentProperty, schema);
 
         List<GeneratedExample> examples = buildExamplesWithSiblingRequired(
-                schemaName, name, schema, usage.variant() ? schemaName : CatsModelUtils.getSimpleRef(schemaRef), refSiblingRequired);
+                schemaName, name, schema, usage.variant() ? schemaName : CatsModelUtils.getSimpleRef(schemaRef), refSiblingRequired, usage.inherited());
         if (!bypassExamplesCache) {
             examplesCache.put(cacheKey, examples);
         }
@@ -573,9 +590,9 @@ public class OpenAPIModelGeneratorV2 {
     }
 
     private List<GeneratedExample> buildExamplesWithSiblingRequired(String schemaName, String name, Schema<?> schema,
-                                                                    String referencedName, List<String> siblingRequired) {
+                                                                    String referencedName, List<String> siblingRequired, boolean inherited) {
         if (CatsUtil.isEmpty(siblingRequired)) {
-            return buildExamplesOfDeclaredSchema(schemaName, name, schema, referencedName);
+            return buildExamplesOfDeclaredSchema(schemaName, name, schema, referencedName, inherited);
         }
         Set<String> extraRequired = siblingRequired.stream()
                 .map(req -> appendRequiredProperty(currentRequiredProperty, req))
@@ -584,7 +601,7 @@ public class OpenAPIModelGeneratorV2 {
         compactAllOfRequirements = new HashSet<>(previous);
         compactAllOfRequirements.addAll(extraRequired);
         try {
-            return withSiblingRequiredFields(buildExamplesOfDeclaredSchema(schemaName, name, schema, referencedName), siblingRequired);
+            return withSiblingRequiredFields(buildExamplesOfDeclaredSchema(schemaName, name, schema, referencedName, inherited), siblingRequired);
         } finally {
             compactAllOfRequirements = previous;
         }
@@ -606,11 +623,12 @@ public class OpenAPIModelGeneratorV2 {
                 .toList();
     }
 
-    private List<GeneratedExample> buildExamplesOfDeclaredSchema(String schemaName, String name, Schema schema, String referencedName) {
+    private List<GeneratedExample> buildExamplesOfDeclaredSchema(String schemaName, String name, Schema schema,
+                                                                 String referencedName, boolean inherited) {
         String previousSchemaName = currentSchemaName;
         currentSchemaName = schemaName;
         try {
-            return buildExamplesForVisit(name, schema, referencedName);
+            return buildExamplesForVisit(name, schema, referencedName, inherited);
         } finally {
             currentSchemaName = previousSchemaName;
             activeComposedSchemas.remove(schema);
@@ -618,14 +636,14 @@ public class OpenAPIModelGeneratorV2 {
         }
     }
 
-    private List<GeneratedExample> buildExamplesForVisit(String name, Schema schema, String referencedName) {
+    private List<GeneratedExample> buildExamplesForVisit(String name, Schema schema, String referencedName, boolean inherited) {
         if (!compactMode || referencedName == null) {
-            return buildExamplesForSchema(name, schema);
+            return buildExamplesForSchema(name, schema, inherited);
         }
         boolean previousRequiredPropertiesOnly = requiredPropertiesOnly;
         requiredPropertiesOnly = !expandedSchemas.add(referencedName) && schema.getMinProperties() == null;
         try {
-            return emptyObjectWhenNothingRequired(buildExamplesForSchema(name, schema), schema);
+            return emptyObjectWhenNothingRequired(buildExamplesForSchema(name, schema, inherited), schema);
         } finally {
             requiredPropertiesOnly = previousRequiredPropertiesOnly;
         }
@@ -638,7 +656,7 @@ public class OpenAPIModelGeneratorV2 {
         return examples;
     }
 
-    private List<GeneratedExample> buildExamplesForSchema(String name, Schema schema) {
+    private List<GeneratedExample> buildExamplesForSchema(String name, Schema schema, boolean inherited) {
         if (isInlineStringChoice(schema)) {
             return generateStringChoices(name, schema).stream().map(value -> namedExample(name, value)).toList();
         }
@@ -658,7 +676,167 @@ public class OpenAPIModelGeneratorV2 {
         if (CatsModelUtils.isArraySchema(schema)) {
             examples = combineExampleLists(examples, resolveArraySchemaProperties(name, schema));
         }
-        return examples.isEmpty() ? defaultExampleFor(name, schema) : examples;
+        if (examples.isEmpty() && !hasProperties && CatsModelUtils.isMapSchema(schema)) {
+            GeneratedExample mapExample = createMapExample(schema);
+            examples = List.of(new GeneratedExample(namedExample(name, mapExample.value()).value(), mapExample.requiredFields()));
+        }
+        List<GeneratedExample> resolved = examples.isEmpty() ? defaultExampleFor(name, schema) : examples;
+        if (inherited) {
+            return resolved;
+        }
+        return enforceMaxProperties(schema, populateMissingUndeclaredRequiredProperties(schema, resolved));
+    }
+
+    private List<GeneratedExample> populateMissingUndeclaredRequiredProperties(Schema<?> schema, List<GeneratedExample> examples) {
+        if (examples.isEmpty() || schema == null || CatsModelUtils.hasOneOf(schema) || CatsModelUtils.hasAnyOf(schema)) {
+            return examples;
+        }
+        Set<String> requiredNames = new LinkedHashSet<>();
+        Set<String> declaredKeys = new HashSet<>();
+        collectAllOfRequiredAndProperties(schema, requiredNames, declaredKeys, Collections.newSetFromMap(new IdentityHashMap<>()));
+        List<String> undeclaredRequired = requiredNames.stream()
+                .filter(Predicate.not(declaredKeys::contains))
+                .filter(key -> !isDiscriminatorProperty(schema, key) && activeDiscriminatorsFor(key).isEmpty())
+                .toList();
+        if (undeclaredRequired.isEmpty() || hasClosedAdditionalProperties(schema, Collections.newSetFromMap(new IdentityHashMap<>()))) {
+            return examples;
+        }
+        Schema<?> additionalSchema = findAdditionalPropertiesSchema(schema, Collections.newSetFromMap(new IdentityHashMap<>()));
+        return examples.stream()
+                .map(example -> addMissingRequiredKeys(example, undeclaredRequired, additionalSchema))
+                .toList();
+    }
+
+    private record CarriedObject(String carrierKey, Map<String, Object> target, boolean carried) {
+        @SuppressWarnings("unchecked")
+        static Optional<CarriedObject> from(GeneratedExample example) {
+            if (!(example.value() instanceof Map<?, ?> map)) {
+                return Optional.empty();
+            }
+            if (map instanceof SyntheticWrapper && map.size() == 1) {
+                String key = String.valueOf(map.keySet().iterator().next());
+                return map.get(key) instanceof Map<?, ?> inner
+                        ? Optional.of(new CarriedObject(key, (Map<String, Object>) inner, true))
+                        : Optional.empty();
+            }
+            return Optional.of(new CarriedObject(null, (Map<String, Object>) map, false));
+        }
+
+        GeneratedExample rewrap(Map<String, Object> updatedTarget, Set<String> requiredFields) {
+            Map<String, Object> value = carried ? wrapCarriedMap(carrierKey, updatedTarget) : updatedTarget;
+            return new GeneratedExample(value, requiredFields);
+        }
+    }
+
+    private GeneratedExample addMissingRequiredKeys(GeneratedExample example, List<String> missingKeys, Schema<?> additionalSchema) {
+        return CarriedObject.from(example)
+                .map(obj -> addMissingRequiredKeysToTarget(example, obj, missingKeys, additionalSchema))
+                .orElse(example);
+    }
+
+    private GeneratedExample addMissingRequiredKeysToTarget(GeneratedExample example, CarriedObject obj,
+                                                            List<String> missingKeys, Schema<?> additionalSchema) {
+        List<String> toAdd = missingKeys.stream().filter(key -> !obj.target().containsKey(key)).toList();
+        if (toAdd.isEmpty()) {
+            return example;
+        }
+        Map<String, Object> updatedTarget = obj.target() instanceof SyntheticWrapper
+                ? new SyntheticWrapper(obj.target()) : new LinkedHashMap<>(obj.target());
+        Set<String> updatedRequired = new LinkedHashSet<>(example.requiredFields());
+        for (String key : toAdd) {
+            Object val = additionalSchema != null ? resolvePropertyToExample(key, additionalSchema) : null;
+            updatedTarget.put(key, val != null ? val : StringGenerator.generate(StringGenerator.ALPHANUMERIC_PLUS, 2, 10));
+            updatedRequired.add(appendRequiredProperty(currentRequiredProperty, key));
+        }
+        return obj.rewrap(updatedTarget, updatedRequired);
+    }
+
+    private boolean hasClosedAdditionalProperties(Schema<?> schema, Set<Schema<?>> visited) {
+        Schema<?> resolved = resolveSchemaReference(schema);
+        if (resolved == null || !visited.add(resolved)) {
+            return false;
+        }
+        if (isClosedAdditionalProperties(resolved)) {
+            return true;
+        }
+        return resolved.getAllOf() != null && resolved.getAllOf().stream()
+                .anyMatch(branch -> hasClosedAdditionalProperties(branch, visited));
+    }
+
+    private static boolean isClosedAdditionalProperties(Schema<?> schema) {
+        Object additional = schema.getAdditionalProperties();
+        return Boolean.FALSE.equals(additional)
+                || (additional instanceof Schema<?> s && Boolean.FALSE.equals(s.getBooleanSchemaValue()));
+    }
+
+    private Schema<?> findAdditionalPropertiesSchema(Schema<?> schema, Set<Schema<?>> visited) {
+        Schema<?> resolved = resolveSchemaReference(schema);
+        if (resolved == null || !visited.add(resolved)) {
+            return null;
+        }
+        if (resolved.getAdditionalProperties() instanceof Schema<?> addSchema && addSchema.getBooleanSchemaValue() == null) {
+            return addSchema;
+        }
+        if (resolved.getAllOf() != null) {
+            for (Schema<?> branch : resolved.getAllOf()) {
+                Schema<?> found = findAdditionalPropertiesSchema(branch, visited);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
+    }
+
+    private List<GeneratedExample> enforceMaxProperties(Schema<?> schema, List<GeneratedExample> examples) {
+        int maxProps = effectiveMaxProperties(schema, Collections.newSetFromMap(new IdentityHashMap<>()));
+        if (maxProps == Integer.MAX_VALUE || examples.isEmpty()) {
+            return examples;
+        }
+        Set<String> directRequired = new LinkedHashSet<>();
+        collectAllOfRequiredAndProperties(schema, directRequired, new HashSet<>(), Collections.newSetFromMap(new IdentityHashMap<>()));
+        return examples.stream()
+                .map(example -> trimExampleToMaxProperties(example, schema, directRequired, maxProps))
+                .toList();
+    }
+
+    private int effectiveMaxProperties(Schema<?> schema, Set<Schema<?>> visited) {
+        Schema<?> resolved = resolveSchemaReference(schema);
+        if (resolved == null || !visited.add(resolved)) {
+            return Integer.MAX_VALUE;
+        }
+        int max = resolved.getMaxProperties() != null ? resolved.getMaxProperties() : Integer.MAX_VALUE;
+        if (resolved.getAllOf() != null) {
+            for (Schema<?> branch : resolved.getAllOf()) {
+                max = Math.min(max, effectiveMaxProperties(branch, visited));
+            }
+        }
+        return max;
+    }
+
+    private GeneratedExample trimExampleToMaxProperties(GeneratedExample example, Schema<?> schema,
+                                                        Set<String> directRequired, int maxProps) {
+        return CarriedObject.from(example)
+                .filter(obj -> obj.target().size() > maxProps)
+                .map(obj -> trimTargetToMaxProperties(example, obj, schema, directRequired, maxProps))
+                .orElse(example);
+    }
+
+    private GeneratedExample trimTargetToMaxProperties(GeneratedExample example, CarriedObject obj, Schema<?> schema,
+                                                       Set<String> directRequired, int maxProps) {
+        Map<String, Object> trimmed = obj.target() instanceof SyntheticWrapper ? new SyntheticWrapper() : new LinkedHashMap<>();
+        obj.target().entrySet().stream()
+                .filter(entry -> directRequired.contains(entry.getKey())
+                        || isDiscriminatorProperty(schema, entry.getKey())
+                        || !activeDiscriminatorsFor(entry.getKey()).isEmpty())
+                .forEach(entry -> trimmed.put(entry.getKey(), entry.getValue()));
+        for (Map.Entry<String, Object> entry : obj.target().entrySet()) {
+            if (trimmed.size() >= maxProps) {
+                break;
+            }
+            trimmed.putIfAbsent(entry.getKey(), entry.getValue());
+        }
+        return obj.rewrap(trimmed, example.requiredFields());
     }
 
     private static boolean hasNonEmptyProperties(Schema<?> schema) {
@@ -1199,6 +1377,7 @@ public class OpenAPIModelGeneratorV2 {
             List<Schema> nonNullBranches = branches.stream().filter(iteratingSchema -> !isNullSchema(iteratingSchema)).toList();
             List<Schema> schemas = activeMappingUnions.contains(schema) ? nonNullBranches
                     : CatsModelUtils.filterPolymorphicBaseSchemas(nonNullBranches, globalContext::getSchemaFromReference);
+            schemas = filterUnsatisfiableUnionBranches(schemas);
             if (schemas.isEmpty() && branches.stream().anyMatch(this::isExplicitNullSchema)) {
                 examples.add(namedExample(propertyName, NullNode.getInstance()));
             }
@@ -1237,6 +1416,72 @@ public class OpenAPIModelGeneratorV2 {
                     return new GeneratedExample(example.value(), requiredFields);
                 })
                 .toList();
+    }
+
+    private List<Schema> filterUnsatisfiableUnionBranches(List<Schema> schemas) {
+        if (schemas.size() <= 1) {
+            return schemas;
+        }
+        List<Schema> satisfiable = schemas.stream()
+                .filter(branch -> !isUnsatisfiableClosedComposedSchema(branch, Collections.newSetFromMap(new IdentityHashMap<>())))
+                .toList();
+        return satisfiable.isEmpty() ? schemas : satisfiable;
+    }
+
+    private boolean isUnsatisfiableClosedComposedSchema(Schema<?> schema, Set<Schema<?>> visited) {
+        Schema<?> resolved = resolveSchemaReference(schema);
+        if (resolved == null || !visited.add(resolved)) {
+            return false;
+        }
+        if (isClosedAdditionalProperties(resolved)
+                && CatsUtil.isEmpty(resolved.getProperties())
+                && CatsUtil.isEmpty(resolved.getPatternProperties())
+                && (requiresAtLeastOneProperty(resolved, Collections.newSetFromMap(new IdentityHashMap<>()))
+                        || composedBranchesDeclareProperties(resolved, Collections.newSetFromMap(new IdentityHashMap<>())))) {
+            return true;
+        }
+        return resolved.getAllOf() != null && resolved.getAllOf().stream()
+                .anyMatch(branch -> isUnsatisfiableClosedComposedSchema(branch, visited));
+    }
+
+    private boolean composedBranchesDeclareProperties(Schema<?> schema, Set<Schema<?>> visited) {
+        Schema<?> resolved = resolveSchemaReference(schema);
+        if (resolved == null || !visited.add(resolved)) {
+            return false;
+        }
+        if (resolved.getAllOf() != null && resolved.getAllOf().stream()
+                .anyMatch(branch -> branchDeclaresProperties(branch, visited))) {
+            return true;
+        }
+        List<Schema> choiceBranches = CatsModelUtils.hasOneOf(resolved) ? resolved.getOneOf() : resolved.getAnyOf();
+        return !CatsUtil.isEmpty(choiceBranches)
+                && choiceBranches.stream().anyMatch(branch -> branchDeclaresProperties(branch, visited));
+    }
+
+    private boolean branchDeclaresProperties(Schema<?> branch, Set<Schema<?>> visited) {
+        Schema<?> resolved = resolveSchemaReference(branch);
+        if (resolved == null) {
+            return false;
+        }
+        return hasNonEmptyProperties(resolved) || composedBranchesDeclareProperties(resolved, visited);
+    }
+
+    private boolean requiresAtLeastOneProperty(Schema<?> schema, Set<Schema<?>> visited) {
+        Schema<?> resolved = resolveSchemaReference(schema);
+        if (resolved == null || !visited.add(resolved)) {
+            return false;
+        }
+        if (!CatsUtil.isEmpty(resolved.getRequired())
+                || (resolved.getMinProperties() != null && resolved.getMinProperties() > 0)) {
+            return true;
+        }
+        if (resolved.getAllOf() != null
+                && resolved.getAllOf().stream().anyMatch(branch -> requiresAtLeastOneProperty(branch, visited))) {
+            return true;
+        }
+        List<Schema> choiceBranches = CatsModelUtils.hasOneOf(resolved) ? resolved.getOneOf() : resolved.getAnyOf();
+        return !CatsUtil.isEmpty(choiceBranches)
+                && choiceBranches.stream().allMatch(branch -> requiresAtLeastOneProperty(branch, visited));
     }
 
     private void appendVariantExamples(String propertyName, Schema subSchema, List<GeneratedExample> examples) {
@@ -1412,11 +1657,12 @@ public class OpenAPIModelGeneratorV2 {
     private void resolveBySchemaType(String propertyName, Schema property, List<GeneratedExample> examples) {
         if (CatsModelUtils.isArraySchema(property)) {
             createExamplesArray(propertyName, property, examples);
-        } else if (CatsModelUtils.isMapSchema(property)) {
+        } else if (!hasNonEmptyProperties(property) && CatsModelUtils.isMapSchema(property)) {
             examples.add(createMapExample(property));
         } else if (!StringUtils.isEmpty(property.get$ref())) {
             addRefExample(propertyName, property, examples);
-        } else if (CatsModelUtils.isObjectSchemaUsingOAT(property) || hasImplicitObjectProperties(property)) {
+        } else if (CatsModelUtils.isObjectSchemaUsingOAT(property) || hasImplicitObjectProperties(property)
+                || (hasNonEmptyProperties(property) && CatsModelUtils.isMapSchema(property))) {
             examples.addAll(generateExamplesForSchema(propertyName, property));
         } else if ((CatsModelUtils.isAllOf(property) || CatsModelUtils.isAllOfWithProperties(property)) && scalarAllOfConstraints(property).isEmpty()) {
             List<GeneratedExample> allOfExamples = resolveAllOfSchemaProperties(property, propertyName);
@@ -1439,16 +1685,24 @@ public class OpenAPIModelGeneratorV2 {
     }
 
     private GeneratedExample createMapExample(Schema property) {
-        Map<String, Object> mapExample = new HashMap<>();
-        Schema additionalProperties = CatsModelUtils.getAdditionalProperties(property);
-        List<GeneratedExample> valueExamples = resolvePropertyToExamples("value", additionalProperties);
-        GeneratedExample lastValue = null;
-        for (GeneratedExample valueExample : valueExamples) {
-            mapExample.put("key", unwrapMapValueExample("value", valueExample.value(), additionalProperties));
-            lastValue = valueExample;
+        if (property.getMaxProperties() != null && property.getMaxProperties() <= 0) {
+            return GeneratedExample.of(new HashMap<>());
         }
-        return new GeneratedExample(mapExample,
-                lastValue == null ? Collections.emptySet() : lastValue.requiredFields());
+        Map<String, Object> mapExample = new LinkedHashMap<>();
+        Schema additionalProperties = CatsModelUtils.getAdditionalProperties(property);
+        int minProps = Optional.ofNullable(property.getMinProperties()).orElse(1);
+        int maxProps = property.getMaxProperties() != null ? property.getMaxProperties() : MAX_PATTERN_PROPERTIES_ENTRIES;
+        int targetEntries = Math.max(1, Math.min(Math.min(minProps, maxProps), MAX_PATTERN_PROPERTIES_ENTRIES));
+        Set<String> requiredFields = new LinkedHashSet<>();
+        for (int index = 0; index < targetEntries; index++) {
+            List<GeneratedExample> valueExamples = resolvePropertyToExamples("value", additionalProperties);
+            String mapKey = index == 0 ? "key" : "key" + (index + 1);
+            for (GeneratedExample valueExample : valueExamples) {
+                mapExample.put(mapKey, unwrapMapValueExample("value", valueExample.value(), additionalProperties));
+                requiredFields.addAll(valueExample.requiredFields());
+            }
+        }
+        return new GeneratedExample(mapExample, requiredFields);
     }
 
     private Object unwrapMapValueExample(String syntheticKey, Object value, Schema<?> valueSchema) {
@@ -2884,7 +3138,8 @@ public class OpenAPIModelGeneratorV2 {
             return this.getExampleFromNumberSchema(propertyName, propertySchema);
         } else if (CatsModelUtils.isIntegerSchema(propertySchema)) {
             return this.getExampleFromIntegerSchema(propertyName, propertySchema);
-        } else if (CatsModelUtils.isObjectSchema(propertySchema)) {
+        } else if (CatsModelUtils.isObjectSchema(propertySchema) || isOpenAdditionalPropertiesObject(propertySchema)
+                || isImplicitObjectConstraintSchema(propertySchema)) {
             return this.getExampleForObjectSchema(propertySchema);
         } else if (propertySchema.getAdditionalProperties() instanceof Schema) {
             return this.getExampleFromAdditionalPropertiesSchema(propertyName, propertySchema);
@@ -2901,9 +3156,31 @@ public class OpenAPIModelGeneratorV2 {
             }
             Object declared = extractExampleFromSchema(propertySchema, true);
             return declared != null ? declared : StringGenerator.generate(StringGenerator.ALPHANUMERIC_PLUS, 2, 10);
+        } else if (isNonStandardDeclaredType(propertySchema)) {
+            Object declared = resolveDeclaredExample(propertySchema);
+            if (declared != null) {
+                return declared;
+            }
+            return propertySchema.getDefault() != null
+                    ? propertySchema.getDefault()
+                    : StringGenerator.generate(StringGenerator.ALPHANUMERIC_PLUS, 2, 10);
         }
 
         return null;
+    }
+
+    private static boolean isImplicitObjectConstraintSchema(Schema<?> schema) {
+        return CatsModelUtils.getPrimaryType(schema) == null
+                && !CatsModelUtils.isComposedSchema(schema)
+                && schema.get$ref() == null
+                && (!CatsUtil.isEmpty(schema.getRequired()) || schema.getMinProperties() != null
+                        || schema.getMaxProperties() != null || !CatsUtil.isEmpty(schema.getPatternProperties()));
+    }
+
+    private static boolean isNonStandardDeclaredType(Schema<?> schema) {
+        String type = CatsModelUtils.getPrimaryType(schema);
+        return type != null && !Set.of("string", "integer", "number", "boolean", "array", "object", "null")
+                .contains(type.toLowerCase(Locale.ROOT));
     }
 
     private <T> Object getExampleForObjectSchema(Schema<T> property) {
@@ -2911,7 +3188,8 @@ public class OpenAPIModelGeneratorV2 {
         if (example != null) {
             return example;
         }
-        if (CatsModelUtils.isEmptyObjectSchema(property) || isOpenAdditionalPropertiesObject(property)) {
+        if (CatsModelUtils.isEmptyObjectSchema(property) || isOpenAdditionalPropertiesObject(property)
+                || isImplicitObjectConstraintSchema(property)) {
             return buildFreeFormObjectExample(property);
         }
         return isPatternPropertiesOnlyObject(property) ? buildPatternPropertiesObjectExample(property) : null;
@@ -2927,9 +3205,13 @@ public class OpenAPIModelGeneratorV2 {
 
     private static boolean isOpenAdditionalPropertiesObject(Schema<?> property) {
         boolean objectOrUntyped = CatsModelUtils.isObjectSchema(property)
+                || CatsModelUtils.isType(property, "object")
                 || (property.getType() == null && CatsUtil.isEmpty(property.getTypes()));
+        boolean openAdditional = Boolean.TRUE.equals(property.getAdditionalProperties())
+                || (property.getAdditionalProperties() instanceof Schema<?> addSchema
+                        && Boolean.TRUE.equals(addSchema.getBooleanSchemaValue()));
         return objectOrUntyped
-                && Boolean.TRUE.equals(property.getAdditionalProperties())
+                && openAdditional
                 && CatsUtil.isEmpty(property.getProperties())
                 && CatsUtil.isEmpty(property.getPatternProperties())
                 && !CatsModelUtils.isComposedSchema(property)

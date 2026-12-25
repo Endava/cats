@@ -302,6 +302,45 @@ class YamlTextScalarsTest {
         }
     }
 
+    @Test
+    void shouldPreserveSiblingRequiredAlongsideRefInOpenApi30Schemas() throws IOException {
+        String spec = """
+                openapi: 3.0.0
+                info: {title: front-ref-req, version: 1.0.0}
+                paths:
+                  /accounts:
+                    post:
+                      requestBody:
+                        required: true
+                        content:
+                          application/json:
+                            schema:
+                              $ref: '#/components/schemas/Account'
+                              required:
+                                - name
+                      responses: {'200': {description: ok}}
+                components:
+                  schemas:
+                    Account:
+                      type: object
+                      properties:
+                        name: {type: string}
+                        description: {type: string}
+                """;
+        Path contract = Files.writeString(directory.resolve("ref-sibling-req.yaml"), spec);
+
+        for (OpenAPI openAPI : List.of(OpenApiUtils.readOpenApi(contract.toString()), OpenApiUtils.readOpenApiFromContents(spec))) {
+            Schema<?> reqSchema = openAPI.getPaths().get("/accounts").getPost()
+                    .getRequestBody().getContent().get("application/json").getSchema();
+            Schema<?> resolved = reqSchema.get$ref() != null
+                    ? openAPI.getComponents().getSchemas().get(reqSchema.get$ref().substring(reqSchema.get$ref().lastIndexOf('/') + 1))
+                    : reqSchema;
+            Assertions.assertThat(resolved.getRequired()).containsExactly("name");
+            Assertions.assertThat(resolved.getAllOf()).hasSize(1);
+            Assertions.assertThat(resolved.getAllOf().getFirst().get$ref()).isEqualTo("#/components/schemas/Account");
+        }
+    }
+
     private static void assertReadAsDeclared(OpenAPI openAPI, String... starts) {
         Operation post = openAPI.getPaths().get("/items").getPost();
         Assertions.assertThat(post.getParameters().getFirst().getRequired()).isTrue();

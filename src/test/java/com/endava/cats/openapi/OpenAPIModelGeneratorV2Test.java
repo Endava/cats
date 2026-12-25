@@ -17,6 +17,7 @@ import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.media.ArraySchema;
 import io.swagger.v3.oas.models.media.Discriminator;
 import io.swagger.v3.oas.models.media.IntegerSchema;
+import io.swagger.v3.oas.models.media.MapSchema;
 import io.swagger.v3.oas.models.media.NumberSchema;
 import io.swagger.v3.oas.models.media.ObjectSchema;
 import io.swagger.v3.oas.models.media.Schema;
@@ -3223,6 +3224,118 @@ class OpenAPIModelGeneratorV2Test {
 
         Assertions.assertThat(json.get("payout_fee_party").isJsonPrimitive()).isTrue();
         Assertions.assertThat(json.get("payout_fee_party").getAsJsonPrimitive().isString()).isTrue();
+    }
+
+    @Test
+    void shouldHandleMapSchemasInsideAllOfHybridObjectMapsOpenMapRefsUntypedConstsUndeclaredRequiredMaxPropertiesAndUnsatisfiableClosedUnions() {
+        // 1. allOf wrapping a $ref MapSchema with minProperties: 1 (honeycode/dynamodb pattern)
+        Schema<?> cellInput = new ObjectSchema().addProperty("fact", new StringSchema());
+        globalContext.putSchemaReference("CellInputRef", cellInput);
+        Schema<?> rowDataInput = new MapSchema().minProperties(1)
+                .additionalProperties(new Schema<>().$ref("#/components/schemas/CellInputRef"));
+        globalContext.putSchemaReference("RowDataInputRef", rowDataInput);
+        Schema<?> createRow = new ObjectSchema()
+                .addProperty("cellsToCreate", new Schema<>().allOf(List.of(
+                        new Schema<>().$ref("#/components/schemas/RowDataInputRef"),
+                        new Schema<>().description("row cells"))));
+        createRow.setRequired(List.of("cellsToCreate"));
+        globalContext.putSchemaReference("CreateRowRef", createRow);
+
+        // 2. Hybrid object with BOTH declared properties AND additionalProperties: Schema (datafactory pattern)
+        Schema<?> datasetProps = new ObjectSchema()
+                .addProperty("type", new StringSchema())
+                .addProperty("linkedServiceName", new StringSchema())
+                .additionalProperties(new ObjectSchema());
+        datasetProps.setRequired(List.of("type", "linkedServiceName"));
+        Schema<?> datasetRes = new ObjectSchema().addProperty("properties", datasetProps);
+        datasetRes.setRequired(List.of("properties"));
+        globalContext.putSchemaReference("DatasetResRef", datasetRes);
+
+        // 3. Array of $ref MapSchema with additionalProperties: true (qualtrics SurveyElement pattern)
+        Schema<?> openMapElement = new MapSchema().additionalProperties(true);
+        globalContext.putSchemaReference("SurveyElementRef", openMapElement);
+        Schema<?> surveyQsf = new ObjectSchema()
+                .addProperty("SurveyElements", new ArraySchema().items(new Schema<>().$ref("#/components/schemas/SurveyElementRef")));
+        surveyQsf.setRequired(List.of("SurveyElements"));
+        globalContext.putSchemaReference("SurveyQsfRef", surveyQsf);
+
+        // 4. Untyped const branches inside oneOf (vercel pattern)
+        Schema<?> createConst = new Schema<>();
+        createConst.setConst("create");
+        Schema<?> updateConst = new Schema<>();
+        updateConst.setConst("update");
+        Schema<?> patchItem = new ObjectSchema()
+                .addProperty("operation", new Schema<>().oneOf(List.of(createConst, updateConst)))
+                .addProperty("key", new StringSchema());
+        patchItem.setRequired(List.of("operation", "key"));
+        globalContext.putSchemaReference("PatchItemRef", patchItem);
+
+        // 5. Undeclared required property in allOf + non-standard scalar type with example (realcube + peoplehr patterns)
+        Schema<?> basePolicy = new ObjectSchema().addProperty("name", new StringSchema())
+                .addProperty("durationType", new Schema<>().type("byte").example("1"));
+        globalContext.putSchemaReference("BasePolicyRef", basePolicy);
+        Schema<?> createPolicy = new Schema<>().allOf(List.of(
+                new Schema<>().$ref("#/components/schemas/BasePolicyRef"),
+                new Schema<>().required(List.of("name", "currency", "durationType"))));
+        globalContext.putSchemaReference("CreatePolicyRef", createPolicy);
+
+        // 6. maxProperties enforcement (jira JsonNode pattern)
+        ObjectSchema wideNode = new ObjectSchema();
+        wideNode.setMaxProperties(3);
+        IntStream.range(0, 8).forEach(i -> wideNode.addProperty("p" + i, new StringSchema()));
+        wideNode.setRequired(List.of("p5", "p7"));
+        globalContext.putSchemaReference("WideNodeRef", wideNode);
+
+        // 7. Unsatisfiable closed union branch skipped when a satisfiable branch exists (linqr Gradient pattern)
+        Schema<?> linearGrad = new ObjectSchema().addProperty("type", new StringSchema()).addProperty("angle", new IntegerSchema());
+        Schema<?> unsatisfiableGradient = new Schema<>().additionalProperties(false).anyOf(List.of(linearGrad));
+        globalContext.putSchemaReference("UnsatisfiableGradRef", unsatisfiableGradient);
+        Schema<?> styleSchema = new ObjectSchema().addProperty("color", new Schema<>().anyOf(List.of(
+                new StringSchema().format("color"),
+                new Schema<>().$ref("#/components/schemas/UnsatisfiableGradRef"))));
+        globalContext.putSchemaReference("StyleColorRef", styleSchema);
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                globalContext, validDataFormat, new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+
+        JsonObject rowJson = JsonParser.parseString(generator.generate("CreateRowRef").getFirst()).getAsJsonObject();
+        Assertions.assertThat(rowJson.getAsJsonObject("cellsToCreate").size()).isGreaterThanOrEqualTo(1);
+        Assertions.assertThat(rowJson.getAsJsonObject("cellsToCreate").getAsJsonObject("key").has("fact")).isTrue();
+
+        JsonObject dsJson = JsonParser.parseString(generator.generate("DatasetResRef").getFirst()).getAsJsonObject();
+        Assertions.assertThat(dsJson.getAsJsonObject("properties").has("type")).isTrue();
+        Assertions.assertThat(dsJson.getAsJsonObject("properties").has("linkedServiceName")).isTrue();
+
+        JsonObject qsfJson = JsonParser.parseString(generator.generate("SurveyQsfRef").getFirst()).getAsJsonObject();
+        Assertions.assertThat(qsfJson.has("SurveyElements")).isTrue();
+        Assertions.assertThat(qsfJson.getAsJsonArray("SurveyElements")).isNotEmpty();
+
+        JsonObject patchJson = JsonParser.parseString(generator.generate("PatchItemRef").getFirst()).getAsJsonObject();
+        Assertions.assertThat(patchJson.get("operation").getAsString()).isIn("create", "update");
+
+        OpenAPIModelGeneratorV2.GeneratedPayload policyPayload = generator.generateWithMetadata("CreatePolicyRef").getFirst();
+        JsonObject policyJson = JsonParser.parseString(policyPayload.payload()).getAsJsonObject();
+        Assertions.assertThat(policyJson.has("currency")).isTrue();
+        Assertions.assertThat(policyJson.get("durationType").getAsString()).isEqualTo("1");
+        Assertions.assertThat(policyPayload.requiredFields()).contains("currency");
+
+        JsonObject wideJson = JsonParser.parseString(generator.generate("WideNodeRef").getFirst()).getAsJsonObject();
+        Assertions.assertThat(wideJson.size()).isLessThanOrEqualTo(3);
+        Assertions.assertThat(wideJson.has("p5")).isTrue();
+        Assertions.assertThat(wideJson.has("p7")).isTrue();
+
+        List<String> stylePayloads = generator.generate("StyleColorRef");
+        Assertions.assertThat(stylePayloads).allSatisfy(p ->
+                Assertions.assertThat(JsonParser.parseString(p).getAsJsonObject().get("color").isJsonPrimitive()).isTrue());
+
+        // 8. String schema with stray properties stays a string (jobadder date-time pattern)
+        Schema<?> stringWithStrayProps = new StringSchema().format("date-time")
+                .addProperty("timeOfDay", new Schema<>().format("time"));
+        Schema<?> placement = new ObjectSchema().addProperty("startDate", stringWithStrayProps);
+        globalContext.putSchemaReference("PlacementDateRef", placement);
+        JsonObject placementJson = JsonParser.parseString(generator.generate("PlacementDateRef").getFirst()).getAsJsonObject();
+        Assertions.assertThat(placementJson.get("startDate").isJsonPrimitive()).isTrue();
+        Assertions.assertThat(placementJson.get("startDate").getAsJsonPrimitive().isString()).isTrue();
     }
 
     private void registerWideNestedSchemas(int rootProperties, int midProperties) {

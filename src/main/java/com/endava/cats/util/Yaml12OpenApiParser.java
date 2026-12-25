@@ -48,6 +48,8 @@ final class Yaml12OpenApiParser extends OpenAPIV3Parser {
     private static final Pattern MAY_CONTAIN_CONST = Pattern.compile("(?m)(?:^|[\\s{,])[\"']?const[\"']?\\s*:");
     private static final Pattern MAY_CONTAIN_ARRAY_TYPE = Pattern.compile("(?m)(?:^|[\\s{,])[\"']?type[\"']?\\s*:\\s*(?:\\[|\\R\\s*-\\s)");
     private static final Pattern OPENAPI_30_VERSION = Pattern.compile("(?m)[\"']?openapi[\"']?\\s*:\\s*[\"']?3\\.0\\.");
+    private static final Pattern REF_LINE = Pattern.compile("^([ \\t]*)(?:-\\s+)?[\"']?\\$ref[\"']?\\s*:");
+    private static final Pattern REQUIRED_LIST_LINE = Pattern.compile("^([ \\t]*)(?:-\\s+)?[\"']?required[\"']?\\s*:\\s*(?:\\[|$)");
     private static final Set<String> JSON_SCHEMA_TYPES = Set.of(
             "string", "integer", "number", "boolean", "array", "object", "null");
     private static final Set<String> NAMED_MAP_KEYS = Set.of(
@@ -73,7 +75,53 @@ final class Yaml12OpenApiParser extends OpenAPIV3Parser {
     private static boolean shouldNormalizeOpenApi30Schemas(String contents) {
         return StringUtils.isNotBlank(contents)
                 && OPENAPI_30_VERSION.matcher(contents).find()
-                && (MAY_CONTAIN_CONST.matcher(contents).find() || MAY_CONTAIN_ARRAY_TYPE.matcher(contents).find());
+                && (MAY_CONTAIN_CONST.matcher(contents).find()
+                        || MAY_CONTAIN_ARRAY_TYPE.matcher(contents).find()
+                        || hasPossibleRefWithSiblingRequired(contents));
+    }
+
+    private static boolean hasPossibleRefWithSiblingRequired(String contents) {
+        if (!contents.contains("$ref") || !contents.contains("required")) {
+            return false;
+        }
+        String[] lines = contents.split("\\R");
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i];
+            if (!line.contains("$ref")) {
+                continue;
+            }
+            if (line.contains("required")) {
+                return true;
+            }
+            var refMatcher = REF_LINE.matcher(line);
+            if (refMatcher.find() && hasSiblingRequiredLine(lines, i, refMatcher.group(1).length())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasSiblingRequiredLine(String[] lines, int refIndex, int indent) {
+        return scanForSiblingRequired(lines, refIndex - 1, -1, indent)
+                || scanForSiblingRequired(lines, refIndex + 1, 1, indent);
+    }
+
+    private static boolean scanForSiblingRequired(String[] lines, int start, int step, int indent) {
+        for (int i = start, steps = 0; i >= 0 && i < lines.length && steps < 40; i += step, steps++) {
+            String line = lines[i];
+            String trimmed = line.trim();
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) {
+                continue;
+            }
+            int lineIndent = line.length() - line.stripLeading().length();
+            if (lineIndent < indent) {
+                return false;
+            }
+            if (lineIndent == indent && REQUIRED_LIST_LINE.matcher(line).find()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static String normalizeOpenApi30Schemas(String contents) {
@@ -117,6 +165,7 @@ final class Yaml12OpenApiParser extends OpenAPIV3Parser {
             if (isSchemaLikeObject(obj)) {
                 modified |= markSchemaConst(obj);
                 modified |= normalizeArrayType(obj);
+                modified |= normalizeRefWithSiblingRequired(obj);
             }
             for (Map.Entry<String, JsonNode> entry : obj.properties()) {
                 String key = entry.getKey();
@@ -143,6 +192,25 @@ final class Yaml12OpenApiParser extends OpenAPIV3Parser {
         }
         JsonNode constValue = obj.get("const");
         obj.set(X_CATS_CONST, constValue.isNull() ? TextNode.valueOf(NULL_CONST_SENTINEL) : constValue.deepCopy());
+        return true;
+    }
+
+    private static boolean normalizeRefWithSiblingRequired(ObjectNode obj) {
+        JsonNode refNode = obj.get("$ref");
+        JsonNode requiredNode = obj.get("required");
+        if (refNode == null || !refNode.isTextual() || !(requiredNode instanceof ArrayNode reqArray) || reqArray.isEmpty()) {
+            return false;
+        }
+        for (JsonNode item : reqArray) {
+            if (!item.isTextual()) {
+                return false;
+            }
+        }
+        String ref = refNode.asText();
+        obj.remove("$ref");
+        ArrayNode allOf = obj.get("allOf") instanceof ArrayNode existing ? existing : obj.putArray("allOf");
+        ObjectNode refEntry = allOf.addObject();
+        refEntry.put("$ref", ref);
         return true;
     }
 

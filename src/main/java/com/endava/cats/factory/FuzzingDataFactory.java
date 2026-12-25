@@ -1152,7 +1152,22 @@ public class FuzzingDataFactory {
             }
         }
 
+        result = mergeMediaTypeSiblingRequired(mediaType, result);
         return new GenerationResult(result, generated.requestDataTypes());
+    }
+
+    private static List<GeneratedPayload> mergeMediaTypeSiblingRequired(MediaType mediaType, List<GeneratedPayload> payloads) {
+        if (mediaType == null || mediaType.getSchema() == null || CatsUtil.isEmpty(mediaType.getSchema().getRequired())) {
+            return payloads;
+        }
+        List<String> siblingRequired = mediaType.getSchema().getRequired();
+        return payloads.stream()
+                .map(payload -> {
+                    Set<String> merged = new LinkedHashSet<>(payload.requiredFields());
+                    merged.addAll(siblingRequired);
+                    return new GeneratedPayload(payload.payload(), List.copyOf(merged));
+                })
+                .toList();
     }
 
     private List<GeneratedPayload> prepareValidRequestBodyExamples(MediaType mediaType, String reqSchemaName,
