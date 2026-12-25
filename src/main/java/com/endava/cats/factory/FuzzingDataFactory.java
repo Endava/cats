@@ -249,21 +249,71 @@ public class FuzzingDataFactory {
         if (!isFuzzableGetParameter(parameter)) {
             return;
         }
-        if ("query".equalsIgnoreCase(parameter.getIn())
-                && syntheticSchema.getProperties() != null
-                && syntheticSchema.getProperties().containsKey(parameter.getName())) {
-            return;
-        }
         Schema<?> schemaCopy = buildParameterSchemaCopy(parameter);
         if (bodyMethod && "query".equalsIgnoreCase(parameter.getIn())
                 && !Boolean.TRUE.equals(parameter.getRequired())
                 && schemaCopy.getDefault() == null && schemaCopy.getExample() == null) {
             return;
         }
+        if ("query".equalsIgnoreCase(parameter.getIn())
+                && syntheticSchema.getProperties() != null
+                && syntheticSchema.getProperties().containsKey(parameter.getName())) {
+            mergeCollidingQueryParameter(syntheticSchema, required, parameter, schemaCopy);
+            return;
+        }
         syntheticSchema.addProperty(parameter.getName(), schemaCopy);
         if (Boolean.TRUE.equals(parameter.getRequired())) {
             required.add(parameter.getName());
         }
+    }
+
+    private void mergeCollidingQueryParameter(Schema<?> syntheticSchema, List<String> required,
+                                              Parameter parameter, Schema<?> queryCopy) {
+        Schema<?> existing = syntheticSchema.getProperties().get(parameter.getName());
+        boolean preferQuery = shouldPreferQuerySchema(existing, queryCopy);
+        Schema<?> chosen = preferQuery ? queryCopy : existing;
+        boolean queryRequired = Boolean.TRUE.equals(parameter.getRequired());
+        if (!queryRequired && !preferQuery && !isCompatibleOptionalQuerySchema(chosen, queryCopy)) {
+            return;
+        }
+        chosen.setName(parameter.getName() + "|path|query");
+        syntheticSchema.addProperty(parameter.getName(), chosen);
+        if (queryRequired && !required.contains(parameter.getName())) {
+            required.add(parameter.getName());
+        }
+    }
+
+    private static boolean shouldPreferQuerySchema(Schema<?> pathSchema, Schema<?> querySchema) {
+        if (!isScalarParameterSchema(querySchema)) {
+            return false;
+        }
+        boolean unconstrainedPathString = CatsModelUtils.isStringSchema(pathSchema)
+                && pathSchema.getFormat() == null
+                && pathSchema.getPattern() == null
+                && CatsUtil.isEmpty(pathSchema.getEnum());
+        if (!unconstrainedPathString) {
+            return false;
+        }
+        return !CatsModelUtils.isStringSchema(querySchema)
+                || querySchema.getFormat() != null
+                || querySchema.getPattern() != null
+                || !CatsUtil.isEmpty(querySchema.getEnum());
+    }
+
+    private static boolean isScalarParameterSchema(Schema<?> schema) {
+        return CatsModelUtils.isStringSchema(schema)
+                || CatsModelUtils.isIntegerSchema(schema)
+                || CatsModelUtils.isNumberSchema(schema)
+                || CatsModelUtils.isBooleanSchema(schema);
+    }
+
+    private static boolean isCompatibleOptionalQuerySchema(Schema<?> pathSchema, Schema<?> querySchema) {
+        if (CatsModelUtils.isStringSchema(querySchema)) {
+            return querySchema.getFormat() == null && querySchema.getPattern() == null && CatsUtil.isEmpty(querySchema.getEnum());
+        }
+        return (CatsModelUtils.isIntegerSchema(pathSchema) && CatsModelUtils.isIntegerSchema(querySchema))
+                || (CatsModelUtils.isNumberSchema(pathSchema) && CatsModelUtils.isNumberSchema(querySchema))
+                || (CatsModelUtils.isBooleanSchema(pathSchema) && CatsModelUtils.isBooleanSchema(querySchema));
     }
 
     private boolean isFuzzableGetParameter(Parameter parameter) {
@@ -273,7 +323,9 @@ public class FuzzingDataFactory {
 
     private Schema<?> buildParameterSchemaCopy(Parameter parameter) {
         Schema<?> originalSchema = Optional.ofNullable(parameter.getSchema()).orElseGet(() -> fallbackParameterSchema(parameter));
-        Schema<?> schemaCopy = CatsModelUtils.copySchema(originalSchema);
+        Schema<?> schemaCopy = isUntypedEmptyParameterSchema(originalSchema)
+                ? copyUntypedParameterAsString(originalSchema)
+                : CatsModelUtils.copySchema(originalSchema);
         if (schemaCopy.get$ref() != null && globalContext.getSchemaFromReference(schemaCopy.get$ref()) == null) {
             globalContext.recordError("Parameter schema %s is not declared; falling back to string".formatted(schemaCopy.get$ref()));
             schemaCopy.set$ref(null);
@@ -284,6 +336,27 @@ public class FuzzingDataFactory {
             schemaCopy.setExample(parameter.getExample());
         }
         return schemaCopy;
+    }
+
+    private static Schema<Object> copyUntypedParameterAsString(Schema<?> originalSchema) {
+        Schema<Object> copy = new Schema<>();
+        copy.setType("string");
+        copy.setExample(originalSchema.getExample());
+        copy.setDefault(originalSchema.getDefault());
+        if (originalSchema.getEnum() != null) {
+            copy.setEnum(new ArrayList<>(originalSchema.getEnum()));
+        }
+        return copy;
+    }
+
+    private static boolean isUntypedEmptyParameterSchema(Schema<?> schema) {
+        return schema.get$ref() == null
+                && schema.getType() == null
+                && CatsUtil.isEmpty(schema.getTypes())
+                && CatsUtil.isEmpty(schema.getProperties())
+                && schema.getItems() == null
+                && schema.getAdditionalProperties() == null
+                && !CatsModelUtils.isComposedSchema(schema);
     }
 
     private static Schema<?> fallbackParameterSchema(Parameter parameter) {
@@ -1449,10 +1522,7 @@ public class FuzzingDataFactory {
         for (Parameter param : mergedParameters) {
             if ("header".equalsIgnoreCase(param.getIn())) {
                 this.inlineSchemaIfNeeded(param);
-                Schema<?> resolvedHeaderSchema = param.getSchema() != null && param.getSchema().get$ref() != null
-                        && param.getSchema().getExample() == null
-                        ? globalContext.getSchemaFromReference(param.getSchema().get$ref())
-                        : param.getSchema();
+                Schema<?> resolvedHeaderSchema = resolveHeaderSchema(param.getSchema());
                 try {
                     headers.add(CatsHeader.fromHeaderParameter(param, resolvedHeaderSchema));
                 } catch (IllegalArgumentException _) {
@@ -1464,6 +1534,28 @@ public class FuzzingDataFactory {
         }
 
         return headers;
+    }
+
+    private Schema<?> resolveHeaderSchema(Schema<?> schema) {
+        if (schema == null) {
+            return null;
+        }
+        Schema<?> resolved = schema;
+        if (schema.get$ref() != null && schema.getExample() == null) {
+            Schema<?> referenced = globalContext.getSchemaFromReference(schema.get$ref());
+            if (referenced != null) {
+                resolved = referenced;
+            }
+        }
+        if (CatsModelUtils.isArraySchema(resolved) && resolved.getItems() != null && resolved.getItems().get$ref() != null) {
+            Schema<?> resolvedItems = globalContext.getSchemaFromReference(resolved.getItems().get$ref());
+            if (resolvedItems != null) {
+                Schema<?> copy = CatsModelUtils.copySchema(resolved);
+                copy.setItems(resolvedItems);
+                return copy;
+            }
+        }
+        return resolved;
     }
 
     /**

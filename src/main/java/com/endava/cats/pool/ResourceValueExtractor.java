@@ -64,6 +64,9 @@ final class ResourceValueExtractor {
             if (ResourceSemanticNaming.isTemplateSegment(segment)) {
                 String name = segment.substring(1, segment.length() - 1);
                 String value = FuzzingStrategy.stripSpecialAndInvisibleChars(actualSegments.get(offset + i));
+                if (isStructuredJsonText(value)) {
+                    continue;
+                }
                 Set<String> aliases = new LinkedHashSet<>(Set.of(ResourceSemanticNaming.normalize(name)));
                 if (i > 0 && !ResourceSemanticNaming.isTemplateSegment(templateSegments.get(i - 1))) {
                     String parentSeg = ResourceSemanticNaming.normalize(templateSegments.get(i - 1));
@@ -73,6 +76,14 @@ final class ResourceValueExtractor {
             }
         }
         return values;
+    }
+
+    private static boolean isStructuredJsonText(String value) {
+        if (StringUtils.isBlank(value)) {
+            return false;
+        }
+        String trimmed = value.trim();
+        return (trimmed.startsWith("[") || trimmed.startsWith("{")) && JsonUtils.isValidJson(trimmed);
     }
 
     static Map<String, StoredValue> extractIdentifierQueryValues(ServiceData data, String actualUrl) {

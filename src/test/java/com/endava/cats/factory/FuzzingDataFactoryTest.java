@@ -2580,6 +2580,82 @@ class FuzzingDataFactoryTest {
     }
 
     @Test
+    void shouldPreserveCollidingQueryParamAndDefaultUntypedParameterSchemasToString() {
+        Mockito.when(filesArguments.isNotUrlParam(Mockito.anyString())).thenReturn(true);
+        OpenAPI openAPI = new OpenAPI();
+        catsGlobalContext.getSchemaMap().clear();
+        catsGlobalContext.getSchemaMap().put(NoMediaType.EMPTY_BODY, NoMediaType.EMPTY_BODY_SCHEMA);
+        catsGlobalContext.setOpenAPI(openAPI);
+
+        Parameter pathListId = new Parameter().name("list_id").in("path").required(true).schema(new Schema<>().type("string"));
+        Parameter queryListId = new Parameter().name("list_id").in("query").required(true).schema(new Schema<>().type("integer"));
+        Parameter untypedKey = new Parameter().name("public_key").in("query").required(true).schema(new Schema<>());
+        Schema<?> bodySchema = new Schema<>().type("object").addProperty("name", new Schema<>().type("string"));
+        Operation patchOp = new Operation()
+                .parameters(List.of(pathListId, queryListId, untypedKey))
+                .requestBody(new RequestBody().required(true)
+                        .content(new Content().addMediaType("application/json", new MediaType().schema(bodySchema))))
+                .responses(new ApiResponses().addApiResponse("200", new ApiResponse()));
+
+        List<FuzzingData> results = fuzzingDataFactory.fromPathItem("/lists/{list_id}", new PathItem().patch(patchOp), openAPI);
+        Assertions.assertThat(results).hasSize(1);
+        FuzzingData data = results.getFirst();
+        Assertions.assertThat(data.getQueryParams()).contains("list_id", "public_key");
+        JsonObject pathParams = JsonUtils.parseAsJsonElement(data.getPathParamsPayload()).getAsJsonObject();
+        Assertions.assertThat(pathParams.get("list_id").getAsJsonPrimitive().isNumber()).isTrue();
+        Assertions.assertThat(pathParams.get("public_key").getAsJsonPrimitive().isString()).isTrue();
+
+        Parameter pathToken = new Parameter().name("token").in("path").required(true).schema(new Schema<>().type("string"));
+        Parameter queryToken = new Parameter().name("token").in("query").required(true).schema(new Schema<>().type("string"));
+        Operation getOp = new Operation()
+                .parameters(List.of(pathToken, queryToken))
+                .responses(new ApiResponses().addApiResponse("200", new ApiResponse()));
+        List<FuzzingData> getResults = fuzzingDataFactory.fromPathItem("/tokens/{token}", new PathItem().get(getOp), openAPI);
+        Assertions.assertThat(getResults).hasSize(1);
+        Assertions.assertThat(getResults.getFirst().getQueryParams()).contains("token");
+        Assertions.assertThat(getResults.getFirst().getAllRequiredFields()).contains("token");
+
+        Parameter unconstrainedPath = new Parameter().name("tag").in("path").required(true).schema(new Schema<>().type("string"));
+        Parameter optionalArrayQuery = new Parameter().name("tag").in("query").required(false)
+                .schema(new Schema<>().type("array").items(new Schema<>().type("string")));
+        Operation arrayCollisionOp = new Operation()
+                .parameters(List.of(unconstrainedPath, optionalArrayQuery))
+                .responses(new ApiResponses().addApiResponse("200", new ApiResponse()));
+        List<FuzzingData> collisionResults = fuzzingDataFactory.fromPathItem("/tags/{tag}", new PathItem().get(arrayCollisionOp), openAPI);
+        Assertions.assertThat(collisionResults).hasSize(1);
+        Assertions.assertThat(JsonUtils.parseAsJsonElement(collisionResults.getFirst().getPayload()).getAsJsonObject()
+                .get("tag").getAsJsonPrimitive().isString()).isTrue();
+        Assertions.assertThat(collisionResults.getFirst().getQueryParams()).doesNotContain("tag");
+    }
+
+    @Test
+    void shouldGenerateEnumValueForArrayHeaderWithReferencedItemSchema() {
+        Mockito.when(filesArguments.isNotUrlParam(Mockito.anyString())).thenReturn(true);
+        OpenAPI openAPI = new OpenAPI();
+        catsGlobalContext.getSchemaMap().clear();
+        catsGlobalContext.getSchemaMap().put(NoMediaType.EMPTY_BODY, NoMediaType.EMPTY_BODY_SCHEMA);
+        Schema<?> attrEnum = new Schema<>().type("string")._enum(List.of("RestoreStatus"));
+        catsGlobalContext.getSchemaMap().put("OptionalObjectAttributes", attrEnum);
+        catsGlobalContext.setOpenAPI(openAPI);
+
+        Parameter arrayHeader = new Parameter()
+                .name("x-amz-optional-object-attributes")
+                .in("header")
+                .schema(new Schema<>().type("array").items(new Schema<>().$ref("#/components/schemas/OptionalObjectAttributes")));
+        Operation getOp = new Operation()
+                .parameters(List.of(arrayHeader))
+                .responses(new ApiResponses().addApiResponse("200", new ApiResponse()));
+
+        List<FuzzingData> results = fuzzingDataFactory.fromPathItem("/buckets", new PathItem().get(getOp), openAPI);
+        Assertions.assertThat(results).hasSize(1);
+        Assertions.assertThat(results.getFirst().getHeaders())
+                .anySatisfy(h -> {
+                    Assertions.assertThat(h.getName()).isEqualTo("x-amz-optional-object-attributes");
+                    Assertions.assertThat(h.getValue()).isEqualTo("RestoreStatus");
+                });
+    }
+
+    @Test
     void shouldEnforceRefSiblingClosureTypedAdditionalEnclosingClosureAndPatternProperties() {
         String yaml = """
                 openapi: 3.1.0

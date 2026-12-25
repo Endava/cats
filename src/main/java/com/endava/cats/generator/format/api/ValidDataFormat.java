@@ -82,7 +82,7 @@ public class ValidDataFormat extends DataFormat<ValidDataFormatGenerator> {
             }
             if (generated instanceof String str) {
                 for (String candidate : List.of(str.toUpperCase(Locale.ROOT), str.toLowerCase(Locale.ROOT))) {
-                    if (compiled.matcher(candidate).find() && CatsModelUtils.isValueMatchingFormat(schema, candidate)) {
+                    if (compiled.matcher(candidate).find() && CatsModelUtils.isValueMatchingSchemaFormat(schema, candidate)) {
                         return candidate;
                     }
                 }

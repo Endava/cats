@@ -399,6 +399,46 @@ class OnlyRequiredFieldsFuzzerTest {
         Assertions.assertThat(capturedContext().getPayload()).contains("\"file\":\"opml\"");
     }
 
+    @Test
+    void shouldPreserveMinPropertiesDeclaredInsideAllOfWhenNoRequiredFields() {
+        Schema<?> minPropsBranch = new Schema<>().minProperties(2);
+        Schema<?> rootSchema = new Schema<>().allOf(List.of(
+                objectSchema(Map.of("a", new StringSchema(), "b", new StringSchema(), "c", new StringSchema()), List.of()),
+                minPropsBranch));
+        FuzzingData data = fuzzingData("{\"a\":\"1\",\"b\":\"2\",\"c\":\"3\"}", rootSchema, Map.of(), List.of());
+
+        fuzzer.fuzz(data);
+
+        var sent = JsonUtils.parseAsJsonElement(capturedContext().getPayload()).getAsJsonObject();
+        Assertions.assertThat(sent.size()).isEqualTo(2);
+    }
+
+    @Test
+    void shouldPopulateMinimalLeafInRequiredFormBodyWhenRequiredObjectHasOnlyOptionalChildren() {
+        ObjectSchema history = objectSchema(Map.of("enabled", new Schema<>().type("boolean")), List.of());
+        ObjectSchema features = objectSchema(Map.of("invoice_history", history), List.of());
+        ObjectSchema root = objectSchema(Map.of("features", features, "default_return_url", new StringSchema()), List.of("features"));
+        FuzzingData data = FuzzingData.builder()
+                .method(HttpMethod.POST)
+                .path("/v1/billing_portal/configurations")
+                .payload("{\"features\":{\"invoice_history\":{\"enabled\":false}},\"default_return_url\":\"https://example.com\"}")
+                .reqSchema(root)
+                .schemaMap(Map.of())
+                .allRequiredFields(List.of("features"))
+                .requestPropertyTypes(Map.of("features", features, "default_return_url", new StringSchema()))
+                .requestContentTypes(List.of("application/x-www-form-urlencoded"))
+                .selectedRequestContentType("application/x-www-form-urlencoded")
+                .isRequestBodyRequired(true)
+                .build();
+
+        fuzzer.fuzz(data);
+
+        var sent = JsonUtils.parseAsJsonElement(capturedContext().getPayload()).getAsJsonObject();
+        Assertions.assertThat(sent.keySet()).containsExactly("features");
+        Assertions.assertThat(sent.getAsJsonObject("features").getAsJsonObject("invoice_history").get("enabled").getAsBoolean())
+                .isFalse();
+    }
+
     private FuzzingData fuzzingData(String payload, Schema<?> schema, Map<String, Schema> schemaMap,
                                     List<String> requiredFields) {
         return FuzzingData.builder()

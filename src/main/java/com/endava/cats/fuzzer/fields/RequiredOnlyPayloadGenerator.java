@@ -15,6 +15,7 @@ import io.swagger.v3.oas.models.media.Schema;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -93,7 +94,7 @@ public final class RequiredOnlyPayloadGenerator {
             }
             JsonElement requiredOnly = retainRequired(root, required, "", effectiveContext);
             if (shouldPreserveNonEmptyRoot(root, requiredOnly, effectiveContext)) {
-                requiredOnly = retainMinimalOptionalField(root.getAsJsonObject(), effectiveContext);
+                requiredOnly = retainMinimalFormBody(root.getAsJsonObject(), requiredOnly.getAsJsonObject(), effectiveContext);
             }
             return JsonUtils.GSON_NO_PRETTY_PRINTING.toJson(requiredOnly);
         } catch (RuntimeException exception) {
@@ -104,11 +105,66 @@ public final class RequiredOnlyPayloadGenerator {
 
     private static boolean shouldPreserveNonEmptyRoot(JsonElement root, JsonElement requiredOnly, GenerationContext context) {
         if (!context.bodyMethod() || !root.isJsonObject() || root.getAsJsonObject().isEmpty()
-                || !requiredOnly.isJsonObject() || !requiredOnly.getAsJsonObject().isEmpty()) {
+                || !requiredOnly.isJsonObject()) {
             return false;
         }
-        return context.payloadFormat() == PayloadFormat.MULTIPART
+        boolean formOrMultipart = context.payloadFormat() == PayloadFormat.MULTIPART
                 || (context.payloadFormat() == PayloadFormat.FORM && context.requestBodyRequired());
+        return formOrMultipart && hasNoFormLeafValues(requiredOnly);
+    }
+
+    private static boolean hasNoFormLeafValues(JsonElement element) {
+        if (element == null || element.isJsonNull()) {
+            return true;
+        }
+        if (element.isJsonPrimitive()) {
+            return false;
+        }
+        if (element.isJsonArray()) {
+            for (JsonElement item : element.getAsJsonArray()) {
+                if (!hasNoFormLeafValues(item)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        for (Map.Entry<String, JsonElement> entry : element.getAsJsonObject().entrySet()) {
+            if (!hasNoFormLeafValues(entry.getValue())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static JsonObject retainMinimalFormBody(JsonObject rootObj, JsonObject requiredObj, GenerationContext context) {
+        if (requiredObj.isEmpty()) {
+            return retainMinimalOptionalField(rootObj, context);
+        }
+        JsonObject populated = requiredObj.deepCopy();
+        for (Map.Entry<String, JsonElement> entry : populated.entrySet()) {
+            JsonElement sourceChild = rootObj.get(entry.getKey());
+            if (entry.getValue().isJsonObject() && sourceChild != null && sourceChild.isJsonObject()
+                    && !hasNoFormLeafValues(sourceChild)) {
+                populated.add(entry.getKey(), extractSingleLeafPath(sourceChild.getAsJsonObject()));
+                return populated;
+            }
+        }
+        JsonObject fallbackOptional = retainMinimalOptionalField(rootObj, context);
+        fallbackOptional.entrySet().forEach(entry -> populated.add(entry.getKey(), entry.getValue()));
+        return populated;
+    }
+
+    private static JsonElement extractSingleLeafPath(JsonObject source) {
+        JsonObject single = new JsonObject();
+        for (Map.Entry<String, JsonElement> entry : source.entrySet()) {
+            JsonElement val = entry.getValue();
+            if (hasNoFormLeafValues(val)) {
+                continue;
+            }
+            single.add(entry.getKey(), val.isJsonObject() ? extractSingleLeafPath(val.getAsJsonObject()) : val.deepCopy());
+            return single;
+        }
+        return single;
     }
 
     private static JsonObject retainMinimalOptionalField(JsonObject rootObj, GenerationContext context) {
@@ -212,7 +268,7 @@ public final class RequiredOnlyPayloadGenerator {
             }
         }
         if (result.isEmpty() && !source.isEmpty()) {
-            preserveMinPropertiesEntries(source, result, resolveContainerSchema(parent, context));
+            preserveMinPropertiesEntries(source, result, resolveContainerSchema(parent, context), context);
         }
         return result;
     }
@@ -227,17 +283,34 @@ public final class RequiredOnlyPayloadGenerator {
         return CatsModelUtils.resolveSchema(schema, context.schemaMap());
     }
 
-    private static void preserveMinPropertiesEntries(JsonObject source, JsonObject result, Schema<?> containerSchema) {
-        if (containerSchema == null || containerSchema.getMinProperties() == null || containerSchema.getMinProperties() <= 0) {
+    private static void preserveMinPropertiesEntries(JsonObject source, JsonObject result,
+                                                     Schema<?> containerSchema, GenerationContext context) {
+        int needed = effectiveMinProperties(containerSchema, context.schemaMap(), Collections.newSetFromMap(new IdentityHashMap<>()));
+        if (needed <= result.size()) {
             return;
         }
-        int needed = containerSchema.getMinProperties();
         for (Map.Entry<String, JsonElement> entry : source.entrySet()) {
             if (result.size() >= needed) {
                 break;
             }
-            result.add(entry.getKey(), entry.getValue().deepCopy());
+            if (!result.has(entry.getKey())) {
+                result.add(entry.getKey(), entry.getValue().deepCopy());
+            }
         }
+    }
+
+    private static int effectiveMinProperties(Schema<?> schema, Map<String, Schema> schemaMap, Set<Schema<?>> visited) {
+        Schema<?> resolved = CatsModelUtils.resolveSchema(schema, schemaMap);
+        if (resolved == null || !visited.add(resolved)) {
+            return 0;
+        }
+        int min = resolved.getMinProperties() != null ? resolved.getMinProperties() : 0;
+        if (resolved.getAllOf() != null) {
+            for (Schema<?> branch : resolved.getAllOf()) {
+                min = Math.max(min, effectiveMinProperties(branch, schemaMap, visited));
+            }
+        }
+        return min;
     }
 
     private static String appendPath(String parent, String property) {

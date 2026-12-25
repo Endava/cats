@@ -29,8 +29,11 @@ import io.swagger.v3.oas.models.security.SecurityRequirement;
 import io.swagger.v3.parser.util.SchemaTypeUtil;
 import org.apache.commons.lang3.StringUtils;
 
+import java.net.URI;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.time.OffsetDateTime;
+import java.time.OffsetTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
@@ -62,6 +65,16 @@ public abstract class CatsModelUtils {
     private static final Pattern GENERATED_PREFIX = Pattern.compile("generated_.*");
     private static final Set<String> VALIDATED_FORMATS =
             Set.of(SchemaTypeUtil.DATE_FORMAT, SchemaTypeUtil.DATE_TIME_FORMAT, SchemaTypeUtil.UUID_FORMAT);
+    private static final Set<String> SCHEMA_VALIDATED_FORMATS = Set.of(
+            SchemaTypeUtil.DATE_FORMAT,
+            SchemaTypeUtil.DATE_TIME_FORMAT,
+            SchemaTypeUtil.UUID_FORMAT,
+            SchemaTypeUtil.EMAIL_FORMAT,
+            "uri",
+            "time",
+            "duration");
+    private static final Pattern ISO_DURATION_PATTERN = Pattern.compile(
+            "^[-+]?P(?:(?:\\d+Y)?(?:\\d+M)?(?:\\d+D)?(?:T(?:\\d+H)?(?:\\d+M)?(?:\\d+(?:[.,]\\d+)?S)?)?|\\d+W)$");
     private static final Pattern SYNTHETIC_GET_SCHEMA = Pattern.compile("^" + SYNTH_SCHEMA_NAME + ".*");
     private static final Pattern GENERATED_BODY_OBJECTS_1 = Pattern.compile("body_\\d*");
     private static final Pattern GENERATED_BODY_OBJECTS_2 = Pattern.compile("^\\w{1,30}_body");
@@ -114,9 +127,13 @@ public abstract class CatsModelUtils {
     public static boolean isArraySchema(Schema<?> schema) {
         if (schema == null) {
             return false;
-        } else {
-            return schema instanceof ArraySchema || isType(schema, "array");
         }
+        boolean hasExplicitNonArrayType = (schema.getType() != null && !"array".equalsIgnoreCase(schema.getType()))
+                || (schema.getTypes() != null && !schema.getTypes().isEmpty() && !isType(schema, "array"));
+        if (hasExplicitNonArrayType) {
+            return false;
+        }
+        return schema instanceof ArraySchema || isType(schema, "array");
     }
 
     public static boolean isNumberSchema(Schema<?> schema) {
@@ -202,6 +219,10 @@ public abstract class CatsModelUtils {
         return schema.getFormat() == null || VALIDATED_FORMATS.contains(schema.getFormat());
     }
 
+    public static boolean isSchemaFormatValidated(Schema<?> schema) {
+        return schema.getFormat() == null || SCHEMA_VALIDATED_FORMATS.contains(schema.getFormat());
+    }
+
     /**
      * Checks whether the given value is valid for the schema's well-known format ({@code date}, {@code date-time}, {@code uuid}).
      * Schemas without a format or with any other format are considered matching.
@@ -221,6 +242,75 @@ public abstract class CatsModelUtils {
             case SchemaTypeUtil.UUID_FORMAT -> isValidUuid(value);
             default -> true;
         };
+    }
+
+    public static boolean isValueMatchingSchemaFormat(Schema<?> schema, String value) {
+        String format = schema.getFormat();
+        if (format == null) {
+            return true;
+        }
+        return switch (format) {
+            case SchemaTypeUtil.DATE_FORMAT -> isValidDate(value);
+            case SchemaTypeUtil.DATE_TIME_FORMAT -> isValidDateTime(value);
+            case SchemaTypeUtil.UUID_FORMAT -> isValidUuid(value);
+            case SchemaTypeUtil.EMAIL_FORMAT -> isValidEmail(value);
+            case "uri" -> isValidUri(value);
+            case "time" -> isValidTime(value);
+            case "duration" -> isValidDuration(value);
+            default -> true;
+        };
+    }
+
+    private static boolean isValidEmail(String value) {
+        if (value == null || value.isBlank() || containsWhitespace(value)) {
+            return false;
+        }
+        int at = value.indexOf('@');
+        if (at <= 0 || at != value.lastIndexOf('@') || at == value.length() - 1) {
+            return false;
+        }
+        String domain = value.substring(at + 1);
+        int dot = domain.indexOf('.');
+        return dot > 0 && !domain.endsWith(".") && !domain.contains("..");
+    }
+
+    private static boolean isValidUri(String value) {
+        if (value == null || value.isBlank() || containsWhitespace(value)) {
+            return false;
+        }
+        try {
+            return URI.create(value).isAbsolute();
+        } catch (IllegalArgumentException _) {
+            return false;
+        }
+    }
+
+    private static boolean isValidTime(String value) {
+        if (value == null || value.isBlank()) {
+            return false;
+        }
+        try {
+            OffsetTime.parse(value, DateTimeFormatter.ISO_OFFSET_TIME);
+            return true;
+        } catch (DateTimeParseException _) {
+            try {
+                LocalTime.parse(value, DateTimeFormatter.ISO_LOCAL_TIME);
+                return true;
+            } catch (DateTimeParseException _) {
+                return false;
+            }
+        }
+    }
+
+    private static boolean isValidDuration(String value) {
+        if (value == null || value.length() < 3 || value.endsWith("T") || value.endsWith("P")) {
+            return false;
+        }
+        return ISO_DURATION_PATTERN.matcher(value).matches();
+    }
+
+    private static boolean containsWhitespace(String value) {
+        return value.chars().anyMatch(Character::isWhitespace);
     }
 
     private static boolean isValidDate(String value) {
@@ -292,6 +382,9 @@ public abstract class CatsModelUtils {
         }
         Set<String> types = schema.getTypes();
         if (types != null && !types.isEmpty()) {
+            if (schema.getType() != null && types.size() == 1 && !types.contains(schema.getType())) {
+                return typeToTest.equalsIgnoreCase(schema.getType());
+            }
             return types.stream().anyMatch(type -> type.equalsIgnoreCase(typeToTest));
         }
 

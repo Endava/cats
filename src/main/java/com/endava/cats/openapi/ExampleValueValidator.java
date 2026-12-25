@@ -559,7 +559,7 @@ public final class ExampleValueValidator {
             if (StringUtils.isNotBlank(schema.getPattern()) && !matchesPattern(schema.getPattern(), value)) {
                 problems.add("%sdoes not match pattern '%s'".formatted(at(path), schema.getPattern()));
             }
-            if (!CatsModelUtils.isValueMatchingFormat(schema, value)) {
+            if (!CatsModelUtils.isValueMatchingSchemaFormat(schema, value)) {
                 problems.add("%sis not a valid '%s'".formatted(at(path), schema.getFormat()));
             }
         }

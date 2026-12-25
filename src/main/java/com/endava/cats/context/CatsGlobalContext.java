@@ -38,6 +38,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.slf4j.MDC;
 
 import java.io.File;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -323,13 +324,25 @@ public class CatsGlobalContext {
 
         if (result != null && result.get$ref() != null && result != NoMediaType.EMPTY_BODY_SCHEMA
                 && !result.get$ref().equals(reference)) {
-            result = getSchemaFromReference(result.get$ref());
+            List<String> siblingRequired = result.getRequired();
+            result = mergeRefSiblingRequired(getSchemaFromReference(result.get$ref()), siblingRequired);
         }
 
         if (result != null) {
             this.schemaMap.putIfAbsent(reference, result);
         }
         return result;
+    }
+
+    private static Schema<?> mergeRefSiblingRequired(Schema<?> target, List<String> siblingRequired) {
+        if (target == null || CatsUtil.isEmpty(siblingRequired)) {
+            return target;
+        }
+        Schema<?> copy = CatsModelUtils.copySchema(target);
+        Set<String> mergedRequired = new LinkedHashSet<>(Optional.ofNullable(copy.getRequired()).orElse(List.of()));
+        mergedRequired.addAll(siblingRequired);
+        copy.setRequired(new ArrayList<>(mergedRequired));
+        return copy;
     }
 
     /**

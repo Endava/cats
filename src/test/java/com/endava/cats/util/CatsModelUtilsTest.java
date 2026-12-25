@@ -5,6 +5,7 @@ import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.Operation;
 import io.swagger.v3.oas.models.SpecVersion;
+import io.swagger.v3.oas.models.media.ArraySchema;
 import io.swagger.v3.oas.models.media.DateTimeSchema;
 import io.swagger.v3.oas.models.media.JsonSchema;
 import io.swagger.v3.oas.models.media.Schema;
@@ -50,7 +51,7 @@ class CatsModelUtilsTest {
             "date;2024-02-29;true", "date;2024-13-45;false",
             "date-time;2024-02-29T10:15:30Z;true", "date-time;2024-02-29T10:15:30+0000;false", "date-time;Current datetime;false",
             "uuid;4f553d2e-e328-420f-9458-bd7120fce0d9;true", "uuid;4f553d2e-e328-420f-9458-bd7120fce0d9 ;false",
-            "email;not-validated;true", "null;anything;true"}, delimiter = ';', nullValues = "null", ignoreLeadingAndTrailingWhitespace = false)
+            "email;not-validated;true", "ipv4;not-validated;true", "null;anything;true"}, delimiter = ';', nullValues = "null", ignoreLeadingAndTrailingWhitespace = false)
     void shouldCheckValueMatchesWellKnownFormat(String format, String value, boolean expected) {
         Schema<?> schema = new StringSchema().format(format);
 
@@ -359,5 +360,42 @@ class CatsModelUtilsTest {
 
         Assertions.assertThat(others).allSatisfy(other -> Assertions.assertThat(CatsModelUtils.hasOnlyRequiredOptions(
                 new Schema<>().anyOf(List.of(new Schema<>().required(List.of("a")), other)))).isFalse());
+    }
+
+    @Test
+    void shouldNotTreatArraySchemaInstanceWithExplicitNonArrayTypeAsArray() {
+        ArraySchema stringWithExtraneousItems = new ArraySchema();
+        stringWithExtraneousItems.setType("string");
+        stringWithExtraneousItems.setItems(new Schema<>());
+
+        Assertions.assertThat(CatsModelUtils.isArraySchema(stringWithExtraneousItems)).isFalse();
+        Assertions.assertThat(CatsModelUtils.isStringSchema(stringWithExtraneousItems)).isTrue();
+        Assertions.assertThat(CatsModelUtils.isArraySchema(new ArraySchema())).isTrue();
+    }
+
+    @Test
+    void shouldValidateExtendedFormatsInIsValueMatchingSchemaFormat() {
+        Assertions.assertThat(CatsModelUtils.isValueMatchingSchemaFormat(new Schema<>().format("email"), "user@example.com")).isTrue();
+        Assertions.assertThat(CatsModelUtils.isValueMatchingSchemaFormat(new Schema<>().format("email"), "")).isFalse();
+        Assertions.assertThat(CatsModelUtils.isValueMatchingSchemaFormat(new Schema<>().format("email"), "not-an-email")).isFalse();
+        Assertions.assertThat(CatsModelUtils.isValueMatchingFormat(new Schema<>().format("email"), "somevalue")).isTrue();
+
+        Assertions.assertThat(CatsModelUtils.isValueMatchingSchemaFormat(new Schema<>().format("uri"), "https://example.com/a")).isTrue();
+        Assertions.assertThat(CatsModelUtils.isValueMatchingSchemaFormat(new Schema<>().format("uri"), "not a uri")).isFalse();
+        Assertions.assertThat(CatsModelUtils.isValueMatchingSchemaFormat(new Schema<>().format("uri"), "/relative")).isFalse();
+
+        Assertions.assertThat(CatsModelUtils.isValueMatchingSchemaFormat(new Schema<>().format("time"), "18:20:00Z")).isTrue();
+        Assertions.assertThat(CatsModelUtils.isValueMatchingSchemaFormat(new Schema<>().format("time"), "18:20:00")).isTrue();
+        Assertions.assertThat(CatsModelUtils.isValueMatchingSchemaFormat(new Schema<>().format("time"), "66000")).isFalse();
+
+        Assertions.assertThat(CatsModelUtils.isValueMatchingSchemaFormat(new Schema<>().format("duration"), "PT30M")).isTrue();
+        Assertions.assertThat(CatsModelUtils.isValueMatchingSchemaFormat(new Schema<>().format("duration"), "P2W")).isTrue();
+        Assertions.assertThat(CatsModelUtils.isValueMatchingSchemaFormat(new Schema<>().format("duration"), "PT")).isFalse();
+        Assertions.assertThat(CatsModelUtils.isValueMatchingSchemaFormat(new Schema<>().format("duration"), "invalid")).isFalse();
+        Assertions.assertThat(CatsModelUtils.isSchemaFormatValidated(new Schema<>().format("email"))).isTrue();
+        Assertions.assertThat(CatsModelUtils.isSchemaFormatValidated(new Schema<>().format("uri"))).isTrue();
+        Assertions.assertThat(CatsModelUtils.isSchemaFormatValidated(new Schema<>().format("time"))).isTrue();
+        Assertions.assertThat(CatsModelUtils.isSchemaFormatValidated(new Schema<>().format("duration"))).isTrue();
+        Assertions.assertThat(CatsModelUtils.isSchemaFormatValidated(new Schema<>().format("hostname"))).isFalse();
     }
 }

@@ -3,12 +3,15 @@ package com.endava.cats.io;
 import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.ContentTypeUtils;
 import com.endava.cats.util.JsonUtils;
+import com.endava.cats.util.XmlUtils;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.media.XML;
 
+import javax.xml.stream.XMLStreamException;
+import javax.xml.stream.XMLStreamReader;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -47,7 +50,7 @@ public final class XmlPayloadEncoder {
 
     public static String encode(String payload, Schema<?> reqSchema, Map<String, Schema> schemaMap,
                                 boolean stripRootIdAttribute) {
-        if (payload == null || payload.isBlank() || !JsonUtils.isValidJson(payload)) {
+        if (payload == null || payload.isBlank() || !JsonUtils.isSyntacticallyValidJson(payload)) {
             return payload == null ? "" : payload;
         }
         try {
@@ -65,9 +68,48 @@ public final class XmlPayloadEncoder {
             if (rootElement.isJsonArray()) {
                 return serializeRootArray(rootTagName, rootElement.getAsJsonArray(), resolvedRoot, schemaMap);
             }
-            return escapeXml(rootElement.getAsString());
+            if (rootElement.isJsonPrimitive()) {
+                return serializePrimitiveRoot(rootTagName, rootElement);
+            }
+            return "<" + rootTagName + "/>";
         } catch (RuntimeException _) {
             return payload;
+        }
+    }
+
+    private static String serializePrimitiveRoot(String rootTagName, JsonElement rootElement) {
+        String raw = rootElement.getAsString();
+        if (rootElement.getAsJsonPrimitive().isString() && isWellFormedXml(raw)) {
+            return raw;
+        }
+        return "<" + rootTagName + ">" + escapeXml(raw) + "</" + rootTagName + ">";
+    }
+
+    private static boolean isWellFormedXml(String value) {
+        if (!XmlUtils.isParsableXml(value)) {
+            return false;
+        }
+        XMLStreamReader reader = null;
+        try {
+            reader = XmlUtils.safeReader(value);
+            while (reader.hasNext()) {
+                reader.next();
+            }
+            return true;
+        } catch (XMLStreamException _) {
+            return false;
+        } finally {
+            closeQuietly(reader);
+        }
+    }
+
+    private static void closeQuietly(XMLStreamReader reader) {
+        if (reader != null) {
+            try {
+                reader.close();
+            } catch (XMLStreamException _) {
+                // ignore close errors
+            }
         }
     }
 

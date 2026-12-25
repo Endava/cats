@@ -145,6 +145,11 @@ public abstract class CatsUtil {
     }
 
     public static void replaceOldValueWithNewOne(String jsonPropertyForReplacement, DocumentContext jsonDocument, Object valueToSet) {
+        replaceOldValueWithNewOne(jsonPropertyForReplacement, jsonDocument, valueToSet, false);
+    }
+
+    public static void replaceOldValueWithNewOne(String jsonPropertyForReplacement, DocumentContext jsonDocument,
+                                                 Object valueToSet, boolean preserveStringValue) {
         if (areBothPropertyToReplaceAndValueToReplaceArrays(jsonPropertyForReplacement, valueToSet)) {
             jsonPropertyForReplacement = removeArrayTermination(jsonPropertyForReplacement);
         }
@@ -154,6 +159,10 @@ public abstract class CatsUtil {
             return;
         }
         Object normalizedValue = valueToSet instanceof BigDecimal bd && bd.scale() < 0 ? bd.setScale(0) : valueToSet;
+        if (preserveStringValue && normalizedValue instanceof String) {
+            jsonDocument.set(JsonUtils.sanitizeToJsonPath(jsonPropertyForReplacement), normalizedValue);
+            return;
+        }
         String serializedValue = normalizedValue instanceof BigDecimal bd ? bd.toPlainString() : String.valueOf(normalizedValue);
         if (JsonUtils.isValidJson(serializedValue)) {
             try {

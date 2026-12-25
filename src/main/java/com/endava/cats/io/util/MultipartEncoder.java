@@ -58,6 +58,10 @@ public final class MultipartEncoder {
         String boundary = BOUNDARY_PREFIX + UUID.randomUUID().toString().replace("-", "");
         Map<String, Object> fields = parseObject(payload, validJson);
         if (fields.isEmpty()) {
+            Result primitiveResult = encodePrimitivePayload(payload, validJson, boundary, propertyTypes, isFuzzedField);
+            if (primitiveResult != null) {
+                return primitiveResult;
+            }
             return new Result(payload == null ? new byte[0] : payload.getBytes(StandardCharsets.UTF_8),
                     contentType(boundary), StringUtils.defaultString(payload), boundary, List.of());
         }
@@ -138,6 +142,32 @@ public final class MultipartEncoder {
 
     private static String escape(String value) {
         return value.replace("\"", "%22").replace("\r", "%0D").replace("\n", "%0A");
+    }
+
+    private static Result encodePrimitivePayload(String payload, boolean validJson, String boundary,
+                                                 Map<String, Schema> propertyTypes, Predicate<String> isFuzzedField) {
+        if (!validJson || StringUtils.isBlank(payload)) {
+            return null;
+        }
+        try {
+            Object parsed = JsonUtils.getSimpleObjectMapper().readValue(payload, Object.class);
+            if (!(parsed instanceof String text)) {
+                return null;
+            }
+            boolean binary = text.startsWith(FILE_PREFIX) || isRootBinarySchema(propertyTypes);
+            Part part = binary
+                    ? toFilePart("file", text, isFuzzedField.test("file"))
+                    : new Part("payload", null, null, text.getBytes(StandardCharsets.UTF_8));
+            String summary = binary ? describe(part) : text;
+            return new Result(render(boundary, List.of(part)), contentType(boundary), summary, boundary, List.of(part));
+        } catch (IOException _) {
+            return null;
+        }
+    }
+
+    private static boolean isRootBinarySchema(Map<String, Schema> propertyTypes) {
+        return propertyTypes != null && propertyTypes.size() == 1
+                && CatsModelUtils.isBinarySchema(propertyTypes.values().iterator().next());
     }
 
     private static Map<String, Object> parseObject(String payload, boolean validJson) {

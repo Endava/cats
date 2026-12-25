@@ -114,9 +114,12 @@ class XmlPayloadEncoderTest {
                 .isEqualTo("<entries><entry><id>1</id></entry><entry>raw&lt;val</entry></entries>");
 
         String primitiveRootXml = XmlPayloadEncoder.encode("\"hello & world\"", new StringSchema(), Map.of());
-        Assertions.assertThat(primitiveRootXml).isEqualTo("\"hello & world\"");
+        Assertions.assertThat(primitiveRootXml).isEqualTo("<root>hello &amp; world</root>");
+
+        String alreadyXmlRoot = XmlPayloadEncoder.encode("\"<foo>bar</foo>\"", new StringSchema(), Map.of());
+        Assertions.assertThat(alreadyXmlRoot).isEqualTo("<foo>bar</foo>");
 
         String jsonStringRootXml = XmlPayloadEncoder.encode("123", new IntegerSchema(), Map.of());
-        Assertions.assertThat(jsonStringRootXml).isEqualTo("123");
+        Assertions.assertThat(jsonStringRootXml).isEqualTo("<root>123</root>");
     }
 }

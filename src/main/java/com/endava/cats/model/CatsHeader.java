@@ -16,6 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
@@ -109,12 +110,19 @@ public class CatsHeader {
     }
 
     private String generateValue(Schema<?> schema) {
+        return generateValue(schema, 0);
+    }
+
+    private String generateValue(Schema<?> schema, int depth) {
         if (schema == null) {
             return this.name;
         }
         String declared = pickDeclaredHeaderValue(schema);
         if (declared != null) {
             return declared;
+        }
+        if (CatsModelUtils.isArraySchema(schema) && depth < 3) {
+            return generateArrayHeaderValue(schema, depth);
         }
         if (CatsModelUtils.isBooleanSchema(schema)) {
             return String.valueOf(CatsRandom.instance().nextBoolean());
@@ -136,6 +144,20 @@ public class CatsHeader {
             return StringGenerator.generate(schema.getPattern(), -1, -1);
         }
         return this.name;
+    }
+
+    private String generateArrayHeaderValue(Schema<?> schema, int depth) {
+        Schema<?> itemSchema = schema.getItems();
+        if (itemSchema == null) {
+            return this.name;
+        }
+        int minItems = schema.getMinItems() != null ? schema.getMinItems() : 1;
+        int count = Math.clamp(minItems, 1, 2);
+        List<String> values = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            values.add(generateValue(itemSchema, depth + 1));
+        }
+        return String.join(",", values);
     }
 
     private static String generateStringHeaderValue(Schema<?> schema) {

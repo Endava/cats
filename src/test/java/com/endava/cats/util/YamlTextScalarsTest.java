@@ -83,6 +83,7 @@ class YamlTextScalarsTest {
             "type: string, enum: ['OFF', \"ON\"]|type: string, enum: ['OFF', \"ON\"]",
             "type: string, enum: [12:30, 1:02:03.5]|type: string, enum: [\"12:30\", \"1:02:03.5\"]",
             "type: string, default: no|type: string, default: \"no\"",
+            "type: string, x-example: 18:20:00|type: string, x-example: \"18:20:00\"",
             "type: boolean, default: no|type: boolean, default: no",
             "type: boolean, enum: [yes]|type: boolean, enum: [yes]",
             "default: no|default: no",
@@ -182,6 +183,64 @@ class YamlTextScalarsTest {
 
         Assertions.assertThat(openAPI.getComponents().getSchemas().values())
                 .anySatisfy(schema -> Assertions.assertThat(schema.getProperties()).containsOnlyKeys("id"));
+    }
+
+    @Test
+    void shouldPreserveConstKeywordOnOpenApi30SchemasWithoutTouchingPropertiesNamedConst() throws IOException {
+        String spec = """
+                openapi: 3.0.3
+                info: {title: consts, version: 1.0.0}
+                paths:
+                  /tokens:
+                    get:
+                      parameters:
+                        - name: user_types
+                          in: query
+                          schema:
+                            type: array
+                            items:
+                              const: end_user
+                      responses: {'200': {description: ok}}
+                    post:
+                      requestBody:
+                        required: true
+                        content:
+                          application/json:
+                            schema:
+                              $ref: '#/components/schemas/TokenRequest'
+                      responses: {'200': {description: ok}}
+                components:
+                  schemas:
+                    TokenRequest:
+                      type: object
+                      required: [user_type, const]
+                      example:
+                        user_type: end_user
+                        const: sample
+                      properties:
+                        user_type:
+                          const: end_user
+                        null_marker:
+                          const: null
+                        const:
+                          type: string
+                """;
+        Path contract = Files.writeString(directory.resolve("const-30.yaml"), spec);
+
+        for (OpenAPI openAPI : List.of(OpenApiUtils.readOpenApi(contract.toString()), OpenApiUtils.readOpenApiFromContents(spec))) {
+            Schema<?> tokenReq = openAPI.getComponents().getSchemas().get("TokenRequest");
+            Schema<?> userType = (Schema<?>) tokenReq.getProperties().get("user_type");
+            Schema<?> nullMarker = (Schema<?>) tokenReq.getProperties().get("null_marker");
+            Schema<?> constProp = (Schema<?>) tokenReq.getProperties().get("const");
+            Assertions.assertThat(userType.getConst()).isEqualTo("end_user");
+            Assertions.assertThat(userType.getExtensions()).isNull();
+            Assertions.assertThat(nullMarker.getConst()).isNotNull();
+            Assertions.assertThat(constProp.getConst()).isNull();
+            Assertions.assertThat(constProp.getType()).isEqualTo("string");
+            Assertions.assertThat(String.valueOf(tokenReq.getExample())).doesNotContain("x-cats-const");
+            Schema<?> queryItems = openAPI.getPaths().get("/tokens").getGet().getParameters().getFirst().getSchema().getItems();
+            Assertions.assertThat(queryItems.getConst()).isEqualTo("end_user");
+        }
     }
 
     private static void assertReadAsDeclared(OpenAPI openAPI, String... starts) {

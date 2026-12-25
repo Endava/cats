@@ -846,11 +846,9 @@ class OpenAPIModelGeneratorV2Test {
         StringSchema opSchema = new StringSchema();
         opSchema.addExtension("x-extensible-enum", List.of("UNKNOWN", "SET"));
         IntegerSchema bedsSchema = new IntegerSchema();
-        bedsSchema.setMinimum(BigDecimal.valueOf(10));
-        bedsSchema.setMaximum(BigDecimal.valueOf(20));
+        bedsSchema.setDefault(15);
         IntegerSchema availSchema = new IntegerSchema();
-        availSchema.setMinimum(BigDecimal.valueOf(50));
-        availSchema.setMaximum(BigDecimal.valueOf(60));
+        availSchema.setDefault(55);
         ObjectSchema schema = new ObjectSchema();
         schema.addProperty("operation", opSchema);
         schema.addProperty("beds", bedsSchema);
@@ -2901,6 +2899,39 @@ class OpenAPIModelGeneratorV2Test {
         });
     }
 
+    @Test
+    void shouldEmitJsonArrayWhenArraySchemaAlsoCarriesExtraneousProperties() throws IOException {
+        Schema<?> categories = new Schema<>().type("array")
+                .items(new Schema<>().type("integer").format("int64"))
+                .addProperty("empty", new Schema<>().type("boolean"));
+        globalContext.getSchemaMap().put("CategoriesDTO", categories);
+
+        List<String> payloads = setupPayloadGenerator().generate("CategoriesDTO");
+
+        Assertions.assertThat(payloads).isNotEmpty().allSatisfy(payload ->
+                Assertions.assertThat(JsonParser.parseString(payload).isJsonArray()).isTrue());
+    }
+
+    @Test
+    void shouldKeepSinglePropertyObjectsInsideAnyOfArrayItems() throws IOException {
+        Schema<?> byValue = new Schema<>().type("object").required(List.of("value"))
+                .addProperty("value", new Schema<>().type("string").example("smart tag"));
+        Schema<?> byId = new Schema<>().type("object").required(List.of("id"))
+                .addProperty("id", new Schema<>().type("integer").example(55));
+        Schema<?> smartTags = new Schema<>().type("array")
+                .items(new Schema<>().anyOf(List.of(byValue, byId)));
+        globalContext.getSchemaMap().put("SmartTagsRequest", smartTags);
+
+        List<String> payloads = setupPayloadGenerator().generate("SmartTagsRequest");
+
+        Assertions.assertThat(payloads).isNotEmpty().allSatisfy(payload -> {
+            JsonElement parsed = JsonParser.parseString(payload);
+            Assertions.assertThat(parsed.isJsonArray()).isTrue();
+            Assertions.assertThat(parsed.getAsJsonArray().asList()).allSatisfy(element ->
+                    Assertions.assertThat(element.isJsonObject()).isTrue());
+        });
+    }
+
     private static List<Schema> requiredOnlyOptions() {
         return List.of(new Schema<>().title("Text").required(List.of("description")), new Schema<>().required(List.of("files")));
     }
@@ -2915,6 +2946,242 @@ class OpenAPIModelGeneratorV2Test {
 
     private Set<String> keysOf(OpenAPIModelGeneratorV2.GeneratedPayload payload) {
         return Set.copyOf(JsonParser.parseString(payload.payload()).getAsJsonObject().keySet());
+    }
+
+    @Test
+    void shouldUnwrapScalarRefVariantWithExampleInAnyOfAndOneOf() {
+        Schema<?> textData = new StringSchema().example("https://linqr.app");
+        Schema<?> intId = new IntegerSchema().example(42);
+        globalContext.putSchemaReference("TextDataRef", textData);
+        globalContext.putSchemaReference("IntIdRef", intId);
+
+        Schema<?> holder = new ObjectSchema()
+                .addProperty("data", new Schema<>().anyOf(List.of(new Schema<>().$ref("#/components/schemas/TextDataRef"))))
+                .addProperty("videoId", new Schema<>().oneOf(List.of(new Schema<>().$ref("#/components/schemas/IntIdRef"))));
+        globalContext.putSchemaReference("ScalarVariantHolder", holder);
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                globalContext, validDataFormat, new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+        List<String> generated = generator.generate("ScalarVariantHolder");
+
+        Assertions.assertThat(generated).isNotEmpty();
+        var root = JsonParser.parseString(generated.getFirst()).getAsJsonObject();
+        Assertions.assertThat(root.get("data").isJsonPrimitive()).isTrue();
+        Assertions.assertThat(root.get("data").getAsString()).isEqualTo("https://linqr.app");
+        Assertions.assertThat(root.get("videoId").isJsonPrimitive()).isTrue();
+        Assertions.assertThat(root.get("videoId").getAsInt()).isEqualTo(42);
+    }
+
+    @Test
+    void shouldNotPruneScalarSyntheticWrapperWhenAllOfDeclaresAdditionalPropertiesFalse() {
+        Schema<?> iconsEnum = new StringSchema()._enum(List.of("icon://appstore", "icon://github"));
+        globalContext.putSchemaReference("IconsEnumRef", iconsEnum);
+
+        Schema<?> iconSchema = new Schema<>()
+                .allOf(List.of(new Schema<>().$ref("#/components/schemas/IconsEnumRef")))
+                .additionalProperties(false);
+        globalContext.putSchemaReference("IconRef", iconSchema);
+
+        Schema<?> image = new ObjectSchema()
+                .addProperty("uri", new Schema<>().anyOf(List.of(new Schema<>().$ref("#/components/schemas/IconRef"))));
+        image.setRequired(List.of("uri"));
+        globalContext.putSchemaReference("EmbeddedImageRef", image);
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                globalContext, validDataFormat, new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+        List<String> generated = generator.generate("EmbeddedImageRef");
+
+        Assertions.assertThat(generated).isNotEmpty();
+        var root = JsonParser.parseString(generated.getFirst()).getAsJsonObject();
+        Assertions.assertThat(root.get("uri").isJsonPrimitive()).isTrue();
+        Assertions.assertThat(root.get("uri").getAsString()).isIn("icon://appstore", "icon://github");
+    }
+
+    @Test
+    void shouldPreserveChildNestedObjectPropertiesWhenAllOfParentDeclaresEmptyObject() {
+        Schema<?> parent = new ObjectSchema()
+                .addProperty("method", new StringSchema())
+                .addProperty("params", new ObjectSchema().nullable(true))
+                .addProperty("session", new ObjectSchema().addProperty("id", new StringSchema()));
+        parent.setRequired(List.of("method", "params"));
+        globalContext.putSchemaReference("BaseInvocation", parent);
+
+        Schema<?> intent = new ObjectSchema().addProperty("class", new StringSchema()._enum(List.of("AddMediaIntent")));
+        intent.setRequired(List.of("class"));
+        Schema<?> refinedParams = new ObjectSchema().addProperty("intent", intent);
+        refinedParams.setRequired(List.of("intent"));
+
+        Schema<?> child = new ObjectSchema()
+                .allOf(List.of(new Schema<>().$ref("#/components/schemas/BaseInvocation")))
+                .addProperty("method", new StringSchema()._enum(List.of("AddMediaIntentHandling.handle")))
+                .addProperty("params", refinedParams);
+        globalContext.putSchemaReference("AddMediaInvocation", child);
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                globalContext, validDataFormat, new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+        List<String> generated = generator.generate("AddMediaInvocation");
+
+        Assertions.assertThat(generated).isNotEmpty();
+        var root = JsonParser.parseString(generated.getFirst()).getAsJsonObject();
+        Assertions.assertThat(root.getAsJsonObject("params").has("intent")).isTrue();
+        Assertions.assertThat(root.getAsJsonObject("params").getAsJsonObject("intent").get("class").getAsString())
+                .isEqualTo("AddMediaIntent");
+        Assertions.assertThat(root.has("session")).isTrue();
+    }
+
+    @Test
+    void shouldCollectRequiredFieldsForNestedPolymorphicObjectVariantOverScalarAlternative() {
+        globalContext.putSchemaReference("AddressIdRef", new StringSchema().pattern("^adr_[a-zA-Z0-9]+$"));
+
+        Schema<?> usAddress = new ObjectSchema()
+                .addProperty("address_line1", new StringSchema())
+                .addProperty("name", new StringSchema())
+                .addProperty("company", new StringSchema());
+        usAddress.setRequired(List.of("address_line1"));
+        usAddress.setAnyOf(List.of(
+                new Schema<>().required(List.of("name")),
+                new Schema<>().required(List.of("company"))));
+        globalContext.putSchemaReference("UsAddressRef", usAddress);
+
+        Schema<?> inlineAddress = new Schema<>().oneOf(List.of(new Schema<>().$ref("#/components/schemas/UsAddressRef")));
+        globalContext.putSchemaReference("InlineAddressRef", inlineAddress);
+
+        Schema<?> letter = new ObjectSchema()
+                .addProperty("to", new Schema<>().oneOf(List.of(
+                        new Schema<>().$ref("#/components/schemas/AddressIdRef"),
+                        new Schema<>().$ref("#/components/schemas/InlineAddressRef"))));
+        letter.setRequired(List.of("to"));
+        globalContext.putSchemaReference("LetterRequestRef", letter);
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                globalContext, validDataFormat, new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+        String exampleJson = """
+                {"to":{"name":"Harry","address_line1":"210 King St"}}
+                """;
+        List<String> required = generator.getRequiredFields("LetterRequestRef", exampleJson);
+
+        Assertions.assertThat(required).contains("to", "to#address_line1", "to#name");
+    }
+
+    @Test
+    void shouldRetainSiblingRequiredFieldsDeclaredAlongsideRef() {
+        Schema<?> baseAck = new ObjectSchema()
+                .addProperty("disclosureID", new StringSchema())
+                .addProperty("signedAt", new StringSchema())
+                .addProperty("note", new StringSchema());
+        globalContext.putSchemaReference("BaseAckRef", baseAck);
+
+        Schema<?> createAck = new Schema<>().$ref("#/components/schemas/BaseAckRef");
+        createAck.setRequired(List.of("disclosureID", "signedAt"));
+        globalContext.putSchemaReference("CreateAckInputRef", createAck);
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                globalContext, validDataFormat, new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+        List<OpenAPIModelGeneratorV2.GeneratedPayload> generated = generator.generateWithMetadata("CreateAckInputRef");
+
+        Assertions.assertThat(generated).isNotEmpty();
+        Assertions.assertThat(generated.getFirst().requiredFields()).contains("disclosureID", "signedAt");
+        Assertions.assertThat(generator.getRequiredFields("CreateAckInputRef", generated.getFirst().payload()))
+                .contains("disclosureID", "signedAt");
+    }
+
+    @Test
+    void shouldGenerateOpenAdditionalPropertiesTrueObjectsAndImplicitPropertyObjectsWithFormat() {
+        Schema<?> openLogic = new Schema<>().type("object").additionalProperties(true);
+        Schema<?> quota = new ObjectSchema()
+                .addProperty("Name", new StringSchema())
+                .addProperty("Logic", openLogic);
+        quota.setRequired(List.of("Name", "Logic"));
+        globalContext.putSchemaReference("QuotaRef", quota);
+
+        Schema<?> implicitContact = new Schema<>().format("object")
+                .addProperty("id", new IntegerSchema())
+                .addProperty("type", new StringSchema()._enum(List.of("organization", "person")));
+        implicitContact.setRequired(List.of("id", "type"));
+        Schema<?> mergeParams = new ObjectSchema()
+                .addProperty("contacts", new ArraySchema().items(implicitContact));
+        mergeParams.setRequired(List.of("contacts"));
+        globalContext.putSchemaReference("MergeContactsRef", mergeParams);
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                globalContext, validDataFormat, new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+
+        JsonObject quotaJson = JsonParser.parseString(generator.generate("QuotaRef").getFirst()).getAsJsonObject();
+        Assertions.assertThat(quotaJson.has("Logic")).isTrue();
+        Assertions.assertThat(quotaJson.get("Logic").isJsonObject()).isTrue();
+
+        JsonObject mergeJson = JsonParser.parseString(generator.generate("MergeContactsRef").getFirst()).getAsJsonObject();
+        Assertions.assertThat(mergeJson.getAsJsonArray("contacts")).isNotEmpty();
+        JsonObject firstContact = mergeJson.getAsJsonArray("contacts").get(0).getAsJsonObject();
+        Assertions.assertThat(firstContact.has("id")).isTrue();
+        Assertions.assertThat(firstContact.get("type").getAsString()).isIn("organization", "person");
+    }
+
+    @Test
+    void shouldHonorConstNumericBoundsPropertyPatternAndUntypedScalarAllOf() {
+        Schema<?> constSchema = new Schema<>();
+        constSchema.setConst("end_user");
+
+        Schema<?> pageSchema = new IntegerSchema().minimum(BigDecimal.ONE);
+        pageSchema.setDefault(1);
+        Schema<?> perPageSchema = new IntegerSchema().minimum(BigDecimal.TEN).maximum(BigDecimal.valueOf(100));
+        perPageSchema.setDefault(20);
+
+        Schema<?> flowArnSchema = new StringSchema().pattern("^arn:.+:mediaconnect.+:flow:.+$");
+
+        Schema<?> bankIdBase = new StringSchema().pattern("^bank_[a-zA-Z0-9]+$");
+        globalContext.putSchemaReference("BankIdBaseRef", bankIdBase);
+        Schema<?> bankIdAllOf = new Schema<>().allOf(List.of(
+                new Schema<>().$ref("#/components/schemas/BankIdBaseRef"),
+                new StringSchema().description("Bank identifier")));
+
+        Schema<?> emailDefaultEmpty = new StringSchema().format("email");
+        emailDefaultEmpty.setDefault("");
+
+        Schema<?> root = new ObjectSchema()
+                .addProperty("user_type", constSchema)
+                .addProperty("page", pageSchema)
+                .addProperty("per_page", perPageSchema)
+                .addProperty("FlowArn", flowArnSchema)
+                .addProperty("bank_id", bankIdAllOf)
+                .addProperty("email_address", emailDefaultEmpty);
+        globalContext.putSchemaReference("CategoryEChecksRef", root);
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                globalContext, validDataFormat, new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+        JsonObject json = JsonParser.parseString(generator.generate("CategoryEChecksRef").getFirst()).getAsJsonObject();
+
+        Assertions.assertThat(json.get("user_type").getAsString()).isEqualTo("end_user");
+        Assertions.assertThat(json.get("page").getAsInt()).isEqualTo(1);
+        Assertions.assertThat(json.get("per_page").getAsInt()).isEqualTo(20);
+        Assertions.assertThat(json.get("FlowArn").getAsString()).matches("^arn:.+:mediaconnect.+:flow:.+$");
+        Assertions.assertThat(json.get("bank_id").getAsString()).matches("^bank_[a-zA-Z0-9]+$");
+        Assertions.assertThat(json.get("email_address").getAsString()).contains("@");
+    }
+
+    @Test
+    void shouldPreserveEarlierAllOfBranchEnumWhenLaterBranchRedeclaresUnconstrainedProperty() {
+        Schema<?> baseSub = new ObjectSchema()
+                .addProperty("name", new StringSchema())
+                .addProperty("periodicity", new StringSchema())
+                .addProperty("price", new NumberSchema());
+        globalContext.putSchemaReference("BaseSubRef", baseSub);
+
+        Schema<?> constraints = new ObjectSchema()
+                .addProperty("app_id", new IntegerSchema())
+                .addProperty("name", new StringSchema()._enum(List.of("Free Tier", "Premium")))
+                .addProperty("periodicity", new StringSchema()._enum(List.of("month", "year")));
+        Schema<?> createSub = new Schema<>().allOf(List.of(
+                constraints,
+                new Schema<>().$ref("#/components/schemas/BaseSubRef")));
+        globalContext.putSchemaReference("CreateSubRef", createSub);
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                globalContext, validDataFormat, new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+        JsonObject json = JsonParser.parseString(generator.generate("CreateSubRef").getFirst()).getAsJsonObject();
+
+        Assertions.assertThat(json.get("name").getAsString()).isIn("Free Tier", "Premium");
+        Assertions.assertThat(json.get("periodicity").getAsString()).isIn("month", "year");
     }
 
     private void registerWideNestedSchemas(int rootProperties, int midProperties) {

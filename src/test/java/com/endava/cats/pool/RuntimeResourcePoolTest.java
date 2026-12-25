@@ -3507,6 +3507,51 @@ class RuntimeResourcePoolTest {
         Assertions.assertThat(resolved.payload()).contains(replaced ? "\"key\":\"" + pooledKey + "\"" : "\"key\":\"GENERATED\"");
     }
 
+    @Test
+    void shouldNotDoubleWrapArrayPathParamsOrParseJsonTextIntoStringFields() {
+        enableResourceReuse();
+        ServiceData firstRoad = getData("/Road/{ids}", "{\"ids\":[\"A\",\"B\"]}");
+        resourcePool.observe(firstRoad,
+                request("GET", "/Road/%5B%22A%22%2C%22B%22%5D", "{\"ids\":[\"A\",\"B\"]}"),
+                response(200, "{}"));
+        ServiceData secondRoad = getData("/Road/{ids}", "{\"ids\":[\"C\",\"D\"]}");
+        String enrichedRoad = resourcePool.enrich(secondRoad, secondRoad.getPayload()).payload();
+        Assertions.assertThat(enrichedRoad).doesNotContain("[[");
+
+        ServiceData firstProps = postData("/transitions/{transitionId}/properties", "{\"value\":\"{\\\"size\\\":\\\"medium\\\"}\"}");
+        resourcePool.observe(firstProps,
+                request("POST", "/transitions/1/properties", firstProps.getPayload()),
+                response(200, "{\"value\":\"{\\\"size\\\":\\\"medium\\\"}\"}"));
+        ServiceData secondProps = postData("/transitions/{transitionId}/properties", "{\"value\":\"initial\"}");
+        String enrichedProps = resourcePool.enrich(secondProps, secondProps.getPayload()).payload();
+        Assertions.assertThat(JsonUtils.parseAsJsonElement(enrichedProps).getAsJsonObject().get("value").isJsonPrimitive()).isTrue();
+    }
+
+    @Test
+    void shouldNotInjectUnpaddedRequestTextViaChildPathFallbackIntoByteParameter() {
+        enableResourceReuse();
+        ServiceData priorChild = getData("/users/{userId}/devices/{deviceId}",
+                "{\"userId\":\"aGVsbG8=\",\"deviceId\":\"NCKUFFNDOKETHCWLMAWRPGT\"}");
+        resourcePool.observe(priorChild,
+                request("GET", "/users/aGVsbG8=/devices/NCKUFFNDOKETHCWLMAWRPGT", priorChild.getPayload()),
+                response(200, "{}"));
+
+        Schema<?> byteSchema = new Schema<>().type("string").format("byte");
+        ServiceData verifyEndpoint = ServiceData.builder()
+                .relativePath("/users/{userId}/pushendpoints/{pushEndpointId}/verify")
+                .contractPath("/users/{userId}/pushendpoints/{pushEndpointId}/verify")
+                .httpMethod(HttpMethod.POST)
+                .contentType("application/json")
+                .payload("{\"message\":\"hi\"}")
+                .pathParamsPayload("{\"userId\":\"aGVsbG8=\",\"pushEndpointId\":\"d29ybGQ=\"}")
+                .parameterPropertyTypes(Map.of("userId", byteSchema, "pushEndpointId", byteSchema))
+                .build();
+
+        String enrichedPath = resourcePool.enrich(verifyEndpoint, verifyEndpoint.getPayload()).pathParamsPayload();
+        Assertions.assertThat(enrichedPath).contains("\"pushEndpointId\":\"d29ybGQ=\"")
+                .doesNotContain("NCKUFFNDOKETHCWLMAWRPGT");
+    }
+
     private void enableResourceReuse() {
         ReflectionTestUtils.setField(processingArguments, "reuseSuccessfulResources", true);
     }

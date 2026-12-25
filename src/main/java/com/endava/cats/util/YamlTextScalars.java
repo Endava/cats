@@ -31,7 +31,7 @@ final class YamlTextScalars {
     private static final Pattern TEXT_SCALAR = Pattern.compile(TEXT);
     private static final Pattern MAY_CONTAIN_TEXT_SCALAR = Pattern.compile("(?m)(?:^|[\\s\\[{,])" + TEXT + "\\s*(?:$|[,\\]}:#])");
     private static final int MAX_NESTING_DEPTH = 1_000;
-    private static final Set<String> STRING_SCHEMA_VALUES = Set.of("default", "example", "const");
+    private static final Set<String> STRING_SCHEMA_VALUES = Set.of("default", "example", "x-example", "const");
     private static final Set<String> NON_TEXT_TYPES = Set.of("boolean", "integer", "number");
 
     private final Set<Node> visited = Collections.newSetFromMap(new IdentityHashMap<>());

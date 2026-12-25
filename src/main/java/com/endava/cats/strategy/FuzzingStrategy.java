@@ -402,6 +402,11 @@ public abstract sealed class FuzzingStrategy permits InsertFuzzingStrategy, Noop
      * @return a FuzzingResult containing the modified payload and information about the replacement
      */
     public static FuzzingResult replaceField(String payload, String jsonPropertyForReplacement, FuzzingStrategy fuzzingStrategyToApply, boolean mergeFuzzing) {
+        return replaceField(payload, jsonPropertyForReplacement, fuzzingStrategyToApply, mergeFuzzing, false);
+    }
+
+    public static FuzzingResult replaceField(String payload, String jsonPropertyForReplacement, FuzzingStrategy fuzzingStrategyToApply,
+                                             boolean mergeFuzzing, boolean preserveStringValue) {
         if (StringUtils.isNotBlank(payload)) {
             String jsonPropToGetValue = jsonPropertyForReplacement;
             if (JsonUtils.isJsonArray(payload)) {
@@ -427,7 +432,7 @@ public abstract sealed class FuzzingStrategy permits InsertFuzzingStrategy, Noop
                         : WordUtils.nullOrValueOf(oldValue);
                 valueToSet = FuzzingStrategy.mergeFuzzing(fuzzedOldValue, fuzzingStrategyToApply.getData());
             }
-            CatsUtil.replaceOldValueWithNewOne(jsonPropertyForReplacement, jsonDocument, valueToSet);
+            CatsUtil.replaceOldValueWithNewOne(jsonPropertyForReplacement, jsonDocument, valueToSet, preserveStringValue);
 
             return new FuzzingResult(jsonDocument.jsonString(), valueToSet);
         }

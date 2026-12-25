@@ -157,9 +157,10 @@ final class ResourceRequestEnricher {
         }
         String updated;
         Object replacementValue = coerceReplacementValue(target, value.value());
+        boolean preserveString = target.shape().isString();
         try {
             updated = FuzzingStrategy.replaceField(currentJson, target.path(),
-                    FuzzingStrategy.replace().withData(replacementValue), mergeFuzzing).json();
+                    FuzzingStrategy.replace().withData(replacementValue), mergeFuzzing, preserveString).json();
         } catch (RuntimeException _) {
             return currentJson;
         }
@@ -571,7 +572,8 @@ final class ResourceRequestEnricher {
         for (ResolvedValue candidate : childPathFallbackCandidates(
                 query.matchCtx().targetPathSegments(), targetLevel, query.boundResource())) {
             if (isIncompatiblePrimitiveType(query.target(), candidate.storedValue())
-                    || !query.allowedValues().get().test(candidate.value())) {
+                    || !query.allowedValues().get().test(candidate.value())
+                    || isUnpaddedRequestText(query, candidate.storedValue())) {
                 continue;
             }
             int feedback = feedbackScore(candidate.resource(), candidate.storedValue(), query.targetPath(), query.target());

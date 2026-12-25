@@ -137,6 +137,23 @@ class MultipartEncoderTest {
     }
 
     @Test
+    void shouldEncodeJsonStringPrimitivePayloadAsSingleMultipartPart() {
+        MultipartEncoder.Result textResult = MultipartEncoder.encode("\"title=My recipe\"", true, Map.of(), _ -> false);
+        List<ParsedPart> textParts = parse(textResult);
+        Assertions.assertThat(textParts).hasSize(1);
+        Assertions.assertThat(textParts.getFirst().name()).isEqualTo("payload");
+        Assertions.assertThat(new String(textParts.getFirst().content(), StandardCharsets.UTF_8)).isEqualTo("title=My recipe");
+
+        MultipartEncoder.Result binaryResult = MultipartEncoder.encode("\"aGVsbG8=\"", true,
+                Map.of("root", new BinarySchema()), _ -> false);
+        List<ParsedPart> binaryParts = parse(binaryResult);
+        Assertions.assertThat(binaryParts).hasSize(1);
+        Assertions.assertThat(binaryParts.getFirst().name()).isEqualTo("file");
+        Assertions.assertThat(binaryParts.getFirst().headers()).contains("filename=\"file.bin\"");
+        Assertions.assertThat(binaryParts.getFirst().content()).isEqualTo("hello".getBytes(StandardCharsets.UTF_8));
+    }
+
+    @Test
     void shouldSendNullPayloadAsEmptyBody() {
         MultipartEncoder.Result result = MultipartEncoder.encode(null, true, Map.of(), _ -> false);
 

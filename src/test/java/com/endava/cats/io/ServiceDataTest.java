@@ -46,10 +46,42 @@ class ServiceDataTest {
             "email,reader @example.test,false", "email,reader@example.,false", "email,reader@x.io,true",
             "uri,https://example.test/items,true", "uri,/relative,false", "uri,http://[broken,false",
             "url,'https://example.test/with space',false", "byte,Y2F0cw==,true", "byte,?invalid,false",
-            "byte,'Y2F0 cw==',false", "custom-format,example,true", ",example,true", "email,,true"
+            "byte,'Y2F0 cw==',false", "custom-format,example,true", ",example,true", "email,,true",
+            "int32,2147483647,true", "int32,2147483648,false", "int32,1.5,false",
+            "int64,9223372036854775807,true", "int64,9430304503045030450304503045030450304503,false",
+            "float,3.14,true", "float,1e500,false", "double,1e200,true", "double,NaN,false",
+            "time,12:34:56Z,true", "time,23:59:59+02:00,true", "time,25:00:00Z,false", "time,not-a-time,false",
+            "duration,PT30M,true", "duration,P1Y2M3DT4H5M6.5S,true", "duration,DKME,false", "duration,P,false", "duration,P1DT,false"
     })
     void shouldValidateRuntimeFormats(String format, String value, boolean expected) {
         Assertions.assertThat(ServiceData.isValidRuntimeFormat(format, value)).isEqualTo(expected);
+    }
+
+    @Test
+    @SuppressWarnings("rawtypes")
+    void shouldFallbackToRequestBodySchemaWhenRequestPropertyTypesIsMissingField() {
+        Schema<?> itemSchema = new Schema<>().type("object")
+                .addProperty("custom_entity_id", new Schema<>().type("string").format("uuid"));
+        Schema<?> rootArraySchema = new Schema<>().type("array")
+                .items(new Schema<>().$ref("#/components/schemas/Item"));
+        ServiceData arrayBody = ServiceData.builder()
+                .httpMethod(HttpMethod.POST)
+                .requestBodySchema(rootArraySchema)
+                .schemaMap(Map.of("Item", itemSchema))
+                .build();
+
+        Assertions.assertThat(arrayBody.isAllowedFieldValue("custom_entity_id", "https://example.test/cats")).isFalse();
+        Assertions.assertThat(arrayBody.isAllowedFieldValue("custom_entity_id", "7734f757-8eb8-4d22-b7f0-779a72f32986")).isTrue();
+
+        Schema<?> exampleObjectSchema = new Schema<>().type("object")
+                .addProperty("template_id", new Schema<>().type("string").format("uuid"));
+        ServiceData exampleBody = ServiceData.builder()
+                .httpMethod(HttpMethod.POST)
+                .requestBodySchema(exampleObjectSchema)
+                .build();
+
+        Assertions.assertThat(exampleBody.isAllowedFieldValue("template_id", "XE")).isFalse();
+        Assertions.assertThat(exampleBody.isAllowedFieldValue("template_id", "f8f77db8-b9fa-4b3c-9ee8-de3d582016b8")).isTrue();
     }
 
     @Test

@@ -32,6 +32,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.regex.Pattern;
 
 /**
  * DTO holding all data needed to do a call to a service.
@@ -39,6 +40,15 @@ import java.util.function.Predicate;
 @Builder
 @Getter
 public class ServiceData {
+    private static final BigDecimal INT32_MIN = BigDecimal.valueOf(Integer.MIN_VALUE);
+    private static final BigDecimal INT32_MAX = BigDecimal.valueOf(Integer.MAX_VALUE);
+    private static final BigDecimal INT64_MIN = BigDecimal.valueOf(Long.MIN_VALUE);
+    private static final BigDecimal INT64_MAX = BigDecimal.valueOf(Long.MAX_VALUE);
+    private static final Pattern TIME_PATTERN = Pattern.compile(
+            "^([01]\\d|2[0-3]):[0-5]\\d:([0-5]\\d|60)(\\.\\d+)?([zZ]|[+-]([01]\\d|2[0-3]):[0-5]\\d)?$");
+    private static final Pattern DURATION_PATTERN = Pattern.compile(
+            "^P(?=\\d|T\\d)(?:\\d+Y)?(?:\\d+M)?(?:\\d+W)?(?:\\d+D)?(?:T(?=\\d)(?:\\d+H)?(?:\\d+M)?(?:\\d+(?:\\.\\d+)?S)?)?$");
+
     /**
      * Explicit builder type kept visible to Javadoc and other source-level API tools.
      * Lombok augments this class with the generated builder fields and methods.
@@ -230,7 +240,86 @@ public class ServiceData {
             return requestPropertyTypes.get(fieldPath);
         }
         Schema<?> parameterSchema = parameterPropertyTypes != null ? parameterPropertyTypes.get(fieldPath) : null;
-        return parameterSchema != null ? parameterSchema : lookupMapValueSchema(fieldPath, location);
+        if (parameterSchema != null) {
+            return parameterSchema;
+        }
+        Schema<?> mapValueSchema = lookupMapValueSchema(fieldPath, location);
+        return mapValueSchema != null ? mapValueSchema : lookupInRootSchema(fieldPath, location);
+    }
+
+    private Schema<?> lookupInRootSchema(String fieldPath, RequestTarget.Location location) {
+        Schema<?> root = rootSchemaFor(location);
+        if (root == null) {
+            return null;
+        }
+        Schema<?> current = root;
+        for (String segment : fieldPath.split("#")) {
+            if (segment.isEmpty()) {
+                return null;
+            }
+            current = findPropertySchema(current, segment, identitySet());
+            if (current == null) {
+                return null;
+            }
+        }
+        return current;
+    }
+
+    private Schema<?> rootSchemaFor(RequestTarget.Location location) {
+        if (location == RequestTarget.Location.BODY) {
+            return requestBodySchema != null ? requestBodySchema : reqSchema;
+        }
+        return hasRequestBody() ? null : reqSchema;
+    }
+
+    private Schema<?> findPropertySchema(Schema<?> schema, String propertyName, Set<Schema<?>> visited) {
+        Schema<?> resolved = unwrapArrayItems(CatsModelUtils.resolveSchema(schema, schemaMap));
+        if (resolved == null || !visited.add(resolved)) {
+            return null;
+        }
+        if (resolved.getProperties() != null && resolved.getProperties().containsKey(propertyName)) {
+            return resolved.getProperties().get(propertyName);
+        }
+        Schema<?> fromAllOf = findPropertyInAllOf(resolved.getAllOf(), propertyName, visited);
+        if (fromAllOf != null) {
+            return fromAllOf;
+        }
+        Schema<?> fromUnion = findUniquePropertyInUnion(resolved, propertyName, visited);
+        return fromUnion != null ? fromUnion : additionalPropertiesSchema(resolved);
+    }
+
+    private Schema<?> unwrapArrayItems(Schema<?> schema) {
+        Schema<?> current = schema;
+        Set<Schema<?>> seen = identitySet();
+        while (current != null && seen.add(current) && CatsModelUtils.isArraySchema(current) && current.getItems() != null) {
+            current = CatsModelUtils.resolveSchema(current.getItems(), schemaMap);
+        }
+        return current;
+    }
+
+    private Schema<?> findPropertyInAllOf(List<Schema> branches, String propertyName, Set<Schema<?>> visited) {
+        if (branches == null || branches.isEmpty()) {
+            return null;
+        }
+        return branches.stream()
+                .map(branch -> findPropertySchema(branch, propertyName, visited))
+                .filter(Objects::nonNull)
+                .findFirst()
+                .orElse(null);
+    }
+
+    private Schema<?> findUniquePropertyInUnion(Schema<?> schema, String propertyName, Set<Schema<?>> visited) {
+        List<Schema> branches = schema.getOneOf() != null && !schema.getOneOf().isEmpty()
+                ? schema.getOneOf() : schema.getAnyOf();
+        if (branches == null || branches.isEmpty()) {
+            return null;
+        }
+        Set<Schema<?>> uniqueMatches = identitySet();
+        branches.stream()
+                .<Schema<?>>map(branch -> findPropertySchema(branch, propertyName, visited))
+                .filter(Objects::nonNull)
+                .forEach(uniqueMatches::add);
+        return uniqueMatches.size() == 1 ? uniqueMatches.iterator().next() : null;
     }
 
     /**
@@ -342,7 +431,7 @@ public class ServiceData {
         return matchesSchemaPrimitiveType(leaf, candidateValue, candidateStr)
                 && matchesLengthAndPattern(leaf, candidateStr)
                 && matchesNumericBounds(leaf, candidateStr)
-                && CatsModelUtils.isValueMatchingFormat(leaf, candidateStr)
+                && CatsModelUtils.isValueMatchingSchemaFormat(leaf, candidateStr)
                 && matchesExtendedRuntimeFormat(leaf.getFormat(), candidateStr);
     }
 
@@ -457,7 +546,7 @@ public class ServiceData {
         if (StringUtils.isBlank(format) || value == null) {
             return true;
         }
-        return CatsModelUtils.isValueMatchingFormat(new Schema<>().format(format), value)
+        return CatsModelUtils.isValueMatchingSchemaFormat(new Schema<>().format(format), value)
                 && matchesExtendedRuntimeFormat(format, value);
     }
 
@@ -469,8 +558,61 @@ public class ServiceData {
             case "email", "idn-email" -> isPlausibleEmail(value);
             case "byte" -> isValidBase64(value);
             case "uri", "url" -> isValidUri(value);
+            case "int32" -> isIntegerInRange(value, INT32_MIN, INT32_MAX);
+            case "int64" -> isIntegerInRange(value, INT64_MIN, INT64_MAX);
+            case "float" -> isFiniteFloat(value);
+            case "double" -> isFiniteDouble(value);
+            case "time" -> isValidTime(value);
+            case "duration" -> isValidDuration(value);
             default -> true;
         };
+    }
+
+    private static boolean isIntegerInRange(String value, BigDecimal min, BigDecimal max) {
+        if (StringUtils.isBlank(value)) {
+            return false;
+        }
+        String trimmed = value.trim();
+        if (trimmed.length() > 64) {
+            return false;
+        }
+        try {
+            BigDecimal candidate = new BigDecimal(trimmed);
+            return candidate.stripTrailingZeros().scale() <= 0
+                    && candidate.compareTo(min) >= 0 && candidate.compareTo(max) <= 0;
+        } catch (NumberFormatException _) {
+            return false;
+        }
+    }
+
+    private static boolean isFiniteFloat(String value) {
+        if (StringUtils.isBlank(value)) {
+            return false;
+        }
+        try {
+            return Float.isFinite(Float.parseFloat(value.trim()));
+        } catch (NumberFormatException _) {
+            return false;
+        }
+    }
+
+    private static boolean isFiniteDouble(String value) {
+        if (StringUtils.isBlank(value)) {
+            return false;
+        }
+        try {
+            return Double.isFinite(Double.parseDouble(value.trim()));
+        } catch (NumberFormatException _) {
+            return false;
+        }
+    }
+
+    private static boolean isValidTime(String value) {
+        return value != null && TIME_PATTERN.matcher(value).matches();
+    }
+
+    private static boolean isValidDuration(String value) {
+        return value != null && DURATION_PATTERN.matcher(value).matches();
     }
 
     private static boolean isValidUri(String value) {
