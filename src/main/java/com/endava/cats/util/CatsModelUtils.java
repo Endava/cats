@@ -131,6 +131,29 @@ public abstract class CatsModelUtils {
         return SchemaTypeUtil.NUMBER_TYPE.equalsIgnoreCase(schema.getFormat());
     }
 
+    /**
+     * Checks if all {@code oneOf} or {@code anyOf} options of a schema only list required properties of that schema,
+     * e.g. {@code anyOf: [{required: [email]}, {required: [phone]}]}.
+     *
+     * @param schema the schema declaring the options
+     * @return true if there are options, of a single kind, and none of them declares anything else
+     */
+    public static boolean hasOnlyRequiredOptions(Schema<?> schema) {
+        if (hasOneOf(schema) == hasAnyOf(schema)) {
+            return false;
+        }
+        List<Schema> options = hasOneOf(schema) ? schema.getOneOf() : schema.getAnyOf();
+        return options.stream().allMatch(CatsModelUtils::declaresOnlyRequired);
+    }
+
+    private static boolean declaresOnlyRequired(Schema<?> option) {
+        return option != null && option.get$ref() == null && !CatsUtil.isEmpty(option.getRequired())
+                && (getPrimaryType(option) == null || isObjectSchema(option))
+                && !isComposedSchema(option)
+                && Stream.of(option.getProperties(), option.getPatternProperties(), option.getAdditionalProperties(), option.getNot(),
+                        option.getMinProperties(), option.getMaxProperties(), option.getEnum(), option.getConst()).allMatch(Objects::isNull);
+    }
+
     public static boolean isShortIntegerSchema(Schema<?> schema) {
         return SchemaTypeUtil.INTEGER32_FORMAT.equalsIgnoreCase(schema.getFormat());
     }

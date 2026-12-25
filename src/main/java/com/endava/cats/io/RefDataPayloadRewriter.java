@@ -140,6 +140,9 @@ final class RefDataPayloadRewriter {
         if (ServiceCaller.CATS_REMOVE_FIELD.equalsIgnoreCase(String.valueOf(entry.value()))) {
             return fuzzedTarget ? payload : inserter.omit(payload, entry.target(), entry.field());
         }
+        if (!fuzzedTarget && entry.allowInsertion() && inserter.isAlreadyAdded(payload, entry.field(), entry.value())) {
+            return insertMissing(entry, payload, inserter);
+        }
         if (RefDataMapInserter.selectsRootArrayEntry(entry.field(), payload)) {
             return fuzzedTarget ? payload : rewriteRootArray(entry, payload, inserter);
         }

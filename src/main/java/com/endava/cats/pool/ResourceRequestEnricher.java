@@ -525,7 +525,8 @@ final class ResourceRequestEnricher {
         }
         ResourceSemanticNaming.NameMatch match = query.matcher().match(value);
         int similarity = matchedSimilarity(match, value, query.target(), query.matchCtx());
-        if (similarity == 0 || isIncompatiblePrimitiveType(query.target(), value) || !query.allowedValues().get().test(value.value())) {
+        if (similarity == 0 || isIncompatiblePrimitiveType(query.target(), value) || !query.allowedValues().get().test(value.value())
+                || isUnpaddedRequestText(query, value)) {
             return currentBest;
         }
         int feedback = feedbackScore(resource, value, query.targetPath(), query.target());
@@ -536,6 +537,15 @@ final class ResourceRequestEnricher {
         ResolvedValue candidate = new ResolvedValue(resource, value, score);
         int quality = candidateQuality(candidate, match, feedback, query.target(), query.matchCtx(), query.boundResource());
         return currentBest.pickBetter(candidate, quality);
+    }
+
+    /**
+     * Base64 without padding is only reused when the API returned it: in an earlier request it is most likely ordinary text.
+     */
+    private static boolean isUnpaddedRequestText(ResolutionQuery query, StoredValue value) {
+        return query.data() != null && value.sourceLocation().startsWith("request.")
+                && String.valueOf(value.value()).length() % 4 != 0
+                && query.data().isBase64Field(query.target().path(), query.target().location());
     }
 
     private static boolean isIncompatiblePrimitiveType(TargetField target, StoredValue value) {

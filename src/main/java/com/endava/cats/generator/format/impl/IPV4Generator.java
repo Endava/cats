@@ -12,6 +12,7 @@ import jakarta.inject.Singleton;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
@@ -23,6 +24,8 @@ import java.util.stream.IntStream;
 public class IPV4Generator implements ValidDataFormatGenerator, InvalidDataFormatGenerator, OpenAPIFormat {
     private static final Set<String> EXCLUDED_FORMATS = Set.of("cidr", "ipv4cidr", "ipv6cidr", "ipv6", "iprange");
     private static final Set<String> IP_NAME_WORDS = Set.of("ip", "ipaddress");
+    private static final Pattern LOWERCASE_IP_NAME = Pattern.compile(
+            "(client|source|src|destination|dest|remote|local|public|private|external|internal|server|host|node|lan|wan)ip(address)?");
 
     @Override
     public Object generate(Schema<?> schema) {
@@ -45,6 +48,7 @@ public class IPV4Generator implements ValidDataFormatGenerator, InvalidDataForma
     /**
      * Checks whether the last segment of a property path names an IP address, matching {@code ip} only as a whole word,
      * such as {@code ip}, {@code sourceIp}, {@code floating_ip}, {@code ipAddress} or {@code privateIpAddress}.
+     * Names without word boundaries, such as {@code clientip}, only match for well-known prefixes.
      *
      * @param propertyName the property name or {@code #}-separated property path
      * @return true if the property names an IP address
@@ -57,7 +61,7 @@ public class IPV4Generator implements ValidDataFormatGenerator, InvalidDataForma
         }
         String lastWord = words.getLast();
         String lastTwoWords = words.size() > 1 ? words.get(words.size() - 2) + lastWord : lastWord;
-        return IP_NAME_WORDS.contains(lastWord) || IP_NAME_WORDS.contains(lastTwoWords);
+        return IP_NAME_WORDS.contains(lastWord) || IP_NAME_WORDS.contains(lastTwoWords) || LOWERCASE_IP_NAME.matcher(lastWord).matches();
     }
 
     @Override

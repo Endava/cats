@@ -3240,6 +3240,27 @@ class RuntimeResourcePoolTest {
         Assertions.assertThat(enrichedInt.payload()).isEqualTo("{\"from\":10,\"a\":5}");
     }
 
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "{\"deviceGroupId\":\"CEFAHRMWFEHRJIDUFT\"}|{}|byte|false",
+            "{\"deviceGroupId\":\"aGVsbG8=\"}|{}|byte|true",
+            "{\"name\":\"x\"}|{\"deviceGroupId\":\"CEFAHRMWFEHRJIDUFT\"}|byte|true",
+            "{\"deviceGroupId\":\"CEFAHRMWFEHRJIDUFT\"}|{}|password|true"
+    })
+    void shouldReuseUnpaddedBase64OnlyWhenTheServerReturnedIt(String sent, String received, String format, boolean reused) {
+        enableResourceReuse();
+        ServiceData create = postData("/device-groups", sent);
+        resourcePool.observe(create, request("POST", "/device-groups", sent), response(201, received));
+        ServiceData get = ServiceData.builder().relativePath("/device-groups").contractPath("/device-groups")
+                .payload("{\"deviceGroupId\":\"Z2VuZXJhdGVk\"}").queryParams(Set.of("deviceGroupId"))
+                .requestPropertyTypes(Map.of("deviceGroupId", new Schema<>().type("string").format(format)))
+                .httpMethod(HttpMethod.GET).contentType("application/json").build();
+
+        String enriched = resourcePool.enrich(get, get.getPayload()).payload();
+
+        Assertions.assertThat(enriched.contains("Z2VuZXJhdGVk")).isEqualTo(!reused);
+    }
+
     @Test
     void shouldRespectArrayItemConstraintsUniqueItemsNumericTypesAndJsonRootStrings() {
         enableResourceReuse();

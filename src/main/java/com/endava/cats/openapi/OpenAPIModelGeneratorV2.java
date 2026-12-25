@@ -407,7 +407,7 @@ public class OpenAPIModelGeneratorV2 {
                     () -> StringGenerator.generateValueBasedOnMinMax(property));
         }
         if (CatsModelUtils.isDecimalSchema(property)) {
-            return generateBigDecimal(property);
+            return generateBigDecimal(property).toPlainString();
         }
         if (property.getPattern() != null) {
             return generateAndRecordIfExceptionThrown(propertyName, property.getPattern(),
@@ -593,7 +593,7 @@ public class OpenAPIModelGeneratorV2 {
         boolean hasOneOfOrAnyOf = CatsModelUtils.hasOneOf(schema) || CatsModelUtils.hasAnyOf(schema);
         boolean hasProperties = hasNonEmptyProperties(schema);
         List<GeneratedExample> parentPropertyExamples = hasProperties && hasOneOfOrAnyOf
-                ? traverseSchemaProperties(schema, name, true) : new ArrayList<>();
+                ? traverseSchemaProperties(schema, name, !CatsModelUtils.hasOnlyRequiredOptions(schema)) : new ArrayList<>();
         List<GeneratedExample> examples = hasProperties && !hasOneOfOrAnyOf
                 ? new ArrayList<>(traverseSchemaProperties(schema, name)) : new ArrayList<>();
 
@@ -696,11 +696,58 @@ public class OpenAPIModelGeneratorV2 {
     }
 
     private List<GeneratedExample> handleAnyOrOneOf(String name, Schema schema, List<GeneratedExample> parentPropertyExamples, List<GeneratedExample> examples) {
+        if (!parentPropertyExamples.isEmpty() && CatsModelUtils.hasOnlyRequiredOptions(schema)) {
+            return combineExampleLists(examples, selectRequiredProperties(schema, parentPropertyExamples));
+        }
         List<GeneratedExample> oneOfAnyOfExamples = resolveAnyOfOneOfSchemaProperties(name, schema);
         if (parentPropertyExamples.isEmpty()) {
             return combineExampleLists(examples, oneOfAnyOfExamples.stream().limit(maxExamples).toList());
         }
         return combineExampleLists(examples, mergeOneOfWithParentExamples(oneOfAnyOfExamples, parentPropertyExamples));
+    }
+
+    /**
+     * The options declare no properties of their own, they only say which properties of the parent must be sent together.
+     * All parent properties satisfy any {@code anyOf} option, while {@code oneOf} needs the properties of the other options removed.
+     */
+    private List<GeneratedExample> selectRequiredProperties(Schema<?> schema, List<GeneratedExample> parentExamples) {
+        List<Set<String>> options = requiredOptions(schema);
+        boolean oneOf = CatsModelUtils.hasOneOf(schema);
+        return (oneOf ? options : options.subList(0, 1)).stream()
+                .flatMap(option -> selectOption(parentExamples, option, oneOf ? requiredByOthers(schema, options, option) : Set.of()))
+                .limit(maxExamples)
+                .toList();
+    }
+
+    private static List<Set<String>> requiredOptions(Schema<?> schema) {
+        List<Set<String>> options = CatsModelUtils.getInterfaces(schema).stream()
+                .<Schema<?>>map(option -> option)
+                .<Set<String>>map(option -> new LinkedHashSet<>(option.getRequired()))
+                .toList();
+        List<Set<String>> declared = options.stream().filter(schema.getProperties().keySet()::containsAll).toList();
+        return declared.isEmpty() ? options : declared;
+    }
+
+    private static Set<String> requiredByOthers(Schema<?> schema, List<Set<String>> options, Set<String> selected) {
+        Set<String> others = options.stream().flatMap(Set::stream).collect(Collectors.toSet());
+        others.removeAll(selected);
+        Optional.ofNullable(schema.getRequired()).ifPresent(others::removeAll);
+        return others;
+    }
+
+    private Stream<GeneratedExample> selectOption(List<GeneratedExample> parentExamples, Set<String> option, Set<String> excluded) {
+        Set<String> optionFields = option.stream()
+                .map(required -> appendRequiredProperty(currentRequiredProperty, required))
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+        return parentExamples.stream().map(parent -> withRequiredFields(parent, optionFields, excluded));
+    }
+
+    private GeneratedExample withRequiredFields(GeneratedExample parent, Set<String> optionFields, Set<String> excluded) {
+        Map<String, Object> properties = new HashMap<>(asMap(parent));
+        properties.keySet().removeAll(excluded);
+        Set<String> requiredFields = new LinkedHashSet<>(parent.requiredFields());
+        requiredFields.addAll(optionFields);
+        return new GeneratedExample(properties, requiredFields);
     }
 
     private List<GeneratedExample> mergeOneOfWithParentExamples(List<GeneratedExample> oneOfAnyOfExamples,
@@ -2996,7 +3043,7 @@ public class OpenAPIModelGeneratorV2 {
                         CatsModelUtils.getInterfaces(schema), globalContext::getSchemaFromReference)
                 .stream()
                 .<Schema<?>>map(s -> (Schema<?>) s)
-                .filter(Predicate.not(this::isNullSchema))
+                .filter(candidate -> !isNullSchema(candidate) || isRequiredOnlyChoice(candidate, exampleNode))
                 .toList();
         if (candidates.isEmpty()) {
             return;
@@ -3007,6 +3054,10 @@ public class OpenAPIModelGeneratorV2 {
         for (Schema<?> composedSchema : selected) {
             collectRequiredFields(composedSchema, exampleNode, parent, walk);
         }
+    }
+
+    private static boolean isRequiredOnlyChoice(Schema<?> candidate, JsonElement exampleNode) {
+        return exampleNode != null && exampleNode.isJsonObject() && !CatsUtil.isEmpty(candidate.getRequired());
     }
 
     private Optional<Schema<?>> resolveDiscriminatorSubtype(Schema<?> schema, JsonElement exampleNode) {

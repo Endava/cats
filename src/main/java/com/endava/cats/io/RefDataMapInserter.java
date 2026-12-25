@@ -6,6 +6,7 @@ import com.endava.cats.model.RequestTarget;
 import com.endava.cats.util.JsonUtils;
 import com.jayway.jsonpath.Configuration;
 import com.jayway.jsonpath.DocumentContext;
+import com.jayway.jsonpath.InvalidPathException;
 import com.jayway.jsonpath.JsonPath;
 import com.jayway.jsonpath.Option;
 import com.jayway.jsonpath.spi.json.JsonProvider;
@@ -69,6 +70,39 @@ final class RefDataMapInserter {
         Slots leaves = new Slots();
         leaves.putMissing(document, entry, rule, () -> copyValue(document, coerce(value, rule)));
         return hasRetainedAdditions(document, parents, leaves) ? document.jsonString() : payload;
+    }
+
+    /**
+     * Checks if a reused payload already contains the entry added by an earlier request, converted to the type of the map values.
+     * Replacing it with the refData value as given would change its type.
+     */
+    boolean isAlreadyAdded(String payload, String field, Object value) {
+        if (value == null || !JsonUtils.isValidJson(payload)) {
+            return false;
+        }
+        DocumentContext document = JsonPath.parse(payload);
+        EntryPath entry = EntryPath.split(normalize(field));
+        List<Object> otherTypes = existingValues(document, entry).stream()
+                .filter(existing -> existing.getClass() != value.getClass())
+                .toList();
+        EntryRule rule = otherTypes.isEmpty() ? null : ruleFor(document, entry);
+        return rule != null && otherTypes.contains(coerce(value, rule));
+    }
+
+    private static List<Object> existingValues(DocumentContext document, EntryPath entry) {
+        return matchingParents(document.json(), entry).stream()
+                .filter(Map.class::isInstance)
+                .<Object>map(parent -> ((Map<?, ?>) parent).get(entry.key()))
+                .filter(Objects::nonNull)
+                .toList();
+    }
+
+    private static List<?> matchingParents(Object root, EntryPath entry) {
+        try {
+            return JsonPath.using(MATCHES).parse(root).read(RefDataPath.selector(root, entry.parent()));
+        } catch (InvalidPathException _) {
+            return List.of();
+        }
     }
 
     private void createParents(DocumentContext document, String path, String childKey, Slots parents) {

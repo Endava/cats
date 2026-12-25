@@ -22,7 +22,8 @@ class IPV4GeneratorTest {
     @CsvSource({"not,ip,true", "not,ipaddress,true", "not,hostIp,true", "not,zip,false", "ip,something,true", "ipv4,something,true", "not,something,false", "not,citizenship,false",
             "not,ipAddress,true", "not,IP,true", "not,remoteIPAddress,true", "not,floating_ip,true", "not,server#ip_address,true", "not,privateIpAddress,true",
             "not,sip_address,false", "not,DigestTipAddress,false", "not,membership,false", "not,tip,false", "not,flip,false", "not,quickship,false",
-            "not,'',false", "ipv6,ip,false"})
+            "not,'',false", "ipv6,ip,false", "not,clientip,true", "not,publicip,true", "not,server#sourceip,true", "not,lanip,true",
+            "not,clientipaddress,true", "not,last_remoteip,true", "not,vip,false", "not,ownership,false", "not,shipaddress,false", "not,internship,false"})
     void shouldRecognizeIpAddress(String format, String property, boolean expected) {
         boolean isIp = ipv4Generator.appliesTo(format, property);
         Assertions.assertThat(isIp).isEqualTo(expected);

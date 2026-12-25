@@ -287,6 +287,18 @@ public class ServiceData {
         return resolved != null && CatsModelUtils.isArraySchema(resolved) && Boolean.TRUE.equals(resolved.getUniqueItems());
     }
 
+    /**
+     * Checks if the contract declares a field as base64 text.
+     *
+     * @param fieldPath field path or parameter name
+     * @param location  request location
+     * @return true if the declared format is {@code byte}
+     */
+    public boolean isBase64Field(String fieldPath, RequestTarget.Location location) {
+        Schema<?> leaf = resolveLeafSchema(lookupFieldSchema(fieldPath, location), schemaMap);
+        return leaf != null && "byte".equalsIgnoreCase(leaf.getFormat());
+    }
+
     public boolean isAllowedEnumValue(String fieldPath, Object candidateValue) {
         if (enumValuesByField == null || enumValuesByField.isEmpty() || candidateValue == null) {
             return true;

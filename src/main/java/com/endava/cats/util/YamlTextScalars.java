@@ -30,6 +30,7 @@ final class YamlTextScalars {
     private static final String TEXT = "(?:yes|Yes|YES|no|No|NO|on|On|ON|off|Off|OFF|[-+]?\\d[\\d_]*(?::[0-5]?\\d)+(?:\\.\\d*)?)";
     private static final Pattern TEXT_SCALAR = Pattern.compile(TEXT);
     private static final Pattern MAY_CONTAIN_TEXT_SCALAR = Pattern.compile("(?m)(?:^|[\\s\\[{,])" + TEXT + "\\s*(?:$|[,\\]}:#])");
+    private static final int MAX_NESTING_DEPTH = 1_000;
     private static final Set<String> STRING_SCHEMA_VALUES = Set.of("default", "example", "const");
     private static final Set<String> NON_TEXT_TYPES = Set.of("boolean", "integer", "number");
 
@@ -61,6 +62,8 @@ final class YamlTextScalars {
     private static LoaderOptions loaderOptions() {
         LoaderOptions options = new LoaderOptions();
         options.setCodePointLimit(OpenApiUtils.MAX_YAML_CODE_POINTS);
+        options.setMaxAliasesForCollections(Integer.MAX_VALUE);
+        options.setNestingDepthLimit(MAX_NESTING_DEPTH);
         return options;
     }
 
@@ -73,6 +76,7 @@ final class YamlTextScalars {
         } else if (node instanceof MappingNode mapping) {
             Set<String> types = declaredTypes(mapping);
             mapping.getValue().forEach(entry -> visitEntry(entry, types));
+            collectParameterName(mapping);
         }
     }
 
@@ -81,12 +85,32 @@ final class YamlTextScalars {
         Node value = entry.getValueNode();
         if (isListOfText(key, types) && value instanceof SequenceNode sequence) {
             sequence.getValue().forEach(this::collect);
-        } else if ("properties".equals(key) && value instanceof MappingNode properties) {
-            properties.getValue().forEach(property -> collect(property.getKeyNode()));
+        } else if ("properties".equals(key)) {
+            collectKeys(value);
+        } else if ("discriminator".equals(key) && value instanceof MappingNode discriminator) {
+            valuesOf(discriminator, "mapping").forEach(this::collectKeys);
         } else if (STRING_SCHEMA_VALUES.contains(key) && types.contains("string")) {
             collect(value);
         }
         visit(value);
+    }
+
+    private void collectKeys(Node node) {
+        if (node instanceof MappingNode mapping) {
+            mapping.getValue().forEach(entry -> collect(entry.getKeyNode()));
+        }
+    }
+
+    private void collectParameterName(MappingNode mapping) {
+        if (valuesOf(mapping, "in").anyMatch(ScalarNode.class::isInstance)) {
+            valuesOf(mapping, "name").forEach(this::collect);
+        }
+    }
+
+    private static Stream<Node> valuesOf(MappingNode mapping, String key) {
+        return mapping.getValue().stream()
+                .filter(entry -> entry.getKeyNode() instanceof ScalarNode name && key.equals(name.getValue()))
+                .map(NodeTuple::getValueNode);
     }
 
     private static boolean isListOfText(String key, Set<String> types) {

@@ -17,9 +17,25 @@ import java.util.List;
  */
 @Singleton
 public class DateTimeGenerator implements ValidDataFormatGenerator, InvalidDataFormatGenerator, OpenAPIFormat {
+    private static final List<DateTimeFormatter> FORMATS = List.of(
+            DateTimeFormatter.ISO_OFFSET_DATE_TIME,
+            DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSSXXX"),
+            DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ssxxx"),
+            DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ssXXX"));
+
     @Override
     public Object generate(Schema<?> schema) {
-        return ZonedDateTime.now(ZoneId.of("GMT")).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
+        List<String> candidates = FORMATS.stream().map(ZonedDateTime.now(ZoneId.of("GMT"))::format).toList();
+        return candidates.stream()
+                .filter(candidate -> isWithinLengthLimits(candidate, schema))
+                .findFirst()
+                .orElseGet(candidates::getFirst);
+    }
+
+    private static boolean isWithinLengthLimits(String candidate, Schema<?> schema) {
+        return schema == null
+                || ((schema.getMinLength() == null || candidate.length() >= schema.getMinLength())
+                && (schema.getMaxLength() == null || candidate.length() <= schema.getMaxLength()));
     }
 
     @Override

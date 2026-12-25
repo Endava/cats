@@ -336,4 +336,28 @@ class CatsModelUtilsTest {
         Assertions.assertThat(copiedAddProp.getExample()).isNotNull();
         Assertions.assertThat(copiedAddProp.getDefault()).isNotNull();
     }
+
+    @Test
+    void shouldRecognizeOptionsThatOnlyListRequiredProperties() {
+        Schema<?> email = new Schema<>().title("Email").description("by email").required(List.of("email"));
+        Schema<?> phone = new Schema<>().type("object").required(List.of("phone"));
+
+        Assertions.assertThat(CatsModelUtils.hasOnlyRequiredOptions(new Schema<>().anyOf(List.of(email, phone)))).isTrue();
+        Assertions.assertThat(CatsModelUtils.hasOnlyRequiredOptions(new Schema<>().oneOf(List.of(email, phone)))).isTrue();
+        Assertions.assertThat(CatsModelUtils.hasOnlyRequiredOptions(new Schema<>())).isFalse();
+        Assertions.assertThat(CatsModelUtils.hasOnlyRequiredOptions(new Schema<>().oneOf(List.of(email)).anyOf(List.of(phone)))).isFalse();
+    }
+
+    @Test
+    void shouldNotTreatOptionsWithOtherConstraintsAsRequiredOnly() {
+        List<Schema<?>> others = List.of(new Schema<>(), new Schema<>().$ref("#/components/schemas/Other"),
+                new Schema<>().required(List.of("a")).addProperty("a", new Schema<>().type("string")),
+                new Schema<>().type("string").required(List.of("a")), new Schema<>().required(List.of("a")).minProperties(2),
+                new Schema<>().required(List.of("a")).not(new Schema<>().required(List.of("b"))),
+                new Schema<>().required(List.of("a")).additionalProperties(false),
+                new Schema<>().required(List.of("a")).allOf(List.of(new Schema<>().required(List.of("b")))));
+
+        Assertions.assertThat(others).allSatisfy(other -> Assertions.assertThat(CatsModelUtils.hasOnlyRequiredOptions(
+                new Schema<>().anyOf(List.of(new Schema<>().required(List.of("a")), other)))).isFalse());
+    }
 }

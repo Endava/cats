@@ -9,6 +9,7 @@ import io.swagger.models.parameters.RefParameter;
 import io.swagger.models.parameters.SerializableParameter;
 import io.swagger.parser.util.DeserializationUtils;
 import io.swagger.parser.util.SwaggerDeserializationResult;
+import io.swagger.v3.core.util.Yaml;
 import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.parser.converter.SwaggerConverter;
 import io.swagger.v3.parser.core.models.AuthorizationValue;
@@ -25,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 final class FormAwareSwaggerConverter extends SwaggerConverter {
@@ -40,7 +42,7 @@ final class FormAwareSwaggerConverter extends SwaggerConverter {
         if (canReadWithoutLocation(contents)) {
             return readContents(contents, auth, options);
         }
-        SwaggerParseResult result = super.readLocation(url, auth, options);
+        SwaggerParseResult result = flatten(super.readLocation(url, auth, withoutFlattening(options)), auth, options);
         if (result != null && result.getOpenAPI() != null && contents != null) {
             restoreAllOfRequired(contents, result);
         }
@@ -73,11 +75,46 @@ final class FormAwareSwaggerConverter extends SwaggerConverter {
 
     @Override
     public SwaggerParseResult readContents(String swaggerAsString, List<AuthorizationValue> auth, ParseOptions options) {
-        SwaggerParseResult result = super.readContents(YamlTextScalars.quote(swaggerAsString), auth, options);
+        SwaggerParseResult result = flatten(super.readContents(YamlTextScalars.quote(swaggerAsString), auth, withoutFlattening(options)), auth, options);
         if (result != null && result.getOpenAPI() != null && swaggerAsString != null) {
             restoreAllOfRequired(swaggerAsString, result);
         }
         return result;
+    }
+
+    private static ParseOptions withoutFlattening(ParseOptions options) {
+        if (options == null) {
+            return null;
+        }
+        ParseOptions conversion = new ParseOptions();
+        conversion.setResolve(options.isResolve());
+        conversion.setResolveFully(options.isResolveFully());
+        conversion.setResolveCombinators(options.isResolveCombinators());
+        return conversion;
+    }
+
+    /**
+     * The library flattens by writing the converted contract as YAML and reading it again, which turns text such as
+     * {@code 12:30} into a number. Reading it here keeps the text. Like in the library, a failure keeps the converted contract.
+     */
+    private static SwaggerParseResult flatten(SwaggerParseResult converted, List<AuthorizationValue> auth, ParseOptions options) {
+        if (converted == null || converted.getOpenAPI() == null || options == null || !options.isFlatten()) {
+            return converted;
+        }
+        try {
+            return merge(converted, new Yaml12OpenApiParser().readContents(Yaml.pretty(converted.getOpenAPI()), auth, options));
+        } catch (RuntimeException _) {
+            return converted;
+        }
+    }
+
+    private static SwaggerParseResult merge(SwaggerParseResult converted, SwaggerParseResult flattened) {
+        converted.setOpenAPI(flattened.getOpenAPI());
+        return converted.messages(Stream.of(converted.getMessages(), flattened.getMessages())
+                .filter(Objects::nonNull)
+                .flatMap(List::stream)
+                .distinct()
+                .collect(Collectors.toCollection(ArrayList::new)));
     }
 
     @Override

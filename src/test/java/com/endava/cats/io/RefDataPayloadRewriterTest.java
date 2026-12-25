@@ -29,6 +29,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.Arguments;
 import org.mockito.Mockito;
 import org.springframework.test.util.ReflectionTestUtils;
 import picocli.CommandLine;
@@ -39,6 +41,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.stream.Stream;
 
 @QuarkusTest
 class RefDataPayloadRewriterTest {
@@ -267,6 +270,56 @@ class RefDataPayloadRewriterTest {
 
         Assertions.assertThat(JsonParser.parseString(result)).isEqualTo(JsonParser.parseString(
                 "[{\"labels\":{\"region\":\"EU\"}},{\"labels\":{}}]"));
+    }
+
+    private static Stream<Arguments> refDataValuesOfAnotherType() {
+        return Stream.of(Arguments.of("string", 1, "\"1\""), Arguments.of("string", true, "\"true\""),
+                Arguments.of("integer", "4", "4"), Arguments.of("boolean", "true", "true"), Arguments.of("integer", 7, "7"),
+                Arguments.of("string", Map.of("a", 1), "\"{\\\"a\\\":1}\""), Arguments.of("string", List.of(1, 2), "\"[1,2]\""),
+                Arguments.of("object", "{\"a\":1}", "{\"a\":1}"), Arguments.of("object", Map.of("a", 1), "{\"a\":1}"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("refDataValuesOfAnotherType")
+    void shouldKeepTheMapValueTypeWhenTheKeyIsAlreadyInTheReusedPayload(String type, Object refValue, String expected) {
+        ReflectionTestUtils.setField(filesArguments, "refData", Map.of("/typed", Map.of("values.key", refValue)));
+        ServiceData data = bodyData("/typed", Map.of("values", mapOf(schemaOfType(type))));
+
+        JsonObject added = rewrite(data, "{\"values\":{}}");
+        JsonObject replaced = rewrite(data, added.toString());
+
+        Assertions.assertThat(added.getAsJsonObject("values").get("key")).hasToString(expected);
+        Assertions.assertThat(replaced).isEqualTo(added);
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "items[*].labels.priority|{\"items\":[{\"labels\":{}},{\"labels\":{}}]}",
+            "items[0].labels.priority|{\"items\":[{\"labels\":{}},{\"labels\":{}}]}"
+    })
+    void shouldNotChangeEntriesOfArrayItemsWhenThePayloadIsReused(String field, String payload) {
+        ReflectionTestUtils.setField(filesArguments, "refData", Map.of("/items", Map.of(field, "42")));
+        Schema<?> item = schemaOfType("object").properties(Map.of("labels", mapOf(schemaOfType("integer"))));
+        ServiceData data = ServiceData.builder().relativePath("/items").httpMethod(HttpMethod.POST).contentType("application/json")
+                .reqSchema(schemaOfType("object").properties(Map.of("items", schemaOfType("array").items(item)))).build();
+
+        JsonObject added = rewrite(data, payload);
+
+        Assertions.assertThat(added.toString()).contains("\"priority\":42");
+        Assertions.assertThat(rewrite(data, added.toString())).isEqualTo(added);
+    }
+
+    @Test
+    void shouldKeepTheRefDataTypeForDeclaredFieldsAndMapsWithoutValueType() {
+        Map<String, Object> pathRef = Map.of("name", 1, "open.key", 1);
+        ReflectionTestUtils.setField(filesArguments, "refData", Map.of("/typed", pathRef));
+        ServiceData data = bodyData("/typed", Map.of("name", schemaOfType("string"),
+                "open", new Schema<>().type("object").additionalProperties(true)));
+
+        JsonObject root = rewrite(data, "{\"name\":\"old\",\"open\":{\"key\":\"old\"}}");
+
+        Assertions.assertThat(root.getAsJsonPrimitive("name").isNumber()).isTrue();
+        Assertions.assertThat(root.getAsJsonObject("open").getAsJsonPrimitive("key").isNumber()).isTrue();
     }
 
     @Test

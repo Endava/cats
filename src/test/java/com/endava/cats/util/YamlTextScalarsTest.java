@@ -4,6 +4,7 @@ import io.quarkus.test.junit.QuarkusTest;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.Operation;
 import io.swagger.v3.oas.models.media.Schema;
+import io.swagger.v3.oas.models.parameters.Parameter;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -16,6 +17,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 @QuarkusTest
 class YamlTextScalarsTest {
@@ -85,7 +88,13 @@ class YamlTextScalarsTest {
             "default: no|default: no",
             "required: yes|required: yes",
             "required: [on, id], properties: {on: {type: string}, id: {nullable: yes}}|required: [\"on\", id], properties: {\"on\": {type: string}, id: {nullable: yes}}",
-            "description: turn it on, enum: [off]|description: turn it on, enum: [\"off\"]"
+            "description: turn it on, enum: [off]|description: turn it on, enum: [\"off\"]",
+            "discriminator: {propertyName: on, mapping: {NO: a, SE: b, 'OFF': c}}|discriminator: {propertyName: on, mapping: {\"NO\": a, SE: b, 'OFF': c}}",
+            "mapping: {NO: a}|mapping: {NO: a}",
+            "name: on, in: query, required: yes|name: \"on\", in: query, required: yes",
+            "in: path, name: 'on'|in: path, name: 'on'",
+            "name: true, in: query|name: true, in: query",
+            "name: on, description: not a parameter|name: on, description: not a parameter"
     })
     void shouldQuoteOnlyTextInTextPositions(String schema, String expected) {
         Assertions.assertThat(YamlTextScalars.quote("schema: {" + schema + "}")).isEqualTo("schema: {" + expected + "}");
@@ -112,6 +121,27 @@ class YamlTextScalarsTest {
     }
 
     @Test
+    void shouldQuoteTextOfContractsWithManyAliasesAndDeepNesting() {
+        String aliases = "a: &a {enum: [ON]}\n" + IntStream.range(0, 200).mapToObj("k%d: *a\n"::formatted).collect(Collectors.joining());
+        String nested = "{x: ".repeat(120) + "{enum: [ON]}" + "}".repeat(120);
+
+        Assertions.assertThat(YamlTextScalars.quote(aliases)).isEqualTo(aliases.replace("[ON]", "[\"ON\"]"));
+        Assertions.assertThat(YamlTextScalars.quote("root: " + nested)).isEqualTo("root: " + nested.replace("[ON]", "[\"ON\"]"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"[12:30, 13:45]", "['12:30', '13:45']"})
+    void shouldKeepTimesOfSwagger2Contracts(String times) throws IOException {
+        String contents = SWAGGER_2.replace("['yes', off], default: 'yes'", times);
+        Path contract = Files.writeString(directory.resolve("times.yaml"), contents);
+
+        for (OpenAPI openAPI : List.of(OpenApiUtils.readOpenApi(contract.toString()), OpenApiUtils.readOpenApiFromContents(contents))) {
+            Map<String, Schema> properties = openAPI.getComponents().getSchemas().get("Item").getProperties();
+            Assertions.assertThat(enumOf(properties.get("start"))).containsExactly("12:30", "13:45");
+        }
+    }
+
+    @Test
     void shouldAcceptNull() {
         Assertions.assertThat(YamlTextScalars.quote(null)).isNull();
     }
@@ -126,6 +156,20 @@ class YamlTextScalarsTest {
 
         assertReadAsDeclared(OpenApiUtils.readOpenApi(contract.toString()), starts);
         assertReadAsDeclared(OpenApiUtils.readOpenApiFromContents(contents), starts);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "openapi: 3.0.3\ninfo: {title: t, version: '1'}\npaths:\n  /items/{on}:\n    get:\n      parameters:\n        - {name: on, in: path, required: true, schema: {type: string}}\n        - {name: no, in: query, schema: {type: string}}\n      responses: {'200': {description: ok}}\n",
+            "swagger: '2.0'\ninfo: {title: t, version: '1'}\npaths:\n  /items/{on}:\n    get:\n      parameters:\n        - {name: on, in: path, required: true, type: string}\n        - {name: no, in: query, type: string}\n      responses: {'200': {description: ok}}\n"
+    })
+    void shouldKeepParameterNamesAsWritten(String contents) throws IOException {
+        Path contract = Files.writeString(directory.resolve("parameters.yaml"), contents);
+
+        for (OpenAPI openAPI : List.of(OpenApiUtils.readOpenApi(contract.toString()), OpenApiUtils.readOpenApiFromContents(contents))) {
+            Assertions.assertThat(openAPI.getPaths().get("/items/{on}").getGet().getParameters())
+                    .extracting(Parameter::getName).containsExactly("on", "no");
+        }
     }
 
     @Test

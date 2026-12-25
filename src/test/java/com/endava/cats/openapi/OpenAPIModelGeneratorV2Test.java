@@ -1190,6 +1190,18 @@ class OpenAPIModelGeneratorV2Test {
                 .getAsJsonObject().get("duty").getAsBigDecimal();
         Assertions.assertThat(duty.remainder(new BigDecimal("0.01"))).isEqualByComparingTo(BigDecimal.ZERO);
 
+        Schema<?> invoiceSchema = new Schema<>().type("object")
+                .addProperty("amount", new Schema<>().type("string").format("number"))
+                .addProperty("capped", new Schema<>().type("string").format("number").minimum(BigDecimal.ONE).maximum(BigDecimal.TEN))
+                .addProperty("total", new Schema<>().type("number").format("number"));
+        globalContext.getSchemaMap().put("InvoiceModel", invoiceSchema);
+        JsonObject invoiceJson = JsonUtils.parseAsJsonElement(generator.generate("InvoiceModel").getFirst()).getAsJsonObject();
+        Assertions.assertThat(invoiceJson.getAsJsonPrimitive("amount").isString()).isTrue();
+        Assertions.assertThat(invoiceJson.get("amount").getAsString()).matches("-?\\d+(\\.\\d+)?");
+        Assertions.assertThat(invoiceJson.getAsJsonPrimitive("capped").isString()).isTrue();
+        Assertions.assertThat(new BigDecimal(invoiceJson.get("capped").getAsString())).isBetween(BigDecimal.ONE, BigDecimal.TEN);
+        Assertions.assertThat(invoiceJson.getAsJsonPrimitive("total").isNumber()).isTrue();
+
         Schema<?> nameAndKind = new Schema<>().type("object")
                 .addProperty("name", new Schema<>().type("string"))
                 .addProperty("kind", new Schema<>().type("string"));
@@ -2787,6 +2799,122 @@ class OpenAPIModelGeneratorV2Test {
         Assertions.assertThat(setupPayloadGenerator().generate("Pet")).hasSize(2);
         Assertions.assertThat(globalContext.getRecordedErrors()).noneSatisfy(error ->
                 Assertions.assertThat(error.message()).contains("too large to serialize"));
+    }
+
+    @Test
+    void shouldKeepAllPropertiesWhenAnyOfOptionsOnlyListRequiredOnes() throws IOException {
+        registerProfile(new Schema<>().anyOf(requiredOnlyOptions()));
+
+        List<OpenAPIModelGeneratorV2.GeneratedPayload> payloads = setupPayloadGenerator().generateWithMetadata("Profile");
+
+        Assertions.assertThat(payloads).singleElement().satisfies(payload -> {
+            Assertions.assertThat(keysOf(payload)).containsExactlyInAnyOrder("name", "description", "files");
+            Assertions.assertThat(payload.requiredFields()).containsExactlyInAnyOrder("name", "description");
+        });
+    }
+
+    @Test
+    void shouldSatisfyExactlyOneOptionWhenOneOfOptionsOnlyListRequiredOnes() throws IOException {
+        registerProfile(new Schema<>().oneOf(requiredOnlyOptions()));
+
+        List<OpenAPIModelGeneratorV2.GeneratedPayload> payloads = setupPayloadGenerator().generateWithMetadata("Profile");
+
+        Assertions.assertThat(payloads).extracting(this::keysOf)
+                .containsExactlyInAnyOrder(Set.of("name", "description"), Set.of("name", "files"));
+        Assertions.assertThat(payloads).allSatisfy(payload ->
+                Assertions.assertThat(payload.requiredFields()).containsExactlyInAnyOrderElementsOf(keysOf(payload)));
+    }
+
+    @Test
+    void shouldKeepParentRequiredPropertiesListedByAnotherOption() throws IOException {
+        registerProfile(new Schema<>().oneOf(List.of(new Schema<>().required(List.of("name", "description")),
+                new Schema<>().required(List.of("files")))));
+
+        Assertions.assertThat(setupPayloadGenerator().generateWithMetadata("Profile")).extracting(this::keysOf)
+                .containsExactlyInAnyOrder(Set.of("name", "description"), Set.of("name", "files"));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "anyOf|{\"name\":\"n\",\"files\":\"f\"}|name,files",
+            "anyOf|{\"name\":\"n\",\"files\":\"f\",\"description\":\"d\"}|name,files,description",
+            "oneOf|{\"name\":\"n\",\"files\":\"f\"}|name,files",
+            "oneOf|{\"name\":\"n\"}|name",
+            "anyOf||name"
+    })
+    void shouldCollectRequiredFieldsOfTheOptionAnExampleSatisfies(String kind, String example, String expected) throws IOException {
+        registerProfile("oneOf".equals(kind) ? new Schema<>().oneOf(requiredOnlyOptions()) : new Schema<>().anyOf(requiredOnlyOptions()));
+
+        Assertions.assertThat(setupPayloadGenerator().getRequiredFields("Profile", example))
+                .containsExactlyInAnyOrder(expected.split(","));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true", "false"})
+    void shouldPreferOptionsWhoseRequiredPropertiesAreDeclared(boolean oneOf) throws IOException {
+        List<Schema> options = List.of(new Schema<>().required(List.of("undeclared")), new Schema<>().required(List.of("files")));
+        registerProfile(oneOf ? new Schema<>().oneOf(options) : new Schema<>().anyOf(options));
+
+        Assertions.assertThat(setupPayloadGenerator().generateWithMetadata("Profile")).singleElement()
+                .satisfies(payload -> Assertions.assertThat(payload.requiredFields()).containsExactlyInAnyOrder("name", "files"));
+    }
+
+    @Test
+    void shouldKeepPropertiesWhenNoOptionCanBeSatisfied() throws IOException {
+        registerProfile(new Schema<>().anyOf(List.of(new Schema<>().required(List.of("undeclared")))));
+
+        Assertions.assertThat(setupPayloadGenerator().generateWithMetadata("Profile")).singleElement()
+                .satisfies(payload -> Assertions.assertThat(keysOf(payload)).containsExactlyInAnyOrder("name", "description", "files"));
+    }
+
+    @Test
+    void shouldKeepTheDiscriminatorWhenOptionsOnlyListRequiredProperties() throws IOException {
+        Schema<?> profile = new Schema<>().anyOf(requiredOnlyOptions()).discriminator(new Discriminator().propertyName("name"));
+        registerProfile(profile);
+
+        Assertions.assertThat(setupPayloadGenerator().generateWithMetadata("Profile")).isNotEmpty()
+                .allSatisfy(payload -> Assertions.assertThat(keysOf(payload)).contains("name", "description", "files"));
+    }
+
+    @Test
+    void shouldStillMergeOptionsThatDeclareProperties() throws IOException {
+        registerProfile(new Schema<>().oneOf(List.of(
+                new Schema<>().type("object").addProperty("extra", new Schema<>().type("string")).required(List.of("extra")),
+                new Schema<>().required(List.of("files")))));
+
+        Assertions.assertThat(setupPayloadGenerator().generateWithMetadata("Profile")).extracting(this::keysOf)
+                .containsExactly(Set.of("name", "description", "files", "extra"));
+    }
+
+    @Test
+    void shouldApplyRequiredOnlyOptionsToNestedObjects() throws IOException {
+        registerProfile(new Schema<>().anyOf(requiredOnlyOptions()));
+        globalContext.getSchemaMap().put("Account", new Schema<>().type("object").required(List.of("owner"))
+                .addProperty("owner", new Schema<>().$ref("#/components/schemas/Profile")));
+
+        List<OpenAPIModelGeneratorV2.GeneratedPayload> payloads = setupPayloadGenerator().generateWithMetadata("Account");
+
+        Assertions.assertThat(payloads).singleElement().satisfies(payload -> {
+            JsonObject owner = JsonParser.parseString(payload.payload()).getAsJsonObject().getAsJsonObject("owner");
+            Assertions.assertThat(owner.keySet()).containsExactlyInAnyOrder("name", "description", "files");
+            Assertions.assertThat(payload.requiredFields()).containsExactlyInAnyOrder("owner", "owner#name", "owner#description");
+        });
+    }
+
+    private static List<Schema> requiredOnlyOptions() {
+        return List.of(new Schema<>().title("Text").required(List.of("description")), new Schema<>().required(List.of("files")));
+    }
+
+    private void registerProfile(Schema<?> options) {
+        options.type("object").required(List.of("name"))
+                .addProperty("name", new Schema<>().type("string"))
+                .addProperty("description", new Schema<>().type("string"))
+                .addProperty("files", new Schema<>().type("string"));
+        globalContext.getSchemaMap().put("Profile", options);
+    }
+
+    private Set<String> keysOf(OpenAPIModelGeneratorV2.GeneratedPayload payload) {
+        return Set.copyOf(JsonParser.parseString(payload.payload()).getAsJsonObject().keySet());
     }
 
     private void registerWideNestedSchemas(int rootProperties, int midProperties) {
