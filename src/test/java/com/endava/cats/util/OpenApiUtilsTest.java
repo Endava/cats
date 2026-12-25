@@ -545,4 +545,50 @@ class OpenApiUtilsTest {
         Assertions.assertThat(OpenApiUtils.readComponentResponseRefs(null)).isEmpty();
         Assertions.assertThat(OpenApiUtils.readDeclaredComponentSchemas("https://example.test/api.yml")).isEmpty();
     }
+
+    @Test
+    void shouldLetOperationParameterOverridePathLevelRefParameter(@TempDir Path tempDir) throws Exception {
+        Path spec = Files.writeString(tempDir.resolve("path-ref-param-override.yaml"), """
+                openapi: 3.0.0
+                info:
+                  title: OverrideTest
+                  version: "1.0"
+                paths:
+                  /query:
+                    parameters:
+                      - $ref: '#/components/parameters/Action'
+                      - $ref: '#/components/parameters/Version'
+                    get:
+                      parameters:
+                        - name: Action
+                          in: query
+                          required: true
+                          schema:
+                            type: string
+                            enum: [Select]
+                      responses:
+                        "200":
+                          description: ok
+                components:
+                  parameters:
+                    Action:
+                      name: Action
+                      in: query
+                      schema:
+                        type: string
+                    Version:
+                      name: Version
+                      in: query
+                      schema:
+                        type: string
+                """);
+
+        OpenAPI openAPI = OpenApiUtils.readOpenApi(spec.toString());
+        var params = openAPI.getPaths().get("/query").getGet().getParameters();
+
+        Assertions.assertThat(params).hasSize(2);
+        Assertions.assertThat(params).filteredOn(p -> "Action".equals(p.getName())).singleElement()
+                .satisfies(p -> Assertions.assertThat(p.getSchema().getEnum()).containsExactly("Select"));
+        Assertions.assertThat(params).extracting("name").containsExactlyInAnyOrder("Action", "Version");
+    }
 }
