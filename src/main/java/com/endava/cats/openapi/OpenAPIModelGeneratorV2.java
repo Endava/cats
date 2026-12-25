@@ -283,7 +283,17 @@ public class OpenAPIModelGeneratorV2 {
         }
         Set<String> types = CatsUtil.isEmpty(resolved.getTypes()) ? Collections.singleton(resolved.getType()) : resolved.getTypes();
         return Set.of("null").equals(types) || resolved.getConst() instanceof NullNode
-                || (!CatsUtil.isEmpty(resolved.getEnum()) && resolved.getEnum().stream().allMatch(Objects::isNull));
+                || (!CatsUtil.isEmpty(resolved.getEnum()) && resolved.getEnum().stream().allMatch(Objects::isNull) && allowsNullSchema(resolved));
+    }
+
+    private static boolean allowsNullSchema(Schema<?> schema) {
+        if (Boolean.TRUE.equals(schema.getNullable())) {
+            return true;
+        }
+        if (!CatsUtil.isEmpty(schema.getTypes())) {
+            return schema.getTypes().contains("null");
+        }
+        return schema.getType() == null || "null".equalsIgnoreCase(schema.getType());
     }
 
     public List<String> generate(String modelName) {
@@ -1316,8 +1326,10 @@ public class OpenAPIModelGeneratorV2 {
     }
 
     private Object unwrapMappedArrayItem(String propertyName, Map<?, ?> map, Schema<?> itemSchema) {
-        Object value = (map instanceof SyntheticWrapper || !propertyDeclaresOwnField(itemSchema, propertyName))
-                ? map.get(propertyName) : null;
+        if (map instanceof SyntheticWrapper && map.size() == 1) {
+            return map.values().iterator().next();
+        }
+        Object value = !propertyDeclaresOwnField(itemSchema, propertyName) ? map.get(propertyName) : null;
         if (value == null && map.size() == 1) {
             Map.Entry<?, ?> onlyEntry = map.entrySet().iterator().next();
             String key = onlyEntry.getKey() != null ? String.valueOf(onlyEntry.getKey()) : null;
@@ -1440,6 +1452,9 @@ public class OpenAPIModelGeneratorV2 {
     }
 
     private Object unwrapMapValueExample(String syntheticKey, Object value, Schema<?> valueSchema) {
+        if (value instanceof SyntheticWrapper wrapper && wrapper.size() == 1) {
+            return wrapper.values().iterator().next();
+        }
         if (value instanceof Map<?, ?> map && map.size() == 1) {
             if (map.containsKey(null)) {
                 return map.get(null);
@@ -2015,7 +2030,9 @@ public class OpenAPIModelGeneratorV2 {
                 return nonNullEnumValues.get(CatsRandom.instance().nextInt(nonNullEnumValues.size()));
             }
 
-            return enumValues.getFirst(); // fallback if all were null
+            if (allowsNullSchema(propertySchema)) {
+                return enumValues.getFirst();
+            }
         }
 
         if (propertySchema.getDefault() != null && useDefaults && isValidDefaultValue(propertySchema, propertySchema.getDefault())) {

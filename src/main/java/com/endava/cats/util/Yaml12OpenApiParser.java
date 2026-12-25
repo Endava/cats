@@ -2,6 +2,7 @@ package com.endava.cats.util;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.NullNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.node.TextNode;
@@ -26,8 +27,10 @@ import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.error.YAMLException;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -35,48 +38,52 @@ import java.util.regex.Pattern;
 
 /**
  * Reads OpenAPI 3.x contracts keeping text such as {@code OFF} or {@code no} as declared,
- * and preserving JSON Schema {@code const} keywords on OpenAPI 3.0.x schemas that Swagger Parser drops.
+ * and preserving JSON Schema {@code const} and array {@code type} keywords on OpenAPI 3.0.x schemas that Swagger Parser drops.
  */
 final class Yaml12OpenApiParser extends OpenAPIV3Parser {
     private static final String X_CATS_CONST = "x-cats-const";
+    private static final String X_CATS_TYPES = "x-cats-types";
     private static final String NULL_CONST_SENTINEL = "__cats_const_null__";
     private static final int MAX_NESTING_DEPTH = 1_000;
     private static final Pattern MAY_CONTAIN_CONST = Pattern.compile("(?m)(?:^|[\\s{,])[\"']?const[\"']?\\s*:");
+    private static final Pattern MAY_CONTAIN_ARRAY_TYPE = Pattern.compile("(?m)(?:^|[\\s{,])[\"']?type[\"']?\\s*:\\s*(?:\\[|\\R\\s*-\\s)");
     private static final Pattern OPENAPI_30_VERSION = Pattern.compile("(?m)[\"']?openapi[\"']?\\s*:\\s*[\"']?3\\.0\\.");
+    private static final Set<String> JSON_SCHEMA_TYPES = Set.of(
+            "string", "integer", "number", "boolean", "array", "object", "null");
     private static final Set<String> NAMED_MAP_KEYS = Set.of(
             "properties", "patternProperties", "schemas", "$defs", "definitions",
             "parameters", "responses", "requestBodies", "headers",
-            "links", "callbacks", "securitySchemes", "paths", "content", "encoding", "mapping");
+            "links", "callbacks", "paths", "content", "encoding", "mapping");
     private static final Set<String> NON_SCHEMA_KEYS = Set.of(
             "example", "examples", "default", "const", "enum",
-            "info", "servers", "tags", "security", "externalDocs", "xml");
+            "info", "servers", "tags", "security", "securitySchemes", "externalDocs", "xml");
 
     @Override
     public SwaggerParseResult readContents(String contents, List<AuthorizationValue> auth, ParseOptions options, String location) {
         String quoted = YamlTextScalars.quote(contents);
-        boolean preserveConst = shouldPreserveOpenApi30Const(quoted);
-        String prepared = preserveConst ? injectOpenApi30ConstExtensions(quoted) : quoted;
+        boolean normalizeOpenApi30 = shouldNormalizeOpenApi30Schemas(quoted);
+        String prepared = normalizeOpenApi30 ? normalizeOpenApi30Schemas(quoted) : quoted;
         SwaggerParseResult result = super.readContents(prepared, auth, options, location);
-        if (preserveConst && result != null && result.getOpenAPI() != null) {
-            restoreConstFromExtensions(result.getOpenAPI());
+        if (normalizeOpenApi30 && result != null && result.getOpenAPI() != null) {
+            restoreFromExtensions(result.getOpenAPI());
         }
         return result;
     }
 
-    private static boolean shouldPreserveOpenApi30Const(String contents) {
+    private static boolean shouldNormalizeOpenApi30Schemas(String contents) {
         return StringUtils.isNotBlank(contents)
-                && MAY_CONTAIN_CONST.matcher(contents).find()
-                && OPENAPI_30_VERSION.matcher(contents).find();
+                && OPENAPI_30_VERSION.matcher(contents).find()
+                && (MAY_CONTAIN_CONST.matcher(contents).find() || MAY_CONTAIN_ARRAY_TYPE.matcher(contents).find());
     }
 
-    private static String injectOpenApi30ConstExtensions(String contents) {
+    private static String normalizeOpenApi30Schemas(String contents) {
         try {
             ObjectMapper reader = createReader(contents);
             JsonNode tree = reader.readTree(contents);
             if (!(tree instanceof ObjectNode root) || !isOpenApi30Root(root)) {
                 return contents;
             }
-            if (!markSchemaConstNodes(root)) {
+            if (!normalizeSchemaNodes(root)) {
                 return contents;
             }
             return new ObjectMapper().writeValueAsString(root);
@@ -101,39 +108,109 @@ final class Yaml12OpenApiParser extends OpenAPIV3Parser {
         return version != null && version.isTextual() && version.asText().startsWith("3.0.");
     }
 
-    private static boolean markSchemaConstNodes(JsonNode node) {
+    private static boolean normalizeSchemaNodes(JsonNode node) {
         if (node == null) {
             return false;
         }
         boolean modified = false;
         if (node instanceof ObjectNode obj) {
-            if (obj.has("const") && !obj.has(X_CATS_CONST) && isSchemaLikeObject(obj)) {
-                JsonNode constValue = obj.get("const");
-                obj.set(X_CATS_CONST, constValue.isNull() ? TextNode.valueOf(NULL_CONST_SENTINEL) : constValue.deepCopy());
-                modified = true;
+            if (isSchemaLikeObject(obj)) {
+                modified |= markSchemaConst(obj);
+                modified |= normalizeArrayType(obj);
             }
             for (Map.Entry<String, JsonNode> entry : obj.properties()) {
-                if (NON_SCHEMA_KEYS.contains(entry.getKey())) {
+                String key = entry.getKey();
+                if (NON_SCHEMA_KEYS.contains(key) || key.startsWith("x-")) {
                     continue;
                 }
-                if (NAMED_MAP_KEYS.contains(entry.getKey()) && entry.getValue() instanceof ObjectNode mapNode) {
-                    modified |= markNamedMapValues(mapNode);
+                if (NAMED_MAP_KEYS.contains(key) && entry.getValue() instanceof ObjectNode mapNode) {
+                    modified |= normalizeNamedMapValues(mapNode);
                 } else {
-                    modified |= markSchemaConstNodes(entry.getValue());
+                    modified |= normalizeSchemaNodes(entry.getValue());
                 }
             }
         } else if (node.isArray()) {
             for (JsonNode item : node) {
-                modified |= markSchemaConstNodes(item);
+                modified |= normalizeSchemaNodes(item);
             }
         }
         return modified;
     }
 
-    private static boolean markNamedMapValues(ObjectNode mapNode) {
+    private static boolean markSchemaConst(ObjectNode obj) {
+        if (!obj.has("const") || obj.has(X_CATS_CONST)) {
+            return false;
+        }
+        JsonNode constValue = obj.get("const");
+        obj.set(X_CATS_CONST, constValue.isNull() ? TextNode.valueOf(NULL_CONST_SENTINEL) : constValue.deepCopy());
+        return true;
+    }
+
+    private static boolean normalizeArrayType(ObjectNode obj) {
+        JsonNode typeNode = obj.get("type");
+        if (typeNode == null || !typeNode.isArray() || typeNode.isEmpty()) {
+            return false;
+        }
+        List<String> validTypes = extractValidJsonSchemaTypes(typeNode);
+        if (validTypes.isEmpty()) {
+            return false;
+        }
+        boolean hasNull = validTypes.contains("null");
+        List<String> nonNullTypes = validTypes.stream().filter(type -> !"null".equals(type)).distinct().toList();
+        if (nonNullTypes.isEmpty()) {
+            applyNullOnlyType(obj);
+            return true;
+        }
+        obj.put("type", selectPrimaryType(obj, nonNullTypes));
+        if (hasNull && !obj.has("nullable")) {
+            obj.put("nullable", true);
+        }
+        if (nonNullTypes.size() > 1 && !obj.has(X_CATS_TYPES)) {
+            ArrayNode typesArray = obj.putArray(X_CATS_TYPES);
+            validTypes.stream().distinct().forEach(typesArray::add);
+        }
+        return true;
+    }
+
+    private static List<String> extractValidJsonSchemaTypes(JsonNode typeNode) {
+        List<String> validTypes = new ArrayList<>();
+        for (JsonNode item : typeNode) {
+            if (item.isNull()) {
+                validTypes.add("null");
+                continue;
+            }
+            if (!item.isTextual() || !JSON_SCHEMA_TYPES.contains(item.asText())) {
+                return List.of();
+            }
+            validTypes.add(item.asText());
+        }
+        return validTypes;
+    }
+
+    private static void applyNullOnlyType(ObjectNode obj) {
+        obj.remove("type");
+        if (!obj.has("nullable")) {
+            obj.put("nullable", true);
+        }
+        if (!obj.has("const") && !obj.has(X_CATS_CONST)) {
+            obj.set(X_CATS_CONST, TextNode.valueOf(NULL_CONST_SENTINEL));
+        }
+    }
+
+    private static String selectPrimaryType(ObjectNode obj, List<String> nonNullTypes) {
+        if (obj.has("properties") && nonNullTypes.contains("object")) {
+            return "object";
+        }
+        if (obj.has("items") && nonNullTypes.contains("array")) {
+            return "array";
+        }
+        return nonNullTypes.getFirst();
+    }
+
+    private static boolean normalizeNamedMapValues(ObjectNode mapNode) {
         boolean modified = false;
         for (Map.Entry<String, JsonNode> child : mapNode.properties()) {
-            modified |= markSchemaConstNodes(child.getValue());
+            modified |= normalizeSchemaNodes(child.getValue());
         }
         return modified;
     }
@@ -142,7 +219,7 @@ final class Yaml12OpenApiParser extends OpenAPIV3Parser {
         return !obj.has("openapi") && !obj.has("paths") && !obj.has("responses") && !obj.has("in");
     }
 
-    private static void restoreConstFromExtensions(OpenAPI openAPI) {
+    private static void restoreFromExtensions(OpenAPI openAPI) {
         Set<Schema<?>> visited = Collections.newSetFromMap(new IdentityHashMap<>());
         Components components = openAPI.getComponents();
         if (components != null) {
@@ -239,7 +316,7 @@ final class Yaml12OpenApiParser extends OpenAPIV3Parser {
         if (schema == null || !visited.add(schema)) {
             return;
         }
-        applyConstExtension(schema);
+        applyCatsExtensions(schema);
         if (schema.getProperties() != null) {
             schema.getProperties().values().forEach(prop -> restoreSchema((Schema<?>) prop, visited));
         }
@@ -263,17 +340,29 @@ final class Yaml12OpenApiParser extends OpenAPIV3Parser {
         }
     }
 
-    private static void applyConstExtension(Schema<?> schema) {
+    private static void applyCatsExtensions(Schema<?> schema) {
         Map<String, Object> extensions = schema.getExtensions();
-        if (extensions == null || !extensions.containsKey(X_CATS_CONST)) {
+        if (extensions == null) {
             return;
         }
-        Object raw = extensions.remove(X_CATS_CONST);
+        if (extensions.containsKey(X_CATS_CONST)) {
+            Object raw = extensions.remove(X_CATS_CONST);
+            if (schema.getConst() == null) {
+                schema.setConst(NULL_CONST_SENTINEL.equals(raw) ? NullNode.getInstance() : raw);
+            }
+        }
+        if (extensions.containsKey(X_CATS_TYPES)) {
+            Object rawTypes = extensions.remove(X_CATS_TYPES);
+            if (rawTypes instanceof List<?> list) {
+                Set<String> restored = new LinkedHashSet<>();
+                list.stream().filter(String.class::isInstance).map(String.class::cast).forEach(restored::add);
+                if (!restored.isEmpty()) {
+                    schema.setTypes(restored);
+                }
+            }
+        }
         if (extensions.isEmpty()) {
             schema.setExtensions(null);
-        }
-        if (schema.getConst() == null) {
-            schema.setConst(NULL_CONST_SENTINEL.equals(raw) ? NullNode.getInstance() : raw);
         }
     }
 }

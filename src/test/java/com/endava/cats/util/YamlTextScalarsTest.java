@@ -243,6 +243,65 @@ class YamlTextScalarsTest {
         }
     }
 
+    @Test
+    void shouldNormalizeJsonSchemaArrayTypesInOpenApi30WithoutMutatingExamples() throws IOException {
+        String spec = """
+                openapi: 3.0.3
+                info: {title: array-types, version: 1.0.0}
+                paths:
+                  /views:
+                    post:
+                      requestBody:
+                        required: true
+                        content:
+                          application/json:
+                            schema:
+                              $ref: '#/components/schemas/Divide'
+                      responses: {'200': {description: ok}}
+                components:
+                  schemas:
+                    Divide:
+                      type: object
+                      required: [collapsed]
+                      example:
+                        type: [string, boolean]
+                        collapsed: []
+                      x-examples:
+                        - type: [boolean]
+                      properties:
+                        collapsed:
+                          type:
+                            - boolean
+                        weight:
+                          type: [number, null]
+                        dir:
+                          type: ['null']
+                        flexible:
+                          type: [string, integer, 'null']
+                """;
+        Path contract = Files.writeString(directory.resolve("array-type-30.yaml"), spec);
+
+        for (OpenAPI openAPI : List.of(OpenApiUtils.readOpenApi(contract.toString()), OpenApiUtils.readOpenApiFromContents(spec))) {
+            Schema<?> divide = openAPI.getComponents().getSchemas().get("Divide");
+            Schema<?> collapsed = (Schema<?>) divide.getProperties().get("collapsed");
+            Schema<?> weight = (Schema<?>) divide.getProperties().get("weight");
+            Schema<?> dir = (Schema<?>) divide.getProperties().get("dir");
+            Schema<?> flexible = (Schema<?>) divide.getProperties().get("flexible");
+
+            Assertions.assertThat(collapsed.getType()).isEqualTo("boolean");
+            Assertions.assertThat(collapsed.getNullable()).isNull();
+            Assertions.assertThat(weight.getType()).isEqualTo("number");
+            Assertions.assertThat(weight.getNullable()).isTrue();
+            Assertions.assertThat(dir.getNullable()).isTrue();
+            Assertions.assertThat(dir.getConst()).isNotNull();
+            Assertions.assertThat(flexible.getType()).isEqualTo("string");
+            Assertions.assertThat(flexible.getNullable()).isTrue();
+            Assertions.assertThat(flexible.getTypes()).containsExactlyInAnyOrder("string", "integer", "null");
+            Assertions.assertThat(flexible.getExtensions()).isNull();
+            Assertions.assertThat(String.valueOf(divide.getExample())).contains("string");
+        }
+    }
+
     private static void assertReadAsDeclared(OpenAPI openAPI, String... starts) {
         Operation post = openAPI.getPaths().get("/items").getPost();
         Assertions.assertThat(post.getParameters().getFirst().getRequired()).isTrue();

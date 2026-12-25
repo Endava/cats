@@ -40,6 +40,7 @@ import java.nio.file.Paths;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.util.Arrays;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -3182,6 +3183,46 @@ class OpenAPIModelGeneratorV2Test {
 
         Assertions.assertThat(json.get("name").getAsString()).isIn("Free Tier", "Premium");
         Assertions.assertThat(json.get("periodicity").getAsString()).isIn("month", "year");
+    }
+
+    @Test
+    void shouldUnwrapScalarAnyOfArrayItemsEvenWhenSiblingBranchDeclaresSamePropertyName() {
+        Schema<?> queryField = new ObjectSchema()
+                .addProperty("key", new StringSchema())
+                .addProperty("queries", new ArraySchema().items(new StringSchema()))
+                .required(List.of("key", "queries"));
+        Schema<?> itemChoice = new Schema<>().anyOf(List.of(
+                new StringSchema(),
+                new Schema<>().$ref("#/components/schemas/QueryFieldRef")));
+        Schema<?> searchQuery = new ObjectSchema()
+                .addProperty("queries", new ArraySchema().items(itemChoice));
+        globalContext.putSchemaReference("QueryFieldRef", queryField);
+        globalContext.putSchemaReference("SearchQueryRef", searchQuery);
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                globalContext, validDataFormat, new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+        List<String> payloads = generator.generate("SearchQueryRef");
+
+        Assertions.assertThat(payloads).isNotEmpty();
+        JsonObject first = JsonParser.parseString(payloads.getFirst()).getAsJsonObject();
+        Assertions.assertThat(first.getAsJsonArray("queries"))
+                .isNotEmpty()
+                .allSatisfy(elem -> Assertions.assertThat(elem.isJsonPrimitive() && elem.getAsJsonPrimitive().isString()).isTrue());
+    }
+
+    @Test
+    void shouldNotEmitNullForNonNullableStringWithAllNullEnumFallback() {
+        Schema<?> brokenUuidEnum = new StringSchema().format("uuid");
+        brokenUuidEnum.setEnum(Arrays.asList(null, null));
+        Schema<?> payout = new ObjectSchema().addProperty("payout_fee_party", brokenUuidEnum);
+        globalContext.putSchemaReference("PayoutReqRef", payout);
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                globalContext, validDataFormat, new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+        JsonObject json = JsonParser.parseString(generator.generate("PayoutReqRef").getFirst()).getAsJsonObject();
+
+        Assertions.assertThat(json.get("payout_fee_party").isJsonPrimitive()).isTrue();
+        Assertions.assertThat(json.get("payout_fee_party").getAsJsonPrimitive().isString()).isTrue();
     }
 
     private void registerWideNestedSchemas(int rootProperties, int midProperties) {
