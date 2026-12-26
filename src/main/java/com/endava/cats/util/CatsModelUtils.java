@@ -358,16 +358,16 @@ public abstract class CatsModelUtils {
      * @return true if ObjectSchema, false otherwise
      */
     public static boolean isObjectSchema(Schema<?> schema) {
-        if (schema == null) {
-            return false;
-        }
-        boolean hasExplicitNonObjectType = (schema.getType() != null && !SchemaTypeUtil.OBJECT_TYPE.equalsIgnoreCase(schema.getType()))
-                || (schema.getTypes() != null && !schema.getTypes().isEmpty() && ! isType(schema, SchemaTypeUtil.OBJECT_TYPE));
-        if (hasExplicitNonObjectType) {
+        if (schema == null || hasExplicitNonObjectType(schema)) {
             return false;
         }
         return schema instanceof ObjectSchema ||
                 (isType(schema, SchemaTypeUtil.OBJECT_TYPE) && !(schema instanceof MapSchema) && !isComposedSchema(schema));
+    }
+
+    private static boolean hasExplicitNonObjectType(Schema<?> schema) {
+        return (schema.getType() != null && !SchemaTypeUtil.OBJECT_TYPE.equalsIgnoreCase(schema.getType()))
+                || (schema.getTypes() != null && !schema.getTypes().isEmpty() && !isType(schema, SchemaTypeUtil.OBJECT_TYPE));
     }
 
     /**
@@ -412,7 +412,7 @@ public abstract class CatsModelUtils {
     }
 
     public static boolean isObjectSchemaUsingOAT(Schema<?> schema) {
-        return ModelUtils.isObjectSchema(schema);
+        return schema != null && !hasExplicitNonObjectType(schema) && ModelUtils.isObjectSchema(schema);
     }
 
     /**

@@ -1,5 +1,7 @@
 package com.endava.cats.model;
 
+import com.endava.cats.util.JsonUtils;
+import com.google.gson.JsonObject;
 import io.quarkus.test.junit.QuarkusTest;
 import io.swagger.v3.oas.models.media.IntegerSchema;
 import io.swagger.v3.oas.models.media.NumberSchema;
@@ -247,5 +249,42 @@ class CatsHeaderTest {
         Assertions.assertThat(CatsHeader.fromHeaderParameter(ipv4Header).getValue()).isEqualTo("192.0.2.1");
         Parameter ipv6Header = new Parameter().name("PSU-IP-V6").schema(new Schema<>().type("string").format("ipv6"));
         Assertions.assertThat(CatsHeader.fromHeaderParameter(ipv6Header).getValue()).isEqualTo("2001:db8::1");
+    }
+
+    @Test
+    void shouldSerializeObjectHeaderWithPropertiesAsJsonAndRejectInvalidHeaderExamples() {
+        Schema<?> requesterSchema = new Schema<>().type("object")
+                .addProperty("email", new Schema<>().type("string").format("email"))
+                .addProperty("retries", new Schema<>().type("integer").minimum(BigDecimal.ONE).maximum(BigDecimal.TEN))
+                .addProperty("active", new Schema<>().type("boolean"))
+                .addProperty("roles", new Schema<>().type("array").items(new Schema<>().type("string")));
+        requesterSchema.setRequired(List.of("email"));
+        CatsHeader objectHeader = CatsHeader.fromHeaderParameter(new Parameter().name("requester").schema(requesterSchema));
+        Assertions.assertThat(objectHeader.getValue()).doesNotContain("\n").doesNotContain("\r");
+        JsonObject parsed = JsonUtils.parseAsJsonElement(objectHeader.getValue()).getAsJsonObject();
+        Assertions.assertThat(parsed.get("email").getAsString()).isEqualTo("cats@endava.com");
+        Assertions.assertThat(parsed.get("retries").getAsInt()).isBetween(1, 10);
+        Assertions.assertThat(parsed.get("active").getAsJsonPrimitive().isBoolean()).isTrue();
+        Assertions.assertThat(parsed.get("roles").isJsonArray()).isTrue();
+
+        CatsHeader multilineJsonHeader = CatsHeader.fromHeaderParameter(new Parameter().name("X-Meta")
+                .schema(new Schema<>().type("object").example("{\n  \"k\": \"v\"\n}")));
+        Assertions.assertThat(multilineJsonHeader.getValue()).isEqualTo("{\"k\":\"v\"}").doesNotContain("\n");
+
+        CatsHeader badIntExample = CatsHeader.fromHeaderParameter(new Parameter().name("X-Count")
+                .schema(new Schema<>().type("integer").minimum(BigDecimal.valueOf(5)).maximum(BigDecimal.valueOf(9)).example("not-a-number")));
+        Assertions.assertThat(Long.parseLong(badIntExample.getValue())).isBetween(5L, 9L);
+
+        CatsHeader outOfRangeDefault = CatsHeader.fromHeaderParameter(new Parameter().name("X-Page")
+                .schema(new Schema<>().type("integer").minimum(BigDecimal.valueOf(10)).maximum(BigDecimal.valueOf(20))._default(2)));
+        Assertions.assertThat(Long.parseLong(outOfRangeDefault.getValue())).isBetween(10L, 20L);
+
+        CatsHeader badUuidExample = CatsHeader.fromHeaderParameter(new Parameter().name("X-Correlation-Id")
+                .schema(new Schema<>().type("string").format("uuid").example("not-a-uuid")));
+        Assertions.assertThatCode(() -> UUID.fromString(badUuidExample.getValue())).doesNotThrowAnyException();
+
+        CatsHeader badPatternExample = CatsHeader.fromHeaderParameter(new Parameter().name("X-Code")
+                .schema(new Schema<>().type("string").pattern("^[A-Z]{4}$").example("12345")));
+        Assertions.assertThat(badPatternExample.getValue()).matches("^[A-Z]{4}$");
     }
 }

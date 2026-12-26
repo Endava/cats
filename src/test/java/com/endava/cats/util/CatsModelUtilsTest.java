@@ -398,4 +398,14 @@ class CatsModelUtilsTest {
         Assertions.assertThat(CatsModelUtils.isSchemaFormatValidated(new Schema<>().format("duration"))).isTrue();
         Assertions.assertThat(CatsModelUtils.isSchemaFormatValidated(new Schema<>().format("hostname"))).isFalse();
     }
+
+    @Test
+    void shouldNotTreatExplicitNonObjectSchemaWithPropertiesAsObjectUsingOAT() {
+        Schema<?> stringWithEmptyProps = new Schema<>().type("string");
+        stringWithEmptyProps.setProperties(new LinkedHashMap<>());
+
+        Assertions.assertThat(CatsModelUtils.isObjectSchema(stringWithEmptyProps)).isFalse();
+        Assertions.assertThat(CatsModelUtils.isObjectSchemaUsingOAT(stringWithEmptyProps)).isFalse();
+        Assertions.assertThat(CatsModelUtils.isStringSchema(stringWithEmptyProps)).isTrue();
+    }
 }

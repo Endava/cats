@@ -1519,7 +1519,7 @@ public class FuzzingDataFactory {
         for (Parameter param : mergedParameters) {
             if ("header".equalsIgnoreCase(param.getIn())) {
                 this.inlineSchemaIfNeeded(param);
-                Schema<?> resolvedHeaderSchema = resolveHeaderSchema(param.getSchema());
+                Schema<?> resolvedHeaderSchema = resolveHeaderSchema(param.getSchema(), param.getExample(), 0);
                 try {
                     headers.add(CatsHeader.fromHeaderParameter(param, resolvedHeaderSchema));
                 } catch (IllegalArgumentException _) {
@@ -1533,24 +1533,49 @@ public class FuzzingDataFactory {
         return headers;
     }
 
-    private Schema<?> resolveHeaderSchema(Schema<?> schema) {
+    private Schema<?> resolveHeaderSchema(Schema<?> schema, Object parameterExample, int depth) {
         if (schema == null) {
             return null;
         }
+        Schema<?> resolved = resolveHeaderRef(schema, parameterExample);
+        if (depth >= 3) {
+            return resolved;
+        }
+        if (CatsModelUtils.isArraySchema(resolved) && resolved.getItems() != null && resolved.getItems().get$ref() != null) {
+            Schema<?> copy = CatsModelUtils.copySchema(resolved);
+            copy.setItems(resolveHeaderSchema(resolved.getItems(), null, depth + 1));
+            return copy;
+        }
+        if (CatsModelUtils.isObjectSchema(resolved) && !CatsUtil.isEmpty(resolved.getProperties())) {
+            Map<String, Schema> resolvedProps = new LinkedHashMap<>();
+            boolean changed = false;
+            for (Map.Entry<String, Schema> entry : resolved.getProperties().entrySet()) {
+                Schema<?> resolvedProp = resolveHeaderSchema(entry.getValue(), null, depth + 1);
+                changed |= resolvedProp != entry.getValue();
+                resolvedProps.put(entry.getKey(), resolvedProp);
+            }
+            if (changed) {
+                Schema<?> copy = CatsModelUtils.copySchema(resolved);
+                copy.setProperties(resolvedProps);
+                return copy;
+            }
+        }
+        return resolved;
+    }
+
+    private Schema<?> resolveHeaderRef(Schema<?> schema, Object parameterExample) {
         Schema<?> resolved = schema;
-        if (schema.get$ref() != null && schema.getExample() == null) {
+        Object siblingExample = schema.getExample() != null ? schema.getExample() : parameterExample;
+        if (schema.get$ref() != null) {
             Schema<?> referenced = globalContext.getSchemaFromReference(schema.get$ref());
             if (referenced != null) {
                 resolved = referenced;
             }
         }
-        if (CatsModelUtils.isArraySchema(resolved) && resolved.getItems() != null && resolved.getItems().get$ref() != null) {
-            Schema<?> resolvedItems = globalContext.getSchemaFromReference(resolved.getItems().get$ref());
-            if (resolvedItems != null) {
-                Schema<?> copy = CatsModelUtils.copySchema(resolved);
-                copy.setItems(resolvedItems);
-                return copy;
-            }
+        if (siblingExample != null && resolved.getExample() == null) {
+            Schema<?> copy = CatsModelUtils.copySchema(resolved);
+            copy.setExample(siblingExample);
+            return copy;
         }
         return resolved;
     }

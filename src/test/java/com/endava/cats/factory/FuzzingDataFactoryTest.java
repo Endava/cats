@@ -250,7 +250,7 @@ class FuzzingDataFactoryTest {
         Assertions.assertThat(data).hasSize(2);
 
         FuzzingData firstData = data.getFirst();
-        Assertions.assertThat(firstData.getPayload()).contains("9999CATS", "prev owner");
+        Assertions.assertThat(firstData.getPayload()).contains("9999CATS", "\"previousOwner\":{}").doesNotContain("prev owner");
         assertPropertiesExistInRequestPropertyTypes(firstData);
     }
 
@@ -3159,6 +3159,68 @@ class FuzzingDataFactoryTest {
             Assertions.assertThat(requiredJson.get("token").getAsJsonPrimitive().isString()).isTrue();
             Assertions.assertThat(requiredJson.get(requiredQueryData.queryParamPayloadKey("token"))
                     .getAsJsonPrimitive().isNumber()).isTrue();
+        } finally {
+            Files.deleteIfExists(spec);
+        }
+    }
+
+    @Test
+    void shouldRejectStringExampleOnDeepObjectQueryParamAndSerializeRefObjectHeader() throws Exception {
+        Mockito.when(filesArguments.isNotUrlParam(Mockito.anyString())).thenReturn(true);
+        String yaml = """
+                openapi: 3.0.3
+                info:
+                  title: Defensive Examples And Object Header
+                  version: 1.0.0
+                paths:
+                  /packages:
+                    get:
+                      parameters:
+                        - name: filter
+                          in: query
+                          required: false
+                          example: filter[name]=Example
+                          style: deepObject
+                          schema:
+                            type: object
+                        - name: requester
+                          in: header
+                          required: false
+                          schema:
+                            $ref: '#/components/schemas/Requester'
+                      responses:
+                        '200':
+                          description: ok
+                components:
+                  schemas:
+                    EmailAddr:
+                      type: string
+                      format: email
+                    Requester:
+                      type: object
+                      required:
+                        - email
+                      properties:
+                        email:
+                          $ref: '#/components/schemas/EmailAddr'
+                """;
+        Path spec = Files.createTempFile("cats-defensive-examples-", ".yaml");
+        try {
+            Files.writeString(spec, yaml);
+            OpenAPI openAPI = OpenApiUtils.readOpenApi(spec.toString());
+            catsGlobalContext.init(openAPI, List.of("application/json"), new Properties(),
+                    new CatsConfiguration("1", "2", "3", List.of(), 4, 4, 5, 6), Set.of(), Set.of());
+
+            FuzzingData data = fuzzingDataFactory.fromPathItem("/packages", openAPI.getPaths().get("/packages"), openAPI).getFirst();
+            JsonObject payload = JsonUtils.parseAsJsonElement(data.getPayload()).getAsJsonObject();
+            Assertions.assertThat(payload.get("filter").isJsonObject()).isTrue();
+
+            CatsHeader requesterHeader = data.getHeaders().stream()
+                    .filter(h -> "requester".equals(h.getName()))
+                    .findFirst()
+                    .orElseThrow();
+            JsonObject requesterJson = JsonUtils.parseAsJsonElement(requesterHeader.getValue()).getAsJsonObject();
+            Assertions.assertThat(requesterJson.get("email").getAsString()).isEqualTo("cats@endava.com");
         } finally {
             Files.deleteIfExists(spec);
         }

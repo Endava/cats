@@ -4,6 +4,7 @@ import com.endava.cats.generator.simple.StringGenerator;
 import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.CatsRandom;
 import com.endava.cats.util.CatsUtil;
+import com.endava.cats.util.JsonUtils;
 import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.parameters.Parameter;
 import lombok.AllArgsConstructor;
@@ -18,9 +19,13 @@ import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
+import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
 
 /**
  * This class represents the HTTP headers from the OpenAPI contract and use them as the data model across all layers.
@@ -124,6 +129,9 @@ public class CatsHeader {
         if (CatsModelUtils.isArraySchema(schema) && depth < 3) {
             return generateArrayHeaderValue(schema, depth);
         }
+        if (CatsModelUtils.isObjectSchema(schema) && !CatsUtil.isEmpty(schema.getProperties()) && depth < 3) {
+            return JsonUtils.GSON_NO_PRETTY_PRINTING.toJson(generateObjectHeaderMap(schema, depth));
+        }
         if (CatsModelUtils.isBooleanSchema(schema)) {
             return String.valueOf(CatsRandom.instance().nextBoolean());
         }
@@ -186,12 +194,132 @@ public class CatsHeader {
             }
         }
         if (schema.getExample() != null) {
-            return schema.getExample().toString();
+            String valid = formatValidHeaderCandidate(schema, schema.getExample());
+            if (valid != null) {
+                return valid;
+            }
         }
         if (schema.getDefault() != null) {
-            return schema.getDefault().toString();
+            String valid = formatValidHeaderCandidate(schema, schema.getDefault());
+            if (valid != null) {
+                return valid;
+            }
         }
         return null;
+    }
+
+    private Map<String, Object> generateObjectHeaderMap(Schema<?> schema, int depth) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        schema.getProperties().forEach((propName, propSchema) -> {
+            if (propSchema == null || !Boolean.TRUE.equals(propSchema.getReadOnly())) {
+                result.put(propName, generateTypedHeaderValue(propSchema, depth + 1));
+            }
+        });
+        return result;
+    }
+
+    private Object generateTypedHeaderValue(Schema<?> schema, int depth) {
+        if (schema == null) {
+            return this.name;
+        }
+        if (CatsModelUtils.isObjectSchema(schema) && !CatsUtil.isEmpty(schema.getProperties()) && depth < 3) {
+            return generateObjectHeaderMap(schema, depth);
+        }
+        if (CatsModelUtils.isArraySchema(schema) && schema.getItems() != null && depth < 3) {
+            int minItems = schema.getMinItems() != null ? schema.getMinItems() : 1;
+            int count = Math.clamp(minItems, 1, 2);
+            List<Object> items = new ArrayList<>(count);
+            for (int i = 0; i < count; i++) {
+                items.add(generateTypedHeaderValue(schema.getItems(), depth + 1));
+            }
+            return items;
+        }
+        String raw = generateValue(schema, depth);
+        if (CatsModelUtils.isBooleanSchema(schema)) {
+            return Boolean.parseBoolean(raw);
+        }
+        if (CatsModelUtils.isIntegerSchema(schema)) {
+            return parseDecimalOrNull(raw) instanceof BigDecimal d ? d.longValue() : raw;
+        }
+        if (CatsModelUtils.isNumberSchema(schema)) {
+            return parseDecimalOrNull(raw) instanceof BigDecimal d ? d : raw;
+        }
+        return raw;
+    }
+
+    private static String formatValidHeaderCandidate(Schema<?> schema, Object candidate) {
+        if (CatsModelUtils.isObjectSchema(schema)) {
+            if (candidate instanceof Map<?, ?> map) {
+                return JsonUtils.GSON_NO_PRETTY_PRINTING.toJson(map);
+            }
+            String text = candidate.toString().trim();
+            if (text.startsWith("{") && JsonUtils.isValidJson(text)) {
+                return JsonUtils.GSON_NO_PRETTY_PRINTING.toJson(JsonUtils.parseAsJsonElement(text));
+            }
+            return null;
+        }
+        String text = candidate.toString();
+        return !text.contains("\r") && !text.contains("\n") && isValidHeaderScalar(schema, text) ? text : null;
+    }
+
+    private static boolean isValidHeaderScalar(Schema<?> schema, String text) {
+        if (CatsModelUtils.isBooleanSchema(schema)) {
+            return "true".equalsIgnoreCase(text) || "false".equalsIgnoreCase(text);
+        }
+        if (CatsModelUtils.isIntegerSchema(schema) || CatsModelUtils.isNumberSchema(schema)) {
+            return isValidNumericHeader(schema, text);
+        }
+        if (CatsModelUtils.isArraySchema(schema)) {
+            return !text.isEmpty();
+        }
+        return isValidStringHeader(schema, text);
+    }
+
+    private static boolean isValidNumericHeader(Schema<?> schema, String text) {
+        BigDecimal number = parseDecimalOrNull(text.trim());
+        if (number == null || (CatsModelUtils.isIntegerSchema(schema) && number.stripTrailingZeros().scale() > 0)) {
+            return false;
+        }
+        BigDecimal min = schema.getMinimum();
+        if (min != null && (number.compareTo(min) < 0 || (Boolean.TRUE.equals(schema.getExclusiveMinimum()) && number.compareTo(min) == 0))) {
+            return false;
+        }
+        if (schema.getExclusiveMinimumValue() != null && number.compareTo(schema.getExclusiveMinimumValue()) <= 0) {
+            return false;
+        }
+        BigDecimal max = schema.getMaximum();
+        if (max != null && (number.compareTo(max) > 0 || (Boolean.TRUE.equals(schema.getExclusiveMaximum()) && number.compareTo(max) == 0))) {
+            return false;
+        }
+        return schema.getExclusiveMaximumValue() == null || number.compareTo(schema.getExclusiveMaximumValue()) < 0;
+    }
+
+    private static boolean isValidStringHeader(Schema<?> schema, String text) {
+        int length = text.codePointCount(0, text.length());
+        if ((schema.getMinLength() != null && length < schema.getMinLength())
+                || (schema.getMaxLength() != null && length > schema.getMaxLength())) {
+            return false;
+        }
+        if (schema.getPattern() != null && !matchesHeaderPattern(schema.getPattern(), text)) {
+            return false;
+        }
+        return CatsModelUtils.isValueMatchingSchemaFormat(schema, text);
+    }
+
+    private static boolean matchesHeaderPattern(String pattern, String text) {
+        try {
+            return Pattern.compile(pattern).matcher(text).find();
+        } catch (PatternSyntaxException _) {
+            return true;
+        }
+    }
+
+    private static BigDecimal parseDecimalOrNull(String text) {
+        try {
+            return new BigDecimal(text);
+        } catch (NumberFormatException _) {
+            return null;
+        }
     }
 
     private static boolean isPrintableAscii(String value) {

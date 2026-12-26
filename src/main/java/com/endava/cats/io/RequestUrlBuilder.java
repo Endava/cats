@@ -34,6 +34,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.UnaryOperator;
@@ -121,8 +122,14 @@ final class RequestUrlBuilder {
 
     String addQueryParamsFromPathParamsPayload(String url, ServiceData data, String pathParamsPayload) {
         Set<String> queryParams = data.getQueryParams();
-        if (StringUtils.isEmpty(pathParamsPayload) || queryParams == null || queryParams.isEmpty()) {
+        if (queryParams == null || queryParams.isEmpty()) {
             return url;
+        }
+        HttpUrl existingUrl = HttpUrl.get(url);
+        HttpUrl.Builder httpUrl = existingUrl.newBuilder();
+        stripBareDeclaredQueryPlaceholders(httpUrl, existingUrl, queryParams);
+        if (StringUtils.isEmpty(pathParamsPayload)) {
+            return httpUrl.build().toString();
         }
         logger.debug("Adding query params {} from pathParamsPayload {} for body method", queryParams,
                 SensitiveDataPolicy.maskPayloadForDisplay(pathParamsPayload, reportingArguments));
@@ -130,7 +137,6 @@ final class RequestUrlBuilder {
         Map<String, Object> refData = data.isReplaceRefData()
                 ? FilesArguments.resolveRefData(filesArguments, data.getRelativePath(), data.getHttpMethod())
                 : Map.of();
-        HttpUrl.Builder httpUrl = HttpUrl.get(url).newBuilder();
         for (String queryParam : queryParams) {
             if (appendExplicitQueryRefData(httpUrl, queryParam, refData, data)) {
                 continue;
@@ -242,13 +248,29 @@ final class RequestUrlBuilder {
     }
 
     private String addUriParams(JsonObject parameters, ServiceData data, String currentUrl) {
+        HttpUrl existingUrl = HttpUrl.get(currentUrl);
+        HttpUrl.Builder httpUrl = existingUrl.newBuilder();
+        stripBareDeclaredQueryPlaceholders(httpUrl, existingUrl, data.getQueryParams());
         if (parameters == null) {
-            return currentUrl;
+            return httpUrl.build().toString();
         }
-        HttpUrl.Builder httpUrl = HttpUrl.get(currentUrl).newBuilder();
         buildQueryParameters(parameters, data)
                 .forEach(param -> httpUrl.addQueryParameter(param.getKey(), param.getValue()));
         return httpUrl.build().toString();
+    }
+
+    private static void stripBareDeclaredQueryPlaceholders(HttpUrl.Builder builder, HttpUrl existing, Set<String> declaredQueryParams) {
+        if (existing.querySize() == 0 || declaredQueryParams == null || declaredQueryParams.isEmpty()) {
+            return;
+        }
+        for (String name : existing.queryParameterNames()) {
+            if (declaredQueryParams.contains(name)) {
+                List<String> values = existing.queryParameterValues(name);
+                if (!values.isEmpty() && values.stream().allMatch(Objects::isNull)) {
+                    builder.removeAllQueryParameters(name);
+                }
+            }
+        }
     }
 
     private String getPathWithRefDataReplacedForHttpEntityRequests(ServiceData data, String startingUrl) {

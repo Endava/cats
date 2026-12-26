@@ -44,6 +44,7 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -3715,6 +3716,45 @@ class OpenAPIModelGeneratorV2Test {
         Assertions.assertThat(leaf.has("id")).isTrue();
         Assertions.assertThat(leaf.has("children")).isTrue();
         Assertions.assertThat(leaf.getAsJsonArray("children")).isEmpty();
+    }
+
+    @Test
+    void shouldRejectStringExampleOnEmptyObjectSchemaInvalidDefaultsAndNonBase64ByteExamples() {
+        Schema<?> emptyObjWithProseExample = new Schema<>().type("object").example("filter[name]=Example");
+        Schema<?> emptyObjWithJsonExample = new Schema<>().type("object").example("{\"field\":\"ok\"}");
+        Schema<?> untypedWithStringExample = new Schema<>().example("freeform-text");
+        Schema<?> intWithOutOfRangeDefault = new Schema<>().type("integer").minimum(BigDecimal.TEN)._default(2);
+        Schema<?> objWithStringDefault = new Schema<>().type("object")._default("not-an-object");
+        Schema<?> byteWithInvalidExample = new Schema<>().type("string").format("byte").example("not valid base64!@#");
+        Schema<?> stringWithEmptyProps = new Schema<>().type("string");
+        stringWithEmptyProps.setProperties(new LinkedHashMap<>());
+
+        Schema<?> root = new Schema<>().type("object")
+                .addProperty("filter", emptyObjWithProseExample)
+                .addProperty("jsonFilter", emptyObjWithJsonExample)
+                .addProperty("anyVal", untypedWithStringExample)
+                .addProperty("limit", intWithOutOfRangeDefault)
+                .addProperty("meta", objWithStringDefault)
+                .addProperty("payload", byteWithInvalidExample)
+                .addProperty("content", stringWithEmptyProps);
+        globalContext.putSchemaReference("DefensiveExampleRoot", root);
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                globalContext, validDataFormat, new ProcessingArguments.ExamplesFlags(true, true, true, true), 2, true, 2);
+        List<String> generated = generator.generate("DefensiveExampleRoot");
+        Assertions.assertThat(generated).isNotEmpty();
+
+        JsonObject obj = JsonParser.parseString(generated.getFirst()).getAsJsonObject();
+        Assertions.assertThat(obj.get("filter").isJsonObject()).isTrue();
+        Assertions.assertThat(obj.getAsJsonObject("jsonFilter").get("field").getAsString()).isEqualTo("ok");
+        Assertions.assertThat(obj.get("anyVal").getAsString()).isEqualTo("freeform-text");
+        Assertions.assertThat(obj.get("limit").getAsInt()).isGreaterThanOrEqualTo(10);
+        Assertions.assertThat(obj.get("meta").isJsonObject()).isTrue();
+        Assertions.assertThat(obj.get("content").isJsonPrimitive() && obj.get("content").getAsJsonPrimitive().isString()).isTrue();
+        String byteVal = obj.get("payload").getAsString();
+        Assertions.assertThat(byteVal).isNotEqualTo("not valid base64!@#");
+        Assertions.assertThat(byteVal.length() % 4).isZero();
+        Assertions.assertThatNoException().isThrownBy(() -> Base64.getDecoder().decode(byteVal));
     }
 
     private static OpenAPI parseOpenApi(String openApiJson) {

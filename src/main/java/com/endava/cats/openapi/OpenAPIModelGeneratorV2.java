@@ -2461,9 +2461,6 @@ public class OpenAPIModelGeneratorV2 {
         if (example instanceof byte[]) {
             return true;
         }
-        if (example instanceof String && CatsModelUtils.isEmptyObjectSchema(schema) && !CatsModelUtils.isMapSchema(schema)) {
-            return true;
-        }
         try {
             return exampleValidator.acceptsExample(Json.mapper().valueToTree(example), schema, ExampleValueValidator.Direction.REQUEST);
         } catch (IllegalArgumentException _) {
@@ -2559,7 +2556,10 @@ public class OpenAPIModelGeneratorV2 {
         if (propertySchema.getDefault() != null && useDefaults) {
             Object formattedDefault = formatExampleIfNeeded(propertySchema, propertySchema.getDefault());
             if (formattedDefault != null && isValidDefaultValue(propertySchema, formattedDefault)) {
-                return formattedDefault;
+                Object preserved = preserveExplicitNulls(formattedDefault);
+                if (isExampleConformingToSchema(propertySchema, preserved)) {
+                    return preserved;
+                }
             }
         }
 
@@ -2617,7 +2617,7 @@ public class OpenAPIModelGeneratorV2 {
                 byte[] bytes = example instanceof byte[] b ? b : String.valueOf(example).getBytes(StandardCharsets.UTF_8);
                 return Base64.getDecoder().decode(bytes);
             } catch (IllegalArgumentException _) {
-                return example;
+                return CatsModelUtils.isByteArraySchema(property) ? null : example;
             }
         }
         if (example instanceof String s && s.contains("\n")) {
@@ -2662,11 +2662,7 @@ public class OpenAPIModelGeneratorV2 {
     }
 
     private static Object coerceObjectExample(Schema<?> property, Object example) {
-        Object parsed = parseJsonExample(example, Map.class);
-        if (parsed != null) {
-            return parsed;
-        }
-        return hasNonEmptyProperties(property) || CatsModelUtils.isMapSchema(property) ? null : example;
+        return parseJsonExample(example, Map.class);
     }
 
     private static Object parseJsonExample(Object example, Class<?> expectedType) {

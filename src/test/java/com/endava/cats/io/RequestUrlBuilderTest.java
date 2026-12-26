@@ -314,4 +314,21 @@ class RequestUrlBuilderTest {
         Assertions.assertThat(postWithRefData)
                 .isEqualTo("http://localhost:8080/api/items/PATH_REF?id=QUERY_REF");
     }
+
+    @Test
+    void shouldStripBareDeclaredQueryPlaceholdersEmbeddedInPathKeyWhileKeepingValuedOnes() {
+        ServiceData getData = ServiceData.builder()
+                .relativePath("/sellers?id&limit&fixed=yes")
+                .httpMethod(HttpMethod.GET)
+                .queryParams(Set.of("id", "limit", "fixed"))
+                .build();
+        String populated = urlBuilder.constructUrl(getData,
+                "{\"id\":\"00f692dc-b39e-4bef-abb7-581187da010c\",\"limit\":25}", null, UnaryOperator.identity());
+
+        Assertions.assertThat(populated)
+                .isEqualTo("http://localhost:8080/api/sellers?fixed=yes&id=00f692dc-b39e-4bef-abb7-581187da010c&limit=25");
+
+        String empty = urlBuilder.constructUrl(getData, "{}", null, UnaryOperator.identity());
+        Assertions.assertThat(empty).isEqualTo("http://localhost:8080/api/sellers?fixed=yes");
+    }
 }
