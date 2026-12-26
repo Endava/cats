@@ -998,18 +998,33 @@ public class OpenAPIModelGeneratorV2 {
 
     private List<GeneratedExample> mergeOneOfWithParentExamples(List<GeneratedExample> oneOfAnyOfExamples,
                                                                 List<GeneratedExample> parentPropertyExamples) {
+        if (oneOfAnyOfExamples.isEmpty()) {
+            return parentPropertyExamples;
+        }
         List<GeneratedExample> mergedExamples = new ArrayList<>();
         for (GeneratedExample oneOfExample : oneOfAnyOfExamples) {
             for (GeneratedExample parentExample : parentPropertyExamples) {
                 if (mergedExamples.size() >= maxExamples) {
                     return mergedExamples;
                 }
-                Map<String, Object> merged = new HashMap<>(asMap(oneOfExample));
-                asMap(parentExample).forEach(merged::putIfAbsent);
-                mergedExamples.add(new GeneratedExample(merged, unionRequiredFields(oneOfExample, parentExample)));
+                mergedExamples.add(mergeParentIntoUnionVariant(oneOfExample, parentExample));
             }
         }
         return mergedExamples;
+    }
+
+    private GeneratedExample mergeParentIntoUnionVariant(GeneratedExample variantExample, GeneratedExample parentExample) {
+        Set<String> mergedRequired = unionRequiredFields(variantExample, parentExample);
+        Map<String, Object> parentProps = CarriedObject.from(parentExample)
+                .map(CarriedObject::target)
+                .orElseGet(Map::of);
+        return CarriedObject.from(variantExample)
+                .map(obj -> {
+                    Map<String, Object> merged = new LinkedHashMap<>(obj.target());
+                    parentProps.forEach(merged::putIfAbsent);
+                    return obj.rewrap(merged, mergedRequired);
+                })
+                .orElse(variantExample);
     }
 
     private Map formatExampleAsMap(Object fromExample) {
@@ -1077,6 +1092,10 @@ public class OpenAPIModelGeneratorV2 {
                 continue;
             }
 
+            if (isUnionParentDiscriminatorProperty(schema, propertyName)) {
+                continue;
+            }
+
             List<GeneratedExample> propertyExamples;
             if (schema.getDiscriminator() != null && schema.getDiscriminator().getPropertyName().equalsIgnoreCase(propertyName)) {
                 Object discriminatorExample = matchToEnumOrEmpty(currentSchemaNameOr(name), property, propertyName, schema);
@@ -1117,6 +1136,12 @@ public class OpenAPIModelGeneratorV2 {
 
     private static boolean isDiscriminatorProperty(Schema<?> schema, String propertyName) {
         return schema.getDiscriminator() != null && propertyName.equalsIgnoreCase(schema.getDiscriminator().getPropertyName());
+    }
+
+    private static boolean isUnionParentDiscriminatorProperty(Schema<?> schema, String propertyName) {
+        return isDiscriminatorProperty(schema, propertyName)
+                && (CatsModelUtils.hasOneOf(schema) || CatsModelUtils.hasAnyOf(schema))
+                && !CatsModelUtils.hasOnlyRequiredOptions(schema);
     }
 
     private void normalizeNumericPairRelationships(Map<String, Object> map, Map<String, Schema> properties) {
@@ -1365,7 +1390,7 @@ public class OpenAPIModelGeneratorV2 {
 
     private List<GeneratedExample> resolveUnionVariants(String propertyName, Schema<?> schema) {
         logger.trace("resolveAnyOfOneOfSchemaProperties for schema {}", propertyName);
-        IdentityHashMap<Schema<?>, Discriminator> previousDiscriminators = mapDiscriminator(schema, Optional.ofNullable(schema.getAnyOf()).orElse(schema.getOneOf()));
+        IdentityHashMap<Schema<?>, Discriminator> previousDiscriminators = mapDiscriminator(schema, CatsModelUtils.getInterfaces(schema));
         boolean pushedDiscriminator = schema.getDiscriminator() != null;
         if (pushedDiscriminator) {
             activeDiscriminators.push(schema.getDiscriminator());
@@ -1391,7 +1416,7 @@ public class OpenAPIModelGeneratorV2 {
                 if (examples.size() >= maxExamples) {
                     break;
                 }
-                appendVariantExamples(propertyName, subSchema, examples);
+                appendVariantExamples(propertyName, schema, subSchema, examples);
             }
         } finally {
             if (pushedUnionContext) {
@@ -1403,6 +1428,10 @@ public class OpenAPIModelGeneratorV2 {
             restoreDiscriminators(previousDiscriminators);
         }
 
+        return withComposedRequiredFields(schema, examples);
+    }
+
+    private List<GeneratedExample> withComposedRequiredFields(Schema<?> schema, List<GeneratedExample> examples) {
         Set<String> composedRequiredFields = Optional.ofNullable(schema.getRequired()).orElse(Collections.emptyList()).stream()
                 .map(required -> appendRequiredProperty(currentRequiredProperty, required))
                 .collect(Collectors.toCollection(LinkedHashSet::new));
@@ -1494,31 +1523,108 @@ public class OpenAPIModelGeneratorV2 {
                 && choiceBranches.stream().allMatch(branch -> requiresAtLeastOneProperty(branch, visited));
     }
 
-    private void appendVariantExamples(String propertyName, Schema subSchema, List<GeneratedExample> examples) {
+    private void appendVariantExamples(String propertyName, Schema<?> parentSchema, Schema subSchema,
+                                       List<GeneratedExample> examples) {
         if (hasValidRef(subSchema)) {
-            appendReferencedVariantExamples(propertyName, subSchema, examples);
+            appendReferencedVariantExamples(propertyName, parentSchema, subSchema, examples);
             return;
         }
         for (GeneratedExample generatedExample : generateExamplesForSchema(propertyName, subSchema)) {
             if (examples.size() >= maxExamples) {
                 return;
             }
-            examples.add(generatedExample);
+            examples.add(applyUnionDiscriminatorIfMissing(parentSchema, null, generatedExample));
         }
     }
 
-    private void appendReferencedVariantExamples(String propertyName, Schema<?> subSchema, List<GeneratedExample> examples) {
+    private void appendReferencedVariantExamples(String propertyName, Schema<?> parentSchema, Schema<?> subSchema,
+                                                 List<GeneratedExample> examples) {
         Schema<?> resolved = globalContext.getSchemaFromReference(subSchema.get$ref());
         if (resolved == null) {
             return;
         }
         String schemaName = CatsModelUtils.getSimpleRefUsingOAT(subSchema.get$ref());
-        for (GeneratedExample variantExample : generateExamplesForSchema(schemaName, resolved, SchemaUsage.VARIANT)) {
+        List<GeneratedExample> variantExamples = generateExamplesForSchema(schemaName, resolved, SchemaUsage.VARIANT);
+        if (variantExamples.isEmpty() && isMarkerVariantOf(resolved, parentSchema)) {
+            variantExamples = List.of(GeneratedExample.of(new LinkedHashMap<>()));
+        }
+        for (GeneratedExample variantExample : variantExamples) {
             if (examples.size() >= maxExamples) {
                 return;
             }
-            examples.add(wrapReferencedVariant(propertyName, schemaName, resolved, variantExample));
+            GeneratedExample wrapped = wrapReferencedVariant(propertyName, schemaName, resolved, variantExample);
+            examples.add(applyUnionDiscriminatorIfMissing(parentSchema, schemaName, wrapped));
         }
+    }
+
+    private boolean isMarkerVariantOf(Schema<?> variant, Schema<?> parentSchema) {
+        if (parentSchema.getDiscriminator() == null || hasNonEmptyProperties(variant)
+                || (variant.getRequired() != null && !variant.getRequired().isEmpty())) {
+            return false;
+        }
+        if (CatsModelUtils.isEmptyObjectSchema(variant)) {
+            return true;
+        }
+        return variant.getAllOf() != null && !variant.getAllOf().isEmpty()
+                && variant.getAllOf().stream().allMatch(part -> isEmptyOrActiveSchema(part, parentSchema));
+    }
+
+    private boolean isEmptyOrActiveSchema(Schema<?> part, Schema<?> parentSchema) {
+        Schema<?> resolved = resolveSchemaReference(part);
+        return resolved == parentSchema || activeComposedSchemas.contains(resolved)
+                || CatsModelUtils.isEmptyObjectSchema(resolved);
+    }
+
+    private GeneratedExample applyUnionDiscriminatorIfMissing(Schema<?> parentSchema, String branchSchemaName,
+                                                              GeneratedExample example) {
+        Discriminator discriminator = parentSchema.getDiscriminator();
+        if (discriminator == null || StringUtils.isBlank(discriminator.getPropertyName())) {
+            return example;
+        }
+        String discPropName = discriminator.getPropertyName();
+        return CarriedObject.from(example)
+                .filter(obj -> isMissingOrEmpty(obj.target().get(discPropName)))
+                .flatMap(obj -> resolveUnionDiscriminatorValue(parentSchema, branchSchemaName, discPropName)
+                        .map(discValue -> withUnionDiscriminator(parentSchema, obj, example.requiredFields(), discValue)))
+                .orElse(example);
+    }
+
+    private GeneratedExample withUnionDiscriminator(Schema<?> parentSchema, CarriedObject obj,
+                                                    Set<String> requiredFields, Object discValue) {
+        Discriminator discriminator = parentSchema.getDiscriminator();
+        String discPropName = discriminator.getPropertyName();
+        Map<String, Object> updated = new LinkedHashMap<>(obj.target());
+        updated.put(discPropName, discValue);
+        globalContext.recordDiscriminator(currentProperty, discriminator, List.of(discValue));
+        recordParentDiscriminatorSchema(parentSchema, discriminator);
+        return obj.rewrap(updated, requiredFields);
+    }
+
+    private void recordParentDiscriminatorSchema(Schema<?> parentSchema, Discriminator discriminator) {
+        String discPropName = discriminator.getPropertyName();
+        Schema<?> discPropSchema = parentSchema.getProperties() != null ? parentSchema.getProperties().get(discPropName) : null;
+        if (discPropSchema != null) {
+            String discPath = StringUtils.isBlank(currentProperty) ? discPropName : currentProperty + "#" + discPropName;
+            recordRequestSchema(discPath, withMappingValues(discPropSchema, discriminator));
+        }
+    }
+
+    private Optional<Object> resolveUnionDiscriminatorValue(Schema<?> parentSchema, String branchSchemaName,
+                                                            String discPropName) {
+        Object value;
+        if (branchSchemaName != null) {
+            Schema<?> discPropSchema = resolveDiscriminatorPropertySchema(parentSchema, discPropName);
+            value = matchToEnumOrEmpty(branchSchemaName, discPropSchema, discPropName, parentSchema);
+        } else if (parentSchema.getProperties() != null && parentSchema.getProperties().get(discPropName) != null) {
+            value = resolvePropertyToExample(discPropName, parentSchema.getProperties().get(discPropName));
+        } else {
+            return Optional.empty();
+        }
+        return isMissingOrEmpty(value) ? Optional.empty() : Optional.of(value);
+    }
+
+    private static boolean isMissingOrEmpty(Object value) {
+        return value == null || value.toString().isEmpty();
     }
 
     private GeneratedExample wrapReferencedVariant(String propertyName, String schemaName, Schema<?> resolved, GeneratedExample variantExample) {
@@ -1549,10 +1655,7 @@ public class OpenAPIModelGeneratorV2 {
     private List<GeneratedExample> resolveArraySchemaProperties(String propertyName, Schema schema) {
         logger.trace("resolveArraySchemaProperties for schema {}", propertyName);
         List<GeneratedExample> examples = new ArrayList<>();
-        Schema itemSchema = getArrayItemsOrDefault(schema);
-        int arraySize = getArrayLength(schema);
-        List<GeneratedExample> arrayExamples = generateArrayExamples(propertyName, itemSchema, arraySize,
-                item -> unwrapArrayItem(propertyName, item, itemSchema), Boolean.TRUE.equals(schema.getUniqueItems()));
+        List<GeneratedExample> arrayExamples = generateArrayExamples(propertyName, schema);
 
         for (GeneratedExample arrayExample : arrayExamples) {
             Map<String, Object> newExample = new SyntheticWrapper();
@@ -1654,10 +1757,15 @@ public class OpenAPIModelGeneratorV2 {
         if (!arrayItem) {
             currentRequiredProperty = appendRequiredProperty(previousRequiredProperty, propertyName);
         }
-        if (JsonUtils.isCyclicReference(currentProperty, selfReferenceDepth) || property == null) {
+        if (property == null) {
             currentProperty = previousProperty;
             currentRequiredProperty = previousRequiredProperty;
             return examples;
+        }
+        if (JsonUtils.isCyclicReference(currentProperty, selfReferenceDepth)) {
+            currentProperty = previousProperty;
+            currentRequiredProperty = previousRequiredProperty;
+            return cyclicArrayFallback(property, arrayItem);
         }
 
         recordRequestSchema(currentProperty, property);
@@ -1770,11 +1878,8 @@ public class OpenAPIModelGeneratorV2 {
             return;
         }
 
-        Schema itemSchema = getArrayItemsOrDefault(property);
-        int arraySize = getArrayLength(property);
         String itemsKey = propertyName + ".items";
-        examples.addAll(generateArrayExamples(itemsKey, itemSchema, arraySize,
-                item -> unwrapArrayItem(itemsKey, item, itemSchema), Boolean.TRUE.equals(property.getUniqueItems())));
+        examples.addAll(generateArrayExamples(itemsKey, property));
     }
 
     private Object extractArrayEnumOrConst(Schema<?> property) {
@@ -1790,8 +1895,12 @@ public class OpenAPIModelGeneratorV2 {
         return arrayChoices.isEmpty() ? null : arrayChoices.get(CatsRandom.instance().nextInt(arrayChoices.size()));
     }
 
-    private List<GeneratedExample> generateArrayExamples(String propertyName, Schema itemSchema, int arraySize,
-                                                         UnaryOperator<Object> itemMapper, boolean uniqueItems) {
+    private List<GeneratedExample> generateArrayExamples(String propertyName, Schema<?> arraySchema) {
+        Schema<?> itemSchema = getArrayItemsOrDefault(arraySchema);
+        int arraySize = getArrayLength(arraySchema);
+        boolean uniqueItems = Boolean.TRUE.equals(arraySchema.getUniqueItems());
+        UnaryOperator<Object> itemMapper = item -> unwrapArrayItem(propertyName, item, itemSchema);
+
         if (arraySize <= 0) {
             return List.of(new GeneratedExample(List.of(), Collections.emptySet()));
         }
@@ -1806,14 +1915,132 @@ public class OpenAPIModelGeneratorV2 {
         List<GeneratedExample> templates = arrayItemVariantDepth == 0
                 ? resolvePropertyToExamples(propertyName, itemSchema, true)
                 : generateFreshArrayItemExamples(propertyName, itemSchema);
-        List<GeneratedExample> arrays = new ArrayList<>();
+        if (templates.isEmpty()) {
+            return fallbackEmptyOrTerminalArrayExamples(propertyName, arraySchema, itemSchema, itemMapper);
+        }
 
+        List<GeneratedExample> arrays = new ArrayList<>();
         for (int variantIndex = 0; variantIndex < templates.size(); variantIndex++) {
             arrays.add(createArrayVariant(propertyName, itemSchema, arraySize, itemMapper, uniqueItems,
                     templates.get(variantIndex), variantIndex));
         }
-
         return arrays;
+    }
+
+    private List<GeneratedExample> fallbackEmptyOrTerminalArrayExamples(String propertyName, Schema<?> arraySchema,
+                                                                        Schema<?> itemSchema,
+                                                                        UnaryOperator<Object> itemMapper) {
+        if (completeGenerationAbandoned
+                || !referencesActiveComposedSchema(itemSchema, Collections.newSetFromMap(new IdentityHashMap<>()))) {
+            return List.of();
+        }
+        if (allowsEmptyArray(arraySchema)) {
+            return List.of(new GeneratedExample(List.of(), Collections.emptySet()));
+        }
+        List<GeneratedExample> terminalTemplates = resolveTerminalRecursiveUnionItem(propertyName, itemSchema);
+        if (terminalTemplates.isEmpty()) {
+            return List.of();
+        }
+        int arraySize = getArrayLength(arraySchema);
+        boolean uniqueItems = Boolean.TRUE.equals(arraySchema.getUniqueItems());
+        return List.of(createArrayVariant(propertyName, itemSchema, arraySize, itemMapper, uniqueItems,
+                terminalTemplates.getFirst(), 0));
+    }
+
+    private List<GeneratedExample> cyclicArrayFallback(Schema<?> property, boolean arrayItem) {
+        if (arrayItem) {
+            return List.of();
+        }
+        Schema<?> resolved = resolveSchemaReference(property);
+        return resolved != null && CatsModelUtils.isArraySchema(resolved) && allowsEmptyArray(resolved)
+                ? List.of(new GeneratedExample(List.of(), Collections.emptySet()))
+                : List.of();
+    }
+
+    private static boolean allowsEmptyArray(Schema<?> arraySchema) {
+        return arraySchema.getMinItems() == null || arraySchema.getMinItems() <= 0;
+    }
+
+    private List<GeneratedExample> resolveTerminalRecursiveUnionItem(String propertyName, Schema<?> itemSchema) {
+        Schema<?> resolved = resolveSchemaReference(itemSchema);
+        if (resolved == null || !activeComposedSchemas.contains(resolved)
+                || (!CatsModelUtils.hasOneOf(resolved) && !CatsModelUtils.hasAnyOf(resolved))) {
+            return List.of();
+        }
+        String previousProperty = currentProperty;
+        currentProperty = StringUtils.isBlank(previousProperty) ? propertyName : previousProperty + "#" + propertyName;
+        try {
+            return JsonUtils.isCyclicReference(currentProperty, selfReferenceDepth)
+                    ? List.of()
+                    : generateSingleNonRecursiveBranch(propertyName, resolved);
+        } finally {
+            currentProperty = previousProperty;
+        }
+    }
+
+    private List<GeneratedExample> generateSingleNonRecursiveBranch(String propertyName, Schema<?> unionSchema) {
+        List<Schema> branches = CatsModelUtils.getInterfaces(unionSchema).stream()
+                .filter(branch -> !isNullSchema(branch))
+                .filter(branch -> !referencesActiveComposedSchema(branch, Collections.newSetFromMap(new IdentityHashMap<>())))
+                .toList();
+        if (branches.isEmpty()) {
+            return List.of();
+        }
+        IdentityHashMap<Schema<?>, Discriminator> previousDiscriminators = mapDiscriminator(unionSchema, branches);
+        Discriminator disc = unionSchema.getDiscriminator();
+        if (disc != null) {
+            activeDiscriminators.push(disc);
+        }
+        try {
+            return firstTerminalBranchExample(propertyName, unionSchema, branches);
+        } finally {
+            if (disc != null) {
+                activeDiscriminators.pop();
+            }
+            restoreDiscriminators(previousDiscriminators);
+        }
+    }
+
+    private List<GeneratedExample> firstTerminalBranchExample(String propertyName, Schema<?> unionSchema,
+                                                              List<Schema> branches) {
+        List<GeneratedExample> parentExamples = hasNonEmptyProperties(unionSchema) && !CatsModelUtils.isArraySchema(unionSchema)
+                ? traverseSchemaProperties(unionSchema, propertyName, !CatsModelUtils.hasOnlyRequiredOptions(unionSchema))
+                : List.of();
+        for (Schema<?> branch : branches) {
+            List<GeneratedExample> branchExamples = new ArrayList<>();
+            appendVariantExamples(propertyName, unionSchema, branch, branchExamples);
+            if (!branchExamples.isEmpty()) {
+                List<GeneratedExample> first = List.of(branchExamples.getFirst());
+                List<GeneratedExample> merged = parentExamples.isEmpty()
+                        ? first
+                        : mergeOneOfWithParentExamples(first, parentExamples);
+                return withComposedRequiredFields(unionSchema, merged);
+            }
+        }
+        return List.of();
+    }
+
+    private boolean referencesActiveComposedSchema(Schema<?> schema, Set<Schema<?>> visited) {
+        Schema<?> resolved = resolveSchemaReference(schema);
+        if (resolved == null || !visited.add(resolved)) {
+            return false;
+        }
+        if (activeComposedSchemas.contains(resolved)) {
+            return true;
+        }
+        if (resolved.getItems() != null && referencesActiveComposedSchema(resolved.getItems(), visited)) {
+            return true;
+        }
+        if (resolved.getAdditionalProperties() instanceof Schema<?> addSchema
+                && referencesActiveComposedSchema(addSchema, visited)) {
+            return true;
+        }
+        if (resolved.getProperties() != null && resolved.getProperties().values().stream()
+                .anyMatch(prop -> referencesActiveComposedSchema(prop, visited))) {
+            return true;
+        }
+        return CatsModelUtils.getComposedSchemas(resolved).stream()
+                .anyMatch(sub -> referencesActiveComposedSchema(sub, visited));
     }
 
     private GeneratedExample createArrayVariant(String propertyName, Schema itemSchema, int arraySize,

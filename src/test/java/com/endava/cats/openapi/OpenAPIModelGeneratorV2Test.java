@@ -2,6 +2,7 @@ package com.endava.cats.openapi;
 
 import com.endava.cats.args.ProcessingArguments;
 import com.endava.cats.context.CatsGlobalContext;
+import com.endava.cats.fuzzer.fields.RequiredOnlyPayloadGenerator;
 import com.endava.cats.generator.format.api.ValidDataFormat;
 import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.CatsRandom;
@@ -3434,6 +3435,293 @@ class OpenAPIModelGeneratorV2Test {
         JsonObject json = JsonParser.parseString(generator.generate("DateDefaultRef").getFirst()).getAsJsonObject();
 
         Assertions.assertThat(json.get("fromDate").getAsString()).matches("\\d{4}-\\d{2}-\\d{2}");
+    }
+
+    @Test
+    void shouldPreserveParentDiscriminatorAndSiblingPropertiesOnNestedOneOfAndAnyOfBranches() {
+        String openApiJson = """
+                {
+                  "openapi": "3.1.0",
+                  "info": { "title": "Search Operators", "version": "1.0.0" },
+                  "paths": {},
+                  "components": {
+                    "schemas": {
+                      "SeriesSearch": {
+                        "type": "object",
+                        "required": ["condition"],
+                        "properties": {
+                          "condition": { "$ref": "#/components/schemas/SearchCondition" },
+                          "fullTextSearch": { "type": "string" }
+                        }
+                      },
+                      "SearchCondition": {
+                        "oneOf": [
+                          { "$ref": "#/components/schemas/SearchConditionAnyOf" },
+                          { "$ref": "#/components/schemas/SearchConditionAllOf" },
+                          { "$ref": "#/components/schemas/SearchConditionLibraryId" },
+                          { "$ref": "#/components/schemas/SearchConditionDeleted" },
+                          { "$ref": "#/components/schemas/SearchConditionTitle" }
+                        ]
+                      },
+                      "SearchConditionAnyOf": {
+                        "properties": {
+                          "anyOf": {
+                            "type": "array",
+                            "items": { "$ref": "#/components/schemas/SearchCondition" }
+                          }
+                        },
+                        "required": ["anyOf"]
+                      },
+                      "SearchConditionAllOf": {
+                        "properties": {
+                          "allOf": {
+                            "type": "array",
+                            "items": { "$ref": "#/components/schemas/SearchCondition" }
+                          }
+                        },
+                        "required": ["allOf"]
+                      },
+                      "SearchConditionLibraryId": {
+                        "properties": {
+                          "libraryId": { "$ref": "#/components/schemas/SearchOperatorEqualityString" }
+                        },
+                        "required": ["libraryId"]
+                      },
+                      "SearchConditionDeleted": {
+                        "properties": {
+                          "deleted": { "$ref": "#/components/schemas/SearchOperatorBoolean" }
+                        },
+                        "required": ["deleted"]
+                      },
+                      "SearchConditionTitle": {
+                        "properties": {
+                          "title": { "$ref": "#/components/schemas/SearchOperatorString" }
+                        },
+                        "required": ["title"]
+                      },
+                      "SearchOperatorEqualityString": {
+                        "discriminator": {
+                          "propertyName": "operator",
+                          "mapping": {
+                            "is": "#/components/schemas/SearchOperatorIs",
+                            "isNot": "#/components/schemas/SearchOperatorIsNot"
+                          }
+                        },
+                        "oneOf": [
+                          { "$ref": "#/components/schemas/SearchOperatorIs" },
+                          { "$ref": "#/components/schemas/SearchOperatorIsNot" }
+                        ],
+                        "properties": {
+                          "operator": { "type": "string" },
+                          "caseSensitive": { "type": "boolean" },
+                          "label": { "type": "string" }
+                        },
+                        "required": ["operator", "caseSensitive"]
+                      },
+                      "SearchOperatorString": {
+                        "discriminator": {
+                          "propertyName": "operator",
+                          "mapping": {
+                            "beginsWith": "#/components/schemas/SearchOperatorBeginsWith",
+                            "eq": "#/components/schemas/SearchOperatorIs"
+                          }
+                        },
+                        "anyOf": [
+                          { "$ref": "#/components/schemas/SearchOperatorBeginsWith" },
+                          { "$ref": "#/components/schemas/SearchOperatorIs" }
+                        ],
+                        "properties": {
+                          "operator": { "type": "string" }
+                        },
+                        "required": ["operator"]
+                      },
+                      "SearchOperatorBoolean": {
+                        "discriminator": {
+                          "propertyName": "operator",
+                          "mapping": {
+                            "isTrue": "#/components/schemas/SearchOperatorIsTrue",
+                            "isFalse": "#/components/schemas/SearchOperatorIsFalse"
+                          }
+                        },
+                        "oneOf": [
+                          { "$ref": "#/components/schemas/SearchOperatorIsTrue" },
+                          { "$ref": "#/components/schemas/SearchOperatorIsFalse" }
+                        ],
+                        "properties": {
+                          "operator": { "type": "string" }
+                        },
+                        "required": ["operator"]
+                      },
+                      "SearchOperatorIs": {
+                        "properties": { "value": {} },
+                        "required": ["value"]
+                      },
+                      "SearchOperatorIsNot": {
+                        "properties": { "value": {} },
+                        "required": ["value"]
+                      },
+                      "SearchOperatorBeginsWith": {
+                        "properties": { "value": { "type": "string" } },
+                        "required": ["value"]
+                      },
+                      "SearchOperatorIsTrue": {
+                        "allOf": [{ "$ref": "#/components/schemas/SearchOperatorBoolean" }]
+                      },
+                      "SearchOperatorIsFalse": {
+                        "allOf": [{ "$ref": "#/components/schemas/SearchOperatorBoolean" }]
+                      }
+                    }
+                  }
+                }
+                """;
+        OpenAPI openAPI = parseOpenApi(openApiJson);
+        globalContext.getSchemaMap().putAll(OpenApiUtils.getSchemas(openAPI, List.of("application/json")));
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                globalContext, validDataFormat, new ProcessingArguments.ExamplesFlags(true, true, true, true), 2, true, 2);
+        List<OpenAPIModelGeneratorV2.GeneratedPayload> payloads = generator.generateWithMetadata("SeriesSearch");
+
+        Assertions.assertThat(payloads).hasSize(8);
+
+        JsonObject anyOfCondition = JsonParser.parseString(payloads.get(0).payload()).getAsJsonObject().getAsJsonObject("condition");
+        Assertions.assertThat(anyOfCondition.has("anyOf")).isTrue();
+        Assertions.assertThat(anyOfCondition.getAsJsonArray("anyOf")).isEmpty();
+        JsonObject anyOfRequiredOnly = JsonParser.parseString(
+                RequiredOnlyPayloadGenerator.generate(payloads.get(0).payload(), payloads.get(0).requiredFields())).getAsJsonObject();
+        Assertions.assertThat(anyOfRequiredOnly.has("fullTextSearch")).isFalse();
+        Assertions.assertThat(anyOfRequiredOnly.getAsJsonObject("condition").has("anyOf")).isTrue();
+
+        JsonObject allOfCondition = JsonParser.parseString(payloads.get(1).payload()).getAsJsonObject().getAsJsonObject("condition");
+        Assertions.assertThat(allOfCondition.has("allOf")).isTrue();
+        Assertions.assertThat(allOfCondition.getAsJsonArray("allOf")).isEmpty();
+
+        List<JsonObject> libraryConditions = payloads.subList(2, 4).stream()
+                .map(p -> JsonParser.parseString(p.payload()).getAsJsonObject().getAsJsonObject("condition").getAsJsonObject("libraryId"))
+                .toList();
+        Assertions.assertThat(libraryConditions).extracting(obj -> obj.get("operator").getAsString())
+                .containsExactly("is", "isNot");
+        Assertions.assertThat(libraryConditions).allSatisfy(obj -> {
+            Assertions.assertThat(obj.has("value")).isTrue();
+            Assertions.assertThat(obj.has("caseSensitive")).isTrue();
+            Assertions.assertThat(obj.has("label")).isTrue();
+        });
+
+        JsonObject libraryRequiredOnly = JsonParser.parseString(
+                RequiredOnlyPayloadGenerator.generate(payloads.get(2).payload(), payloads.get(2).requiredFields()))
+                .getAsJsonObject().getAsJsonObject("condition").getAsJsonObject("libraryId");
+        Assertions.assertThat(libraryRequiredOnly.keySet()).containsExactlyInAnyOrder("operator", "caseSensitive", "value");
+        Assertions.assertThat(libraryRequiredOnly.get("operator").getAsString()).isEqualTo("is");
+
+        List<String> booleanOperators = payloads.subList(4, 6).stream()
+                .map(p -> JsonParser.parseString(p.payload()).getAsJsonObject()
+                        .getAsJsonObject("condition").getAsJsonObject("deleted").get("operator").getAsString())
+                .toList();
+        Assertions.assertThat(booleanOperators).containsExactly("isTrue", "isFalse");
+
+        List<String> titleOperators = payloads.subList(6, 8).stream()
+                .map(p -> JsonParser.parseString(p.payload()).getAsJsonObject()
+                        .getAsJsonObject("condition").getAsJsonObject("title").get("operator").getAsString())
+                .toList();
+        Assertions.assertThat(titleOperators).containsExactly("beginsWith", "eq");
+        Assertions.assertThat(globalContext.getDiscriminatorValues().get("condition#libraryId#operator"))
+                .containsExactlyInAnyOrder("is", "isNot");
+        Assertions.assertThat(globalContext.getDiscriminatorValues().get("condition#deleted#operator"))
+                .containsExactlyInAnyOrder("isTrue", "isFalse");
+    }
+
+    @Test
+    void shouldPopulateImplicitDiscriminatorAndTerminalRecursiveUnionWhenMinItemsRequired() {
+        String openApiJson = """
+                {
+                  "openapi": "3.1.0",
+                  "info": { "title": "Recursive Union", "version": "1.0.0" },
+                  "paths": {},
+                  "components": {
+                    "schemas": {
+                      "ImplicitUnion": {
+                        "discriminator": { "propertyName": "kind" },
+                        "oneOf": [
+                          { "$ref": "#/components/schemas/AlphaBranch" },
+                          { "$ref": "#/components/schemas/BetaBranch" }
+                        ],
+                        "properties": {
+                          "kind": { "type": "string", "enum": ["AlphaBranch", "BetaBranch"] }
+                        },
+                        "required": ["kind"]
+                      },
+                      "AlphaBranch": {
+                        "properties": { "a": { "type": "string" } },
+                        "required": ["a"]
+                      },
+                      "BetaBranch": {
+                        "properties": { "b": { "type": "integer" } },
+                        "required": ["b"]
+                      },
+                      "Expr": {
+                        "oneOf": [
+                          { "$ref": "#/components/schemas/GroupExpr" },
+                          { "$ref": "#/components/schemas/LiteralExpr" }
+                        ]
+                      },
+                      "GroupExpr": {
+                        "properties": {
+                          "anyOf": {
+                            "type": "array",
+                            "minItems": 1,
+                            "items": { "$ref": "#/components/schemas/Expr" }
+                          }
+                        },
+                        "required": ["anyOf"]
+                      },
+                      "LiteralExpr": {
+                        "properties": { "val": { "type": "string" } },
+                        "required": ["val"]
+                      },
+                      "TreeNode": {
+                        "type": "object",
+                        "properties": {
+                          "id": { "type": "string" },
+                          "children": {
+                            "type": "array",
+                            "items": { "$ref": "#/components/schemas/TreeNode" }
+                          }
+                        },
+                        "required": ["id", "children"]
+                      }
+                    }
+                  }
+                }
+                """;
+        OpenAPI openAPI = parseOpenApi(openApiJson);
+        globalContext.getSchemaMap().putAll(OpenApiUtils.getSchemas(openAPI, List.of("application/json")));
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                globalContext, validDataFormat, new ProcessingArguments.ExamplesFlags(true, true, true, true), 2, true, 1);
+
+        List<String> implicitPayloads = generator.generate("ImplicitUnion");
+        Assertions.assertThat(implicitPayloads)
+                .extracting(p -> JsonParser.parseString(p).getAsJsonObject().get("kind").getAsString())
+                .containsExactly("AlphaBranch", "BetaBranch");
+
+        List<String> exprPayloads = generator.generate("Expr");
+        Assertions.assertThat(exprPayloads).hasSize(2);
+        JsonObject groupObj = JsonParser.parseString(exprPayloads.getFirst()).getAsJsonObject();
+        Assertions.assertThat(groupObj.getAsJsonArray("anyOf")).hasSize(1);
+        Assertions.assertThat(groupObj.getAsJsonArray("anyOf").get(0).getAsJsonObject().has("val")).isTrue();
+
+        JsonObject tree = JsonParser.parseString(generator.generate("TreeNode").getFirst()).getAsJsonObject();
+        JsonObject leaf = tree.getAsJsonArray("children").get(0).getAsJsonObject()
+                .getAsJsonArray("children").get(0).getAsJsonObject();
+        Assertions.assertThat(leaf.has("id")).isTrue();
+        Assertions.assertThat(leaf.has("children")).isTrue();
+        Assertions.assertThat(leaf.getAsJsonArray("children")).isEmpty();
+    }
+
+    private static OpenAPI parseOpenApi(String openApiJson) {
+        ParseOptions options = new ParseOptions();
+        options.setResolve(true);
+        options.setFlatten(true);
+        return new OpenAPIParser().readContents(openApiJson, null, options).getOpenAPI();
     }
 
     private OpenAPIModelGeneratorV2 setupPayloadGenerator() throws IOException {
