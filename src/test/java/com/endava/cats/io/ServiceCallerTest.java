@@ -3468,4 +3468,28 @@ class ServiceCallerTest {
                 .withHeader(HttpHeaders.ACCEPT, WireMock.equalTo("application/vnd.custom+json")));
     }
 
+    @Test
+    void shouldOmitEmptyMultipartBodyWhenOriginalPayloadIsAlsoEmptyEvenWithRequestBodyMutationTarget() {
+        serviceCaller.initHttpClient();
+        serviceCaller.initRateLimiter();
+        wireMockServer.stubFor(WireMock.post(WireMock.urlEqualTo("/empty-multipart"))
+                .willReturn(WireMock.aResponse().withStatus(200).withBody("{}")));
+
+        CatsResponse response = serviceCaller.call(ServiceData.builder()
+                .relativePath("/empty-multipart")
+                .contractPath("/empty-multipart")
+                .httpMethod(HttpMethod.POST)
+                .payload("{}")
+                .originalPayload("{}")
+                .headers(Set.of())
+                .contentType("multipart/form-data")
+                .mutationTargets(List.of(RequestTarget.requestBody()))
+                .build());
+
+        Assertions.assertThat(response.getResponseCode()).isEqualTo(200);
+        LoggedRequest received = lastRequestTo("/empty-multipart");
+        Assertions.assertThat(received.getHeader(HttpHeaders.CONTENT_TYPE)).isNull();
+        Assertions.assertThat(received.getBody()).isEmpty();
+    }
+
 }

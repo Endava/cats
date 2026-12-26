@@ -199,8 +199,8 @@ public class ServiceCaller {
         boolean preserveContentType = data.getAllMutationTargets().stream()
                 .anyMatch(t -> t.location() == RequestTarget.Location.HEADER
                         && HttpHeaders.CONTENT_TYPE.equalsIgnoreCase(t.name()));
-        boolean sendBody = (data.hasRequestBody() && !encodedBody.omitBody())
-                || data.getAllMutationTargets().contains(RequestTarget.requestBody());
+        boolean sendBody = !encodedBody.omitBody()
+                && (data.hasRequestBody() || data.getAllMutationTargets().contains(RequestTarget.requestBody()));
         CatsRequest catsRequest = CatsRequest.builder()
                 .headers(headers).payload(processedPayload)
                 .encodedBody(encodedBody.body() == null ? null : Base64.getEncoder().encodeToString(encodedBody.body()))
@@ -727,7 +727,8 @@ public class ServiceCaller {
 
     private EncodedRequestBody encodeMultipartPayload(String payload, ServiceData data) {
         if (JsonUtils.isEmptyPayload(payload) && data.isValidJson()
-                && !data.hasDeclaredMutation() && data.getMultipartMutation() == null) {
+                && (!data.hasDeclaredMutation() || JsonUtils.isEmptyPayload(data.getOriginalPayload()))
+                && data.getMultipartMutation() == null) {
             return EncodedRequestBody.omitted(data.getContentType());
         }
         MultipartEncoder.Result result = MultipartEncoder.encode(payload, data.isValidJson(),

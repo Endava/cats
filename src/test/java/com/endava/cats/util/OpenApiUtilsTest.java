@@ -634,4 +634,49 @@ class OpenApiUtilsTest {
         Assertions.assertThat(schemas.get("UntypedArray").getType()).isEqualTo("array");
         Assertions.assertThat(schemas.get("UntypedArray").getItems()).isNotNull();
     }
+
+    @Test
+    void shouldPreserveNonTemporalEnumOnDateTimeStringSchema() {
+        String spec = """
+                openapi: 3.0.1
+                info:
+                  title: Temporal Enum Conflict
+                  version: '1.0'
+                paths: {}
+                components:
+                  schemas:
+                    ScheduleRequest:
+                      type: object
+                      required: [send_at]
+                      properties:
+                        send_at:
+                          type: string
+                          format: date-time
+                          enum:
+                            - now
+                        valid_date:
+                          type: string
+                          format: date
+                          enum:
+                            - '2025-01-15'
+                        choice:
+                          oneOf:
+                            - format: date-time
+                              enum:
+                                - immediately
+                """;
+
+        OpenAPI openAPI = OpenApiUtils.readOpenApiFromContents(spec);
+        var props = openAPI.getComponents().getSchemas().get("ScheduleRequest").getProperties();
+        Schema<?> sendAt = (Schema<?>) props.get("send_at");
+        Schema<?> validDate = (Schema<?>) props.get("valid_date");
+        Schema<?> choiceBranch = ((Schema<?>) props.get("choice")).getOneOf().getFirst();
+
+        Assertions.assertThat(sendAt.getEnum().stream().map(Object::toString).toList()).containsExactly("now");
+        Assertions.assertThat(sendAt.getFormat()).isNull();
+        Assertions.assertThat(validDate.getFormat()).isEqualTo("date");
+        Assertions.assertThat(validDate.getEnum()).isNotEmpty();
+        Assertions.assertThat(choiceBranch.getEnum().stream().map(Object::toString).toList()).containsExactly("immediately");
+        Assertions.assertThat(choiceBranch.getFormat()).isNull();
+    }
 }

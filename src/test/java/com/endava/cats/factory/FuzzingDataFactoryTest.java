@@ -3225,4 +3225,53 @@ class FuzzingDataFactoryTest {
             Files.deleteIfExists(spec);
         }
     }
+
+    @Test
+    void shouldSelectDefaultContentTypeForDeleteWithBlankRequestBodyMediaTypeKey() throws IOException {
+        String yaml = """
+                openapi: 3.0.1
+                info:
+                  title: Blank Media Type Delete
+                  version: '1.0'
+                paths:
+                  /items/{id}:
+                    delete:
+                      parameters:
+                        - name: id
+                          in: path
+                          required: true
+                          schema:
+                            type: integer
+                      requestBody:
+                        required: true
+                        content:
+                          '':
+                            schema:
+                              type: object
+                              required: [hash, username]
+                              properties:
+                                hash:
+                                  type: string
+                                username:
+                                  type: string
+                      responses:
+                        '200':
+                          description: OK
+                """;
+        Path spec = Files.createTempFile("blank-media-delete", ".yaml");
+        try {
+            Files.writeString(spec, yaml);
+            OpenAPI openAPI = OpenApiUtils.readOpenApi(spec.toString());
+            catsGlobalContext.init(openAPI, List.of("application/json"), new Properties(),
+                    new CatsConfiguration("1", "2", "3", List.of(), 4, 4, 5, 6), Set.of(), Set.of());
+
+            FuzzingData data = fuzzingDataFactory.fromPathItem("/items/{id}", openAPI.getPaths().get("/items/{id}"), openAPI).getFirst();
+            Assertions.assertThat(data.getMethod()).isEqualTo(HttpMethod.DELETE);
+            Assertions.assertThat(data.sendsRequestBody()).isTrue();
+            JsonObject body = JsonUtils.parseAsJsonElement(data.getPayload()).getAsJsonObject();
+            Assertions.assertThat(body.keySet()).contains("hash", "username");
+        } finally {
+            Files.deleteIfExists(spec);
+        }
+    }
 }

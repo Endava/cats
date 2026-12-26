@@ -28,6 +28,9 @@ import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.error.YAMLException;
 
 import java.io.IOException;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
@@ -66,6 +69,9 @@ final class Yaml12OpenApiParser extends OpenAPIV3Parser {
     private static final Pattern INLINE_NON_ARRAY_ITEMS = Pattern.compile("[\"']?type[\"']?\\s*:\\s*[\"']?(?:object|string|integer|number|boolean)[\"']?[^}\\r\\n]{0,500}[\"']?items[\"']?\\s*:|[\"']?items[\"']?\\s*:[^}\\r\\n]{0,500}[\"']?type[\"']?\\s*:\\s*[\"']?(?:object|string|integer|number|boolean)[\"']?");
     private static final Pattern INLINE_ARRAY_PROPERTIES = Pattern.compile("[\"']?type[\"']?\\s*:\\s*[\"']?array[\"']?[^}\\r\\n]{0,500}[\"']?properties[\"']?\\s*:|[\"']?properties[\"']?\\s*:[^}\\r\\n]{0,500}[\"']?type[\"']?\\s*:\\s*[\"']?array[\"']?");
     private static final Pattern PROPERTIES_KEY_LINE = Pattern.compile("^([ \\t]*)(?:-\\s+)?[\"']?properties[\"']?\\s*:");
+    private static final Pattern DATE_FORMAT_LINE = Pattern.compile("^([ \\t]*(?:-\\s+)?)[\"']?format[\"']?\\s*:\\s*[\"']?date(?:-time)?[\"']?\\s*(?:,|}|#|$)");
+    private static final Pattern ENUM_KEY_LINE = Pattern.compile("^([ \\t]*(?:-\\s+)?)[\"']?enum[\"']?\\s*:");
+    private static final Pattern INLINE_DATE_FORMAT_ENUM = Pattern.compile("[\"']?format[\"']?\\s*:\\s*[\"']?date(?:-time)?[\"']?[^}\\r\\n]{0,500}[\"']?enum[\"']?\\s*:|[\"']?enum[\"']?\\s*:[^}\\r\\n]{0,500}[\"']?format[\"']?\\s*:\\s*[\"']?date(?:-time)?[\"']?");
     private static final Set<String> NAMED_MAP_KEYS = Set.of(
             "properties", "patternProperties", "schemas", "$defs", "definitions",
             "parameters", "responses", "requestBodies", "headers",
@@ -96,7 +102,8 @@ final class Yaml12OpenApiParser extends OpenAPIV3Parser {
                 && (MAY_CONTAIN_CONST.matcher(contents).find()
                         || MAY_CONTAIN_ARRAY_TYPE.matcher(contents).find()
                         || hasPossibleRefWithSiblingConstraints(contents)
-                        || hasPossibleMismatchedTypeAndStructure(contents));
+                        || hasPossibleMismatchedTypeAndStructure(contents)
+                        || hasPossibleTemporalEnumConflict(contents));
     }
 
     static String normalizeSwagger2MismatchedStructures(String contents) {
@@ -269,6 +276,7 @@ final class Yaml12OpenApiParser extends OpenAPIV3Parser {
                 modified |= normalizeArrayType(obj);
                 modified |= normalizeRefWithSiblingConstraints(obj);
                 modified |= stripMismatchedStructureKeywords(obj);
+                modified |= stripIncompatibleTemporalFormat(obj);
             }
             for (Map.Entry<String, JsonNode> entry : obj.properties()) {
                 String key = entry.getKey();
@@ -452,6 +460,86 @@ final class Yaml12OpenApiParser extends OpenAPIV3Parser {
             return true;
         }
         return false;
+    }
+
+    private static boolean hasPossibleTemporalEnumConflict(String contents) {
+        if (!contents.contains("enum") || !contents.contains("date")) {
+            return false;
+        }
+        String[] lines = contents.split("\\R");
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i];
+            if (!line.contains("date")) {
+                continue;
+            }
+            if (INLINE_DATE_FORMAT_ENUM.matcher(line).find()) {
+                return true;
+            }
+            var matcher = DATE_FORMAT_LINE.matcher(line);
+            if (matcher.find() && hasSiblingKeyLine(lines, i, matcher.group(1).length(), ENUM_KEY_LINE)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasSiblingKeyLine(String[] lines, int keyIndex, int indent, Pattern siblingPattern) {
+        return scanForSiblingKey(lines, keyIndex - 1, -1, indent, siblingPattern)
+                || scanForSiblingKey(lines, keyIndex + 1, 1, indent, siblingPattern);
+    }
+
+    private static boolean scanForSiblingKey(String[] lines, int start, int step, int indent, Pattern siblingPattern) {
+        for (int i = start, steps = 0; i >= 0 && i < lines.length && steps < 200; i += step, steps++) {
+            String line = lines[i];
+            String trimmed = line.trim();
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) {
+                continue;
+            }
+            int lineIndent = line.length() - line.stripLeading().length();
+            var siblingMatcher = siblingPattern.matcher(line);
+            if (siblingMatcher.find() && siblingMatcher.group(1).length() == indent) {
+                return true;
+            }
+            if (lineIndent < indent) {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    private static boolean stripIncompatibleTemporalFormat(ObjectNode obj) {
+        String format = obj.path("format").asText(null);
+        if (!"date".equals(format) && !"date-time".equals(format)) {
+            return false;
+        }
+        if (!(obj.get("enum") instanceof ArrayNode enumArray) || enumArray.isEmpty()) {
+            return false;
+        }
+        boolean anyValidTemporal = false;
+        for (JsonNode entry : enumArray) {
+            if (entry.isTextual() && isValidIsoTemporal(format, entry.asText())) {
+                anyValidTemporal = true;
+                break;
+            }
+        }
+        if (anyValidTemporal) {
+            return false;
+        }
+        obj.remove("format");
+        return true;
+    }
+
+    private static boolean isValidIsoTemporal(String format, String value) {
+        try {
+            if ("date".equals(format)) {
+                LocalDate.parse(value);
+            } else {
+                OffsetDateTime.parse(value);
+            }
+            return true;
+        } catch (DateTimeParseException _) {
+            return false;
+        }
     }
 
     private static boolean isSchemaLikeObject(ObjectNode obj) {

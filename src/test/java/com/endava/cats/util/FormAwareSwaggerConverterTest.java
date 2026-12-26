@@ -294,6 +294,43 @@ class FormAwareSwaggerConverterTest {
         Assertions.assertThat(patchSchema.getItems()).isNull();
     }
 
+    @Test
+    void shouldRestoreIntegerEnumOnInlineSwagger2BodyParameterWhenFlattened() {
+        ParseOptions options = new ParseOptions();
+        options.setResolve(true);
+        options.setFlatten(true);
+        SwaggerParseResult result = new FormAwareSwaggerConverter().readContents(SPEC_HEADER + """
+                paths:
+                  /accounts/{name}/keys:
+                    post:
+                      parameters:
+                        - name: name
+                          in: path
+                          required: true
+                          type: string
+                        - name: regenerate
+                          in: body
+                          required: true
+                          schema:
+                            type: object
+                            properties:
+                              serial:
+                                type: integer
+                                enum: [1, 2]
+                                default: 1
+                      responses:
+                        '200': { description: OK }
+                """, null, options);
+
+        Schema<?> bodyRef = result.getOpenAPI().getPaths().get("/accounts/{name}/keys").getPost()
+                .getRequestBody().getContent().values().iterator().next().getSchema();
+        Schema<?> bodySchema = bodyRef.get$ref() != null
+                ? result.getOpenAPI().getComponents().getSchemas().get(CatsModelUtils.getSimpleRef(bodyRef.get$ref()))
+                : bodyRef;
+        Schema<?> serial = (Schema<?>) bodySchema.getProperties().get("serial");
+        Assertions.assertThat(serial.getEnum().stream().map(Object::toString).toList()).containsExactly("1", "2");
+    }
+
     private static SwaggerParseResult readContents(String spec) {
         return new FormAwareSwaggerConverter().readContents(spec, null, new ParseOptions());
     }

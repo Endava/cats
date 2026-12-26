@@ -1075,6 +1075,10 @@ public class FuzzingDataFactory {
         if (wildcard != null) {
             return new SelectedMediaType(defaultRequestContentType(), wildcard);
         }
+        MediaType blankMediaType = content.get("");
+        if (blankMediaType != null) {
+            return new SelectedMediaType(defaultRequestContentType(), blankMediaType);
+        }
         if (!processingArguments.isCustomContentTypeSupplied()
                 && processingArguments.getContentType() != null
                 && processingArguments.getContentType().size() > 1) {

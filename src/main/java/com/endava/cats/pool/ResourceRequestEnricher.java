@@ -175,8 +175,8 @@ final class ResourceRequestEnricher {
     }
 
     private static Object coerceReplacementValue(TargetField target, Object rawValue) {
-        if (rawValue == null || target.location() != RequestTarget.Location.BODY) {
-            return rawValue;
+        if (rawValue == null) {
+            return null;
         }
         if (target.shape().isString() && !(rawValue instanceof String)) {
             return String.valueOf(rawValue);

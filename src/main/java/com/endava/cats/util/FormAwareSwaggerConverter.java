@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.node.TextNode;
-import io.swagger.models.Operation;
 import io.swagger.models.Path;
 import io.swagger.models.Swagger;
 import io.swagger.models.parameters.Parameter;
@@ -14,8 +13,12 @@ import io.swagger.parser.SwaggerParser;
 import io.swagger.parser.util.DeserializationUtils;
 import io.swagger.parser.util.SwaggerDeserializationResult;
 import io.swagger.v3.core.util.Yaml;
+import io.swagger.v3.oas.models.OpenAPI;
+import io.swagger.v3.oas.models.Operation;
+import io.swagger.v3.oas.models.PathItem;
 import io.swagger.v3.oas.models.media.Discriminator;
 import io.swagger.v3.oas.models.media.Schema;
+import io.swagger.v3.oas.models.parameters.RequestBody;
 import io.swagger.v3.parser.converter.SwaggerConverter;
 import io.swagger.v3.parser.core.models.AuthorizationValue;
 import io.swagger.v3.parser.core.models.ParseOptions;
@@ -31,6 +34,7 @@ import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -142,14 +146,22 @@ final class FormAwareSwaggerConverter extends SwaggerConverter {
     }
 
     private static void restoreAllOfRequired(String rawContent, SwaggerParseResult result) {
-        if (result.getOpenAPI().getComponents() == null || result.getOpenAPI().getComponents().getSchemas() == null) {
+        OpenAPI openAPI = result.getOpenAPI();
+        JsonNode root = parseRootNode(rawContent);
+        if (root == null || !root.isObject()) {
             return;
         }
-        JsonNode definitions = parseDefinitionsNode(rawContent);
-        if (definitions == null || !definitions.isObject()) {
+        restoreDefinitionsSchemas(root.get("definitions"), openAPI);
+        restoreGlobalParameterSchemas(root.get("parameters"), openAPI);
+        restorePathParameterSchemas(root.get("paths"), openAPI);
+    }
+
+    private static void restoreDefinitionsSchemas(JsonNode definitions, OpenAPI openAPI) {
+        if (definitions == null || !definitions.isObject()
+                || openAPI.getComponents() == null || openAPI.getComponents().getSchemas() == null) {
             return;
         }
-        Map<String, Schema> schemas = result.getOpenAPI().getComponents().getSchemas();
+        Map<String, Schema> schemas = openAPI.getComponents().getSchemas();
         for (Map.Entry<String, JsonNode> entry : definitions.properties()) {
             JsonNode defNode = entry.getValue();
             Schema<?> targetSchema = schemas.get(entry.getKey());
@@ -160,6 +172,98 @@ final class FormAwareSwaggerConverter extends SwaggerConverter {
                 restoreMissingIntegerEnums(defNode, targetSchema);
             }
         }
+    }
+
+    private static void restoreGlobalParameterSchemas(JsonNode rawParameters, OpenAPI openAPI) {
+        if (rawParameters == null || !rawParameters.isObject() || openAPI.getComponents() == null) {
+            return;
+        }
+        for (Map.Entry<String, JsonNode> entry : rawParameters.properties()) {
+            JsonNode paramNode = entry.getValue();
+            if ("body".equals(paramNode.path("in").asText(null)) && openAPI.getComponents().getRequestBodies() != null) {
+                restoreRequestBodySchema(paramNode.get("schema"), openAPI.getComponents().getRequestBodies().get(entry.getKey()), openAPI);
+            } else if (openAPI.getComponents().getParameters() != null) {
+                var param = openAPI.getComponents().getParameters().get(entry.getKey());
+                if (param != null) {
+                    restoreMissingIntegerEnums(paramNode, resolveConvertedSchema(param.getSchema(), openAPI));
+                }
+            }
+        }
+    }
+
+    private static void restorePathParameterSchemas(JsonNode rawPaths, OpenAPI openAPI) {
+        if (rawPaths == null || !rawPaths.isObject() || openAPI.getPaths() == null) {
+            return;
+        }
+        for (Map.Entry<String, JsonNode> pathEntry : rawPaths.properties()) {
+            PathItem pathItem = openAPI.getPaths().get(pathEntry.getKey());
+            JsonNode rawPathNode = pathEntry.getValue();
+            if (pathItem == null || rawPathNode == null || !rawPathNode.isObject()) {
+                continue;
+            }
+            if (rawPathNode.get("parameters") instanceof ArrayNode pathParams && pathItem.getParameters() != null) {
+                for (var param : pathItem.getParameters()) {
+                    restoreMatchingNonBodyParam(pathParams, new NonBodyParam(param.getName(), param.getIn(), param.getSchema()), openAPI);
+                }
+            }
+            pathItem.readOperationsMap().forEach((method, operation) -> {
+                JsonNode rawOp = rawPathNode.get(method.name().toLowerCase(Locale.ROOT));
+                if (rawOp != null && rawOp.get("parameters") instanceof ArrayNode rawParams) {
+                    restoreOperationParameterSchemas(rawParams, operation, openAPI);
+                }
+            });
+        }
+    }
+
+    private record NonBodyParam(String name, String in, Schema<?> schema) {
+    }
+
+    private static void restoreOperationParameterSchemas(ArrayNode rawParams, Operation operation, OpenAPI openAPI) {
+        for (JsonNode rawParam : rawParams) {
+            if ("body".equals(rawParam.path("in").asText(null))) {
+                restoreRequestBodySchema(rawParam.get("schema"), operation.getRequestBody(), openAPI);
+            }
+        }
+        if (operation.getParameters() != null) {
+            for (var param : operation.getParameters()) {
+                restoreMatchingNonBodyParam(rawParams, new NonBodyParam(param.getName(), param.getIn(), param.getSchema()), openAPI);
+            }
+        }
+    }
+
+    private static void restoreMatchingNonBodyParam(ArrayNode rawParams, NonBodyParam target, OpenAPI openAPI) {
+        if (target.name() == null || target.in() == null || target.schema() == null) {
+            return;
+        }
+        for (JsonNode rawParam : rawParams) {
+            if (target.name().equals(rawParam.path("name").asText(null)) && target.in().equals(rawParam.path("in").asText(null))) {
+                restoreMissingIntegerEnums(rawParam, resolveConvertedSchema(target.schema(), openAPI));
+            }
+        }
+    }
+
+    private static void restoreRequestBodySchema(JsonNode rawSchema, RequestBody requestBody, OpenAPI openAPI) {
+        if (rawSchema == null || !rawSchema.isObject() || requestBody == null) {
+            return;
+        }
+        RequestBody resolvedBody = requestBody;
+        if (requestBody.get$ref() != null && openAPI.getComponents() != null && openAPI.getComponents().getRequestBodies() != null) {
+            resolvedBody = openAPI.getComponents().getRequestBodies().get(CatsModelUtils.getSimpleRef(requestBody.get$ref()));
+        }
+        if (resolvedBody == null || resolvedBody.getContent() == null) {
+            return;
+        }
+        resolvedBody.getContent().values().forEach(mediaType ->
+                restoreMissingIntegerEnums(rawSchema, resolveConvertedSchema(mediaType.getSchema(), openAPI)));
+    }
+
+    private static Schema<?> resolveConvertedSchema(Schema<?> schema, OpenAPI openAPI) {
+        if (schema == null || schema.get$ref() == null
+                || openAPI.getComponents() == null || openAPI.getComponents().getSchemas() == null) {
+            return schema;
+        }
+        Schema<?> target = openAPI.getComponents().getSchemas().get(CatsModelUtils.getSimpleRef(schema.get$ref()));
+        return target != null ? target : schema;
     }
 
     private static void restoreMissingIntegerEnums(JsonNode rawSchemaNode, Schema<?> convertedSchema) {
@@ -246,10 +350,9 @@ final class FormAwareSwaggerConverter extends SwaggerConverter {
         }
     }
 
-    private static JsonNode parseDefinitionsNode(String rawContent) {
+    private static JsonNode parseRootNode(String rawContent) {
         try {
-            JsonNode root = OpenApiUtils.parseJsonOrYamlTree(rawContent);
-            return root != null ? root.get("definitions") : null;
+            return OpenApiUtils.parseJsonOrYamlTree(rawContent);
         } catch (IOException _) {
             return null;
         }
@@ -282,13 +385,13 @@ final class FormAwareSwaggerConverter extends SwaggerConverter {
         List<Parameter> pathParams = Optional.ofNullable(path.getParameters()).orElseGet(Collections::emptyList);
         Optional.ofNullable(path.getOperations()).orElseGet(Collections::emptyList).stream()
                 .filter(op -> op != null && CatsUtil.isEmpty(op.getConsumes()))
-                .filter(op -> hasOnlyNonFileFormData(op, pathParams, globalParams))
+                .filter(op -> hasOnlyNonFileFormData(op.getParameters(), pathParams, globalParams))
                 .forEach(op -> op.setConsumes(new ArrayList<>(List.of(FORM_URLENCODED))));
     }
 
-    private static boolean hasOnlyNonFileFormData(Operation op, List<Parameter> pathParams,
+    private static boolean hasOnlyNonFileFormData(List<Parameter> rawOpParams, List<Parameter> pathParams,
                                                   Map<String, Parameter> globalParams) {
-        List<Parameter> opParams = Optional.ofNullable(op.getParameters()).orElseGet(Collections::emptyList);
+        List<Parameter> opParams = Optional.ofNullable(rawOpParams).orElseGet(Collections::emptyList);
         List<Parameter> formParams = Stream.concat(pathParams.stream(), opParams.stream())
                 .filter(Objects::nonNull)
                 .map(param -> resolveV2Parameter(param, globalParams))

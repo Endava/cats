@@ -2614,6 +2614,31 @@ class RuntimeResourcePoolTest {
     }
 
     @Test
+    void shouldCoerceNumericStringResourceIdWhenSharedBetweenPathAndNumericBodyField() {
+        enableResourceReuse();
+        ServiceData postItem = postData("/mealplanner/dsky/shopping-list/items", "{\"id\":1}");
+        resourcePool.observe(postItem, request("POST", "/mealplanner/dsky/shopping-list/items", "{\"id\":1}"),
+                response(201, "{\"id\":\"424571\"}"));
+
+        ServiceData deleteItem = ServiceData.builder()
+                .relativePath("/mealplanner/{username}/shopping-list/items/{id}")
+                .contractPath("/mealplanner/{username}/shopping-list/items/{id}")
+                .payload("{\"username\":\"dsky\",\"id\":15678,\"hash\":\"abc\"}")
+                .pathParams(Set.of("username", "id"))
+                .queryParams(Set.of())
+                .httpMethod(HttpMethod.DELETE)
+                .contentType("application/json")
+                .build();
+
+        RuntimeResourcePool.ResolvedRequest enriched = resourcePool.enrich(deleteItem, deleteItem.getPayload());
+
+        JsonObject obj = JsonParser.parseString(enriched.payload()).getAsJsonObject();
+        Assertions.assertThat(obj.get("id").isJsonPrimitive()).isTrue();
+        Assertions.assertThat(obj.get("id").getAsJsonPrimitive().isNumber()).isTrue();
+        Assertions.assertThat(obj.get("id").getAsLong()).isEqualTo(424571L);
+    }
+
+    @Test
     void shouldReportLiveResourcesForPathParameters() {
         enableResourceReuse();
         Assertions.assertThat(resourcePool.hasLiveResourceFor("/customers")).isTrue();

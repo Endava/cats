@@ -3796,6 +3796,31 @@ class OpenAPIModelGeneratorV2Test {
         Assertions.assertThat(examples).noneMatch(json -> "{}".equals(json.trim()));
     }
 
+    @Test
+    void shouldHonorPropertyNamesForAdditionalPropertiesAndEmitObjectForImplicitPropertiesSchema() {
+        Schema<?> mapSchema = new Schema<>().type("object")
+                .propertyNames(new Schema<>().pattern("^[A-Z]{3}-[0-9]{2}$"))
+                .additionalProperties(new Schema<>().type("string"));
+        Schema<?> implicitObject = new Schema<>()
+                .addProperty("completed", new Schema<>().type("boolean"));
+        Schema<?> root = new Schema<>().type("object")
+                .addProperty("items", mapSchema)
+                .addProperty("balance", implicitObject);
+        globalContext.putSchemaReference("PropertyNamesRoot", root);
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                globalContext, validDataFormat, new ProcessingArguments.ExamplesFlags(true, true, true, true), 2, true, 2);
+        List<String> generated = generator.generate("PropertyNamesRoot");
+        Assertions.assertThat(generated).isNotEmpty();
+
+        JsonObject obj = JsonParser.parseString(generated.getFirst()).getAsJsonObject();
+        JsonObject items = obj.getAsJsonObject("items");
+        Assertions.assertThat(items.keySet())
+                .isNotEmpty()
+                .allSatisfy(key -> Assertions.assertThat(key).matches("^[A-Z]{3}-[0-9]{2}$"));
+        Assertions.assertThat(obj.get("balance").isJsonObject()).isTrue();
+    }
+
     private static OpenAPI parseOpenApi(String openApiJson) {
         ParseOptions options = new ParseOptions();
         options.setResolve(true);
