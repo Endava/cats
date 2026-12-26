@@ -7,6 +7,7 @@ import io.swagger.models.Swagger;
 import io.swagger.models.parameters.Parameter;
 import io.swagger.models.parameters.RefParameter;
 import io.swagger.models.parameters.SerializableParameter;
+import io.swagger.parser.SwaggerParser;
 import io.swagger.parser.util.DeserializationUtils;
 import io.swagger.parser.util.SwaggerDeserializationResult;
 import io.swagger.v3.core.util.Yaml;
@@ -15,8 +16,10 @@ import io.swagger.v3.parser.converter.SwaggerConverter;
 import io.swagger.v3.parser.core.models.AuthorizationValue;
 import io.swagger.v3.parser.core.models.ParseOptions;
 import io.swagger.v3.parser.core.models.SwaggerParseResult;
+import io.swagger.v3.parser.util.ResolverFully;
 
 import java.io.IOException;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
@@ -39,14 +42,24 @@ final class FormAwareSwaggerConverter extends SwaggerConverter {
     @Override
     public SwaggerParseResult readLocation(String url, List<AuthorizationValue> auth, ParseOptions options) {
         String contents = readLocalContents(url);
-        if (canReadWithoutLocation(contents)) {
-            return readContents(contents, auth, options);
+        if (contents != null) {
+            return readLocalLocation(contents, url, auth, options);
         }
-        SwaggerParseResult result = flatten(super.readLocation(url, auth, withoutFlattening(options)), auth, options);
-        if (result != null && result.getOpenAPI() != null && contents != null) {
-            restoreAllOfRequired(contents, result);
+        return flatten(super.readLocation(url, auth, withoutFlattening(options)), auth, options);
+    }
+
+    private SwaggerParseResult readLocalLocation(String contents, String url, List<AuthorizationValue> auth, ParseOptions options) {
+        String quoted = YamlTextScalars.quote(contents);
+        SwaggerDeserializationResult parsed = new SwaggerParser().readWithInfo(quoted, false);
+        if (parsed != null && parsed.getSwagger() != null && "2.0".equals(parsed.getSwagger().getSwagger())
+                && options != null && options.isResolve()) {
+            try {
+                parsed.setSwagger(Yaml12Swagger2Resolver.resolve(parsed.getSwagger(), convert(auth), url));
+            } catch (RuntimeException e) {
+                parsed.message(e.getMessage());
+            }
         }
-        return result;
+        return finalizeConverted(convert(parsed), quoted, auth, options);
     }
 
     private static String readLocalContents(String url) {
@@ -54,30 +67,28 @@ final class FormAwareSwaggerConverter extends SwaggerConverter {
             return null;
         }
         try {
-            return Files.readString(Paths.get(url), StandardCharsets.UTF_8);
-        } catch (IOException _) {
+            var path = url.startsWith("file:") ? Paths.get(URI.create(url)) : Paths.get(url);
+            return Files.readString(path, StandardCharsets.UTF_8);
+        } catch (IOException | IllegalArgumentException _) {
             return null;
-        }
-    }
-
-    /**
-     * The converter reads the file again by itself, so quoted text only reaches it through the contents. Relative
-     * references need the location, so contracts split across files are still read from it.
-     */
-    private static boolean canReadWithoutLocation(String contents) {
-        try {
-            return contents != null && !YamlTextScalars.quote(contents).equals(contents)
-                    && !OpenApiUtils.hasExternalRef(OpenApiUtils.parseJsonOrYamlTree(contents));
-        } catch (IOException _) {
-            return false;
         }
     }
 
     @Override
     public SwaggerParseResult readContents(String swaggerAsString, List<AuthorizationValue> auth, ParseOptions options) {
-        SwaggerParseResult result = flatten(super.readContents(YamlTextScalars.quote(swaggerAsString), auth, withoutFlattening(options)), auth, options);
-        if (result != null && result.getOpenAPI() != null && swaggerAsString != null) {
-            restoreAllOfRequired(swaggerAsString, result);
+        String quoted = YamlTextScalars.quote(swaggerAsString);
+        SwaggerParseResult converted = super.readContents(quoted, auth, withoutFlattening(options));
+        return finalizeConverted(converted, quoted, auth, options);
+    }
+
+    private static SwaggerParseResult finalizeConverted(SwaggerParseResult converted, String rawContent,
+                                                        List<AuthorizationValue> auth, ParseOptions options) {
+        if (converted != null && converted.getOpenAPI() != null && options != null && options.isResolveFully()) {
+            new ResolverFully(options).resolveFully(converted.getOpenAPI());
+        }
+        SwaggerParseResult result = flatten(converted, auth, options);
+        if (result != null && result.getOpenAPI() != null && rawContent != null) {
+            restoreAllOfRequired(rawContent, result);
         }
         return result;
     }

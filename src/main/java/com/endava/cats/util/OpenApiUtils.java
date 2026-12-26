@@ -74,6 +74,7 @@ public abstract class OpenApiUtils {
 
     static {
         DeserializationUtils.getOptions().setMaxYamlCodePoints(MAX_YAML_CODE_POINTS);
+        DeserializationUtils.getOptions().setYamlPreprocessor(YamlTextScalars::quote);
     }
 
     private OpenApiUtils() {

@@ -41,6 +41,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
 @QuarkusTest
@@ -499,20 +500,18 @@ class RefDataPayloadRewriterTest {
     }
 
     @Test
-    void shouldAddWildcardKeysOnlyWhereMissingAndKeepReplacedValuesUntouched() {
+    void shouldCoerceWildcardMapKeysForBothExistingAndMissingItems() {
         ReflectionTestUtils.setField(filesArguments, "refData", Map.of("/items", Map.of("items[*].labels.priority", "42")));
         Schema<?> itemSchema = schemaOfType("object").properties(Map.of("labels", mapOf(schemaOfType("integer"))));
         ServiceData data = ServiceData.builder().relativePath("/items").httpMethod(HttpMethod.POST).contentType("application/json")
                 .reqSchema(schemaOfType("object").properties(Map.of("items", schemaOfType("array").items(itemSchema)))).build();
         String allPresent = "{\"items\":[{\"labels\":{\"priority\":1}},{\"labels\":{\"priority\":2}}]}";
-        String headStyle = rewriter.replacePayloadWithRefData(
-                ServiceData.builder().relativePath("/items").httpMethod(HttpMethod.POST).contentType("application/json").build(),
-                allPresent);
 
-        Assertions.assertThat(rewriter.replacePayloadWithRefData(data, allPresent)).isEqualTo(headStyle);
+        Assertions.assertThat(rewrite(data, allPresent)).isEqualTo(JsonParser.parseString(
+                "{\"items\":[{\"labels\":{\"priority\":42}},{\"labels\":{\"priority\":42}}]}"));
         JsonObject oneMissing = rewrite(data, "{\"items\":[{\"labels\":{\"priority\":1}},{\"labels\":{}}]}");
-        Assertions.assertThat(oneMissing.getAsJsonArray("items").get(1).getAsJsonObject()
-                .getAsJsonObject("labels").get("priority").getAsInt()).isEqualTo(42);
+        Assertions.assertThat(oneMissing).isEqualTo(JsonParser.parseString(
+                "{\"items\":[{\"labels\":{\"priority\":42}},{\"labels\":{\"priority\":42}}]}"));
     }
 
     @Test
@@ -976,6 +975,168 @@ class RefDataPayloadRewriterTest {
                 .build();
 
         Assertions.assertThat(rewriter.replacePayloadWithRefData(data, "[\"old\",\"old2\"]")).isEqualTo("[\"new\",\"new\"]");
+    }
+
+    @Test
+    void shouldCoerceExistingMapEntriesToDeclaredMapValueType() {
+        Map<String, Object> refData = new LinkedHashMap<>();
+        refData.put("limits.key", "4");
+        refData.put("rates.score", "3.5");
+        refData.put("flags.enabled", "true");
+        refData.put("labels.code", 1);
+        refData.put("labels.objAsText", Map.of("a", 1));
+        refData.put("labels.listAsText", List.of("x", "y"));
+        refData.put("labels.jsonText", "{\"nested\":true}");
+        refData.put("labels.arrayText", "[1,2]");
+        refData.put("labels.nullable", null);
+        refData.put("labels.removeMe", "cats_remove_field");
+        refData.put("declaredInt", "4");
+        refData.put("untyped.key", "4");
+        refData.put("untyped.num", 1);
+        ReflectionTestUtils.setField(filesArguments, "refData", Map.of("/coerce", refData));
+
+        Schema<?> untypedMap = schemaOfType("object").additionalProperties(true);
+        Schema<?> rootSchema = schemaOfType("object").properties(Map.of(
+                "limits", mapOf(schemaOfType("integer")),
+                "rates", mapOf(schemaOfType("number")),
+                "flags", mapOf(schemaOfType("boolean")),
+                "labels", mapOf(schemaOfType("string")),
+                "declaredInt", schemaOfType("integer"),
+                "untyped", untypedMap));
+        ServiceData data = ServiceData.builder().relativePath("/coerce").httpMethod(HttpMethod.POST)
+                .contentType("application/json").reqSchema(rootSchema).build();
+
+        String payload = """
+                {"limits":{"key":9},"rates":{"score":1.0},"flags":{"enabled":false},
+                 "labels":{"code":"old","objAsText":"old","listAsText":"old","jsonText":"old",
+                           "arrayText":"old","nullable":"old","removeMe":"bye"},
+                 "declaredInt":9,"untyped":{"key":9,"num":"old"}}
+                """;
+
+        JsonObject result = rewrite(data, payload);
+
+        Assertions.assertThat(result.getAsJsonObject("limits").get("key").getAsJsonPrimitive().isNumber()).isTrue();
+        Assertions.assertThat(result.getAsJsonObject("limits").get("key").getAsInt()).isEqualTo(4);
+        Assertions.assertThat(result.getAsJsonObject("rates").get("score").getAsDouble()).isEqualTo(3.5);
+        Assertions.assertThat(result.getAsJsonObject("flags").get("enabled").getAsBoolean()).isTrue();
+        JsonObject labels = result.getAsJsonObject("labels");
+        Assertions.assertThat(labels.get("code").getAsJsonPrimitive().isString()).isTrue();
+        Assertions.assertThat(labels.get("code").getAsString()).isEqualTo("1");
+        Assertions.assertThat(labels.get("objAsText").getAsJsonPrimitive().isString()).isTrue();
+        Assertions.assertThat(labels.get("objAsText").getAsString()).isEqualTo("{\"a\":1}");
+        Assertions.assertThat(labels.get("listAsText").getAsJsonPrimitive().isString()).isTrue();
+        Assertions.assertThat(labels.get("listAsText").getAsString()).isEqualTo("[\"x\",\"y\"]");
+        Assertions.assertThat(labels.get("jsonText").getAsJsonPrimitive().isString()).isTrue();
+        Assertions.assertThat(labels.get("jsonText").getAsString()).isEqualTo("{\"nested\":true}");
+        Assertions.assertThat(labels.get("arrayText").getAsJsonPrimitive().isString()).isTrue();
+        Assertions.assertThat(labels.get("arrayText").getAsString()).isEqualTo("[1,2]");
+        Assertions.assertThat(labels.get("nullable").isJsonNull()).isTrue();
+        Assertions.assertThat(labels.has("removeMe")).isFalse();
+        Assertions.assertThat(result.get("declaredInt").getAsJsonPrimitive().isString()).isTrue();
+        Assertions.assertThat(result.get("declaredInt").getAsString()).isEqualTo("4");
+        Assertions.assertThat(result.getAsJsonObject("untyped").get("key").getAsJsonPrimitive().isString()).isTrue();
+        Assertions.assertThat(result.getAsJsonObject("untyped").get("key").getAsString()).isEqualTo("4");
+        Assertions.assertThat(result.getAsJsonObject("untyped").get("num").getAsJsonPrimitive().isNumber()).isTrue();
+        Assertions.assertThat(result.getAsJsonObject("untyped").get("num").getAsInt()).isEqualTo(1);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"[0], 9", "$[0], 9", "[*], 4", "$[*], 4"})
+    void shouldCoerceExistingMapEntriesInRootArrayAndPreserveStringifiedObjects(String selector, int secondLimit) {
+        Map<String, Object> refData = new LinkedHashMap<>();
+        refData.put(selector + ".limits.key", "4");
+        refData.put(selector + ".labels.meta", "{\"a\":1}");
+        refData.put(selector + ".labels.count", 7);
+        ReflectionTestUtils.setField(filesArguments, "refData", Map.of("/batch", refData));
+        Schema<?> itemSchema = schemaOfType("object").properties(Map.of(
+                "limits", mapOf(schemaOfType("integer")),
+                "labels", mapOf(schemaOfType("string"))));
+        ServiceData data = ServiceData.builder().relativePath("/batch").httpMethod(HttpMethod.POST)
+                .contentType("application/json").reqSchema(schemaOfType("array").items(itemSchema)).build();
+        String source = """
+                [{"limits":{"key":1},"labels":{"meta":"old","count":"old"}},
+                 {"limits":{"key":9},"labels":{"meta":"keep","count":"keep"}}]
+                """;
+
+        JsonArray result = JsonParser.parseString(rewriter.replacePayloadWithRefData(data, source)).getAsJsonArray();
+
+        JsonObject first = result.get(0).getAsJsonObject();
+        Assertions.assertThat(first.getAsJsonObject("limits").get("key").getAsJsonPrimitive().isNumber()).isTrue();
+        Assertions.assertThat(first.getAsJsonObject("limits").get("key").getAsInt()).isEqualTo(4);
+        Assertions.assertThat(first.getAsJsonObject("labels").get("meta").getAsJsonPrimitive().isString()).isTrue();
+        Assertions.assertThat(first.getAsJsonObject("labels").get("meta").getAsString()).isEqualTo("{\"a\":1}");
+        Assertions.assertThat(first.getAsJsonObject("labels").get("count").getAsJsonPrimitive().isString()).isTrue();
+        Assertions.assertThat(first.getAsJsonObject("labels").get("count").getAsString()).isEqualTo("7");
+        Assertions.assertThat(result.get(1).getAsJsonObject().getAsJsonObject("limits").get("key").getAsInt()).isEqualTo(secondLimit);
+    }
+
+    @Test
+    void shouldCoerceDynamicMapValuesAcrossReusedPayloadsAndIndexedSelectors() {
+        Map<String, Object> refData = new LinkedHashMap<>();
+        refData.put("limits.fromDsl", "#(randomint(10, 999))");
+        refData.put("limits.fromAuth", "${limitVar}");
+        refData.put("limits.fromReq", "$request.sourceLimit");
+        refData.put("labels.fromReq", "$request.sourceCode");
+        refData.put("labels.fromTypedDsl", "#(int(77))");
+        refData.put("items[0].limits.key", "8");
+        refData.put("items[99].limits.key", "99");
+        ReflectionTestUtils.setField(filesArguments, "refData", Map.of("/dynamic", refData));
+        AtomicReference<String> authLimit = new AtomicReference<>("10");
+        AuthArguments dynamicAuth = Mockito.mock(AuthArguments.class);
+        Mockito.when(dynamicAuth.getDynamicVariablesContext())
+                .thenAnswer(_ -> Map.of("limitVar", authLimit.get()));
+        RefDataPayloadRewriter dynamicRewriter = new RefDataPayloadRewriter(
+                filesArguments, dynamicAuth, reportingArguments, new RuntimeResourcePool(new ProcessingArguments(), filesArguments));
+
+        Schema<?> itemSchema = schemaOfType("object").properties(Map.of("limits", mapOf(schemaOfType("integer"))));
+        Schema<?> rootSchema = schemaOfType("object").properties(Map.of(
+                "sourceLimit", schemaOfType("string"),
+                "sourceCode", schemaOfType("integer"),
+                "limits", mapOf(schemaOfType("integer")),
+                "labels", mapOf(schemaOfType("string")),
+                "items", schemaOfType("array").items(itemSchema)));
+        ServiceData data = ServiceData.builder().relativePath("/dynamic").httpMethod(HttpMethod.POST)
+                .contentType("application/json").reqSchema(rootSchema).build();
+
+        String firstRun = dynamicRewriter.replacePayloadWithRefData(data, """
+                {"sourceLimit":"5","sourceCode":77,"limits":{"fromDsl":1,"fromAuth":2,"fromReq":3},
+                 "labels":{"fromReq":"old","fromTypedDsl":"old"},"items":[{"limits":{"key":1}}]}
+                """);
+        JsonObject firstJson = JsonParser.parseString(firstRun).getAsJsonObject();
+        Assertions.assertThat(firstJson.getAsJsonObject("limits").get("fromDsl").getAsJsonPrimitive().isNumber()).isTrue();
+        Assertions.assertThat(firstJson.getAsJsonObject("limits").get("fromDsl").getAsInt()).isBetween(10, 999);
+        Assertions.assertThat(firstJson.getAsJsonObject("limits").get("fromAuth").getAsJsonPrimitive().isNumber()).isTrue();
+        Assertions.assertThat(firstJson.getAsJsonObject("limits").get("fromAuth").getAsInt()).isEqualTo(10);
+        Assertions.assertThat(firstJson.getAsJsonObject("limits").get("fromReq").getAsJsonPrimitive().isNumber()).isTrue();
+        Assertions.assertThat(firstJson.getAsJsonObject("limits").get("fromReq").getAsInt()).isEqualTo(5);
+        Assertions.assertThat(firstJson.getAsJsonObject("labels").get("fromReq").getAsJsonPrimitive().isString()).isTrue();
+        Assertions.assertThat(firstJson.getAsJsonObject("labels").get("fromReq").getAsString()).isEqualTo("77");
+        Assertions.assertThat(firstJson.getAsJsonObject("labels").get("fromTypedDsl").getAsJsonPrimitive().isString()).isTrue();
+        Assertions.assertThat(firstJson.getAsJsonObject("labels").get("fromTypedDsl").getAsString()).isEqualTo("77");
+        Assertions.assertThat(firstJson.getAsJsonArray("items").get(0).getAsJsonObject()
+                .getAsJsonObject("limits").get("key").getAsInt()).isEqualTo(8);
+
+        authLimit.set("25");
+        String secondRun = dynamicRewriter.replacePayloadWithRefData(data, firstRun);
+        JsonObject secondJson = JsonParser.parseString(secondRun).getAsJsonObject();
+        Assertions.assertThat(secondJson.getAsJsonObject("limits").get("fromDsl").getAsJsonPrimitive().isNumber()).isTrue();
+        Assertions.assertThat(secondJson.getAsJsonObject("limits").get("fromDsl").getAsInt()).isBetween(10, 999);
+        Assertions.assertThat(secondJson.getAsJsonObject("limits").get("fromAuth").getAsJsonPrimitive().isNumber()).isTrue();
+        Assertions.assertThat(secondJson.getAsJsonObject("limits").get("fromAuth").getAsInt()).isEqualTo(25);
+    }
+
+    @Test
+    void shouldNotOverwriteFuzzedExistingMapEntryWhenCoercing() {
+        ReflectionTestUtils.setField(filesArguments, "refData", Map.of("/fuzzed", Map.of(
+                "limits.fuzzed", "4", "limits.other", "7")));
+        ServiceData data = bodyData("/fuzzed", Map.of("limits", mapOf(schemaOfType("integer"))),
+                RequestTarget.body("limits#fuzzed"));
+
+        JsonObject result = rewrite(data, "{\"limits\":{\"fuzzed\":\"FUZZ\",\"other\":1}}");
+
+        Assertions.assertThat(result.getAsJsonObject("limits").get("fuzzed").getAsString()).isEqualTo("FUZZ");
+        Assertions.assertThat(result.getAsJsonObject("limits").get("other").getAsJsonPrimitive().isNumber()).isTrue();
+        Assertions.assertThat(result.getAsJsonObject("limits").get("other").getAsInt()).isEqualTo(7);
     }
 
     private JsonObject rewrite(ServiceData data, String payload) {

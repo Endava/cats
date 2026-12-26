@@ -22,6 +22,7 @@ import io.swagger.v3.parser.OpenAPIV3Parser;
 import io.swagger.v3.parser.core.models.AuthorizationValue;
 import io.swagger.v3.parser.core.models.ParseOptions;
 import io.swagger.v3.parser.core.models.SwaggerParseResult;
+import io.swagger.v3.parser.util.DeserializationUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.error.YAMLException;
@@ -64,6 +65,10 @@ final class Yaml12OpenApiParser extends OpenAPIV3Parser {
     private static final Set<String> NON_SCHEMA_KEYS = Set.of(
             "example", "examples", "default", "const", "enum",
             "info", "servers", "tags", "security", "securitySchemes", "externalDocs", "xml");
+
+    static {
+        DeserializationUtils.getOptions().setYamlPreprocessor(YamlTextScalars::quote);
+    }
 
     @Override
     public SwaggerParseResult readContents(String contents, List<AuthorizationValue> auth, ParseOptions options, String location) {

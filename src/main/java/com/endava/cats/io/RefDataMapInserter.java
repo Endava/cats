@@ -6,7 +6,6 @@ import com.endava.cats.model.RequestTarget;
 import com.endava.cats.util.JsonUtils;
 import com.jayway.jsonpath.Configuration;
 import com.jayway.jsonpath.DocumentContext;
-import com.jayway.jsonpath.InvalidPathException;
 import com.jayway.jsonpath.JsonPath;
 import com.jayway.jsonpath.Option;
 import com.jayway.jsonpath.spi.json.JsonProvider;
@@ -35,6 +34,9 @@ final class RefDataMapInserter {
             int separator = path.lastIndexOf('#');
             return new EntryPath(separator < 0 ? "" : path.substring(0, separator), path.substring(separator + 1));
         }
+    }
+
+    record CoercedValue(Object value, boolean preserveString) {
     }
 
     private final ServiceData data;
@@ -72,37 +74,24 @@ final class RefDataMapInserter {
         return hasRetainedAdditions(document, parents, leaves) ? document.jsonString() : payload;
     }
 
-    /**
-     * Checks if a reused payload already contains the entry added by an earlier request, converted to the type of the map values.
-     * Replacing it with the refData value as given would change its type.
-     */
-    boolean isAlreadyAdded(String payload, String field, Object value) {
+    CoercedValue coerceExisting(String payload, String target, String field, Object value) {
         if (value == null || !JsonUtils.isValidJson(payload)) {
-            return false;
+            return new CoercedValue(value, false);
         }
         DocumentContext document = JsonPath.parse(payload);
-        EntryPath entry = EntryPath.split(normalize(field));
-        List<Object> otherTypes = existingValues(document, entry).stream()
-                .filter(existing -> existing.getClass() != value.getClass())
-                .toList();
-        EntryRule rule = otherTypes.isEmpty() ? null : ruleFor(document, entry);
-        return rule != null && otherTypes.contains(coerce(value, rule));
+        EntryRule rule = existingRuleFor(document, target, field);
+        return rule == null
+                ? new CoercedValue(value, false)
+                : new CoercedValue(coerce(value, rule), rule.requiresString());
     }
 
-    private static List<Object> existingValues(DocumentContext document, EntryPath entry) {
-        return matchingParents(document.json(), entry).stream()
-                .filter(Map.class::isInstance)
-                .<Object>map(parent -> ((Map<?, ?>) parent).get(entry.key()))
-                .filter(Objects::nonNull)
-                .toList();
-    }
-
-    private static List<?> matchingParents(Object root, EntryPath entry) {
-        try {
-            return JsonPath.using(MATCHES).parse(root).read(RefDataPath.selector(root, entry.parent()));
-        } catch (InvalidPathException _) {
-            return List.of();
+    private EntryRule existingRuleFor(DocumentContext document, String target, String field) {
+        EntryRule rule = ruleFor(document, EntryPath.split(normalize(field)));
+        if (rule == null && target != null && !target.equals(field) && !target.contains("#")
+                && !RefDataPath.startsWithArraySelector(target)) {
+            return ruleFor(document, new EntryPath("", target));
         }
+        return rule;
     }
 
     private void createParents(DocumentContext document, String path, String childKey, Slots parents) {
@@ -205,6 +194,9 @@ final class RefDataMapInserter {
     }
 
     private static Object parseJsonOrKeep(String text) {
+        if (text.isBlank()) {
+            return text;
+        }
         try {
             return new JSONParser(JSONParser.MODE_PERMISSIVE).parse(text.strip());
         } catch (ParseException _) {

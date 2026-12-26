@@ -46,11 +46,15 @@ import jakarta.inject.Inject;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
 
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.HashSet;
 import java.util.Properties;
@@ -2834,5 +2838,161 @@ class FuzzingDataFactoryTest {
         Assertions.assertThat(patternProps.has("options")).isTrue();
         Assertions.assertThat(patternProps.get("options").isJsonObject()).isTrue();
         Assertions.assertThat(patternProps.getAsJsonObject("options").has("x-count")).isFalse();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"3.0.3", "3.1.0"})
+    void shouldPreserveOperationOverridesAcrossAllRefCombinationsAndOpenApiVersions(String version, @TempDir Path tempDir) throws Exception {
+        Mockito.when(filesArguments.isNotUrlParam(Mockito.anyString())).thenReturn(true);
+        Files.writeString(tempDir.resolve("shared-params.yaml"), """
+                components:
+                  parameters:
+                    ExtPathAction:
+                      name: extAction
+                      in: query
+                      required: true
+                      schema:
+                        type: string
+                        enum: [EXT_PATH]
+                    ExtOpAction:
+                      name: extAction
+                      in: query
+                      required: true
+                      schema:
+                        type: string
+                        enum: [EXT_OP]
+                    ExtInherited:
+                      name: extInherited
+                      in: query
+                      required: true
+                      schema:
+                        type: string
+                        enum: [EXT_KEEP]
+                """);
+        Path spec = Files.writeString(tempDir.resolve("override-" + version + ".yaml"), """
+                openapi: %s
+                info:
+                  title: ParamOverrideMatrix
+                  version: "1.0"
+                paths:
+                  /items/{id}:
+                    parameters:
+                      - name: id
+                        in: path
+                        required: true
+                        schema:
+                          type: string
+                          enum: [PATH_ID]
+                      - name: id
+                        in: header
+                        required: true
+                        schema:
+                          type: string
+                          enum: [PATH_HEADER_ID]
+                      - name: pInlineOpInline
+                        in: query
+                        required: true
+                        schema:
+                          type: string
+                          enum: [P1]
+                      - name: pInlineOpRef
+                        in: query
+                        required: true
+                        schema:
+                          type: string
+                          enum: [P2]
+                      - $ref: '#/components/parameters/PathRef3'
+                      - $ref: '#/components/parameters/PathRef4'
+                      - $ref: './shared-params.yaml#/components/parameters/ExtPathAction'
+                      - $ref: './shared-params.yaml#/components/parameters/ExtInherited'
+                      - $ref: '#/components/parameters/PathOnly'
+                    get:
+                      parameters:
+                        - $ref: '#/components/parameters/OpHeaderId'
+                        - name: pInlineOpInline
+                          in: query
+                          required: true
+                          schema:
+                            type: string
+                            enum: [OP1]
+                        - $ref: '#/components/parameters/OpRef2'
+                        - name: pRefOpInline
+                          in: query
+                          required: true
+                          schema:
+                            type: string
+                            enum: [OP3]
+                        - $ref: '#/components/parameters/OpRef4'
+                        - $ref: './shared-params.yaml#/components/parameters/ExtOpAction'
+                      responses:
+                        "200":
+                          description: ok
+                components:
+                  parameters:
+                    OpHeaderId:
+                      name: id
+                      in: header
+                      required: true
+                      schema:
+                        type: string
+                        enum: [OP_HEADER_ID]
+                    OpRef2:
+                      name: pInlineOpRef
+                      in: query
+                      required: true
+                      schema:
+                        type: string
+                        enum: [OP2]
+                    PathRef3:
+                      name: pRefOpInline
+                      in: query
+                      required: true
+                      schema:
+                        type: string
+                        enum: [P3]
+                    PathRef4:
+                      name: pRefOpRef
+                      in: query
+                      required: true
+                      schema:
+                        type: string
+                        enum: [P4]
+                    OpRef4:
+                      name: pRefOpRef
+                      in: query
+                      required: true
+                      schema:
+                        type: string
+                        enum: [OP4]
+                    PathOnly:
+                      name: pathOnly
+                      in: query
+                      required: true
+                      schema:
+                        type: string
+                        enum: [INHERITED]
+                """.formatted(version));
+
+        OpenAPI openAPI = OpenApiUtils.readOpenApi(spec.toString());
+        catsGlobalContext.init(openAPI, List.of("application/json"), new Properties(),
+                new CatsConfiguration("1", "2", "3", List.of(), 4, 4, 5, 6), Set.of(), Set.of());
+
+        List<FuzzingData> results = fuzzingDataFactory.fromPathItem("/items/{id}", openAPI.getPaths().get("/items/{id}"), openAPI);
+        Assertions.assertThat(results).hasSize(1);
+        FuzzingData data = results.getFirst();
+        JsonObject payload = JsonUtils.parseAsJsonElement(data.getPayload()).getAsJsonObject();
+
+        Assertions.assertThat(payload.get("id").getAsString()).isEqualTo("PATH_ID");
+        Assertions.assertThat(payload.get("pInlineOpInline").getAsString()).isEqualTo("OP1");
+        Assertions.assertThat(payload.get("pInlineOpRef").getAsString()).isEqualTo("OP2");
+        Assertions.assertThat(payload.get("pRefOpInline").getAsString()).isEqualTo("OP3");
+        Assertions.assertThat(payload.get("pRefOpRef").getAsString()).isEqualTo("OP4");
+        Assertions.assertThat(payload.get("extAction").getAsString()).isEqualTo("EXT_OP");
+        Assertions.assertThat(payload.get("extInherited").getAsString()).isEqualTo("EXT_KEEP");
+        Assertions.assertThat(payload.get("pathOnly").getAsString()).isEqualTo("INHERITED");
+        Assertions.assertThat(data.getHeaders())
+                .filteredOn(h -> "id".equals(h.getName()))
+                .singleElement()
+                .satisfies(h -> Assertions.assertThat(h.getValue()).isEqualTo("OP_HEADER_ID"));
     }
 }

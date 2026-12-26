@@ -186,6 +186,261 @@ class YamlTextScalarsTest {
     }
 
     @Test
+    void shouldPreserveTextScalarsAcrossMultiFileSwagger2Contract() throws IOException {
+        Path subDir = Files.createDirectories(directory.resolve("sub"));
+        Files.writeString(directory.resolve("leaf.yaml"), """
+                Leaf:
+                  type: object
+                  required: [yes, no]
+                  properties:
+                    t: {type: string, enum: [12:30], default: 12:30}
+                    m: {type: string, enum: [OFF], example: OFF}
+                    yes: {type: string, enum: [ON]}
+                    no: {type: string, enum: [no]}
+                """);
+        Files.writeString(directory.resolve("extra.json"), """
+                {"Extra": {"type": "object", "properties": {"code": {"type": "string", "enum": ["OK"]}}}}
+                """);
+        Files.writeString(subDir.resolve("middle.yaml"), """
+                Middle:
+                  type: object
+                  required: [on, off]
+                  properties:
+                    t: {type: string, enum: [12:30]}
+                    m: {type: string, enum: [OFF]}
+                    on: {type: string}
+                    off: {type: string}
+                    leaf: {$ref: '../leaf.yaml#/Leaf'}
+                    extra: {$ref: '../extra.json#/Extra'}
+                OffParam:
+                  name: off
+                  in: query
+                  type: string
+                  enum: [OFF, 12:30]
+                """);
+        Files.writeString(directory.resolve("whole.yaml"), """
+                type: object
+                properties:
+                  t: {type: string, enum: [12:30]}
+                  m: {type: string, enum: [OFF]}
+                """);
+        Path contract = Files.writeString(directory.resolve("swagger2-multi.yaml"), """
+                swagger: "2.0"
+                info: {title: split-v2, version: 1.0.0}
+                paths:
+                  /items/{on}:
+                    post:
+                      consumes: [application/json]
+                      parameters:
+                        - {name: on, in: path, required: true, type: string, enum: [ON, 12:30]}
+                        - {$ref: 'sub/middle.yaml#/OffParam'}
+                        - {name: yes, in: query, type: string, enum: [yes, no]}
+                        - {name: no, in: query, type: string}
+                        - {name: body, in: body, schema: {$ref: '#/definitions/Root'}}
+                      responses: {'200': {description: ok}}
+                definitions:
+                  Root:
+                    type: object
+                    required: [on, off]
+                    properties:
+                      t: {type: string, enum: [12:30]}
+                      m: {type: string, enum: [OFF]}
+                      on: {type: string}
+                      off: {type: string}
+                      middle: {$ref: 'sub/middle.yaml#/Middle'}
+                      whole: {$ref: 'whole.yaml'}
+                """);
+
+        OpenAPI openAPI = OpenApiUtils.readOpenApi(contract.toString());
+
+        Operation post = openAPI.getPaths().get("/items/{on}").getPost();
+        Assertions.assertThat(post.getParameters())
+                .extracting(Parameter::getName)
+                .containsExactlyInAnyOrder("on", "off", "yes", "no");
+        Parameter offParam = post.getParameters().stream()
+                .filter(p -> "off".equals(p.getName())).findFirst().orElseThrow();
+        Assertions.assertThat(enumOf(offParam.getSchema())).containsExactly("OFF", "12:30");
+
+        Map<String, Schema> schemas = openAPI.getComponents().getSchemas();
+        assertTimeAndMode(schemas.get("Root"));
+        Assertions.assertThat(schemas.get("Root").getRequired()).containsExactlyInAnyOrder("on", "off");
+        assertTimeAndMode(findSchemaWithProperty(schemas, "leaf"));
+        assertTimeAndMode(findSchemaWithProperty(schemas, "yes"));
+        Schema<?> leafSchema = findSchemaWithProperty(schemas, "yes");
+        Assertions.assertThat(leafSchema.getRequired()).containsExactlyInAnyOrder("yes", "no");
+        Assertions.assertThat(leafSchema.getProperties()).containsKeys("t", "m", "yes", "no");
+        Schema<?> extraSchema = findSchemaWithProperty(schemas, "code");
+        Assertions.assertThat(enumOf((Schema<?>) extraSchema.getProperties().get("code"))).containsExactly("OK");
+        Schema<?> wholeSchema = schemas.get("whole") != null ? schemas.get("whole")
+                : (Schema<?>) schemas.get("Root").getProperties().get("whole");
+        assertTimeAndMode(resolveIfRef(wholeSchema, schemas));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"3.0.3", "3.1.0"})
+    void shouldPreserveTextScalarsAcrossMultiFileOpenApi3Contracts(String version) throws IOException {
+        Path subDir = Files.createDirectories(directory.resolve("sub-" + version));
+        Files.writeString(directory.resolve("leaf-" + version + ".yaml"), """
+                Leaf:
+                  type: object
+                  required: [yes, no]
+                  properties:
+                    t: {type: string, enum: [12:30], default: 12:30}
+                    m: {type: string, enum: [OFF], example: OFF}
+                    yes: {type: string, enum: [ON]}
+                    no: {type: string, enum: [no]}
+                """);
+        Files.writeString(directory.resolve("extra-" + version + ".json"), """
+                {"Extra": {"type": "object", "properties": {"code": {"type": "string", "enum": ["OK"]}}}}
+                """);
+        Files.writeString(subDir.resolve("middle.yaml"), """
+                Middle:
+                  type: object
+                  required: [on, off]
+                  properties:
+                    t: {type: string, enum: [12:30]}
+                    m: {type: string, enum: [OFF]}
+                    on: {type: string}
+                    off: {type: string}
+                    leaf: {$ref: '../leaf-%s.yaml#/Leaf'}
+                    extra: {$ref: '../extra-%s.json#/Extra'}
+                OffParam:
+                  name: off
+                  in: query
+                  schema:
+                    type: string
+                    enum: [OFF, 12:30]
+                """.formatted(version, version));
+        Files.writeString(directory.resolve("whole-" + version + ".yaml"), """
+                type: object
+                properties:
+                  t: {type: string, enum: [12:30]}
+                  m: {type: string, enum: [OFF]}
+                """);
+        Path contract = Files.writeString(directory.resolve("openapi-" + version + "-multi.yaml"), """
+                openapi: %s
+                info: {title: split-v3, version: 1.0.0}
+                paths:
+                  /items/{on}:
+                    post:
+                      parameters:
+                        - {name: on, in: path, required: true, schema: {type: string, enum: [ON, 12:30]}}
+                        - {$ref: 'sub-%s/middle.yaml#/OffParam'}
+                        - {name: yes, in: query, schema: {type: string, enum: [yes, no]}}
+                        - {name: no, in: query, schema: {type: string}}
+                      requestBody:
+                        content:
+                          application/json:
+                            schema:
+                              $ref: '#/components/schemas/Root'
+                      responses: {'200': {description: ok}}
+                components:
+                  schemas:
+                    Root:
+                      type: object
+                      required: [on, off]
+                      properties:
+                        t: {type: string, enum: [12:30]}
+                        m: {type: string, enum: [OFF]}
+                        on: {type: string}
+                        off: {type: string}
+                        middle: {$ref: 'sub-%s/middle.yaml#/Middle'}
+                        whole: {$ref: 'whole-%s.yaml'}
+                """.formatted(version, version, version, version));
+
+        OpenAPI openAPI = OpenApiUtils.readOpenApi(contract.toString());
+
+        Operation post = openAPI.getPaths().get("/items/{on}").getPost();
+        Assertions.assertThat(post.getParameters())
+                .extracting(Parameter::getName)
+                .containsExactlyInAnyOrder("on", "off", "yes", "no");
+        Parameter offParam = post.getParameters().stream()
+                .filter(p -> "off".equals(p.getName())).findFirst().orElseThrow();
+        Assertions.assertThat(enumOf(offParam.getSchema())).containsExactly("OFF", "12:30");
+
+        Map<String, Schema> schemas = openAPI.getComponents().getSchemas();
+        Schema<?> root = schemas.get("Root");
+        assertTimeAndMode(root);
+        Assertions.assertThat(root.getRequired()).containsExactlyInAnyOrder("on", "off");
+
+        Schema<?> middle = resolveIfRef((Schema<?>) root.getProperties().get("middle"), schemas);
+        assertTimeAndMode(middle);
+        Assertions.assertThat(middle.getRequired()).containsExactlyInAnyOrder("on", "off");
+        Assertions.assertThat(middle.getProperties()).containsKeys("t", "m", "on", "off", "leaf", "extra");
+
+        Schema<?> leaf = resolveIfRef((Schema<?>) middle.getProperties().get("leaf"), schemas);
+        assertTimeAndMode(leaf);
+        Assertions.assertThat(leaf.getRequired()).containsExactlyInAnyOrder("yes", "no");
+        Assertions.assertThat(leaf.getProperties()).containsKeys("t", "m", "yes", "no");
+
+        Schema<?> extra = resolveIfRef((Schema<?>) middle.getProperties().get("extra"), schemas);
+        Assertions.assertThat(enumOf((Schema<?>) extra.getProperties().get("code"))).containsExactly("OK");
+
+        Schema<?> whole = resolveIfRef((Schema<?>) root.getProperties().get("whole"), schemas);
+        assertTimeAndMode(whole);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"3.0.3", "3.1.0"})
+    void shouldPreserveTextScalarsWhenJsonRootReferencesExternalYaml(String version) throws IOException {
+        Files.writeString(directory.resolve("shared-" + version + ".yaml"), """
+                Shared:
+                  type: object
+                  properties:
+                    t: {type: string, enum: [12:30]}
+                    m: {type: string, enum: [OFF]}
+                """);
+        Path jsonRoot = Files.writeString(directory.resolve("root-" + version + ".json"), """
+                {
+                  "openapi": "%s",
+                  "info": {"title": "json-root", "version": "1.0.0"},
+                  "paths": {
+                    "/items": {
+                      "post": {
+                        "requestBody": {
+                          "content": {
+                            "application/json": {
+                              "schema": {"$ref": "shared-%s.yaml#/Shared"}
+                            }
+                          }
+                        },
+                        "responses": {"200": {"description": "ok"}}
+                      }
+                    }
+                  }
+                }
+                """.formatted(version, version));
+
+        OpenAPI openAPI = OpenApiUtils.readOpenApi(jsonRoot.toString());
+        Schema<?> bodySchema = openAPI.getPaths().get("/items").getPost()
+                .getRequestBody().getContent().get("application/json").getSchema();
+        assertTimeAndMode(resolveIfRef(bodySchema, openAPI.getComponents().getSchemas()));
+    }
+
+    private static void assertTimeAndMode(Schema<?> schema) {
+        Assertions.assertThat(schema).isNotNull();
+        Map<String, Schema> props = schema.getProperties();
+        Assertions.assertThat(props).containsKeys("t", "m");
+        Assertions.assertThat(enumOf(props.get("t"))).containsExactly("12:30");
+        Assertions.assertThat(enumOf(props.get("m"))).containsExactly("OFF");
+    }
+
+    private static Schema<?> findSchemaWithProperty(Map<String, Schema> schemas, String propName) {
+        return schemas.values().stream()
+                .filter(s -> s.getProperties() != null && s.getProperties().containsKey(propName))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("No schema with property " + propName + " in " + schemas.keySet()));
+    }
+
+    private static Schema<?> resolveIfRef(Schema<?> schema, Map<String, Schema> schemas) {
+        if (schema != null && schema.get$ref() != null) {
+            String name = schema.get$ref().substring(schema.get$ref().lastIndexOf('/') + 1);
+            return schemas.get(name);
+        }
+        return schema;
+    }
+
+    @Test
     void shouldPreserveConstKeywordOnOpenApi30SchemasWithoutTouchingPropertiesNamedConst() throws IOException {
         String spec = """
                 openapi: 3.0.3
@@ -391,6 +646,44 @@ class YamlTextScalarsTest {
         Assertions.assertThat(properties.get("start").getDefault()).isEqualTo(starts[0]);
         Assertions.assertThat(properties.get("active").getDefault()).isEqualTo(true);
         Assertions.assertThat(properties.get("on").getExample()).isEqualTo("no");
+    }
+
+    @Test
+    void shouldTolerateMissingExternalRefInSwagger2ContractWhilePreservingYamlScalars() throws IOException {
+        Path contract = Files.writeString(directory.resolve("missing-ref-v2.yaml"), """
+                swagger: '2.0'
+                info:
+                  title: Missing External Ref
+                  version: '1.0'
+                paths:
+                  /routes:
+                    get:
+                      responses:
+                        '200':
+                          description: ok
+                          schema:
+                            $ref: '#/definitions/Route'
+                definitions:
+                  Route:
+                    type: object
+                    properties:
+                      mode:
+                        type: string
+                        enum: [OFF, ON]
+                      start:
+                        type: string
+                        enum: [12:30]
+                      missing:
+                        $ref: './doesNotExist.json#/definitions/Filter'
+                """);
+
+        OpenAPI openAPI = OpenApiUtils.readOpenApi(contract.toString());
+
+        Assertions.assertThat(openAPI).isNotNull();
+        Schema<?> route = openAPI.getComponents().getSchemas().get("Route");
+        Map<String, Schema> properties = route.getProperties();
+        Assertions.assertThat(enumOf(properties.get("mode"))).containsExactly("OFF", "ON");
+        Assertions.assertThat(enumOf(properties.get("start"))).containsExactly("12:30");
     }
 
     private static List<Object> enumOf(Schema<?> schema) {

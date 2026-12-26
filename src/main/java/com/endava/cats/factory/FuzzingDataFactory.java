@@ -1533,7 +1533,7 @@ public class FuzzingDataFactory {
 
     private Set<CatsHeader> extractHeaders(PathItem pathItem, Operation operation) {
         Set<CatsHeader> headers = new HashSet<>();
-        List<Parameter> mergedParameters = mergeParameters(pathItem, operation);
+        List<Parameter> mergedParameters = this.getResolvedParameters(mergeParameters(pathItem, operation));
         for (Parameter param : mergedParameters) {
             if ("header".equalsIgnoreCase(param.getIn())) {
                 this.inlineSchemaIfNeeded(param);

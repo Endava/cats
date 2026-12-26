@@ -8,6 +8,7 @@ import com.endava.cats.dsl.api.Parser;
 import com.endava.cats.dsl.impl.EnvVariableParser;
 import com.endava.cats.fuzzer.special.FieldCorrelationEvaluator;
 import com.endava.cats.fuzzer.special.FunctionalFlowDocument.FieldCorrelationRule;
+import com.endava.cats.io.RefDataMapInserter.CoercedValue;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
 import com.endava.cats.model.RequestTarget;
@@ -140,9 +141,6 @@ final class RefDataPayloadRewriter {
         if (ServiceCaller.CATS_REMOVE_FIELD.equalsIgnoreCase(String.valueOf(entry.value()))) {
             return fuzzedTarget ? payload : inserter.omit(payload, entry.target(), entry.field());
         }
-        if (!fuzzedTarget && entry.allowInsertion() && inserter.isAlreadyAdded(payload, entry.field(), entry.value())) {
-            return insertMissing(entry, payload, inserter);
-        }
         if (RefDataMapInserter.selectsRootArrayEntry(entry.field(), payload)) {
             return fuzzedTarget ? payload : rewriteRootArray(entry, payload, inserter);
         }
@@ -153,8 +151,10 @@ final class RefDataPayloadRewriter {
         // The general replacement strategy prefixes root arrays with [*]. This path already selects its items.
         String result = payload;
         try {
+            CoercedValue coerced = inserter.coerceExisting(payload, entry.target(), entry.field(), entry.value());
             DocumentContext document = JsonPath.parse(payload);
-            CatsUtil.replaceOldValueWithNewOne(RefDataPath.escapeWhitespaceKeys(entry.target()), document, entry.value());
+            CatsUtil.replaceOldValueWithNewOne(RefDataPath.escapeWhitespaceKeys(entry.target()), document,
+                    coerced.value(), coerced.preserveString());
             result = document.jsonString();
         } catch (PathNotFoundException _) {
             // Missing map entries still have to pass the schema and omission checks below.
@@ -166,12 +166,18 @@ final class RefDataPayloadRewriter {
 
     private String replaceExisting(RefDataEntry entry, String payload, boolean fuzzedTarget, RefDataMapInserter inserter) {
         try {
+            CoercedValue coerced = fuzzedTarget
+                    ? new CoercedValue(entry.value(), false)
+                    : inserter.coerceExisting(payload, entry.target(), entry.field(), entry.value());
             logger.debug("Replacing field {} with value {}", entry.target(),
-                    SensitiveDataPolicy.maskFieldValueForDisplay(entry.target(), entry.value(), reportingArguments));
-            FuzzingStrategy strategy = FuzzingStrategy.replace().withData(entry.value());
+                    SensitiveDataPolicy.maskFieldValueForDisplay(entry.target(), coerced.value(), reportingArguments));
+            FuzzingStrategy strategy = FuzzingStrategy.replace().withData(coerced.value());
             String selector = RefDataPath.escapeWhitespaceKeys(entry.target());
-            String replaced = FuzzingStrategy.replaceField(payload, selector, strategy, fuzzedTarget).json();
-            return entry.allowInsertion() && entry.field().contains("[*]") ? insertMissing(entry, replaced, inserter) : replaced;
+            String replaced = FuzzingStrategy.replaceField(
+                    payload, selector, strategy, fuzzedTarget, coerced.preserveString()).json();
+            return entry.allowInsertion() && (entry.field().contains("[*]") || JsonUtils.isJsonArray(replaced))
+                    ? insertMissing(entry, replaced, inserter)
+                    : replaced;
         } catch (PathNotFoundException _) {
             logger.debug("Ref data key {} was not found within the payload!", entry.target());
             return entry.allowInsertion() ? insertMissing(entry, payload, inserter) : payload;
