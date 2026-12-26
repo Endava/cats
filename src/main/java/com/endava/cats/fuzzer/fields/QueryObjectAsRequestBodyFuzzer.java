@@ -8,6 +8,7 @@ import com.endava.cats.fuzzer.executor.SimpleExecutorContext;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.http.ResponseCodeFamilyPredefined;
 import com.endava.cats.model.FuzzingData;
+import com.endava.cats.model.QueryParamAliases;
 import com.endava.cats.model.RequestTarget;
 import com.endava.cats.util.ConsoleUtils;
 import com.endava.cats.util.JsonUtils;
@@ -54,15 +55,16 @@ public class QueryObjectAsRequestBodyFuzzer implements Fuzzer {
             logger.skip("Payload is not a JSON object");
             return;
         }
-        Set<String> queryParams = data.getQueryParams() == null ? Set.of() : data.getQueryParams();
         for (Map.Entry<String, JsonElement> entry : root.getAsJsonObject().entrySet()) {
-            if (queryParams.contains(entry.getKey()) && entry.getValue() != null && entry.getValue().isJsonObject()) {
+            if (QueryParamAliases.isQueryParamKey(data.getQueryParams(), data.getQueryParamAliases(), entry.getKey())
+                    && entry.getValue() != null && entry.getValue().isJsonObject()) {
                 executeForQueryObject(data, entry.getKey(), entry.getValue().getAsJsonObject());
             }
         }
     }
 
     private void executeForQueryObject(FuzzingData data, String paramName, JsonObject objectValue) {
+        String wireName = QueryParamAliases.toWireName(data.getQueryParamAliases(), paramName);
         String fullJson = objectValue.toString();
         String prefix = paramName + "#";
         List<String> nestedRequired = data.getAllRequiredFields() == null ? List.of()
@@ -82,7 +84,7 @@ public class QueryObjectAsRequestBodyFuzzer implements Fuzzer {
                             .fuzzingData(data)
                             .logger(logger)
                             .scenario("Send query object parameter [%s] as JSON request body on %s"
-                                    .formatted(paramName, data.getMethod()))
+                                    .formatted(wireName, data.getMethod()))
                             .fuzzer(this)
                             .payload(body)
                             .mutationTarget(RequestTarget.requestBody())

@@ -11,6 +11,7 @@ import com.endava.cats.http.ResponseCodeFamilyPredefined;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.CatsResultFactory.Reason;
 import com.endava.cats.model.FuzzingData;
+import com.endava.cats.model.QueryParamAliases;
 import com.endava.cats.model.RequestTarget;
 import com.endava.cats.pool.RuntimeResourcePool;
 import com.endava.cats.report.TestCaseListener;
@@ -83,7 +84,9 @@ public class FilterParameterHonoredFuzzer implements Fuzzer {
     private void sendFilteredRead(FuzzingData data, FilterProbe filter) {
         executor.execute(SimpleExecutorContext.builder()
                 .fuzzer(this).fuzzingData(data).logger(logger)
-                .payload(CatsUtil.justReplaceField(data.getPayload(), filter.param(), toJavaValue(filter.value())).json())
+                .payload(CatsUtil.justReplaceField(data.getPayload(),
+                        QueryParamAliases.toPayloadKey(data.getQueryParamAliases(), filter.param()),
+                        toJavaValue(filter.value())).json())
                 .mutationTarget(RequestTarget.query(filter.param()))
                 .replaceRefData(false)
                 .expectedResponseCode(ResponseCodeFamilyPredefined.TWOXX)
@@ -107,9 +110,10 @@ public class FilterParameterHonoredFuzzer implements Fuzzer {
     }
 
     static boolean isExactMatchFilter(FuzzingData data, String param) {
-        Schema<?> schema = data.getRequestPropertyTypes() == null ? null : data.getRequestPropertyTypes().get(param);
+        String payloadKey = QueryParamAliases.toPayloadKey(data.getQueryParamAliases(), param);
+        Schema<?> schema = data.getRequestPropertyTypes() == null ? null : data.getRequestPropertyTypes().get(payloadKey);
         return schema != null && !NON_FILTER_PARAMS.contains(WordUtils.normalizeLeaf(param))
-                && JsonUtils.isFieldInJson(data.getPayload(), param) && isExactMatchType(schema);
+                && JsonUtils.isFieldInJson(data.getPayload(), payloadKey) && isExactMatchType(schema);
     }
 
     private static boolean isExactMatchType(Schema<?> schema) {
@@ -120,7 +124,8 @@ public class FilterParameterHonoredFuzzer implements Fuzzer {
 
     private Optional<JsonPrimitive> filterValue(FuzzingData data, String param) {
         return observedValue(data.getPath(), param)
-                .or(() -> declaredValue(data.getRequestPropertyTypes().get(param)));
+                .or(() -> declaredValue(data.getRequestPropertyTypes().get(
+                        QueryParamAliases.toPayloadKey(data.getQueryParamAliases(), param))));
     }
 
     private Optional<JsonPrimitive> observedValue(String path, String param) {

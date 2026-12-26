@@ -8,6 +8,7 @@ import com.endava.cats.io.ServiceData;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.CatsResultFactory;
 import com.endava.cats.model.FuzzingData;
+import com.endava.cats.model.QueryParamAliases;
 import com.endava.cats.model.RequestTargetResolver;
 import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.strategy.FuzzingStrategy;
@@ -90,7 +91,10 @@ public class FieldsIteratorExecutor {
                 FilesArguments.resolveRefData(filesArguments, context.getFuzzingData().getPath(), context.getFuzzingData().getMethod()));
         context.getLogger().note("The following fields marked as [{}] in refData will not be fuzzed: {}", CATS_REMOVE_FIELD, fieldsToBeRemoved);
 
-        fieldsToBeRemoved.forEach(allFields::remove);
+        fieldsToBeRemoved.stream()
+                .map(field -> QueryParamAliases.resolveLocationSelector(
+                        context.getFuzzingData().getQueryParamAliases(), field))
+                .forEach(allFields::remove);
 
         for (String fuzzedField : allFields) {
             Schema<?> fuzzedFieldSchema = context.getFuzzingData().getRequestPropertyTypes().get(fuzzedField);
@@ -108,8 +112,9 @@ public class FieldsIteratorExecutor {
         FuzzingStrategy strategy = context.getFuzzingStrategy().withData(currentValue);
         context.getLogger().debug("Applying [{}] for field [{}]", strategy, fuzzedField);
 
+        String displayField = QueryParamAliases.toWireName(context.getFuzzingData().getQueryParamAliases(), fuzzedField);
         ResponseCodeFamily expectedResponseCode = resolveExpectedResponseCode(context, fuzzedField);
-        testCaseListener.addScenario(context.getLogger(), context.getScenario() + " Current field [{}] [{}]", fuzzedField, strategy);
+        testCaseListener.addScenario(context.getLogger(), context.getScenario() + " Current field [{}] [{}]", displayField, strategy);
         testCaseListener.addExpectedResult(context.getLogger(), "Should return [{}]",
                 expectedResponseCode != null ? expectedResponseCode.asString() : "a response that doesn't match" + matchArguments.getMatchString());
 
@@ -123,7 +128,7 @@ public class FieldsIteratorExecutor {
         CatsResponse response = serviceCaller.call(
                 ServiceData.from(context.getFuzzingData())
                         .payload(fuzzingResult.json())
-                        .responseValidationField(fuzzedField)
+                        .responseValidationField(displayField)
                         .mutationTargets(RequestTargetResolver.resolvePayloadField(
                                 context.getFuzzingData(), fuzzedField))
                         .replaceRefData(context.isReplaceRefData())
@@ -177,7 +182,17 @@ public class FieldsIteratorExecutor {
      * @return {@code true} if the field has a reference data entry
      */
     public boolean isRefDataField(FuzzingData data, String field) {
-        return data != null && FilesArguments.isRefDataField(filesArguments, data.getPath(), data.getMethod(), field);
+        if (data == null) {
+            return false;
+        }
+        return FilesArguments.isRefDataField(filesArguments, data.getPath(), data.getMethod(), field)
+                || (QueryParamAliases.isAliasedKey(data.getQueryParamAliases(), field)
+                        && FilesArguments.isRefDataField(filesArguments, data.getPath(), data.getMethod(),
+                                "query." + QueryParamAliases.toWireName(data.getQueryParamAliases(), field)))
+                || (!data.sendsRequestBody()
+                        && QueryParamAliases.hasCollidingWireName(data.getQueryParamAliases(), field)
+                        && FilesArguments.isRefDataField(filesArguments, data.getPath(), data.getMethod(),
+                                "path." + field));
     }
 
     /**
@@ -188,6 +203,23 @@ public class FieldsIteratorExecutor {
      * @return the pinned reference data value, or empty if not pinned
      */
     public Optional<Object> getRefDataValue(FuzzingData data, String field) {
-        return data == null ? Optional.empty() : FilesArguments.resolveRefDataValue(filesArguments, data.getPath(), data.getMethod(), field);
+        if (data == null) {
+            return Optional.empty();
+        }
+        if (QueryParamAliases.isAliasedKey(data.getQueryParamAliases(), field)) {
+            Optional<Object> explicit = FilesArguments.resolveRefDataValue(filesArguments, data.getPath(),
+                    data.getMethod(), "query." + QueryParamAliases.toWireName(data.getQueryParamAliases(), field));
+            if (explicit.isPresent()) {
+                return explicit;
+            }
+        } else if (!data.sendsRequestBody()
+                && QueryParamAliases.hasCollidingWireName(data.getQueryParamAliases(), field)) {
+            Optional<Object> explicit = FilesArguments.resolveRefDataValue(
+                    filesArguments, data.getPath(), data.getMethod(), "path." + field);
+            if (explicit.isPresent()) {
+                return explicit;
+            }
+        }
+        return FilesArguments.resolveRefDataValue(filesArguments, data.getPath(), data.getMethod(), field);
     }
 }

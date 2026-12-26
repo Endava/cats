@@ -10,6 +10,7 @@ import com.endava.cats.io.ServiceData;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.FuzzingConstraints;
 import com.endava.cats.model.FuzzingData;
+import com.endava.cats.model.QueryParamAliases;
 import com.endava.cats.model.RequestTarget;
 import com.endava.cats.model.RequestTargetResolver;
 import com.endava.cats.report.TestCaseListener;
@@ -79,7 +80,9 @@ public abstract class BaseFieldsFuzzer implements Fuzzer {
                 FilesArguments.resolveRefData(filesArguments, data.getPath(), data.getMethod()));
         logger.note("The following fields marked as [{}] in refData will not be fuzzed: {}",
                 ServiceCaller.CATS_REMOVE_FIELD, fieldsToBeRemoved);
-        fieldsToBeRemoved.forEach(allFields::remove);
+        fieldsToBeRemoved.stream()
+                .map(field -> QueryParamAliases.resolveLocationSelector(data.getQueryParamAliases(), field))
+                .forEach(allFields::remove);
 
         if (allFields.isEmpty()) {
             logger.skip("Skipped due to: no fields to fuzz!");
@@ -117,8 +120,9 @@ public abstract class BaseFieldsFuzzer implements Fuzzer {
             logger.info("{} " + strategy.getData().toString(), fuzzedField);
             return;
         }
+        String displayField = QueryParamAliases.toWireName(data.getQueryParamAliases(), fuzzedField);
         testCaseListener.addScenario(logger, "Send [{}] in request fields: field [{}], value [{}], is required [{}]",
-                this.typeOfDataSentToTheService(), fuzzedField, fuzzingStrategy.truncatedValue(), fuzzingConstraints.getRequiredString());
+                this.typeOfDataSentToTheService(), displayField, fuzzingStrategy.truncatedValue(), fuzzingConstraints.getRequiredString());
         logger.debug("Fuzzing possible...");
         boolean rootText = data.isRootTextPayload() && "$".equals(fuzzedField);
         FuzzingResult fuzzingResult = rootText ? fuzzRootTextPayload(data.getPayload(), fuzzingStrategy)
@@ -131,7 +135,7 @@ public abstract class BaseFieldsFuzzer implements Fuzzer {
                 .payload(fuzzingResult.json())
                 .mutationTargets(mutationTargets);
         if (!rootText) {
-            serviceDataBuilder.responseValidationField(fuzzedField);
+            serviceDataBuilder.responseValidationField(displayField);
         }
         ServiceData serviceData = serviceDataBuilder.build();
         ResponseCodeFamily expectedResponseCodeBasedOnConstraints = adjustForTransportConstraints(
@@ -217,12 +221,13 @@ public abstract class BaseFieldsFuzzer implements Fuzzer {
         boolean primitive = rootText ? JsonUtils.parseAsJsonElement(data.getPayload()).isJsonPrimitive()
                 : JsonUtils.isPrimitive(data.getPayload(), fuzzedField);
         return !fuzzingStrategy.isSkip() && primitive && isFuzzerWillingToFuzz(data, fuzzedField)
-                && !isSkippedField(fuzzedField);
+                && !isSkippedField(data, fuzzedField);
     }
 
-    private boolean isSkippedField(String fuzzedField) {
+    private boolean isSkippedField(FuzzingData data, String fuzzedField) {
         return skipForFields().stream()
-                .anyMatch(skipped -> fuzzedField.equals(skipped) || fuzzedField.startsWith(skipped + "#"));
+                .anyMatch(skipped -> QueryParamAliases.matchesFieldSelector(
+                        data.getQueryParamAliases(), fuzzedField, skipped));
     }
 
     /**

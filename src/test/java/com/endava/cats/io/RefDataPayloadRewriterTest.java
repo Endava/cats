@@ -1139,6 +1139,68 @@ class RefDataPayloadRewriterTest {
         Assertions.assertThat(result.getAsJsonObject("limits").get("other").getAsInt()).isEqualTo(7);
     }
 
+    @Test
+    void shouldTargetCollidingPathAndQueryParamsIndependentlyAndPreserveIncompatibleQuery() {
+        Schema<?> pathEnum = new Schema<>().type("string")._enum(List.of("xlsx", "mail"));
+        Schema<?> queryArray = new Schema<>().type("array").items(new Schema<>().type("string"));
+        Schema<?> rootSchema = schemaOfType("object").properties(Map.of(
+                "type", pathEnum, "__cats_query_type", queryArray));
+        ServiceData incompatible = ServiceData.builder()
+                .relativePath("/reports/events/{type}")
+                .httpMethod(HttpMethod.GET)
+                .contentType("application/json")
+                .queryParams(Set.of("type"))
+                .queryParamAliases(Map.of("__cats_query_type", "type"))
+                .reqSchema(rootSchema)
+                .requestPropertyTypes(Map.of("type", pathEnum, "__cats_query_type", queryArray))
+                .build();
+
+        ReflectionTestUtils.setField(filesArguments, "refData", Map.of("/reports/events/{type}",
+                Map.of("path.type", "mail", "query.type", List.of("a", "b"))));
+        JsonObject explicit = rewrite(incompatible, "{\"type\":\"xlsx\",\"__cats_query_type\":[\"old\"]}");
+        Assertions.assertThat(explicit.get("type").getAsString()).isEqualTo("mail");
+        Assertions.assertThat(explicit.getAsJsonArray("__cats_query_type").asList())
+                .extracting(e -> e.getAsString()).containsExactly("a", "b");
+
+        ReflectionTestUtils.setField(filesArguments, "refData", Map.of("/reports/events/{type}",
+                Map.of("type", "mail")));
+        JsonObject plainIncompatible = rewrite(incompatible, "{\"type\":\"xlsx\",\"__cats_query_type\":[\"keep\"]}");
+        Assertions.assertThat(plainIncompatible.get("type").getAsString()).isEqualTo("mail");
+        Assertions.assertThat(plainIncompatible.getAsJsonArray("__cats_query_type").asList())
+                .extracting(e -> e.getAsString()).containsExactly("keep");
+
+        Schema<?> stringSchema = schemaOfType("string");
+        ServiceData compatible = ServiceData.builder()
+                .relativePath("/tokens/{token}")
+                .httpMethod(HttpMethod.GET)
+                .contentType("application/json")
+                .queryParams(Set.of("token"))
+                .queryParamAliases(Map.of("__cats_query_token", "token"))
+                .reqSchema(schemaOfType("object").properties(Map.of("token", stringSchema, "__cats_query_token", stringSchema)))
+                .requestPropertyTypes(Map.of("token", stringSchema, "__cats_query_token", stringSchema))
+                .build();
+        ReflectionTestUtils.setField(filesArguments, "refData", Map.of("/tokens/{token}", Map.of("token", "shared-tok")));
+        JsonObject plainCompatible = rewrite(compatible, "{\"token\":\"old-p\",\"__cats_query_token\":\"old-q\"}");
+        Assertions.assertThat(plainCompatible.get("token").getAsString()).isEqualTo("shared-tok");
+        Assertions.assertThat(plainCompatible.get("__cats_query_token").getAsString()).isEqualTo("shared-tok");
+
+        ServiceData queryFuzzed = ServiceData.builder()
+                .relativePath("/tokens/{token}")
+                .httpMethod(HttpMethod.GET)
+                .contentType("application/json")
+                .queryParams(Set.of("token"))
+                .queryParamAliases(Map.of("__cats_query_token", "token"))
+                .reqSchema(schemaOfType("object").properties(Map.of("token", stringSchema, "__cats_query_token", stringSchema)))
+                .requestPropertyTypes(Map.of("token", stringSchema, "__cats_query_token", stringSchema))
+                .mutationTargets(Set.of(RequestTarget.query("token")))
+                .build();
+        ReflectionTestUtils.setField(filesArguments, "refData", Map.of("/tokens/{token}",
+                Map.of("path.token", "p-ref", "query.token", "q-ref")));
+        JsonObject queryProtected = rewrite(queryFuzzed, "{\"token\":\"old-p\",\"__cats_query_token\":\"FUZZED_Q\"}");
+        Assertions.assertThat(queryProtected.get("token").getAsString()).isEqualTo("p-ref");
+        Assertions.assertThat(queryProtected.get("__cats_query_token").getAsString()).isEqualTo("FUZZED_Q");
+    }
+
     private JsonObject rewrite(ServiceData data, String payload) {
         return JsonParser.parseString(rewriter.replacePayloadWithRefData(data, payload)).getAsJsonObject();
     }

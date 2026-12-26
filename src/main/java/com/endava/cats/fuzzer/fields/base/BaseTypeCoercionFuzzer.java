@@ -8,6 +8,7 @@ import com.endava.cats.http.HttpMethod;
 import com.endava.cats.http.ResponseCodeFamily;
 import com.endava.cats.http.ResponseCodeFamilyPredefined;
 import com.endava.cats.model.FuzzingData;
+import com.endava.cats.model.QueryParamAliases;
 import com.endava.cats.model.RequestTargetResolver;
 import com.endava.cats.util.CatsUtil;
 import com.endava.cats.util.ConsoleUtils;
@@ -63,12 +64,16 @@ public abstract class BaseTypeCoercionFuzzer implements Fuzzer {
     private Set<String> getFieldsToBeFuzzed(FuzzingData data) {
         boolean excludeUrlParams = this.skipForHttpMethods().contains(HttpMethod.GET);
         Set<String> pathParams = excludeUrlParams && data.getPath() != null ? OpenApiUtils.getPathVariables(data.getPath()) : Set.of();
-        Set<String> queryParams = data.getQueryParams() != null ? data.getQueryParams() : Set.of();
         return FuzzingData.filterFieldsInPayload(data,
-                field -> !pathParams.contains(field)
-                        && (!excludeUrlParams || !queryParams.contains(field))
-                        && !(queryParams.contains(field) && isBlockingQueryParam(field))
-                        && Boolean.TRUE.equals(this.fieldsFilterFunction().apply(field, data)),
+                field -> {
+                    boolean queryParam = QueryParamAliases.isQueryParamKey(
+                            data.getQueryParams(), data.getQueryParamAliases(), field);
+                    return !pathParams.contains(field)
+                            && (!excludeUrlParams || !queryParam)
+                            && !(queryParam && isBlockingQueryParam(
+                                    QueryParamAliases.toWireName(data.getQueryParamAliases(), field)))
+                            && Boolean.TRUE.equals(this.fieldsFilterFunction().apply(field, data));
+                },
                 processingArguments.getLimitNumberOfFields());
     }
 

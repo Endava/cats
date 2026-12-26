@@ -7,6 +7,7 @@ import com.endava.cats.fuzzer.executor.SimpleExecutorContext;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.http.ResponseCodeFamilyPredefined;
 import com.endava.cats.model.FuzzingData;
+import com.endava.cats.model.QueryParamAliases;
 import com.endava.cats.model.RequestTarget;
 import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.ConsoleUtils;
@@ -48,7 +49,8 @@ public class HttpParameterPollutionFieldsFuzzer implements Fuzzer {
         }
         queryParams.stream()
                 .sorted()
-                .filter(param -> JsonUtils.isFieldInJson(data.getPayload(), param))
+                .filter(param -> JsonUtils.isFieldInJson(data.getPayload(),
+                        QueryParamAliases.toPayloadKey(data.getQueryParamAliases(), param)))
                 .forEach(param -> fuzzQueryParam(data, param));
     }
 
@@ -72,12 +74,13 @@ public class HttpParameterPollutionFieldsFuzzer implements Fuzzer {
     }
 
     static String selectPollutedValue(FuzzingData data, String param) {
-        Schema<?> schema = data.getRequestPropertyTypes() == null ? null : data.getRequestPropertyTypes().get(param);
+        String payloadKey = QueryParamAliases.toPayloadKey(data.getQueryParamAliases(), param);
+        Schema<?> schema = data.getRequestPropertyTypes() == null ? null : data.getRequestPropertyTypes().get(payloadKey);
         if (CatsModelUtils.isIntegerSchema(schema) || CatsModelUtils.isNumberSchema(schema)) {
             return POLLUTED_NUMBER;
         }
         if (CatsModelUtils.isBooleanSchema(schema)) {
-            Object current = JsonUtils.getVariableFromJson(data.getPayload(), param);
+            Object current = JsonUtils.getVariableFromJson(data.getPayload(), payloadKey);
             return "true".equalsIgnoreCase(String.valueOf(current)) ? "false" : "true";
         }
         return POLLUTED_STRING;
@@ -86,7 +89,8 @@ public class HttpParameterPollutionFieldsFuzzer implements Fuzzer {
     static String buildPollutedPath(FuzzingData data, String targetParam, String pollutedValue) {
         StringJoiner queryJoiner = new StringJoiner("&");
         for (String param : data.getQueryParams().stream().sorted().toList()) {
-            Object rawValue = JsonUtils.getVariableFromJson(data.getPayload(), param);
+            Object rawValue = JsonUtils.getVariableFromJson(data.getPayload(),
+                    QueryParamAliases.toPayloadKey(data.getQueryParamAliases(), param));
             if (!JsonUtils.isNotSet(String.valueOf(rawValue))) {
                 queryJoiner.add(encodePair(param, String.valueOf(rawValue)));
             }

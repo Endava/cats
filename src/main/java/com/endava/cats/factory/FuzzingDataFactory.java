@@ -13,6 +13,7 @@ import com.endava.cats.model.CatsHeader;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.model.NoMediaType;
 import com.endava.cats.model.PayloadFormat;
+import com.endava.cats.model.QueryParamAliases;
 import com.endava.cats.model.QueryParameterSerialization;
 import com.endava.cats.openapi.ExampleValueValidator;
 import com.endava.cats.openapi.OpenAPIModelGeneratorV2;
@@ -203,7 +204,33 @@ public class FuzzingDataFactory {
         if (schema.getProperties() == null) {
             return Collections.emptySet();
         }
-        return schema.getProperties().entrySet().stream().filter(entry -> entry.getValue().getName().endsWith("query")).map(Map.Entry::getKey).collect(Collectors.toSet());
+        return schema.getProperties().entrySet().stream()
+                .filter(entry -> entry.getValue().getName() != null && entry.getValue().getName().endsWith("|query"))
+                .map(FuzzingDataFactory::wireQueryParamName)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+    }
+
+    private Map<String, String> extractQueryParamAliases(Schema<?> schema) {
+        if (schema.getProperties() == null) {
+            return Map.of();
+        }
+        Map<String, String> aliases = new LinkedHashMap<>();
+        schema.getProperties().forEach((propertyKey, propertySchema) -> {
+            if (propertySchema.getName() != null && propertySchema.getName().endsWith("|query")) {
+                String wireName = wireQueryParamName(Map.entry(propertyKey, propertySchema));
+                if (!propertyKey.equals(wireName)) {
+                    aliases.put(propertyKey, wireName);
+                }
+            }
+        });
+        return aliases.isEmpty() ? Map.of() : Collections.unmodifiableMap(aliases);
+    }
+
+    private static String wireQueryParamName(Map.Entry<String, Schema> entry) {
+        String taggedName = entry.getValue().getName();
+        return taggedName != null && taggedName.endsWith("|query")
+                ? taggedName.substring(0, taggedName.length() - "|query".length())
+                : entry.getKey();
     }
 
     Map<String, QueryParameterSerialization> extractQueryParameterSerializations(List<Parameter> parameters) {
@@ -255,65 +282,16 @@ public class FuzzingDataFactory {
                 && schemaCopy.getDefault() == null && schemaCopy.getExample() == null) {
             return;
         }
+        String propertyKey = parameter.getName();
         if ("query".equalsIgnoreCase(parameter.getIn())
                 && syntheticSchema.getProperties() != null
-                && syntheticSchema.getProperties().containsKey(parameter.getName())) {
-            mergeCollidingQueryParameter(syntheticSchema, required, parameter, schemaCopy);
-            return;
+                && syntheticSchema.getProperties().containsKey(propertyKey)) {
+            propertyKey = QueryParamAliases.allocate(propertyKey, syntheticSchema.getProperties().keySet());
         }
-        syntheticSchema.addProperty(parameter.getName(), schemaCopy);
+        syntheticSchema.addProperty(propertyKey, schemaCopy);
         if (Boolean.TRUE.equals(parameter.getRequired())) {
-            required.add(parameter.getName());
+            required.add(propertyKey);
         }
-    }
-
-    private void mergeCollidingQueryParameter(Schema<?> syntheticSchema, List<String> required,
-                                              Parameter parameter, Schema<?> queryCopy) {
-        Schema<?> existing = syntheticSchema.getProperties().get(parameter.getName());
-        boolean preferQuery = shouldPreferQuerySchema(existing, queryCopy);
-        Schema<?> chosen = preferQuery ? queryCopy : existing;
-        boolean queryRequired = Boolean.TRUE.equals(parameter.getRequired());
-        if (!queryRequired && !preferQuery && !isCompatibleOptionalQuerySchema(chosen, queryCopy)) {
-            return;
-        }
-        chosen.setName(parameter.getName() + "|path|query");
-        syntheticSchema.addProperty(parameter.getName(), chosen);
-        if (queryRequired && !required.contains(parameter.getName())) {
-            required.add(parameter.getName());
-        }
-    }
-
-    private static boolean shouldPreferQuerySchema(Schema<?> pathSchema, Schema<?> querySchema) {
-        if (!isScalarParameterSchema(querySchema)) {
-            return false;
-        }
-        boolean unconstrainedPathString = CatsModelUtils.isStringSchema(pathSchema)
-                && pathSchema.getFormat() == null
-                && pathSchema.getPattern() == null
-                && CatsUtil.isEmpty(pathSchema.getEnum());
-        if (!unconstrainedPathString) {
-            return false;
-        }
-        return !CatsModelUtils.isStringSchema(querySchema)
-                || querySchema.getFormat() != null
-                || querySchema.getPattern() != null
-                || !CatsUtil.isEmpty(querySchema.getEnum());
-    }
-
-    private static boolean isScalarParameterSchema(Schema<?> schema) {
-        return CatsModelUtils.isStringSchema(schema)
-                || CatsModelUtils.isIntegerSchema(schema)
-                || CatsModelUtils.isNumberSchema(schema)
-                || CatsModelUtils.isBooleanSchema(schema);
-    }
-
-    private static boolean isCompatibleOptionalQuerySchema(Schema<?> pathSchema, Schema<?> querySchema) {
-        if (CatsModelUtils.isStringSchema(querySchema)) {
-            return querySchema.getFormat() == null && querySchema.getPattern() == null && CatsUtil.isEmpty(querySchema.getEnum());
-        }
-        return (CatsModelUtils.isIntegerSchema(pathSchema) && CatsModelUtils.isIntegerSchema(querySchema))
-                || (CatsModelUtils.isNumberSchema(pathSchema) && CatsModelUtils.isNumberSchema(querySchema))
-                || (CatsModelUtils.isBooleanSchema(pathSchema) && CatsModelUtils.isBooleanSchema(querySchema));
     }
 
     private boolean isFuzzableGetParameter(Parameter parameter) {
@@ -496,6 +474,7 @@ public class FuzzingDataFactory {
         String pathParamsExample = paramsGeneration.examplePayloads().getFirst();
         Map<String, Schema> parameterPropertyTypes = paramsGeneration.requestDataTypes();
         Set<String> queryParams = this.extractQueryParams(paramsSchema.getValue());
+        Map<String, String> queryParamAliases = this.extractQueryParamAliases(paramsSchema.getValue());
         Map<String, QueryParameterSerialization> queryParameterSerializations =
                 this.extractQueryParameterSerializations(mergeParameters(item, operation));
         logger.debug("Query params for path {}, method {}: {}", path, method, queryParams);
@@ -556,6 +535,7 @@ public class FuzzingDataFactory {
                                 .responseHeaders(responseHeaders)
                                 .pathParamsPayload(pathParamsExample)
                                 .queryParams(queryParams)
+                                .queryParamAliases(queryParamAliases)
                                 .queryParameterSerializations(queryParameterSerializations)
                                 .build()).toList());
             }
@@ -737,6 +717,7 @@ public class FuzzingDataFactory {
 
         KeyValuePair<String, Schema<?>> syntheticSchema = createSyntheticSchemaForGet(item, operation);
         Set<String> queryParams = this.extractQueryParams(syntheticSchema.getValue());
+        Map<String, String> queryParamAliases = this.extractQueryParamAliases(syntheticSchema.getValue());
         Map<String, QueryParameterSerialization> queryParameterSerializations =
                 this.extractQueryParameterSerializations(mergeParameters(item, operation));
         logger.debug("Query params for path {}, method {}: {}", path, method, queryParams);
@@ -770,6 +751,7 @@ public class FuzzingDataFactory {
                         .requestContentTypes(requestContentTypes)
                         .hasRequestBody(false)
                         .queryParams(queryParams)
+                        .queryParamAliases(queryParamAliases)
                         .queryParameterSerializations(queryParameterSerializations)
                         .openApi(openAPI)
                         .tags(operation.getTags())

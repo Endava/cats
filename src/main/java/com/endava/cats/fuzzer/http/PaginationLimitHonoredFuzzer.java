@@ -10,6 +10,7 @@ import com.endava.cats.http.ResponseCodeFamilyPredefined;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.CatsResultFactory.Reason;
 import com.endava.cats.model.FuzzingData;
+import com.endava.cats.model.QueryParamAliases;
 import com.endava.cats.model.RequestTarget;
 import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.util.CatsModelUtils;
@@ -67,7 +68,8 @@ public class PaginationLimitHonoredFuzzer implements Fuzzer {
             return;
         }
         String limitParam = limitParamOpt.get();
-        String mutatedPayload = CatsUtil.justReplaceField(data.getPayload(), limitParam, 1).json();
+        String mutatedPayload = CatsUtil.justReplaceField(data.getPayload(),
+                QueryParamAliases.toPayloadKey(data.getQueryParamAliases(), limitParam), 1).json();
 
         simpleExecutor.execute(
                 SimpleExecutorContext.builder()
@@ -122,13 +124,16 @@ public class PaginationLimitHonoredFuzzer implements Fuzzer {
         return queryParams.stream()
                 .sorted()
                 .filter(param -> LIMIT_PARAM_NAMES.contains(WordUtils.normalizeLeaf(param)))
-                .filter(param -> JsonUtils.isFieldInJson(data.getPayload(), param))
+                .filter(param -> JsonUtils.isFieldInJson(data.getPayload(),
+                        QueryParamAliases.toPayloadKey(data.getQueryParamAliases(), param)))
                 .filter(param -> allowsLimitOne(data, param))
                 .findFirst();
     }
 
     private static boolean allowsLimitOne(FuzzingData data, String param) {
-        Schema<?> schema = data.getRequestPropertyTypes() == null ? null : data.getRequestPropertyTypes().get(param);
+        Schema<?> schema = data.getRequestPropertyTypes() == null ? null
+                : data.getRequestPropertyTypes().get(
+                        QueryParamAliases.toPayloadKey(data.getQueryParamAliases(), param));
         if (schema == null) {
             return true;
         }

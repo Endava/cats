@@ -14,6 +14,7 @@ import com.endava.cats.io.ServiceData;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.CatsResultFactory;
 import com.endava.cats.model.FuzzingData;
+import com.endava.cats.model.QueryParamAliases;
 import com.endava.cats.model.RequestTarget;
 import com.endava.cats.model.RequestTargetResolver;
 import com.endava.cats.report.TestCaseListener;
@@ -106,7 +107,7 @@ public class InsecureDirectObjectReferencesFuzzer implements Fuzzer {
             return;
         }
         Set<String> allFields = data.getRequestPropertyTypes().keySet();
-        List<String> idFields = findIdFields(allFields);
+        List<String> idFields = findIdFields(allFields, data);
 
         if (idFields.isEmpty()) {
             LOGGER.skip("No ID-like fields found in the request");
@@ -116,65 +117,91 @@ public class InsecureDirectObjectReferencesFuzzer implements Fuzzer {
         LOGGER.info("Found {} ID-like field(s) to test for IDOR: {}", idFields.size(), idFields);
 
         for (String idField : idFields) {
-            boolean isRefDataField = FilesArguments.isRefDataField(filesArguments, data.getPath(), data.getMethod(), idField);
-            if (!isRefDataField) {
+            if (!isIdFieldRefData(data, idField)) {
                 fuzzIdField(data, idField);
             } else {
-                LOGGER.skip("Field {} is reference data, skipping", idField);
+                LOGGER.skip("Field {} is reference data, skipping",
+                        QueryParamAliases.toWireName(data.getQueryParamAliases(), idField));
             }
         }
     }
 
     private void fuzzBodyMethodUrlIdParameters(FuzzingData data) {
         Set<String> pathVariables = extractPathVariables(data.getPath());
-        Set<String> urlParams = new LinkedHashSet<>(pathVariables);
+        List<UrlIdTarget> targets = new ArrayList<>();
+        findIdFields(pathVariables).forEach(param -> targets.add(new UrlIdTarget(param, param, true)));
         if (data.getQueryParams() != null) {
-            urlParams.addAll(data.getQueryParams());
+            findIdFields(data.getQueryParams()).forEach(param ->
+                    targets.add(new UrlIdTarget(param,
+                            QueryParamAliases.toPayloadKey(data.getQueryParamAliases(), param), false)));
         }
-        List<String> idParams = findIdFields(urlParams);
-        if (idParams.isEmpty()) {
+        if (targets.isEmpty()) {
             LOGGER.skip("No ID-like URL parameters found for {} request", data.getMethod());
             return;
         }
-        LOGGER.info("Found {} ID-like URL parameter(s) to test for IDOR on {}: {}", idParams.size(), data.getMethod(), idParams);
-        for (String idParam : idParams) {
-            if (FilesArguments.isRefDataField(filesArguments, data.getPath(), data.getMethod(), idParam)) {
-                LOGGER.skip("Parameter {} is reference data, skipping", idParam);
+        LOGGER.info("Found {} ID-like URL parameter(s) to test for IDOR on {}: {}", targets.size(), data.getMethod(), targets);
+        for (UrlIdTarget target : targets) {
+            if (isUrlTargetRefData(data, target)) {
+                LOGGER.skip("Parameter {} is reference data, skipping", target.wireName());
                 continue;
             }
-            fuzzUrlIdParameter(data, idParam, pathVariables.contains(idParam));
+            fuzzUrlIdParameter(data, target);
         }
     }
 
-    private void fuzzUrlIdParameter(FuzzingData data, String idParam, boolean pathParameter) {
+    private record UrlIdTarget(String wireName, String payloadKey, boolean pathParameter) {
+    }
+
+    private boolean isIdFieldRefData(FuzzingData data, String idField) {
+        if (FilesArguments.isRefDataField(filesArguments, data.getPath(), data.getMethod(), idField)) {
+            return true;
+        }
+        if (QueryParamAliases.isAliasedKey(data.getQueryParamAliases(), idField)) {
+            return FilesArguments.isRefDataField(filesArguments, data.getPath(), data.getMethod(),
+                    "query." + QueryParamAliases.toWireName(data.getQueryParamAliases(), idField));
+        }
+        return !data.sendsRequestBody() && QueryParamAliases.hasCollidingWireName(data.getQueryParamAliases(), idField)
+                && FilesArguments.isRefDataField(filesArguments, data.getPath(), data.getMethod(), "path." + idField);
+    }
+
+    private boolean isUrlTargetRefData(FuzzingData data, UrlIdTarget target) {
+        String prefixed = (target.pathParameter() ? "path." : "query.") + target.wireName();
+        return FilesArguments.isRefDataField(filesArguments, data.getPath(), data.getMethod(), prefixed)
+                || FilesArguments.isRefDataField(filesArguments, data.getPath(), data.getMethod(), target.wireName());
+    }
+
+    private void fuzzUrlIdParameter(FuzzingData data, UrlIdTarget target) {
         String rawPathParams = data.getPathParamsPayload();
         if (StringUtils.isBlank(rawPathParams) || !JsonUtils.isValidJson(rawPathParams)) {
-            LOGGER.debug("No path/query parameters payload available for {}, skipping", idParam);
+            LOGGER.debug("No path/query parameters payload available for {}, skipping", target.wireName());
             return;
         }
         String enrichedPathParams = resolveBasePathParamsPayload(data);
-        Object currentValue = JsonUtils.getVariableFromJson(enrichedPathParams, idParam);
+        Object currentValue = JsonUtils.getVariableFromJson(enrichedPathParams, target.payloadKey());
         if (JsonUtils.isNotSet(String.valueOf(currentValue))) {
-            currentValue = JsonUtils.getVariableFromJson(rawPathParams, idParam);
+            currentValue = JsonUtils.getVariableFromJson(rawPathParams, target.payloadKey());
         }
         if (JsonUtils.isNotSet(String.valueOf(currentValue))) {
-            LOGGER.debug("Parameter {} has no value set, skipping", idParam);
+            LOGGER.debug("Parameter {} has no value set, skipping", target.wireName());
             return;
         }
         Object resolvedCurrentValue = currentValue;
-        boolean stringTyped = isStringTypedSchema(findParameterSchema(data, idParam), resolvedCurrentValue);
+        boolean stringTyped = isStringTypedSchema(
+                findParameterSchema(data, target.wireName(), target.pathParameter()), resolvedCurrentValue);
         List<Object> alternativeIds = generateAlternativeIds(resolvedCurrentValue, stringTyped);
-        RequestTarget mutationTarget = pathParameter ? RequestTarget.path(idParam) : RequestTarget.query(idParam);
+        RequestTarget mutationTarget = target.pathParameter()
+                ? RequestTarget.path(target.wireName())
+                : RequestTarget.query(target.wireName());
 
         for (Object alternativeId : alternativeIds) {
-            String fuzzedPathParams = CatsUtil.justReplaceField(rawPathParams, idParam, alternativeId).json();
+            String fuzzedPathParams = CatsUtil.justReplaceField(rawPathParams, target.payloadKey(), alternativeId).json();
             simpleExecutor.execute(
                     SimpleExecutorContext.builder()
                             .expectedResponseCode(ResponseCodeFamilyPredefined.FOURXX_AA)
                             .fuzzingData(data)
                             .logger(LOGGER)
                             .scenario("Replace ID parameter [%s] with alternative value [%s] to test for IDOR vulnerability. Original value: [%s]"
-                                    .formatted(idParam, alternativeId, resolvedCurrentValue))
+                                    .formatted(target.wireName(), alternativeId, resolvedCurrentValue))
                             .fuzzer(this)
                             .payload(data.getPayload())
                             .pathParamsPayload(fuzzedPathParams)
@@ -210,17 +237,18 @@ public class InsecureDirectObjectReferencesFuzzer implements Fuzzer {
         return variables;
     }
 
-    private static Schema<?> findParameterSchema(FuzzingData data, String paramName) {
+    private static Schema<?> findParameterSchema(FuzzingData data, String paramName, boolean pathParameter) {
         if (data.getPathItem() == null) {
             return null;
         }
+        String expectedIn = pathParameter ? "path" : "query";
         Operation operation = data.getMethod() != null ? HttpMethod.getOperation(data.getMethod(), data.getPathItem()) : null;
         Stream<Parameter> pathParams = Optional.ofNullable(data.getPathItem().getParameters()).stream().flatMap(List::stream);
         Stream<Parameter> opParams = operation != null && operation.getParameters() != null
                 ? operation.getParameters().stream() : Stream.empty();
         return Stream.concat(opParams, pathParams)
                 .map(param -> resolveParameter(data, param))
-                .filter(param -> param != null && paramName.equals(param.getName()))
+                .filter(param -> param != null && paramName.equals(param.getName()) && expectedIn.equals(param.getIn()))
                 .map(param -> CatsModelUtils.resolveSchema(param.getSchema(), OpenApiUtils.getComponentSchemas(data.getOpenApi())))
                 .filter(Objects::nonNull)
                 .findFirst()
@@ -237,10 +265,16 @@ public class InsecureDirectObjectReferencesFuzzer implements Fuzzer {
     }
 
     private List<String> findIdFields(Set<String> allFields) {
+        return findIdFields(allFields, null);
+    }
+
+    private List<String> findIdFields(Set<String> allFields, FuzzingData data) {
         List<String> idFields = new ArrayList<>();
 
         for (String field : allFields) {
-            String fieldName = getSimpleFieldName(field);
+            String candidate = data == null ? field
+                    : QueryParamAliases.toWireName(data.getQueryParamAliases(), field);
+            String fieldName = getSimpleFieldName(candidate);
             if (isIdField(fieldName)) {
                 idFields.add(field);
             }
@@ -267,8 +301,9 @@ public class InsecureDirectObjectReferencesFuzzer implements Fuzzer {
             currentValue = JsonUtils.getVariableFromJson(data.getPayload(), idField);
         }
 
+        String displayField = QueryParamAliases.toWireName(data.getQueryParamAliases(), idField);
         if (JsonUtils.isNotSet(String.valueOf(currentValue))) {
-            LOGGER.debug("Field {} has no value set, skipping", idField);
+            LOGGER.debug("Field {} has no value set, skipping", displayField);
             return;
         }
 
@@ -285,7 +320,7 @@ public class InsecureDirectObjectReferencesFuzzer implements Fuzzer {
                             .fuzzingData(data)
                             .logger(LOGGER)
                             .scenario("Replace ID field [%s] with alternative value [%s] to test for IDOR vulnerability. Original value: [%s]"
-                                    .formatted(idField, alternativeId, resolvedCurrentValue))
+                                    .formatted(displayField, alternativeId, resolvedCurrentValue))
                             .fuzzer(this)
                             .payload(fuzzedPayload)
                             .mutationTargets(RequestTargetResolver.resolvePayloadField(data, idField))

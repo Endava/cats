@@ -142,11 +142,15 @@ public final class RequestTargetResolver {
     }
 
     private static Set<RequestTarget> parameterTargets(FuzzingData data, String field) {
+        if (QueryParamAliases.isAliasedKey(data.getQueryParamAliases(), field)) {
+            return Set.of(RequestTarget.query(QueryParamAliases.toWireName(data.getQueryParamAliases(), field)));
+        }
         Set<RequestTarget> targets = new LinkedHashSet<>();
         if (isPathParameter(data.getPath(), field)) {
             targets.add(RequestTarget.path(field));
         }
-        if (isQueryParameter(data, field)) {
+        if (!QueryParamAliases.hasCollidingWireName(data.getQueryParamAliases(), rootName(field))
+                && isQueryParameter(data, field)) {
             targets.add(RequestTarget.query(field));
         }
         return targets;

@@ -14,16 +14,21 @@ import com.endava.cats.logging.PrettyLoggerFactory;
 import com.endava.cats.model.RequestTarget;
 import com.endava.cats.pool.RuntimeResourcePool;
 import com.endava.cats.strategy.FuzzingStrategy;
+import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.CatsUtil;
 import com.endava.cats.util.JsonUtils;
+import com.endava.cats.util.OpenApiUtils;
 import com.endava.cats.util.SensitiveDataPolicy;
+import com.google.gson.JsonElement;
 import com.jayway.jsonpath.DocumentContext;
 import com.jayway.jsonpath.InvalidPathException;
 import com.jayway.jsonpath.JsonPath;
 import com.jayway.jsonpath.JsonPathException;
 import com.jayway.jsonpath.PathNotFoundException;
+import io.swagger.v3.oas.models.media.Schema;
 import org.apache.commons.lang3.StringUtils;
 
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -38,6 +43,9 @@ import static com.endava.cats.util.CatsDSLWords.ADDITIONAL_PROPERTIES;
 final class RefDataPayloadRewriter {
     private static final Object SUBSTITUTE_FOR_NULL = "SET_TO_NULL";
     private record RefDataEntry(String target, String field, Object value, boolean allowInsertion) {
+    }
+
+    private record RewriteContext(ServiceData data, Map<String, Object> fields, RefDataMapInserter inserter) {
     }
 
     private final PrettyLogger logger = PrettyLoggerFactory.getLogger(RefDataPayloadRewriter.class);
@@ -80,15 +88,101 @@ final class RefDataPayloadRewriter {
             return payload;
         }
         RefDataMapInserter inserter = new RefDataMapInserter(data);
+        RewriteContext context = new RewriteContext(data, fields, inserter);
         String rewritten = payload;
         for (Map.Entry<String, Object> field : fields.entrySet()) {
-            String target = resolveTargetKey(rewritten, field.getKey());
+            String rawKey = field.getKey();
+            String resolvedKey = resolveLocationPrefixedKey(data, rewritten, rawKey);
+            String target = resolveTargetKey(rewritten, resolvedKey);
             Object value = resolveRefDataValue(field.getValue(), target, rewritten);
             RefDataEntry entry = new RefDataEntry(target, FieldCorrelationEvaluator.normalizeFieldPath(target),
-                    value, !pooled.containsKey(field.getKey()));
+                    value, !pooled.containsKey(rawKey));
             rewritten = applyEntry(data, entry, rewritten, inserter);
+            rewritten = mirrorCompatibleCollidingQuery(context, rawKey, entry, rewritten);
         }
         return rewritten;
+    }
+
+    private String mirrorCompatibleCollidingQuery(RewriteContext context, String rawKey,
+                                                  RefDataEntry entry, String payload) {
+        ServiceData data = context.data();
+        if (data.hasRequestBody() || !data.hasCollidingQueryParam(rawKey) || hasExplicitQueryOverride(context.fields(), rawKey)) {
+            return payload;
+        }
+        if (entry.value() == null || ServiceCaller.CATS_REMOVE_FIELD.equalsIgnoreCase(String.valueOf(entry.value()))) {
+            return payload;
+        }
+        String querySlot = data.queryParamPayloadKey(rawKey);
+        if (!isCompatibleWithCollidingQuerySchema(data, querySlot, entry.value())) {
+            return payload;
+        }
+        RefDataEntry queryEntry = new RefDataEntry(querySlot, querySlot, entry.value(), entry.allowInsertion());
+        return applyEntry(data, queryEntry, payload, context.inserter());
+    }
+
+    private static boolean hasExplicitQueryOverride(Map<String, Object> fields, String rawKey) {
+        return fields.containsKey("query#" + rawKey) || fields.containsKey("query." + rawKey);
+    }
+
+    private static boolean isCompatibleWithCollidingQuerySchema(ServiceData data, String querySlot, Object value) {
+        Schema<?> resolved = CatsModelUtils.resolveSchema(
+                data.lookupFieldSchema(querySlot, RequestTarget.Location.QUERY), data.getSchemaMap());
+        if (resolved == null) {
+            return true;
+        }
+        if (CatsModelUtils.isArraySchema(resolved)) {
+            return value instanceof Collection<?>;
+        }
+        if (CatsModelUtils.isObjectSchema(resolved)) {
+            return value instanceof Map<?, ?>;
+        }
+        return data.allowedFieldValues(querySlot, RequestTarget.Location.QUERY).test(value);
+    }
+
+    private static String resolveLocationPrefixedKey(ServiceData data, String payload, String rawKey) {
+        if (data.hasRequestBody() || rawKey == null) {
+            return rawKey;
+        }
+        String queryRest = stripLocationPrefix(rawKey, "query");
+        if (queryRest != null && !hasTopLevelJsonObject(payload, "query")) {
+            int sep = firstSeparatorIndex(queryRest);
+            String wireRoot = sep < 0 ? queryRest : queryRest.substring(0, sep);
+            if (data.getQueryParams() != null && data.getQueryParams().contains(wireRoot)) {
+                String payloadRoot = data.queryParamPayloadKey(wireRoot);
+                return sep < 0 ? payloadRoot : payloadRoot + queryRest.substring(sep);
+            }
+        }
+        String pathRest = stripLocationPrefix(rawKey, "path");
+        if (pathRest != null && !hasTopLevelJsonObject(payload, "path")
+                && OpenApiUtils.getPathVariables(data.getRelativePath()).contains(pathRest)) {
+            return pathRest;
+        }
+        return rawKey;
+    }
+
+    private static String stripLocationPrefix(String rawKey, String location) {
+        if (rawKey.startsWith(location + "#") || rawKey.startsWith(location + ".")) {
+            return rawKey.substring(location.length() + 1);
+        }
+        return null;
+    }
+
+    private static int firstSeparatorIndex(String path) {
+        int hash = path.indexOf('#');
+        int dot = path.indexOf('.');
+        if (hash < 0) {
+            return dot;
+        }
+        return dot < 0 ? hash : Math.min(hash, dot);
+    }
+
+    private static boolean hasTopLevelJsonObject(String payload, String key) {
+        if (!JsonUtils.isValidJson(payload)) {
+            return false;
+        }
+        JsonElement root = JsonUtils.parseAsJsonElement(payload);
+        return root != null && root.isJsonObject() && root.getAsJsonObject().has(key)
+                && root.getAsJsonObject().get(key).isJsonObject();
     }
 
     String applyConfiguredFieldCorrelations(ServiceData data, String payload) {
@@ -221,8 +315,19 @@ final class RefDataPayloadRewriter {
     private static Set<String> collectProtectedPayloadFields(ServiceData data) {
         return data.getAllMutationTargets().stream()
                 .filter(t -> t.location() == RequestTarget.Location.BODY || t.location() == RequestTarget.Location.QUERY)
-                .map(t -> FieldCorrelationEvaluator.normalizeFieldPath(t.name()))
+                .map(t -> toProtectedPayloadPath(data, t))
                 .collect(Collectors.toSet());
+    }
+
+    private static String toProtectedPayloadPath(ServiceData data, RequestTarget target) {
+        String normalized = FieldCorrelationEvaluator.normalizeFieldPath(target.name());
+        if (target.location() != RequestTarget.Location.QUERY) {
+            return normalized;
+        }
+        int sep = normalized.indexOf('#');
+        String root = sep < 0 ? normalized : normalized.substring(0, sep);
+        String payloadRoot = data.queryParamPayloadKey(root);
+        return sep < 0 ? payloadRoot : payloadRoot + normalized.substring(sep);
     }
 
     private Map<String, String> buildDynamicContext(ServiceData data) {
@@ -232,8 +337,23 @@ final class RefDataPayloadRewriter {
     }
 
     private static boolean isFuzzedTarget(ServiceData data, String rawKey, String normalizedKey) {
+        RequestTarget.Location specific = specificParameterLocation(data, rawKey);
+        if (specific != null) {
+            return data.isFuzzedField(normalizedKey, specific)
+                    || (!normalizedKey.equals(rawKey) && data.isFuzzedField(rawKey, specific));
+        }
         return isFuzzedAtAnyPayloadLocation(data, normalizedKey)
                 || (!normalizedKey.equals(rawKey) && isFuzzedAtAnyPayloadLocation(data, rawKey));
+    }
+
+    private static RequestTarget.Location specificParameterLocation(ServiceData data, String key) {
+        if (data.isAliasedQueryParam(key)) {
+            return RequestTarget.Location.QUERY;
+        }
+        if (!data.hasRequestBody() && data.hasCollidingQueryParam(key)) {
+            return RequestTarget.Location.PATH;
+        }
+        return null;
     }
 
     private static boolean isFuzzedAtAnyPayloadLocation(ServiceData data, String fieldKey) {

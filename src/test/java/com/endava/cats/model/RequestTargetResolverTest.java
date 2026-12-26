@@ -7,6 +7,7 @@ import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 @QuarkusTest
@@ -167,5 +168,24 @@ class RequestTargetResolverTest {
                 .build();
         Assertions.assertThat(RequestTargetResolver.resolvePayloadField(deleteWithBody, "reason"))
                 .containsExactly(RequestTarget.body("reason"));
+    }
+
+    @Test
+    void shouldResolveCollidingPathAndQuerySlotsIndependentlyToWireNames() {
+        FuzzingData data = FuzzingData.builder()
+                .method(HttpMethod.GET)
+                .path("/reports/events/{type}")
+                .payload("{\"type\":\"xlsx\",\"__cats_query_type\":[\"audit\"]}")
+                .queryParams(Set.of("type"))
+                .queryParamAliases(Map.of("__cats_query_type", "type"))
+                .headers(Set.of())
+                .build();
+
+        Assertions.assertThat(RequestTargetResolver.resolvePayloadField(data, "type"))
+                .containsExactly(RequestTarget.path("type"));
+        Assertions.assertThat(RequestTargetResolver.resolvePayloadField(data, "__cats_query_type"))
+                .containsExactly(RequestTarget.query("type"));
+        Assertions.assertThat(RequestTargetResolver.resolvePayloadField(data, "__cats_query_type#nested"))
+                .containsExactly(RequestTarget.query("type#nested"));
     }
 }

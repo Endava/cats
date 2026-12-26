@@ -5,6 +5,7 @@ import com.endava.cats.io.util.MultipartMutation;
 import com.endava.cats.model.CatsHeader;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.model.PayloadFormat;
+import com.endava.cats.model.QueryParamAliases;
 import com.endava.cats.model.QueryParameterSerialization;
 import com.endava.cats.model.RequestTarget;
 import com.endava.cats.util.CatsModelUtils;
@@ -103,6 +104,8 @@ public class ServiceData {
     @Builder.Default
     private final Set<String> queryParams = new HashSet<>();
     @Builder.Default
+    private final Map<String, String> queryParamAliases = Map.of();
+    @Builder.Default
     private final Map<String, QueryParameterSerialization> queryParameterSerializations = Map.of();
     @Builder.Default
     private final Map<String, Set<String>> enumValuesByField = Map.of();
@@ -166,6 +169,7 @@ public class ServiceData {
                 .payload(data.getPayload())
                 .originalPayload(data.getPayload())
                 .queryParams(data.getQueryParams())
+                .queryParamAliases(data.getQueryParamAliases() == null ? Map.of() : data.getQueryParamAliases())
                 .queryParameterSerializations(data.getQueryParameterSerializations())
                 .enumValuesByField(extractEnumValuesByField(data))
                 .discriminatorFields(extractDiscriminatorFields(data))
@@ -714,6 +718,26 @@ public class ServiceData {
                 .toList();
     }
 
+    public boolean isQueryParamPayloadKey(String key) {
+        return QueryParamAliases.isQueryParamKey(this.queryParams, this.queryParamAliases, key);
+    }
+
+    public boolean isAliasedQueryParam(String field) {
+        return QueryParamAliases.isAliasedKey(this.queryParamAliases, field);
+    }
+
+    public boolean hasCollidingQueryParam(String wireName) {
+        return QueryParamAliases.hasCollidingWireName(this.queryParamAliases, wireName);
+    }
+
+    public String queryParamWireName(String field) {
+        return QueryParamAliases.toWireName(this.queryParamAliases, field);
+    }
+
+    public String queryParamPayloadKey(String wireName) {
+        return QueryParamAliases.toPayloadKey(this.queryParamAliases, wireName);
+    }
+
     /**
      * Checks whether a field at the supplied request location is deliberately mutated.
      * @param field field path or parameter name
@@ -721,8 +745,10 @@ public class ServiceData {
      * @return true when correlation or reference data must preserve the mutation
      */
     public boolean isFuzzedField(String field, RequestTarget.Location location) {
+        String wireName = location == RequestTarget.Location.QUERY ? queryParamWireName(field) : field;
         return mutationTargets.stream()
-                .anyMatch(target -> target.location() == location && target.name().equalsIgnoreCase(field));
+                .anyMatch(target -> target.location() == location
+                        && (target.name().equalsIgnoreCase(field) || target.name().equalsIgnoreCase(wireName)));
     }
 
     /**

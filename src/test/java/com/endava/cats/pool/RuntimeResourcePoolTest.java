@@ -3584,6 +3584,68 @@ class RuntimeResourcePoolTest {
                 .doesNotContain("NCKUFFNDOKETHCWLMAWRPGT");
     }
 
+    @Test
+    void shouldEnrichCollidingPathAndQueryParametersIndependentlyWithoutTypeCrossContamination() {
+        enableResourceReuse();
+        ServiceData created = postData("/tokens", "{\"name\":\"demo\"}");
+        resourcePool.observe(created, request("POST", "/tokens", created.getPayload()),
+                response(201, "{\"token\":\"tok-live-99\"}"));
+
+        Schema<?> stringSchema = new Schema<>().type("string");
+        Schema<?> integerSchema = new Schema<>().type("integer");
+        Schema<?> arraySchema = new Schema<>().type("array").items(new Schema<>().type("string"));
+        ServiceData incompatibleIntGet = ServiceData.builder()
+                .relativePath("/tokens/{token}")
+                .contractPath("/tokens/{token}")
+                .httpMethod(HttpMethod.GET)
+                .contentType("application/json")
+                .payload("{\"token\":\"orig-path\",\"__cats_query_token\":42}")
+                .queryParams(Set.of("token"))
+                .queryParamAliases(Map.of("__cats_query_token", "token"))
+                .requestPropertyTypes(Map.of("token", stringSchema, "__cats_query_token", integerSchema))
+                .build();
+
+        JsonObject enrichedIncompatibleInt = JsonUtils.parseAsJsonElement(
+                resourcePool.enrich(incompatibleIntGet, incompatibleIntGet.getPayload()).payload()).getAsJsonObject();
+        Assertions.assertThat(enrichedIncompatibleInt.get("token").getAsString()).isEqualTo("tok-live-99");
+        Assertions.assertThat(enrichedIncompatibleInt.get("__cats_query_token").getAsJsonPrimitive().isNumber()).isTrue();
+        Assertions.assertThat(enrichedIncompatibleInt.get("__cats_query_token").getAsInt()).isEqualTo(42);
+
+        ServiceData arrayQueryGet = ServiceData.builder()
+                .relativePath("/tokens/{token}")
+                .contractPath("/tokens/{token}")
+                .httpMethod(HttpMethod.GET)
+                .contentType("application/json")
+                .payload("{\"token\":\"orig-path\",\"__cats_query_token\":[\"orig-q\"]}")
+                .queryParams(Set.of("token"))
+                .queryParamAliases(Map.of("__cats_query_token", "token"))
+                .requestPropertyTypes(Map.of("token", stringSchema, "__cats_query_token", arraySchema))
+                .build();
+
+        JsonObject enrichedArrayQuery = JsonUtils.parseAsJsonElement(
+                resourcePool.enrich(arrayQueryGet, arrayQueryGet.getPayload()).payload()).getAsJsonObject();
+        Assertions.assertThat(enrichedArrayQuery.get("token").getAsString()).isEqualTo("tok-live-99");
+        Assertions.assertThat(enrichedArrayQuery.get("__cats_query_token").isJsonArray()).isTrue();
+
+        ServiceData queryFuzzedGet = ServiceData.builder()
+                .relativePath("/tokens/{token}")
+                .contractPath("/tokens/{token}")
+                .httpMethod(HttpMethod.GET)
+                .contentType("application/json")
+                .payload("{\"token\":\"orig-path\",\"__cats_query_token\":\"FUZZED_QUERY\"}")
+                .originalPayload("{\"token\":\"orig-path\",\"__cats_query_token\":\"orig-q\"}")
+                .queryParams(Set.of("token"))
+                .queryParamAliases(Map.of("__cats_query_token", "token"))
+                .requestPropertyTypes(Map.of("token", stringSchema, "__cats_query_token", stringSchema))
+                .mutationTargets(Set.of(RequestTarget.query("token")))
+                .build();
+
+        JsonObject enrichedFuzzed = JsonUtils.parseAsJsonElement(
+                resourcePool.enrich(queryFuzzedGet, queryFuzzedGet.getPayload()).payload()).getAsJsonObject();
+        Assertions.assertThat(enrichedFuzzed.get("token").getAsString()).isEqualTo("tok-live-99");
+        Assertions.assertThat(enrichedFuzzed.get("__cats_query_token").getAsString()).isEqualTo("FUZZED_QUERY");
+    }
+
     private void enableResourceReuse() {
         ReflectionTestUtils.setField(processingArguments, "reuseSuccessfulResources", true);
     }

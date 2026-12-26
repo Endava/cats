@@ -315,14 +315,15 @@ final class ResourceRequestEnricher {
                                     boolean pathParametersPayload, List<String> targetSegments,
                                     List<TargetField> targets) {
         String path = prefix.isEmpty() ? entry.getKey() : prefix + "#" + entry.getKey();
+        String semanticName = data.queryParamWireName(entry.getKey());
         JsonElement value = entry.getValue();
         if (value.isJsonPrimitive()) {
-            if (data.isDiscriminatorOrConstantField(path, entry.getKey())) {
+            if (data.isDiscriminatorOrConstantField(path, semanticName)) {
                 return;
             }
             RequestTarget.Location location = targetLocation(data, entry.getKey(), pathParametersPayload);
-            if (shouldCollectPrimitiveTarget(location, entry.getKey(), targetSegments)) {
-                targets.add(new TargetField(path, entry.getKey(), location,
+            if (shouldCollectPrimitiveTarget(location, semanticName, targetSegments)) {
+                targets.add(new TargetField(path, semanticName, location,
                         ResourceSemanticNaming.valueShape(value.getAsJsonPrimitive())));
             }
         } else if (ResourceValueExtractor.isPrimitiveArray(value)) {
@@ -332,8 +333,8 @@ final class ResourceRequestEnricher {
                 return;
             }
             JsonPrimitive firstElement = arr.get(0).getAsJsonPrimitive();
-            if (isParameterOrIdentifier(location, entry.getKey())) {
-                targets.add(new TargetField(path, entry.getKey(), location,
+            if (isParameterOrIdentifier(location, semanticName)) {
+                targets.add(new TargetField(path, semanticName, location,
                         ResourceSemanticNaming.valueShape(firstElement)));
             }
         } else {
@@ -358,10 +359,13 @@ final class ResourceRequestEnricher {
 
     private RequestTarget.Location targetLocation(ServiceData data, String name, boolean pathParametersPayload) {
         if (pathParametersPayload || !data.hasRequestBody()) {
+            if (data.isAliasedQueryParam(name)) {
+                return RequestTarget.Location.QUERY;
+            }
             if (OpenApiUtils.getPathVariables(data.getRelativePath()).stream().anyMatch(name::equalsIgnoreCase)) {
                 return RequestTarget.Location.PATH;
             }
-            if (data.getQueryParams().stream().anyMatch(name::equalsIgnoreCase)) {
+            if (data.getQueryParams() != null && data.getQueryParams().stream().anyMatch(name::equalsIgnoreCase)) {
                 return RequestTarget.Location.QUERY;
             }
         }
@@ -372,10 +376,16 @@ final class ResourceRequestEnricher {
         if (filesArguments == null) {
             return false;
         }
+        String locationPrefix = target.location() == RequestTarget.Location.PATH ? "path#"
+                : target.location() == RequestTarget.Location.QUERY ? "query#" : "";
         boolean hasRefData = FilesArguments.resolveRefData(filesArguments, data.getRelativePath(), data.getHttpMethod())
                 .keySet().stream()
                 .map(key -> key.replace('.', '#'))
-                .anyMatch(key -> key.equalsIgnoreCase(target.path()));
+                .anyMatch(key -> key.equalsIgnoreCase(target.path())
+                        || (!locationPrefix.isEmpty() && key.equalsIgnoreCase(locationPrefix + target.name()))
+                        || (target.location() == RequestTarget.Location.QUERY
+                                && data.isAliasedQueryParam(target.path())
+                                && key.equalsIgnoreCase(target.name())));
         if (hasRefData) {
             return true;
         }

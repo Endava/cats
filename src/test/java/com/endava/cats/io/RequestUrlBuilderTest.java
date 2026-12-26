@@ -278,4 +278,40 @@ class RequestUrlBuilderTest {
 
         Assertions.assertThat(getUrl).isEqualTo("http://localhost:8080/api/jobs/job-9?user.name=bob");
     }
+
+    @Test
+    void shouldEmitIndependentWireValuesForCollidingPathAndQueryParamsOnGetAndPost() {
+        ServiceData getData = ServiceData.builder()
+                .relativePath("/reports/events/{type}")
+                .httpMethod(HttpMethod.GET)
+                .queryParams(Set.of("type"))
+                .queryParamAliases(Map.of("__cats_query_type", "type"))
+                .build();
+        String getUrl = urlBuilder.constructUrl(getData,
+                "{\"type\":\"xlsx\",\"__cats_query_type\":[\"audit\",\"alert\"]}", null, UnaryOperator.identity());
+
+        Assertions.assertThat(getUrl)
+                .isEqualTo("http://localhost:8080/api/reports/events/xlsx?type=audit&type=alert");
+
+        ServiceData postData = ServiceData.builder()
+                .relativePath("/items/{id}")
+                .httpMethod(HttpMethod.POST)
+                .queryParams(Set.of("id"))
+                .queryParamAliases(Map.of("__cats_query_id", "id"))
+                .pathParamsPayload("{\"id\":42,\"__cats_query_id\":\"Q_ONLY\"}")
+                .build();
+        String postUrl = urlBuilder.constructUrl(postData, "{\"name\":\"demo\"}",
+                postData.getPathParamsPayload(), UnaryOperator.identity());
+
+        Assertions.assertThat(postUrl)
+                .isEqualTo("http://localhost:8080/api/items/42?id=Q_ONLY");
+
+        ReflectionTestUtils.setField(filesArguments, "refData", Map.of(
+                "/items/{id}", Map.of("id", "BODY_OR_DEFAULT", "path.id", "PATH_REF", "query.id", "QUERY_REF")));
+        String postWithRefData = urlBuilder.constructUrl(postData, "{\"name\":\"demo\"}",
+                postData.getPathParamsPayload(), UnaryOperator.identity());
+
+        Assertions.assertThat(postWithRefData)
+                .isEqualTo("http://localhost:8080/api/items/PATH_REF?id=QUERY_REF");
+    }
 }

@@ -68,6 +68,8 @@ public class FuzzingData {
     private final String selectedRequestContentType;
     private final Set<String> queryParams;
     @Builder.Default
+    private final Map<String, String> queryParamAliases = Collections.emptyMap();
+    @Builder.Default
     private final Map<String, QueryParameterSerialization> queryParameterSerializations = Collections.emptyMap();
     private final OpenAPI openApi;
     private final List<String> tags;
@@ -145,7 +147,23 @@ public class FuzzingData {
      * @return true if field is query param, false otherwise
      */
     public boolean isQueryParam(String field) {
-        return this.queryParams.contains(field);
+        return QueryParamAliases.isQueryParamKey(this.queryParams, this.queryParamAliases, field);
+    }
+
+    public boolean isAliasedQueryParam(String field) {
+        return QueryParamAliases.isAliasedKey(this.queryParamAliases, field);
+    }
+
+    public boolean hasCollidingQueryParam(String wireName) {
+        return QueryParamAliases.hasCollidingWireName(this.queryParamAliases, wireName);
+    }
+
+    public String queryParamWireName(String field) {
+        return QueryParamAliases.toWireName(this.queryParamAliases, field);
+    }
+
+    public String queryParamPayloadKey(String wireName) {
+        return QueryParamAliases.toPayloadKey(this.queryParamAliases, wireName);
     }
 
     /**
@@ -396,14 +414,11 @@ public class FuzzingData {
             allFieldsAsCatsFields.removeIf(catsField -> skipFieldTypes.stream().anyMatch(type -> CatsModelUtils.isType(catsField.getSchema(), type)));
             allFieldsAsCatsFields.removeIf(catsField -> skipFieldFormats.contains(Optional.ofNullable(catsField.getSchema().getFormat()).orElse(EMPTY)));
             allFieldsAsCatsFields.removeIf(catsField -> skippedFieldsForAllFuzzers.stream()
-                    .anyMatch(skippedField -> isMatchingOrChildField(catsField.getName(), skippedField)));
+                    .anyMatch(skippedField -> QueryParamAliases.matchesFieldSelector(
+                            queryParamAliases, catsField.getName(), skippedField)));
         }
 
         return allFieldsAsCatsFields;
-    }
-
-    private static boolean isMatchingOrChildField(String fieldName, String skippedField) {
-        return fieldName.equals(skippedField) || fieldName.startsWith(skippedField + "#");
     }
 
     /**

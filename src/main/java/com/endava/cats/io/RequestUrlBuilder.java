@@ -121,21 +121,63 @@ final class RequestUrlBuilder {
 
     String addQueryParamsFromPathParamsPayload(String url, ServiceData data, String pathParamsPayload) {
         Set<String> queryParams = data.getQueryParams();
-        if (StringUtils.isEmpty(pathParamsPayload) || queryParams.isEmpty()) {
+        if (StringUtils.isEmpty(pathParamsPayload) || queryParams == null || queryParams.isEmpty()) {
             return url;
         }
         logger.debug("Adding query params {} from pathParamsPayload {} for body method", queryParams,
                 SensitiveDataPolicy.maskPayloadForDisplay(pathParamsPayload, reportingArguments));
         JsonObject topLevel = readUrlParameters(pathParamsPayload, true).values();
+        Map<String, Object> refData = data.isReplaceRefData()
+                ? FilesArguments.resolveRefData(filesArguments, data.getRelativePath(), data.getHttpMethod())
+                : Map.of();
         HttpUrl.Builder httpUrl = HttpUrl.get(url).newBuilder();
         for (String queryParam : queryParams) {
-            if (topLevel.has(queryParam)) {
-                appendDirectQueryElement(httpUrl, queryParam, topLevel.get(queryParam), data);
+            if (appendExplicitQueryRefData(httpUrl, queryParam, refData, data)) {
+                continue;
+            }
+            String payloadKey = data.queryParamPayloadKey(queryParam);
+            if (topLevel.has(payloadKey)) {
+                appendDirectQueryElement(httpUrl, queryParam, topLevel.get(payloadKey), data);
             } else {
-                appendQueryParamFromJson(httpUrl, queryParam, pathParamsPayload, data);
+                appendQueryParamFromJson(httpUrl, queryParam, payloadKey, pathParamsPayload, data);
             }
         }
         return httpUrl.build().toString();
+    }
+
+    private boolean appendExplicitQueryRefData(HttpUrl.Builder httpUrl, String queryParam,
+                                               Map<String, Object> refData, ServiceData data) {
+        String explicitKey = findExplicitLocationKey(refData, "query", queryParam);
+        if (explicitKey == null || data.isFuzzedField(queryParam, RequestTarget.Location.QUERY)) {
+            return false;
+        }
+        Object rawValue = refData.get(explicitKey);
+        if (rawValue == null || ServiceCaller.CATS_REMOVE_FIELD.equalsIgnoreCase(String.valueOf(rawValue))) {
+            return true;
+        }
+        Object resolved = rawValue instanceof String text
+                ? DynamicValueResolver.resolveAsTypedValue(text, buildDynamicContext(data))
+                : rawValue;
+        if (resolved == null) {
+            return true;
+        }
+        String serialized = JsonUtils.serialize(resolved);
+        if (serialized != null) {
+            appendDirectQueryElement(httpUrl, queryParam, JsonParser.parseString(serialized), data);
+        }
+        return true;
+    }
+
+    private static String findExplicitLocationKey(Map<String, Object> refData, String location, String name) {
+        if (refData == null || refData.isEmpty()) {
+            return null;
+        }
+        String hashKey = location + "#" + name;
+        if (refData.containsKey(hashKey)) {
+            return hashKey;
+        }
+        String dotKey = location + "." + name;
+        return refData.containsKey(dotKey) ? dotKey : null;
     }
 
     String addAdditionalQueryParams(String startingUrl, ServiceData data) {
@@ -187,15 +229,15 @@ final class RequestUrlBuilder {
         }
     }
 
-    private void appendQueryParamFromJson(HttpUrl.Builder httpUrl, String queryParam,
+    private void appendQueryParamFromJson(HttpUrl.Builder httpUrl, String wireQueryParam, String payloadKey,
                                           String pathParamsPayload, ServiceData data) {
-        Object paramValue = JsonUtils.getVariableFromJson(pathParamsPayload, queryParam);
+        Object paramValue = JsonUtils.getVariableFromJson(pathParamsPayload, payloadKey);
         if (paramValue == null || JsonUtils.NOT_SET.equals(String.valueOf(paramValue))) {
             return;
         }
         String serializedValue = JsonUtils.serialize(paramValue);
         if (serializedValue != null) {
-            appendDirectQueryElement(httpUrl, queryParam, JsonParser.parseString(serializedValue), data);
+            appendDirectQueryElement(httpUrl, wireQueryParam, JsonParser.parseString(serializedValue), data);
         }
     }
 
@@ -223,9 +265,18 @@ final class RequestUrlBuilder {
         }
         String updatedUrl = currentUrl;
         for (Map.Entry<String, Object> entry : currentPathRefData.entrySet()) {
+            String key = entry.getKey();
+            if (key.startsWith("query#") || key.startsWith("query.")) {
+                continue;
+            }
+            boolean explicitPathKey = key.startsWith("path#") || key.startsWith("path.");
+            String pathVar = explicitPathKey ? key.substring("path.".length()) : key;
+            if (!explicitPathKey && findExplicitLocationKey(currentPathRefData, "path", pathVar) != null) {
+                continue;
+            }
             String valueToReplace = DynamicValueResolver.resolve(String.valueOf(entry.getValue()), authArguments.getDynamicVariablesContext());
-            updatedUrl = updatedUrl.replace("{" + entry.getKey() + "}", CatsUtil.urlEncodePathSegment(valueToReplace));
-            data.getPathParams().add(entry.getKey());
+            updatedUrl = updatedUrl.replace("{" + pathVar + "}", CatsUtil.urlEncodePathSegment(valueToReplace));
+            data.getPathParams().add(pathVar);
         }
         return updatedUrl;
     }
@@ -405,21 +456,22 @@ final class RequestUrlBuilder {
                                             ServiceData data, List<KeyValuePair<String, String>> queryParams) {
         String key = child.getKey();
         JsonElement value = child.getValue();
-        boolean namedQueryParameter = data.getQueryParams().contains(key)
-                || serializations.containsKey(key)
+        boolean queryPayloadKey = data.isQueryParamPayloadKey(key);
+        boolean namedQueryParameter = queryPayloadKey
+                || (!data.hasCollidingQueryParam(key) && serializations.containsKey(key))
                 || CatsDSLWords.isExtraField(key);
         if (value.isJsonObject() && !namedQueryParameter && !data.getPathParams().contains(key)) {
             queryParams.addAll(buildQueryParameters(value.getAsJsonObject(), data));
             return;
         }
-        if (data.getPathParams().contains(key) && !data.getQueryParams().contains(key) && !CatsDSLWords.isExtraField(key)) {
+        if (data.getPathParams().contains(key) && !queryPayloadKey && !CatsDSLWords.isExtraField(key)) {
             return;
         }
         if (value.isJsonNull()) {
             logger.debug("Not adding null query parameter {}", key);
             return;
         }
-        queryParams.addAll(buildQueryParameter(key, value, data));
+        queryParams.addAll(buildQueryParameter(data.queryParamWireName(key), value, data));
     }
 
     private List<KeyValuePair<String, String>> buildQueryParameter(String name, JsonElement value, ServiceData data) {

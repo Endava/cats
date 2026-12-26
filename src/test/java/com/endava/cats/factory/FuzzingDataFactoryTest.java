@@ -4,6 +4,7 @@ import com.endava.cats.args.FilesArguments;
 import com.endava.cats.args.FilterArguments;
 import com.endava.cats.args.ProcessingArguments;
 import com.endava.cats.context.CatsGlobalContext;
+import com.endava.cats.fuzzer.fields.RequiredOnlyPayloadGenerator;
 import com.endava.cats.generator.format.api.ValidDataFormat;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.model.CatsConfiguration;
@@ -1893,7 +1894,7 @@ class FuzzingDataFactoryTest {
     }
 
     @Test
-    void shouldKeepSingleElementForUniqueItemsTopLevelArrayAndPreservePathParamOverSameNameQueryParam() {
+    void shouldKeepSingleElementForUniqueItemsTopLevelArrayAndSeparateSameNamePathAndQueryParams() {
         Mockito.when(filesArguments.isNotUrlParam(Mockito.anyString())).thenReturn(true);
         OpenAPI openAPI = new OpenAPI();
         Schema<?> itemSchema = new Schema<>().type("object").addProperty("name", new Schema<>().type("string"));
@@ -1916,8 +1917,95 @@ class FuzzingDataFactoryTest {
                 .responses(new ApiResponses().addApiResponse("200", new ApiResponse()));
         List<FuzzingData> getData = fuzzingDataFactory.fromPathItem("/reports/events/{type}", new PathItem().get(getOp), openAPI);
         Assertions.assertThat(getData).isNotEmpty();
-        String typeVal = String.valueOf(JsonUtils.getVariableFromJson(getData.getFirst().getPayload(), "type"));
-        Assertions.assertThat(typeVal).isIn("xlsx", "mail");
+        FuzzingData result = getData.getFirst();
+        JsonObject payload = JsonUtils.parseAsJsonElement(result.getPayload()).getAsJsonObject();
+        Assertions.assertThat(payload.get("type").getAsString()).isIn("xlsx", "mail");
+        String querySlot = result.queryParamPayloadKey("type");
+        Assertions.assertThat(querySlot).isNotEqualTo("type");
+        Assertions.assertThat(payload.get(querySlot).isJsonArray()).isTrue();
+        Assertions.assertThat(result.getQueryParams()).containsExactly("type");
+        Assertions.assertThat(result.isQueryParam("type")).isFalse();
+        Assertions.assertThat(result.isQueryParam(querySlot)).isTrue();
+        Assertions.assertThat(result.getAllRequiredFields()).contains("type").doesNotContain(querySlot);
+    }
+
+    @Test
+    void shouldSeparateIncompatibleRequiredSameNamePathAndQueryParamsForGetAndPost() {
+        Mockito.when(filesArguments.isNotUrlParam(Mockito.anyString())).thenReturn(true);
+        String yaml = """
+                openapi: 3.0.3
+                info:
+                  title: Same Name Path And Query
+                  version: "1.0"
+                paths:
+                  /items/{id}:
+                    get:
+                      parameters:
+                        - name: id
+                          in: path
+                          required: true
+                          schema:
+                            type: integer
+                            minimum: 10
+                            maximum: 20
+                        - name: id
+                          in: query
+                          required: true
+                          schema:
+                            type: string
+                            format: uuid
+                      responses:
+                        "200":
+                          description: ok
+                    post:
+                      parameters:
+                        - name: id
+                          in: path
+                          required: true
+                          schema:
+                            type: integer
+                            minimum: 10
+                            maximum: 20
+                        - name: id
+                          in: query
+                          required: true
+                          schema:
+                            type: string
+                            enum: [Q_ONLY]
+                      requestBody:
+                        required: true
+                        content:
+                          application/json:
+                            schema:
+                              type: object
+                              required: [name]
+                              properties:
+                                name:
+                                  type: string
+                      responses:
+                        "200":
+                          description: ok
+                """;
+        OpenAPI openAPI = OpenApiUtils.readOpenApiFromContents(yaml);
+        catsGlobalContext.init(openAPI, List.of("application/json"), new Properties(),
+                new CatsConfiguration("1", "2", "3", List.of(), 4, 4, 5, 6), Set.of(), Set.of());
+
+        List<FuzzingData> results = fuzzingDataFactory.fromPathItem("/items/{id}", openAPI.getPaths().get("/items/{id}"), openAPI);
+        FuzzingData getData = results.stream().filter(d -> d.getMethod() == HttpMethod.GET).findFirst().orElseThrow();
+        JsonObject getPayload = JsonUtils.parseAsJsonElement(getData.getPayload()).getAsJsonObject();
+        String getQuerySlot = getData.queryParamPayloadKey("id");
+        Assertions.assertThat(getQuerySlot).isNotEqualTo("id");
+        Assertions.assertThat(getPayload.get("id").getAsInt()).isBetween(10, 20);
+        Assertions.assertThat(getPayload.get(getQuerySlot).getAsString())
+                .matches("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
+        Assertions.assertThat(getData.getAllRequiredFields()).contains("id", getQuerySlot);
+
+        FuzzingData postData = results.stream().filter(d -> d.getMethod() == HttpMethod.POST).findFirst().orElseThrow();
+        JsonObject postPathParams = JsonUtils.parseAsJsonElement(postData.getPathParamsPayload()).getAsJsonObject();
+        String postQuerySlot = postData.queryParamPayloadKey("id");
+        Assertions.assertThat(postQuerySlot).isNotEqualTo("id");
+        Assertions.assertThat(postPathParams.get("id").getAsInt()).isBetween(10, 20);
+        Assertions.assertThat(postPathParams.get(postQuerySlot).getAsString()).isEqualTo("Q_ONLY");
     }
 
     @Test
@@ -2627,7 +2715,8 @@ class FuzzingDataFactoryTest {
         FuzzingData data = results.getFirst();
         Assertions.assertThat(data.getQueryParams()).contains("list_id", "public_key");
         JsonObject pathParams = JsonUtils.parseAsJsonElement(data.getPathParamsPayload()).getAsJsonObject();
-        Assertions.assertThat(pathParams.get("list_id").getAsJsonPrimitive().isNumber()).isTrue();
+        Assertions.assertThat(pathParams.get("list_id").getAsJsonPrimitive().isString()).isTrue();
+        Assertions.assertThat(pathParams.get(data.queryParamPayloadKey("list_id")).getAsJsonPrimitive().isNumber()).isTrue();
         Assertions.assertThat(pathParams.get("public_key").getAsJsonPrimitive().isString()).isTrue();
 
         Parameter pathToken = new Parameter().name("token").in("path").required(true).schema(new Schema<>().type("string"));
@@ -2638,7 +2727,8 @@ class FuzzingDataFactoryTest {
         List<FuzzingData> getResults = fuzzingDataFactory.fromPathItem("/tokens/{token}", new PathItem().get(getOp), openAPI);
         Assertions.assertThat(getResults).hasSize(1);
         Assertions.assertThat(getResults.getFirst().getQueryParams()).contains("token");
-        Assertions.assertThat(getResults.getFirst().getAllRequiredFields()).contains("token");
+        Assertions.assertThat(getResults.getFirst().getAllRequiredFields())
+                .contains("token", getResults.getFirst().queryParamPayloadKey("token"));
 
         Parameter unconstrainedPath = new Parameter().name("tag").in("path").required(true).schema(new Schema<>().type("string"));
         Parameter optionalArrayQuery = new Parameter().name("tag").in("query").required(false)
@@ -2648,9 +2738,11 @@ class FuzzingDataFactoryTest {
                 .responses(new ApiResponses().addApiResponse("200", new ApiResponse()));
         List<FuzzingData> collisionResults = fuzzingDataFactory.fromPathItem("/tags/{tag}", new PathItem().get(arrayCollisionOp), openAPI);
         Assertions.assertThat(collisionResults).hasSize(1);
-        Assertions.assertThat(JsonUtils.parseAsJsonElement(collisionResults.getFirst().getPayload()).getAsJsonObject()
-                .get("tag").getAsJsonPrimitive().isString()).isTrue();
-        Assertions.assertThat(collisionResults.getFirst().getQueryParams()).doesNotContain("tag");
+        FuzzingData tagData = collisionResults.getFirst();
+        JsonObject tagPayload = JsonUtils.parseAsJsonElement(tagData.getPayload()).getAsJsonObject();
+        Assertions.assertThat(tagPayload.get("tag").getAsJsonPrimitive().isString()).isTrue();
+        Assertions.assertThat(tagPayload.get(tagData.queryParamPayloadKey("tag")).isJsonArray()).isTrue();
+        Assertions.assertThat(tagData.getQueryParams()).contains("tag");
     }
 
     @Test
@@ -2994,5 +3086,81 @@ class FuzzingDataFactoryTest {
                 .filteredOn(h -> "id".equals(h.getName()))
                 .singleElement()
                 .satisfies(h -> Assertions.assertThat(h.getValue()).isEqualTo("OP_HEADER_ID"));
+    }
+
+    @Test
+    void shouldDropOptionalCollidingQueryParamInOnlyRequiredFieldsWhileKeepingRequiredCollidingQuery() throws Exception {
+        Mockito.when(filesArguments.isNotUrlParam(Mockito.anyString())).thenReturn(true);
+        Path spec = Files.createTempFile("cats-only-req-collide", ".yaml");
+        Files.writeString(spec, """
+                openapi: 3.0.3
+                info:
+                  title: Colliding Required Only
+                  version: "1.0"
+                paths:
+                  /reports/{type}:
+                    get:
+                      parameters:
+                        - name: type
+                          in: path
+                          required: true
+                          schema:
+                            type: string
+                            enum: [xlsx, mail]
+                        - name: type
+                          in: query
+                          required: false
+                          schema:
+                            type: array
+                            items:
+                              type: string
+                      responses:
+                        '200':
+                          description: ok
+                  /tokens/{token}:
+                    get:
+                      parameters:
+                        - name: token
+                          in: path
+                          required: true
+                          schema:
+                            type: string
+                        - name: token
+                          in: query
+                          required: true
+                          schema:
+                            type: integer
+                      responses:
+                        '200':
+                          description: ok
+                """);
+        try {
+            OpenAPI openAPI = OpenApiUtils.readOpenApi(spec.toString());
+            catsGlobalContext.init(openAPI, List.of("application/json"), new Properties(),
+                    new CatsConfiguration("1", "2", "3", List.of(), 4, 4, 5, 6), Set.of(), Set.of());
+
+            FuzzingData optionalQueryData = fuzzingDataFactory
+                    .fromPathItem("/reports/{type}", openAPI.getPaths().get("/reports/{type}"), openAPI).getFirst();
+            String optionalOnlyReq = RequiredOnlyPayloadGenerator.generate(
+                    optionalQueryData.getPayload(),
+                    optionalQueryData.getAllRequiredFields(),
+                    RequiredOnlyPayloadGenerator.GenerationContext.from(optionalQueryData));
+            JsonObject optionalJson = JsonUtils.parseAsJsonElement(optionalOnlyReq).getAsJsonObject();
+            Assertions.assertThat(optionalJson.get("type").getAsString()).isIn("xlsx", "mail");
+            Assertions.assertThat(optionalJson.has(optionalQueryData.queryParamPayloadKey("type"))).isFalse();
+
+            FuzzingData requiredQueryData = fuzzingDataFactory
+                    .fromPathItem("/tokens/{token}", openAPI.getPaths().get("/tokens/{token}"), openAPI).getFirst();
+            String requiredOnlyReq = RequiredOnlyPayloadGenerator.generate(
+                    requiredQueryData.getPayload(),
+                    requiredQueryData.getAllRequiredFields(),
+                    RequiredOnlyPayloadGenerator.GenerationContext.from(requiredQueryData));
+            JsonObject requiredJson = JsonUtils.parseAsJsonElement(requiredOnlyReq).getAsJsonObject();
+            Assertions.assertThat(requiredJson.get("token").getAsJsonPrimitive().isString()).isTrue();
+            Assertions.assertThat(requiredJson.get(requiredQueryData.queryParamPayloadKey("token"))
+                    .getAsJsonPrimitive().isNumber()).isTrue();
+        } finally {
+            Files.deleteIfExists(spec);
+        }
     }
 }
