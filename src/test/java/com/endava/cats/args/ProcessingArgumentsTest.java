@@ -225,10 +225,11 @@ class ProcessingArgumentsTest {
     void shouldReturnDefaultContentTypes() {
         ProcessingArguments processingArguments = new ProcessingArguments();
         Assertions.assertThat(processingArguments.getContentType()).containsExactly(
-                "application\\/(?:json|[^;]+\\+json)(?:;.*)?",
+                "(?:application|text)\\/(?:json(?:\\+[^;]+)?|[^;]+\\+json)(?:;.*)?",
                 "application/x-www-form-urlencoded",
                 "application/xml", "text/xml", "application/.*\\+xml",
-                "text/plain", "application/x-ndjson", "application/ndjson");
+                "text/plain", "application/x-ndjson", "application/ndjson",
+                "application/octet-stream");
     }
 
     @Test
