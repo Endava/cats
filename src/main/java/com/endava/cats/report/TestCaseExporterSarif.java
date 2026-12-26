@@ -52,7 +52,9 @@ public class TestCaseExporterSarif extends TestCaseExporter {
     @Override
     @DryRun
     public void writeTestCase(CatsTestCase testCase) {
-        writeJsonTestCase(testCase);
+        if (!reportingArguments.isSummaryOnly()) {
+            writeJsonTestCase(testCase);
+        }
     }
 
     @Override

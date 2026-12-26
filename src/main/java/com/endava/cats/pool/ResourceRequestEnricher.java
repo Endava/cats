@@ -240,7 +240,8 @@ final class ResourceRequestEnricher {
 
     private Optional<String> enrichRootScalarBody(String json, ServiceData data, List<ResourceCorrelation> correlations,
                                                   Map<ResourceCorrelation, Long> correlationSources) {
-        if (data.hasDeclaredMutation() || StringUtils.isBlank(json) || StringUtils.isBlank(data.getRelativePath())) {
+        if (data.hasDeclaredMutation() || data.getPayloadFormat() == PayloadFormat.BINARY
+                || StringUtils.isBlank(json) || StringUtils.isBlank(data.getRelativePath())) {
             return Optional.empty();
         }
         String rawTrimmed = json.trim();

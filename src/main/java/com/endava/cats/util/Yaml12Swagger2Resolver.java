@@ -91,12 +91,12 @@ final class Yaml12Swagger2Resolver {
             if (location == null) {
                 return new File(".").toPath();
             }
-            return location.startsWith("http") ? null : PathUtils.getParentDirectoryOfFile(location);
+            return FormAwareSwaggerConverter.isRemoteHttpUrl(location) ? null : PathUtils.getParentDirectoryOfFile(location);
         }
 
         @Override
         protected JsonNode deserialize(String contents, String file) {
-            return super.deserialize(YamlTextScalars.quote(contents), file);
+            return super.deserialize(prepareExternalContents(contents), file);
         }
 
         @Override
@@ -117,10 +117,14 @@ final class Yaml12Swagger2Resolver {
             if (raw == null) {
                 return null;
             }
-            T result = DeserializationUtils.deserialize(YamlTextScalars.quote(raw), file, expectedType);
+            T result = DeserializationUtils.deserialize(prepareExternalContents(raw), file, expectedType);
             updateLocalRefs(file, result);
             wholeFileCache.put(key, result);
             return result;
+        }
+
+        private static String prepareExternalContents(String raw) {
+            return Yaml12OpenApiParser.normalizeSwagger2Schemas(YamlTextScalars.quote(raw));
         }
 
         private String readExternal(String file, RefFormat refFormat) {

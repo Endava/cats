@@ -11,6 +11,7 @@ import io.swagger.models.parameters.RefParameter;
 import io.swagger.models.parameters.SerializableParameter;
 import io.swagger.parser.SwaggerParser;
 import io.swagger.parser.util.DeserializationUtils;
+import io.swagger.parser.util.RemoteUrl;
 import io.swagger.parser.util.SwaggerDeserializationResult;
 import io.swagger.v3.core.util.Yaml;
 import io.swagger.v3.oas.models.OpenAPI;
@@ -50,15 +51,15 @@ final class FormAwareSwaggerConverter extends SwaggerConverter {
 
     @Override
     public SwaggerParseResult readLocation(String url, List<AuthorizationValue> auth, ParseOptions options) {
-        String contents = readLocalContents(url);
+        String contents = readLocationContents(url, auth);
         if (contents != null) {
-            return readLocalLocation(contents, url, auth, options);
+            return readPreparedLocation(contents, url, auth, options);
         }
         return flatten(super.readLocation(url, auth, withoutFlattening(options)), auth, options);
     }
 
-    private SwaggerParseResult readLocalLocation(String contents, String url, List<AuthorizationValue> auth, ParseOptions options) {
-        String prepared = Yaml12OpenApiParser.normalizeSwagger2MismatchedStructures(YamlTextScalars.quote(contents));
+    private SwaggerParseResult readPreparedLocation(String contents, String url, List<AuthorizationValue> auth, ParseOptions options) {
+        String prepared = Yaml12OpenApiParser.normalizeSwagger2Schemas(YamlTextScalars.quote(contents));
         SwaggerDeserializationResult parsed = new SwaggerParser().readWithInfo(prepared, false);
         if (parsed != null && parsed.getSwagger() != null && "2.0".equals(parsed.getSwagger().getSwagger())
                 && options != null && options.isResolve()) {
@@ -71,9 +72,12 @@ final class FormAwareSwaggerConverter extends SwaggerConverter {
         return finalizeConverted(convert(parsed), prepared, auth, options);
     }
 
-    private static String readLocalContents(String url) {
-        if (url == null || url.startsWith("http")) {
+    private String readLocationContents(String url, List<AuthorizationValue> auth) {
+        if (url == null) {
             return null;
+        }
+        if (isRemoteHttpUrl(url)) {
+            return readRemoteContents(url, auth);
         }
         try {
             var path = url.startsWith("file:") ? Paths.get(URI.create(url)) : Paths.get(url);
@@ -83,9 +87,23 @@ final class FormAwareSwaggerConverter extends SwaggerConverter {
         }
     }
 
+    static boolean isRemoteHttpUrl(String url) {
+        return url != null
+                && (url.regionMatches(true, 0, "http://", 0, 7)
+                        || url.regionMatches(true, 0, "https://", 0, 8));
+    }
+
+    private String readRemoteContents(String url, List<AuthorizationValue> auth) {
+        try {
+            return RemoteUrl.urlToString(url, convert(auth));
+        } catch (Exception _) {
+            return null;
+        }
+    }
+
     @Override
     public SwaggerParseResult readContents(String swaggerAsString, List<AuthorizationValue> auth, ParseOptions options) {
-        String prepared = Yaml12OpenApiParser.normalizeSwagger2MismatchedStructures(YamlTextScalars.quote(swaggerAsString));
+        String prepared = Yaml12OpenApiParser.normalizeSwagger2Schemas(YamlTextScalars.quote(swaggerAsString));
         SwaggerParseResult converted = super.readContents(prepared, auth, withoutFlattening(options));
         return finalizeConverted(converted, prepared, auth, options);
     }

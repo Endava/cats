@@ -206,12 +206,40 @@ class TestCaseExporterJunitTest {
         Assertions.assertThat(doc.getElementsByTagName("skipped").item(0).getTextContent()).isEqualTo("WARN");
     }
 
+    @Test
+    void shouldWriteJsonWithoutHtmlForJunitAndSkipPerTestFilesWhenSummaryOnly() throws Exception {
+        TestCaseExporterJunit defaultExporter = createExporter(false);
+        CatsTestCase testCase = new CatsTestCase();
+        testCase.setTestId("Test 1");
+        testCase.setScenario("Lint check");
+        testCase.setResult("error");
+        testCase.setRequest(CatsRequest.builder().httpMethod("GET").url("http://localhost/pets").build());
+        testCase.setResponse(CatsResponse.builder().responseCode(999).body("{}").build());
+
+        defaultExporter.writeTestCase(testCase);
+
+        Assertions.assertThat(reportDirectory.resolve("Test1.json")).exists();
+        Assertions.assertThat(reportDirectory.resolve("Test1.html")).doesNotExist();
+
+        Files.deleteIfExists(reportDirectory.resolve("Test1.json"));
+        TestCaseExporterJunit summaryOnlyExporter = createExporter(true);
+        summaryOnlyExporter.writeTestCase(testCase);
+
+        Assertions.assertThat(reportDirectory.resolve("Test1.json")).doesNotExist();
+        Assertions.assertThat(reportDirectory.resolve("Test1.html")).doesNotExist();
+    }
+
     private TestCaseExporterJunit createExporter() throws Exception {
+        return createExporter(false);
+    }
+
+    private TestCaseExporterJunit createExporter(boolean summaryOnly) throws Exception {
         ReportingArguments reportingArguments = Mockito.mock(ReportingArguments.class);
         ProcessingArguments processingArguments = Mockito.mock(ProcessingArguments.class);
         StopArguments stopArguments = Mockito.mock(StopArguments.class);
         Mockito.when(reportingArguments.getOutputReportFolder()).thenReturn(reportDirectory.toString());
         Mockito.when(reportingArguments.getMaskedHeaders()).thenReturn(Set.of());
+        Mockito.when(reportingArguments.isSummaryOnly()).thenReturn(summaryOnly);
         TestCaseExporterJunit exporter = new TestCaseExporterJunit(reportingArguments, new CatsGlobalContext(),
                 processingArguments, stopArguments);
         exporter.appVersion = "test-version";

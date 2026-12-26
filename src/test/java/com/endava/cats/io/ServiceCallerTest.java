@@ -612,10 +612,10 @@ class ServiceCallerTest {
     void shouldRejectUnsupportedRequestContentType() {
         ServiceData serviceData = ServiceData.builder().relativePath("/pets").payload("{\"id\":1}").httpMethod(HttpMethod.POST)
                 .headers(Collections.singleton(CatsHeader.builder().name("header").value("header").build()))
-                .contentType("application/octet-stream").build();
+                .contentType("application/cbor").build();
         Assertions.assertThatThrownBy(() -> serviceCaller.call(serviceData))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("Unsupported request Content-Type", "application/octet-stream");
+                .hasMessageContaining("Unsupported request Content-Type", "application/cbor");
     }
 
     @Test
@@ -1135,6 +1135,28 @@ class ServiceCallerTest {
         Assertions.assertThat(response.responseCodeAsString()).isEqualTo("200");
         wireMockServer.verify(WireMock.postRequestedFor(WireMock.urlEqualTo(path))
                 .withHeader("Content-Length", WireMock.equalTo(expectedLength)));
+    }
+
+    @Test
+    void shouldEncodeOctetStreamPayloadAsRawBytes() {
+        wireMockServer.stubFor(WireMock.post("/binary-upload").willReturn(WireMock.ok("{\"ok\":true}")));
+        serviceCaller.initRateLimiter();
+        serviceCaller.initHttpClient();
+
+        CatsResponse response = serviceCaller.call(ServiceData.builder()
+                .relativePath("/binary-upload")
+                .contractPath("/binary-upload")
+                .httpMethod(HttpMethod.POST)
+                .headers(Set.of())
+                .payload("\"raw-binary-content\"")
+                .sendsRequestBody(true)
+                .contentType("application/octet-stream")
+                .build());
+
+        Assertions.assertThat(response.responseCodeAsString()).isEqualTo("200");
+        wireMockServer.verify(WireMock.postRequestedFor(WireMock.urlEqualTo("/binary-upload"))
+                .withHeader("Content-Type", WireMock.containing("application/octet-stream"))
+                .withRequestBody(WireMock.equalTo("raw-binary-content")));
     }
 
     @Test

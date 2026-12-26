@@ -1,9 +1,11 @@
 package com.endava.cats.report;
 
+import com.endava.cats.annotations.DryRun;
 import com.endava.cats.args.ProcessingArguments;
 import com.endava.cats.args.ReportingArguments;
 import com.endava.cats.args.StopArguments;
 import com.endava.cats.context.CatsGlobalContext;
+import com.endava.cats.model.CatsTestCase;
 import com.github.mustachejava.Mustache;
 import jakarta.inject.Inject;
 import jakarta.inject.Named;
@@ -34,6 +36,14 @@ public class TestCaseExporterJunit extends TestCaseExporter {
                                  ProcessingArguments processingArguments,
                                  StopArguments stopArguments) {
         super(reportingArguments, catsGlobalContext, processingArguments, stopArguments);
+    }
+
+    @Override
+    @DryRun
+    public void writeTestCase(CatsTestCase testCase) {
+        if (!reportingArguments.isSummaryOnly()) {
+            writeJsonTestCase(testCase);
+        }
     }
 
     @Override

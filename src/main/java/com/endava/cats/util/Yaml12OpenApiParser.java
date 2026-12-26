@@ -106,13 +106,14 @@ final class Yaml12OpenApiParser extends OpenAPIV3Parser {
                         || hasPossibleTemporalEnumConflict(contents));
     }
 
-    static String normalizeSwagger2MismatchedStructures(String contents) {
-        if (StringUtils.isBlank(contents) || !hasPossibleMismatchedTypeAndStructure(contents)) {
+    static String normalizeSwagger2Schemas(String contents) {
+        if (StringUtils.isBlank(contents)
+                || (!hasPossibleMismatchedTypeAndStructure(contents) && !hasPossibleTemporalEnumConflict(contents))) {
             return contents;
         }
         try {
             JsonNode tree = createReader(contents).readTree(contents);
-            if (!(tree instanceof ObjectNode root) || !normalizeMismatchedStructureNodes(root)) {
+            if (!(tree instanceof ObjectNode root) || !normalizeSwagger2Nodes(root)) {
                 return contents;
             }
             return JSON_MAPPER.writeValueAsString(root);
@@ -409,7 +410,7 @@ final class Yaml12OpenApiParser extends OpenAPIV3Parser {
         return modified;
     }
 
-    private static boolean normalizeMismatchedStructureNodes(JsonNode node) {
+    private static boolean normalizeSwagger2Nodes(JsonNode node) {
         if (node == null) {
             return false;
         }
@@ -417,6 +418,9 @@ final class Yaml12OpenApiParser extends OpenAPIV3Parser {
         if (node instanceof ObjectNode obj) {
             if (isSchemaLikeObject(obj)) {
                 modified |= stripMismatchedStructureKeywords(obj);
+                modified |= stripIncompatibleTemporalFormat(obj);
+            } else if (isSwagger2ParameterObject(obj)) {
+                modified |= stripIncompatibleTemporalFormat(obj);
             }
             for (Map.Entry<String, JsonNode> entry : obj.properties()) {
                 String key = entry.getKey();
@@ -424,23 +428,23 @@ final class Yaml12OpenApiParser extends OpenAPIV3Parser {
                     continue;
                 }
                 if (NAMED_MAP_KEYS.contains(key) && entry.getValue() instanceof ObjectNode mapNode) {
-                    modified |= normalizeMismatchedNamedMapValues(mapNode);
+                    modified |= normalizeSwagger2NamedMapValues(mapNode);
                 } else {
-                    modified |= normalizeMismatchedStructureNodes(entry.getValue());
+                    modified |= normalizeSwagger2Nodes(entry.getValue());
                 }
             }
         } else if (node.isArray()) {
             for (JsonNode item : node) {
-                modified |= normalizeMismatchedStructureNodes(item);
+                modified |= normalizeSwagger2Nodes(item);
             }
         }
         return modified;
     }
 
-    private static boolean normalizeMismatchedNamedMapValues(ObjectNode mapNode) {
+    private static boolean normalizeSwagger2NamedMapValues(ObjectNode mapNode) {
         boolean modified = false;
         for (Map.Entry<String, JsonNode> child : mapNode.properties()) {
-            modified |= normalizeMismatchedStructureNodes(child.getValue());
+            modified |= normalizeSwagger2Nodes(child.getValue());
         }
         return modified;
     }
@@ -489,7 +493,7 @@ final class Yaml12OpenApiParser extends OpenAPIV3Parser {
     }
 
     private static boolean scanForSiblingKey(String[] lines, int start, int step, int indent, Pattern siblingPattern) {
-        for (int i = start, steps = 0; i >= 0 && i < lines.length && steps < 200; i += step, steps++) {
+        for (int i = start, steps = 0; i >= 0 && i < lines.length && steps < 2000; i += step, steps++) {
             String line = lines[i];
             String trimmed = line.trim();
             if (trimmed.isEmpty() || trimmed.startsWith("#")) {
@@ -515,18 +519,16 @@ final class Yaml12OpenApiParser extends OpenAPIV3Parser {
         if (!(obj.get("enum") instanceof ArrayNode enumArray) || enumArray.isEmpty()) {
             return false;
         }
-        boolean anyValidTemporal = false;
         for (JsonNode entry : enumArray) {
-            if (entry.isTextual() && isValidIsoTemporal(format, entry.asText())) {
-                anyValidTemporal = true;
-                break;
+            if (entry.isNull()) {
+                continue;
+            }
+            if (!entry.isTextual() || !isValidIsoTemporal(format, entry.asText())) {
+                obj.remove("format");
+                return true;
             }
         }
-        if (anyValidTemporal) {
-            return false;
-        }
-        obj.remove("format");
-        return true;
+        return false;
     }
 
     private static boolean isValidIsoTemporal(String format, String value) {
@@ -543,7 +545,11 @@ final class Yaml12OpenApiParser extends OpenAPIV3Parser {
     }
 
     private static boolean isSchemaLikeObject(ObjectNode obj) {
-        return !obj.has("openapi") && !obj.has("paths") && !obj.has("responses") && !obj.has("in");
+        return !obj.has("openapi") && !obj.has("swagger") && !obj.has("paths") && !obj.has("responses") && !obj.has("in");
+    }
+
+    private static boolean isSwagger2ParameterObject(ObjectNode obj) {
+        return obj.has("in") && !obj.has("swagger") && !obj.has("openapi") && !obj.has("paths");
     }
 
     private static void restoreFromExtensions(OpenAPI openAPI) {

@@ -530,12 +530,12 @@ class FuzzingDataFactoryTest {
 
     @Test
     void shouldSkipExplicitlySelectedUnsupportedMediaType() throws Exception {
-        Mockito.when(processingArguments.getContentType()).thenReturn(List.of("application/octet-stream"));
+        Mockito.when(processingArguments.getContentType()).thenReturn(List.of("application/cbor"));
 
         List<FuzzingData> data = setupFuzzingData("/pets", "src/test/resources/petstore.yml", true, openAPI -> {
             RequestBody requestBody = openAPI.getPaths().get("/pets").getPost().getRequestBody();
             MediaType json = requestBody.getContent().get("application/json");
-            requestBody.setContent(new Content().addMediaType("application/octet-stream", json));
+            requestBody.setContent(new Content().addMediaType("application/cbor", json));
         });
 
         Assertions.assertThat(data).noneMatch(entry -> entry.getMethod() == HttpMethod.POST);
@@ -1550,6 +1550,37 @@ class FuzzingDataFactoryTest {
                 Assertions.assertThat(data.getFirst().isRootTextPayload()).isTrue();
                 Assertions.assertThat(data.getFirst().getRequestPropertyTypes()).containsKey("$");
             }
+        }
+    }
+
+    @Test
+    void shouldGeneratePayloadsForBinaryAndJsonVariantMediaTypes() {
+        List<String> contentTypes = List.of("application/octet-stream", "text/json", "application/json+merge-patch");
+        for (String contentType : contentTypes) {
+            PayloadFormat payloadFormat = PayloadFormat.from(contentType);
+            Schema<?> schema = payloadFormat == PayloadFormat.BINARY
+                    ? new Schema<>().type("string").format("binary").example("raw-bytes")
+                    : new Schema<>().type("object").addProperty("name", new Schema<>().type("string"));
+            Content content = new Content();
+            content.addMediaType(contentType, new MediaType().schema(schema));
+            RequestBody requestBody = new RequestBody().content(content).required(true);
+            ApiResponses responses = new ApiResponses();
+            responses.addApiResponse("200", new ApiResponse());
+            Operation operation = new Operation().operationId("sendMedia").requestBody(requestBody).responses(responses);
+            PathItem pathItem = new PathItem().post(operation);
+            OpenAPI openAPI = new OpenAPI();
+            catsGlobalContext.getSchemaMap().clear();
+            catsGlobalContext.getSchemaMap().put(NoMediaType.EMPTY_BODY, NoMediaType.EMPTY_BODY_SCHEMA);
+            catsGlobalContext.setOpenAPI(openAPI);
+            Mockito.when(processingArguments.getContentType()).thenReturn(new ProcessingArguments().getContentType());
+            Mockito.when(filesArguments.isNotUrlParam(Mockito.anyString())).thenReturn(true);
+
+            List<FuzzingData> data = fuzzingDataFactory.fromPathItem("/media", pathItem, openAPI);
+
+            Assertions.assertThat(data).isNotEmpty();
+            Assertions.assertThat(data.getFirst().getSelectedRequestContentType()).isEqualTo(contentType);
+            Assertions.assertThat(data.getFirst().getPayloadFormat()).isEqualTo(payloadFormat);
+            Assertions.assertThat(data.getFirst().getPayload()).isNotBlank();
         }
     }
 

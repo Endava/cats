@@ -117,7 +117,7 @@ public abstract class JsonUtils {
     /**
      * Represents a wildcard pattern for JSON content type with optional parameters.
      */
-    public static final String JSON_WILDCARD = "application\\/(?:json|[^;]+\\+json)(?:;.*)?";
+    public static final String JSON_WILDCARD = "(?:application|text)\\/(?:json(?:\\+[^;]+)?|[^;]+\\+json)(?:;.*)?";
     /**
      * Represents the JSON Patch content type.
      */

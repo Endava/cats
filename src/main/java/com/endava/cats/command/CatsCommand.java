@@ -941,6 +941,7 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
         ConfigValueStyler values = configValueStyler();
         logger.config("Reporting path: {}", values.option(reportingArguments.getOutputReportFolder(), "--output"));
         logger.config("Maximum HTML pages per problem: {}", values.option(reportingArguments.getMaxHtmlPerProblem(), "--maxHtmlPerProblem"));
+        logger.config("Summary-only report: {}", values.option(reportingArguments.isSummaryOnly(), "--summaryOnly"));
         logger.config("--insecure: {}", values.option(authArguments.isInsecure(), "--insecure"));
         logger.config("--showSecrets: {}", values.option(reportingArguments.isShowSecrets(), "--showSecrets"));
         logger.config("Environment file: {}", values.option(authArguments.getEnvironmentFileStatus(), "--envFile"));

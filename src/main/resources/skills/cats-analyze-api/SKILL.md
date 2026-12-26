@@ -81,7 +81,7 @@ The results describe the contract as published, including clearly labeled infere
 
 ## 4. Audit Best Practices with 68 Contract Linters (`cats lint`)
 
-Run all contract linters (no network calls made):
+Run all contract linters (no network calls made; add `--summaryOnly` with `--reportFormat JUNIT` or `SARIF` in CI to skip per-finding `TestN.html`/`TestN.json` files):
 ```bash
 cats lint -c <spec> -j -o cats-lint-report
 ```

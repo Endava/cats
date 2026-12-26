@@ -17,6 +17,7 @@ import jakarta.enterprise.inject.Instance;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
+import picocli.CommandLine;
 
 import java.util.List;
 import java.util.Map;
@@ -106,6 +107,42 @@ class TestReportsGeneratorTest {
         Assertions.assertThat(reportingArguments.getReplayEnvironmentVariables())
                 .containsExactlyInAnyOrder("Authorization", "ACCESS_TOKEN");
         Mockito.verify(exporter).writeTestCase(testCase);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldSkipPerTestFilesWhenSummaryOnlyEnabledWhileStillSanitizingAndSupportingHar() {
+        TestCaseExporter htmlExporter = Mockito.mock(TestCaseExporter.class);
+        TestCaseExporter junitExporter = Mockito.mock(TestCaseExporter.class);
+        TestCaseExporter harExporter = Mockito.mock(TestCaseExporter.class);
+        Instance<TestCaseExporter> exporters = Mockito.mock(Instance.class);
+        Mockito.when(exporters.stream()).thenReturn(Stream.of(htmlExporter, junitExporter, harExporter));
+        Mockito.when(htmlExporter.reportFormat()).thenReturn(ReportingArguments.ReportFormat.HTML_JS);
+        Mockito.when(junitExporter.reportFormat()).thenReturn(ReportingArguments.ReportFormat.JUNIT);
+        Mockito.when(harExporter.reportFormat()).thenReturn(ReportingArguments.ReportFormat.HAR);
+
+        ReportingArguments summaryOnlyArgs = CommandLine.populateCommand(
+                new ReportingArguments(), "--reportFormat", "HTML_JS,JUNIT", "--summaryOnly");
+        TestReportsGenerator generator = new TestReportsGenerator(exporters, summaryOnlyArgs);
+        CatsTestCase testCase = new CatsTestCase();
+        testCase.setRequest(CatsRequest.builder()
+                .headers(List.of(new KeyValuePair<>("Authorization", "Bearer top-secret")))
+                .build());
+
+        generator.writeTestCase(testCase);
+
+        Assertions.assertThat(testCase.getRequest().getHeaders().getFirst().getValue()).isEqualTo("$$Authorization");
+        Mockito.verify(htmlExporter, Mockito.never()).writeTestCase(Mockito.any());
+        Mockito.verify(junitExporter, Mockito.never()).writeTestCase(Mockito.any());
+
+        Mockito.when(exporters.stream()).thenReturn(Stream.of(htmlExporter, junitExporter, harExporter));
+        ReportingArguments harSummaryOnlyArgs = CommandLine.populateCommand(
+                new ReportingArguments(), "--reportFormat", "HTML_JS,HAR", "--summaryOnly");
+        TestReportsGenerator harGenerator = new TestReportsGenerator(exporters, harSummaryOnlyArgs);
+        harGenerator.writeTestCase(testCase);
+
+        Mockito.verify(htmlExporter, Mockito.never()).writeTestCase(Mockito.any());
+        Mockito.verify(harExporter).writeTestCase(testCase);
     }
 
     @Test

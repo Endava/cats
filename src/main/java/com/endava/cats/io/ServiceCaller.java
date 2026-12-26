@@ -720,9 +720,16 @@ public class ServiceCaller {
             case NDJSON ->
                     new EncodedRequestBody(encodeNdjsonPayload(payload, data.isValidJson()), data.getContentType());
             case MULTIPART -> encodeMultipartPayload(payload, data);
+            case BINARY -> encodeBinaryPayload(payload, data.isValidJson(), data.getContentType());
             case UNKNOWN ->
                     throw new IllegalArgumentException("Unsupported request Content-Type '" + data.getContentType() + "'");
         };
+    }
+
+    private EncodedRequestBody encodeBinaryPayload(String payload, boolean validJson, String contentType) {
+        String raw = encodeTextPayload(payload, validJson);
+        String safeRaw = raw == null ? "" : raw;
+        return new EncodedRequestBody(safeRaw, contentType, safeRaw.getBytes(StandardCharsets.UTF_8));
     }
 
     private EncodedRequestBody encodeMultipartPayload(String payload, ServiceData data) {

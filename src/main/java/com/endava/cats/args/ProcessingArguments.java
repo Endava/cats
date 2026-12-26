@@ -356,7 +356,8 @@ public class ProcessingArguments {
         if (contentType == null) {
             return List.of(JsonUtils.JSON_WILDCARD, "application/x-www-form-urlencoded",
                     "application/xml", "text/xml", "application/.*\\+xml",
-                    "text/plain", "application/x-ndjson", "application/ndjson");
+                    "text/plain", "application/x-ndjson", "application/ndjson",
+                    "application/octet-stream");
         }
         return List.of(contentType);
     }

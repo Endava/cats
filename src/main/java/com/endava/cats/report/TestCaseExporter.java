@@ -710,6 +710,9 @@ public abstract class TestCaseExporter {
      */
     @DryRun
     public void writeTestCase(CatsTestCase testCase) {
+        if (reportingArguments.isSummaryOnly()) {
+            return;
+        }
         if (htmlPageLimit.allows(testCase, reportingArguments.getMaxHtmlPerProblem()) || testCase.isBaselineFailure()) {
             writeHtmlTestCase(testCase);
         }
@@ -758,7 +761,9 @@ public abstract class TestCaseExporter {
     }
 
     private boolean isOmitted(String htmlPage) {
-        return reportingArguments.getMaxHtmlPerProblem() > 0 && Files.notExists(reportingPath.resolve(htmlPage));
+        return !reportingArguments.isSummaryOnly()
+                && reportingArguments.getMaxHtmlPerProblem() > 0
+                && Files.notExists(reportingPath.resolve(htmlPage));
     }
 
     private void writeHtmlTestCase(CatsTestCase testCase) {

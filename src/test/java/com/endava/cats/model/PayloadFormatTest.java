@@ -15,6 +15,9 @@ class PayloadFormatTest {
             "application/json; charset=utf-8, JSON",
             "application/problem+json, JSON",
             "application/vnd.api+json, JSON",
+            "application/json+merge-patch, JSON",
+            "text/json, JSON",
+            "text/json; charset=utf-8, JSON",
             "application/x-www-form-urlencoded, FORM",
             "text/plain, TEXT",
             "text/plain; charset=utf-8, TEXT",
@@ -25,9 +28,10 @@ class PayloadFormatTest {
             "application/problem+xml, XML",
             "multipart/form-data, MULTIPART",
             "multipart/form-data; boundary=abc123, MULTIPART",
+            "application/octet-stream, BINARY",
+            "application/octet-stream; charset=binary, BINARY",
             "multipart/mixed, UNKNOWN",
-            "application/json-seq, UNKNOWN",
-            "application/octet-stream, UNKNOWN"
+            "application/json-seq, UNKNOWN"
     })
     void shouldClassifyMediaTypes(String contentType, PayloadFormat expected) {
         assertThat(PayloadFormat.from(contentType)).isEqualTo(expected);
@@ -41,6 +45,7 @@ class PayloadFormatTest {
             "MULTIPART, true",
             "TEXT, false",
             "NDJSON, false",
+            "BINARY, false",
             "UNKNOWN, false"
     })
     void shouldReportNamedFieldSupportPerFormat(PayloadFormat format, boolean expected) {

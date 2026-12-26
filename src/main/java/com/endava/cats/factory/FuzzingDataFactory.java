@@ -563,14 +563,14 @@ public class FuzzingDataFactory {
     private List<SelectedMediaType> selectSupportedMediaTypes(String path, HttpMethod method, Operation operation, OpenAPI openAPI) {
         List<SelectedMediaType> selectedMediaTypes = this.getMediaTypes(operation, openAPI);
         if (selectedMediaTypes.isEmpty()) {
-            logger.warn("No supported request content type found for path {}, method {}. Supported payload formats are JSON, form, multipart, XML, plain text and NDJSON", path, method);
+            logger.warn("No supported request content type found for path {}, method {}. Supported payload formats are JSON, form, multipart, XML, plain text, NDJSON and binary", path, method);
             return Collections.emptyList();
         }
         List<SelectedMediaType> supportedMediaTypes = selectedMediaTypes.stream()
                 .filter(smt -> isSupportedRequestContentType(smt.contentType()))
                 .toList();
         if (supportedMediaTypes.isEmpty()) {
-            logger.warn("Request content type {} is not supported for path {}, method {}. Supported payload formats are JSON, form, multipart, XML, plain text and NDJSON",
+            logger.warn("Request content type {} is not supported for path {}, method {}. Supported payload formats are JSON, form, multipart, XML, plain text, NDJSON and binary",
                     selectedMediaTypes.getFirst().contentType(), path, method);
         }
         return supportedMediaTypes;

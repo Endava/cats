@@ -331,6 +331,106 @@ class FormAwareSwaggerConverterTest {
         Assertions.assertThat(serial.getEnum().stream().map(Object::toString).toList()).containsExactly("1", "2");
     }
 
+    @Test
+    void shouldTolerateInvalidDateEnumEntriesInSwagger2ParametersAndItems() {
+        SwaggerParseResult result = readContents(SPEC_HEADER + """
+                paths:
+                  /samples:
+                    get:
+                      parameters:
+                        - name: date
+                          in: query
+                          type: array
+                          items:
+                            type: string
+                            format: date
+                            enum:
+                              - 2016_01_28
+                              - 2015_08_21
+                        - name: mixedDate
+                          in: query
+                          type: string
+                          format: date
+                          enum:
+                            - 2020-01-01
+                            - 20160128
+                        - name: validDate
+                          in: query
+                          type: string
+                          format: date
+                          enum:
+                            - 2020-01-01
+                      responses:
+                        '200': { description: OK }
+                """);
+
+        Assertions.assertThat(result.getOpenAPI()).isNotNull();
+        var params = result.getOpenAPI().getPaths().get("/samples").getGet().getParameters();
+        Schema<?> dateItems = params.stream().filter(p -> "date".equals(p.getName())).findFirst().orElseThrow()
+                .getSchema().getItems();
+        Assertions.assertThat(dateItems.getFormat()).isNull();
+        Assertions.assertThat(dateItems.getEnum().stream().map(Object::toString).toList())
+                .containsExactly("2016_01_28", "2015_08_21");
+
+        Schema<?> mixedSchema = params.stream().filter(p -> "mixedDate".equals(p.getName())).findFirst().orElseThrow()
+                .getSchema();
+        Assertions.assertThat(mixedSchema.getFormat()).isNull();
+        Assertions.assertThat(mixedSchema.getEnum().stream().map(Object::toString).toList())
+                .containsExactly("2020-01-01", "20160128");
+
+        Schema<?> validSchema = params.stream().filter(p -> "validDate".equals(p.getName())).findFirst().orElseThrow()
+                .getSchema();
+        Assertions.assertThat(validSchema.getFormat()).isEqualTo("date");
+    }
+
+    @Test
+    void shouldPreserveYaml11TextScalarsAcrossRemoteHttpExternalRefs() throws Exception {
+        WireMockServer server = new WireMockServer(WireMockConfiguration.options().bindAddress("127.0.0.1").dynamicPort());
+        server.start();
+        try {
+            server.stubFor(WireMock.get("/swagger.yaml").willReturn(WireMock.ok(SPEC_HEADER + """
+                    paths:
+                      /schedules:
+                        post:
+                          parameters:
+                            - name: body
+                              in: body
+                              schema:
+                                $ref: './common.yaml#/definitions/Schedule'
+                          responses:
+                            '200': { description: OK }
+                    """)));
+            server.stubFor(WireMock.get("/common.yaml").willReturn(WireMock.ok("""
+                    definitions:
+                      Schedule:
+                        type: object
+                        properties:
+                          state:
+                            type: string
+                            enum: [OFF, NO, ON]
+                          opensAt:
+                            type: string
+                            example: 12:30
+                    """)));
+
+            OpenAPI openAPI = OpenApiUtils.readOpenApi(server.baseUrl() + "/swagger.yaml");
+
+            Assertions.assertThat(openAPI).isNotNull();
+            Schema<?> bodyRef = openAPI.getPaths().get("/schedules").getPost()
+                    .getRequestBody().getContent().values().iterator().next().getSchema();
+            Schema<?> schedule = bodyRef.get$ref() != null
+                    ? openAPI.getComponents().getSchemas().get(CatsModelUtils.getSimpleRef(bodyRef.get$ref()))
+                    : bodyRef;
+            Schema<?> state = (Schema<?>) schedule.getProperties().get("state");
+            Schema<?> opensAt = (Schema<?>) schedule.getProperties().get("opensAt");
+            Assertions.assertThat(state.getEnum().stream().map(Object::toString).toList())
+                    .containsExactly("OFF", "NO", "ON");
+            Assertions.assertThat(opensAt.getExample()).isEqualTo("12:30");
+        } finally {
+            server.stop();
+        }
+    }
+
     private static SwaggerParseResult readContents(String spec) {
         return new FormAwareSwaggerConverter().readContents(spec, null, new ParseOptions());
     }

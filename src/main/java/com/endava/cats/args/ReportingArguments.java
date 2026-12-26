@@ -71,6 +71,10 @@ public class ReportingArguments {
                     "All @|bold TestN.json|@ files are still written, so replay and triage are not affected; tests without a page link to their JSON file. Failing unmodified requests referenced by other tests always keep their page. @|bold 0|@ means no limit. Default: @|bold,underline ${DEFAULT-VALUE}|@")
     private int maxHtmlPerProblem;
 
+    @CommandLine.Option(names = {"--summaryOnly"},
+            description = "Write only summary report files (e.g. index.html, cats-summary-report.json, junit.xml, cats-report.sarif) and skip per-test TestN.html and TestN.json files. Useful for fast CI linting or large contracts (ignored for HAR which streams from TestN.json)")
+    private boolean summaryOnly;
+
     @CommandLine.Option(names = {"-j", "--json"},
             description = "Output structured execution results to stdout in JSON format and suppress human console progress")
     private boolean jsonOutput;

@@ -27,7 +27,7 @@ import java.util.stream.Stream;
  * and examples of string schemas, property names, and lists of required properties.
  */
 final class YamlTextScalars {
-    private static final String TEXT = "(?:yes|Yes|YES|no|No|NO|on|On|ON|off|Off|OFF|[-+]?\\d[\\d_]*(?::[0-5]?\\d)+(?:\\.\\d*)?)";
+    private static final String TEXT = "(?:yes|Yes|YES|no|No|NO|on|On|ON|off|Off|OFF|[-+]?\\d[\\d_]*(?::[0-5]?\\d)+(?:\\.\\d*)?|[-+]?\\d+(?:_\\d+)+)";
     private static final Pattern TEXT_SCALAR = Pattern.compile(TEXT);
     private static final Pattern MAY_CONTAIN_TEXT_SCALAR = Pattern.compile("(?m)(?:^|[\\s\\[{,])" + TEXT + "\\s*(?:$|[,\\]}:#])");
     private static final int MAX_NESTING_DEPTH = 1_000;

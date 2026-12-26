@@ -120,6 +120,13 @@ public class TestReportsGenerator {
     public void writeTestCase(CatsTestCase catsTestCase) {
         SensitiveDataPolicy.sanitize(catsTestCase, reportingArguments);
         List<TestCaseExporter> currentExporters = resolveSelectedExporters();
+        if (reportingArguments.isSummaryOnly()) {
+            currentExporters.stream()
+                    .filter(exp -> exp.reportFormat() == ReportingArguments.ReportFormat.HAR)
+                    .findFirst()
+                    .ifPresent(exp -> exp.writeTestCase(catsTestCase));
+            return;
+        }
         TestCaseExporter currentPrimary = currentExporters.getFirst();
         TestCaseExporter writerExporter = currentExporters.stream()
                 .filter(exp -> exp.reportFormat() == ReportingArguments.ReportFormat.HTML_JS

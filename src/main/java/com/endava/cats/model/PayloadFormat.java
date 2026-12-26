@@ -9,6 +9,7 @@ public enum PayloadFormat {
     TEXT,
     NDJSON,
     MULTIPART,
+    BINARY,
     UNKNOWN;
 
     public static PayloadFormat from(String contentType) {
@@ -33,14 +34,27 @@ public enum PayloadFormat {
         if ("application".equals(type)) {
             return classifyApplicationSubtype(subtype);
         }
-        return ("text".equals(type) && "plain".equals(subtype)) ? TEXT : UNKNOWN;
+        if ("text".equals(type)) {
+            return classifyTextSubtype(subtype);
+        }
+        return UNKNOWN;
+    }
+
+    private static PayloadFormat classifyTextSubtype(String subtype) {
+        if ("plain".equals(subtype)) {
+            return TEXT;
+        }
+        return "json".equals(subtype) ? JSON : UNKNOWN;
     }
 
     private static PayloadFormat classifyApplicationSubtype(String subtype) {
         if ("x-ndjson".equals(subtype) || "ndjson".equals(subtype)) {
             return NDJSON;
         }
-        if ("json".equals(subtype) || subtype.endsWith("+json")) {
+        if ("octet-stream".equals(subtype)) {
+            return BINARY;
+        }
+        if ("json".equals(subtype) || subtype.endsWith("+json") || subtype.startsWith("json+")) {
             return JSON;
         }
         return "x-www-form-urlencoded".equals(subtype) ? FORM : UNKNOWN;
