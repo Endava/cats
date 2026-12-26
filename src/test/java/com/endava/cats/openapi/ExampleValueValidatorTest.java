@@ -577,4 +577,25 @@ class ExampleValueValidatorTest {
         Assertions.assertThat(strict.validate(Json.mapper().readTree("{\"other\":1}"), options, Direction.REQUEST, true))
                 .anySatisfy(p -> Assertions.assertThat(p).contains("property 'other' is not allowed"));
     }
+
+    @Test
+    void shouldRejectDegenerateEmptyExampleForOneOfWithWritablePropertiesAndValidateDeepAllOfNulls() throws Exception {
+        Schema<?> union = new Schema<>().oneOf(List.of(
+                new Schema<>(),
+                new Schema<>().type("object").addProperty("psuData", new Schema<>().type("string"))));
+        ExampleValueValidator strict = ExampleValueValidator.strict(Map.of());
+        Assertions.assertThat(strict.acceptsExample(Json.mapper().readTree("{}"), union, Direction.REQUEST)).isFalse();
+
+        Schema<?> taxItem = new Schema<>().allOf(List.of(
+                new Schema<>().type("object").addProperty("taxCode", new Schema<>().type("string"))));
+        Schema<?> memoItem = new Schema<>().allOf(List.of(
+                new Schema<>().type("object").addProperty("taxItems", new Schema<>().type("array").items(taxItem))));
+        Schema<?> creditMemo = new Schema<>().allOf(List.of(
+                new Schema<>().type("object").addProperty("items", new Schema<>().type("array").items(memoItem))));
+
+        Assertions.assertThat(strict.validate(
+                        Json.mapper().readTree("{\"items\":[{\"taxItems\":[{\"taxCode\":null}]}]}"),
+                        creditMemo, Direction.REQUEST, true))
+                .anySatisfy(p -> Assertions.assertThat(p).contains("taxCode"));
+    }
 }

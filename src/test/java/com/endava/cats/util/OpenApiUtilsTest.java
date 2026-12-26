@@ -591,4 +591,47 @@ class OpenApiUtilsTest {
                 .satisfies(p -> Assertions.assertThat(p.getSchema().getEnum()).containsExactly("Select"));
         Assertions.assertThat(params).extracting("name").containsExactlyInAnyOrder("Action", "Version");
     }
+
+    @Test
+    void shouldPreserveExplicitSchemaTypeWhenMismatchedStructureKeywordIsPresent() {
+        String spec = """
+                openapi: 3.0.1
+                info:
+                  title: Mismatched Structure Keywords
+                  version: '1.0'
+                paths: {}
+                components:
+                  schemas:
+                    ObjectWithItems:
+                      type: object
+                      items:
+                        type: string
+                    StringWithItems:
+                      type: string
+                      items:
+                        type: object
+                    ArrayWithProperties:
+                      type: array
+                      items:
+                        type: string
+                      properties:
+                        schema:
+                          type: object
+                    UntypedArray:
+                      items:
+                        type: string
+                """;
+
+        OpenAPI openAPI = OpenApiUtils.readOpenApiFromContents(spec);
+        var schemas = openAPI.getComponents().getSchemas();
+
+        Assertions.assertThat(schemas.get("ObjectWithItems").getType()).isEqualTo("object");
+        Assertions.assertThat(schemas.get("ObjectWithItems").getItems()).isNull();
+        Assertions.assertThat(schemas.get("StringWithItems").getType()).isEqualTo("string");
+        Assertions.assertThat(schemas.get("StringWithItems").getItems()).isNull();
+        Assertions.assertThat(schemas.get("ArrayWithProperties").getType()).isEqualTo("array");
+        Assertions.assertThat(schemas.get("ArrayWithProperties").getProperties()).isNullOrEmpty();
+        Assertions.assertThat(schemas.get("UntypedArray").getType()).isEqualTo("array");
+        Assertions.assertThat(schemas.get("UntypedArray").getItems()).isNotNull();
+    }
 }

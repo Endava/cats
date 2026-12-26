@@ -3660,6 +3660,25 @@ class RuntimeResourcePoolTest {
                 .httpMethod(HttpMethod.POST).contentType("application/json").build();
     }
 
+    @Test
+    void shouldNotStoreDegenerateEmptyBaselineWhenOriginalPayloadIsNonEmpty() {
+        SuccessfulBaselineStore store = new SuccessfulBaselineStore();
+        String richOriginal = "{\"customerId\":\"cust-1\",\"couponId\":\"cpn-1\"}";
+        ServiceData requiredOnly = ServiceData.builder()
+                .relativePath("/coupons-redemptions").contractPath("/coupons-redemptions")
+                .payload("{}").originalPayload(richOriginal)
+                .queryParams(Set.of()).httpMethod(HttpMethod.POST).contentType("application/json")
+                .mutationTargets(List.of(RequestTarget.requestBody())).build();
+
+        store.store(requiredOnly, "{}");
+
+        ServiceData happyPathReplay = ServiceData.builder()
+                .relativePath("/coupons-redemptions").contractPath("/coupons-redemptions")
+                .payload(richOriginal).originalPayload(richOriginal)
+                .queryParams(Set.of()).httpMethod(HttpMethod.POST).contentType("application/json").build();
+        Assertions.assertThat(store.apply(happyPathReplay, true)).isEqualTo(richOriginal);
+    }
+
     private ServiceData getData(String path, String payload) {
         return ServiceData.builder().relativePath(path).contractPath(path).payload(payload).queryParams(Set.of())
                 .httpMethod(HttpMethod.GET).contentType("application/json").build();

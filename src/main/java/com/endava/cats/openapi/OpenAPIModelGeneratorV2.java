@@ -1403,6 +1403,7 @@ public class OpenAPIModelGeneratorV2 {
             List<Schema> schemas = activeMappingUnions.contains(schema) ? nonNullBranches
                     : CatsModelUtils.filterPolymorphicBaseSchemas(nonNullBranches, globalContext::getSchemaFromReference);
             schemas = filterUnsatisfiableUnionBranches(schemas);
+            schemas = filterUnconstrainedEmptyUnionBranches(schemas);
             if (schemas.isEmpty() && branches.stream().anyMatch(this::isExplicitNullSchema)) {
                 examples.add(namedExample(propertyName, NullNode.getInstance()));
             }
@@ -1456,6 +1457,38 @@ public class OpenAPIModelGeneratorV2 {
                         && !isUnsatisfiablePatternSchema(branch))
                 .toList();
         return satisfiable.isEmpty() ? schemas : satisfiable;
+    }
+
+    private List<Schema> filterUnconstrainedEmptyUnionBranches(List<Schema> schemas) {
+        if (schemas.size() <= 1) {
+            return schemas;
+        }
+        List<Schema> constrained = schemas.stream()
+                .filter(branch -> !isUnconstrainedEmptySchema(branch))
+                .toList();
+        return constrained.isEmpty() ? schemas : constrained;
+    }
+
+    private boolean isUnconstrainedEmptySchema(Schema<?> schema) {
+        Schema<?> resolved = resolveSchemaReference(schema);
+        return resolved != null
+                && resolved.get$ref() == null
+                && CatsModelUtils.getPrimaryType(resolved) == null
+                && CatsUtil.isEmpty(resolved.getProperties())
+                && CatsUtil.isEmpty(resolved.getPatternProperties())
+                && CatsUtil.isEmpty(resolved.getAllOf())
+                && CatsUtil.isEmpty(resolved.getOneOf())
+                && CatsUtil.isEmpty(resolved.getAnyOf())
+                && resolved.getItems() == null
+                && resolved.getAdditionalProperties() == null
+                && CatsUtil.isEmpty(resolved.getEnum())
+                && resolved.getConst() == null
+                && resolved.getExample() == null
+                && CatsUtil.isEmpty(resolved.getExamples())
+                && resolved.getDefault() == null
+                && resolved.getMinProperties() == null
+                && resolved.getMaxProperties() == null
+                && CatsUtil.isEmpty(resolved.getRequired());
     }
 
     private boolean isUnsatisfiablePatternSchema(Schema<?> schema) {

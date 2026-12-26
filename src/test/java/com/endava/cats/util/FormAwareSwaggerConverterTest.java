@@ -226,6 +226,74 @@ class FormAwareSwaggerConverterTest {
         Assertions.assertThat(serial.getEnum().stream().map(Object::toString).toList()).containsExactly("1", "2");
     }
 
+    @Test
+    void shouldRestoreHybridMapPropertiesAndStripMismatchedStructureKeywordsInSwagger2() {
+        SwaggerParseResult result = readContents(SPEC_HEADER + """
+                definitions:
+                  LinkedRef:
+                    type: object
+                    properties:
+                      referenceName: { type: string }
+                    required: [referenceName]
+                  DatasetResource:
+                    type: object
+                    required: [properties]
+                    properties:
+                      properties:
+                        type: object
+                        discriminator: type
+                        additionalProperties:
+                          type: object
+                        required: [type, linkedServiceName]
+                        properties:
+                          type: { type: string }
+                          linkedServiceName:
+                            $ref: '#/definitions/LinkedRef'
+                  Message:
+                    type: object
+                    properties:
+                      metadata:
+                        type: array
+                        items: { type: object }
+                        properties:
+                          schema: { type: object }
+                parameters:
+                  PatchBody:
+                    name: body
+                    in: body
+                    required: true
+                    schema:
+                      type: object
+                      items:
+                        $ref: '#/definitions/LinkedRef'
+                paths:
+                  /items:
+                    patch:
+                      parameters:
+                        - $ref: '#/parameters/PatchBody'
+                      responses:
+                        '200': { description: OK }
+                """);
+
+        var schemas = result.getOpenAPI().getComponents().getSchemas();
+        Schema<?> datasetProps = (Schema<?>) schemas.get("DatasetResource").getProperties().get("properties");
+        Assertions.assertThat(datasetProps.getProperties()).containsKeys("type", "linkedServiceName");
+        Assertions.assertThat(datasetProps.getRequired()).containsExactlyInAnyOrder("type", "linkedServiceName");
+        Assertions.assertThat(datasetProps.getDiscriminator()).isNotNull();
+        Assertions.assertThat(datasetProps.getDiscriminator().getPropertyName()).isEqualTo("type");
+        Schema<?> linkedRef = (Schema<?>) datasetProps.getProperties().get("linkedServiceName");
+        Assertions.assertThat(linkedRef.get$ref()).isEqualTo("#/components/schemas/LinkedRef");
+
+        Schema<?> metadata = (Schema<?>) schemas.get("Message").getProperties().get("metadata");
+        Assertions.assertThat(metadata.getType()).isEqualTo("array");
+        Assertions.assertThat(metadata.getProperties()).isNullOrEmpty();
+
+        Schema<?> patchSchema = result.getOpenAPI().getComponents().getRequestBodies().get("PatchBody")
+                .getContent().values().iterator().next().getSchema();
+        Assertions.assertThat(patchSchema.getType()).isEqualTo("object");
+        Assertions.assertThat(patchSchema.getItems()).isNull();
+    }
+
     private static SwaggerParseResult readContents(String spec) {
         return new FormAwareSwaggerConverter().readContents(spec, null, new ParseOptions());
     }

@@ -42,6 +42,7 @@ import java.util.regex.Pattern;
  * and preserving JSON Schema {@code const} and array {@code type} keywords on OpenAPI 3.0.x schemas that Swagger Parser drops.
  */
 final class Yaml12OpenApiParser extends OpenAPIV3Parser {
+    private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
     private static final String X_CATS_CONST = "x-cats-const";
     private static final String X_CATS_TYPES = "x-cats-types";
     private static final String NULL_CONST_SENTINEL = "__cats_const_null__";
@@ -58,6 +59,13 @@ final class Yaml12OpenApiParser extends OpenAPIV3Parser {
             "^#/components/(?:parameters|responses|requestBodies|headers|examples|links|callbacks|securitySchemes)/");
     private static final Set<String> JSON_SCHEMA_TYPES = Set.of(
             "string", "integer", "number", "boolean", "array", "object", "null");
+    private static final Set<String> NON_ARRAY_JSON_TYPES = Set.of(
+            "string", "integer", "number", "boolean", "object");
+    private static final Pattern ITEMS_KEY_LINE = Pattern.compile("^([ \\t]*)(?:-\\s+)?[\"']?items[\"']?\\s*:");
+    private static final Pattern TYPE_KEY_LINE = Pattern.compile("^([ \\t]*)(?:-\\s+)?[\"']?type[\"']?\\s*:\\s*[\"']?(object|string|integer|number|boolean|array)[\"']?\\s*(?:,|}|#|$)");
+    private static final Pattern INLINE_NON_ARRAY_ITEMS = Pattern.compile("[\"']?type[\"']?\\s*:\\s*[\"']?(?:object|string|integer|number|boolean)[\"']?[^}\\r\\n]{0,500}[\"']?items[\"']?\\s*:|[\"']?items[\"']?\\s*:[^}\\r\\n]{0,500}[\"']?type[\"']?\\s*:\\s*[\"']?(?:object|string|integer|number|boolean)[\"']?");
+    private static final Pattern INLINE_ARRAY_PROPERTIES = Pattern.compile("[\"']?type[\"']?\\s*:\\s*[\"']?array[\"']?[^}\\r\\n]{0,500}[\"']?properties[\"']?\\s*:|[\"']?properties[\"']?\\s*:[^}\\r\\n]{0,500}[\"']?type[\"']?\\s*:\\s*[\"']?array[\"']?");
+    private static final Pattern PROPERTIES_KEY_LINE = Pattern.compile("^([ \\t]*)(?:-\\s+)?[\"']?properties[\"']?\\s*:");
     private static final Set<String> NAMED_MAP_KEYS = Set.of(
             "properties", "patternProperties", "schemas", "$defs", "definitions",
             "parameters", "responses", "requestBodies", "headers",
@@ -87,7 +95,91 @@ final class Yaml12OpenApiParser extends OpenAPIV3Parser {
                 && OPENAPI_30_VERSION.matcher(contents).find()
                 && (MAY_CONTAIN_CONST.matcher(contents).find()
                         || MAY_CONTAIN_ARRAY_TYPE.matcher(contents).find()
-                        || hasPossibleRefWithSiblingConstraints(contents));
+                        || hasPossibleRefWithSiblingConstraints(contents)
+                        || hasPossibleMismatchedTypeAndStructure(contents));
+    }
+
+    static String normalizeSwagger2MismatchedStructures(String contents) {
+        if (StringUtils.isBlank(contents) || !hasPossibleMismatchedTypeAndStructure(contents)) {
+            return contents;
+        }
+        try {
+            JsonNode tree = createReader(contents).readTree(contents);
+            if (!(tree instanceof ObjectNode root) || !normalizeMismatchedStructureNodes(root)) {
+                return contents;
+            }
+            return JSON_MAPPER.writeValueAsString(root);
+        } catch (IOException | YAMLException _) {
+            return contents;
+        }
+    }
+
+    private static boolean hasPossibleMismatchedTypeAndStructure(String contents) {
+        boolean hasItems = contents.contains("items");
+        boolean hasProps = contents.contains("properties");
+        if (!hasItems && !hasProps) {
+            return false;
+        }
+        String[] lines = contents.split("\\R");
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i];
+            if (hasItems && isLinePossibleNonArrayWithItems(lines, i, line)) {
+                return true;
+            }
+            if (hasProps && isLinePossibleArrayWithProperties(lines, i, line)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isLinePossibleNonArrayWithItems(String[] lines, int index, String line) {
+        if (!line.contains("items")) {
+            return false;
+        }
+        if (INLINE_NON_ARRAY_ITEMS.matcher(line).find()) {
+            return true;
+        }
+        var matcher = ITEMS_KEY_LINE.matcher(line);
+        return matcher.find() && hasSiblingTypeLine(lines, index, matcher.group(1).length(), false);
+    }
+
+    private static boolean isLinePossibleArrayWithProperties(String[] lines, int index, String line) {
+        if (!line.contains("properties")) {
+            return false;
+        }
+        if (INLINE_ARRAY_PROPERTIES.matcher(line).find()) {
+            return true;
+        }
+        var matcher = PROPERTIES_KEY_LINE.matcher(line);
+        return matcher.find() && hasSiblingTypeLine(lines, index, matcher.group(1).length(), true);
+    }
+
+    private static boolean hasSiblingTypeLine(String[] lines, int keyIndex, int indent, boolean expectArray) {
+        return scanForSiblingType(lines, keyIndex - 1, -1, indent, expectArray)
+                || scanForSiblingType(lines, keyIndex + 1, 1, indent, expectArray);
+    }
+
+    private static boolean scanForSiblingType(String[] lines, int start, int step, int indent, boolean expectArray) {
+        for (int i = start, steps = 0; i >= 0 && i < lines.length && steps < 200; i += step, steps++) {
+            String line = lines[i];
+            String trimmed = line.trim();
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) {
+                continue;
+            }
+            int lineIndent = line.length() - line.stripLeading().length();
+            if (lineIndent < indent) {
+                return false;
+            }
+            if (lineIndent == indent) {
+                var matcher = TYPE_KEY_LINE.matcher(line);
+                if (matcher.find()) {
+                    boolean isArray = "array".equals(matcher.group(2));
+                    return expectArray == isArray;
+                }
+            }
+        }
+        return false;
     }
 
     private static boolean hasPossibleRefWithSiblingConstraints(String contents) {
@@ -144,7 +236,7 @@ final class Yaml12OpenApiParser extends OpenAPIV3Parser {
             if (!normalizeSchemaNodes(root)) {
                 return contents;
             }
-            return new ObjectMapper().writeValueAsString(root);
+            return JSON_MAPPER.writeValueAsString(root);
         } catch (IOException | YAMLException _) {
             return contents;
         }
@@ -176,6 +268,7 @@ final class Yaml12OpenApiParser extends OpenAPIV3Parser {
                 modified |= markSchemaConst(obj);
                 modified |= normalizeArrayType(obj);
                 modified |= normalizeRefWithSiblingConstraints(obj);
+                modified |= stripMismatchedStructureKeywords(obj);
             }
             for (Map.Entry<String, JsonNode> entry : obj.properties()) {
                 String key = entry.getKey();
@@ -306,6 +399,59 @@ final class Yaml12OpenApiParser extends OpenAPIV3Parser {
             modified |= normalizeSchemaNodes(child.getValue());
         }
         return modified;
+    }
+
+    private static boolean normalizeMismatchedStructureNodes(JsonNode node) {
+        if (node == null) {
+            return false;
+        }
+        boolean modified = false;
+        if (node instanceof ObjectNode obj) {
+            if (isSchemaLikeObject(obj)) {
+                modified |= stripMismatchedStructureKeywords(obj);
+            }
+            for (Map.Entry<String, JsonNode> entry : obj.properties()) {
+                String key = entry.getKey();
+                if (NON_SCHEMA_KEYS.contains(key) || key.startsWith("x-")) {
+                    continue;
+                }
+                if (NAMED_MAP_KEYS.contains(key) && entry.getValue() instanceof ObjectNode mapNode) {
+                    modified |= normalizeMismatchedNamedMapValues(mapNode);
+                } else {
+                    modified |= normalizeMismatchedStructureNodes(entry.getValue());
+                }
+            }
+        } else if (node.isArray()) {
+            for (JsonNode item : node) {
+                modified |= normalizeMismatchedStructureNodes(item);
+            }
+        }
+        return modified;
+    }
+
+    private static boolean normalizeMismatchedNamedMapValues(ObjectNode mapNode) {
+        boolean modified = false;
+        for (Map.Entry<String, JsonNode> child : mapNode.properties()) {
+            modified |= normalizeMismatchedStructureNodes(child.getValue());
+        }
+        return modified;
+    }
+
+    private static boolean stripMismatchedStructureKeywords(ObjectNode obj) {
+        JsonNode typeNode = obj.get("type");
+        if (typeNode == null || !typeNode.isTextual()) {
+            return false;
+        }
+        String type = typeNode.asText();
+        if (NON_ARRAY_JSON_TYPES.contains(type) && obj.get("items") instanceof ObjectNode) {
+            obj.remove("items");
+            return true;
+        }
+        if ("array".equals(type) && obj.get("properties") instanceof ObjectNode) {
+            obj.remove("properties");
+            return true;
+        }
+        return false;
     }
 
     private static boolean isSchemaLikeObject(ObjectNode obj) {

@@ -58,7 +58,8 @@ final class SuccessfulBaselineStore {
         if ((ResourceValueExtractor.isRequestBodyFuzzed(data) && !fallbackBaseline) || !data.isReplaceRefData() || !data.isValidJson() ||
                 !data.getPayloadFormat().supportsNamedFields() ||
                 (!ServiceData.hasRequestBody(data) && !fallbackBaseline) ||
-                !JsonUtils.isValidJson(effectivePayload)) {
+                !JsonUtils.isValidJson(effectivePayload) ||
+                isDegenerateEmptyBaseline(data, effectivePayload)) {
             return;
         }
         baselineKey(data).ifPresent(key -> {
@@ -78,6 +79,25 @@ final class SuccessfulBaselineStore {
 
     void evict(ServiceData data) {
         baselineKey(data).ifPresent(baselines::remove);
+    }
+
+    private boolean isDegenerateEmptyBaseline(ServiceData data, String effectivePayload) {
+        JsonElement effEl = JsonUtils.parseAsJsonElement(effectivePayload);
+        if (!isEmptyJsonContainer(effEl)) {
+            return false;
+        }
+        String originalPayload = originalPayload(data);
+        return JsonUtils.isValidJson(originalPayload) && isNonEmptyJsonContainer(JsonUtils.parseAsJsonElement(originalPayload));
+    }
+
+    private static boolean isEmptyJsonContainer(JsonElement element) {
+        return element != null && ((element.isJsonObject() && element.getAsJsonObject().isEmpty())
+                || (element.isJsonArray() && element.getAsJsonArray().isEmpty()));
+    }
+
+    private static boolean isNonEmptyJsonContainer(JsonElement element) {
+        return element != null && ((element.isJsonObject() && !element.getAsJsonObject().isEmpty())
+                || (element.isJsonArray() && !element.getAsJsonArray().isEmpty()));
     }
 
     private boolean isSubsetOfOriginalPayload(ServiceData data, String effectivePayload) {

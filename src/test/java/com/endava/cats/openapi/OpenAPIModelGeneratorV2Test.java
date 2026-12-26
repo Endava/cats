@@ -3757,6 +3757,45 @@ class OpenAPIModelGeneratorV2Test {
         Assertions.assertThatNoException().isThrownBy(() -> Base64.getDecoder().decode(byteVal));
     }
 
+    @Test
+    void shouldSkipUnconstrainedEmptyUnionBranchWhenPopulatedBranchesExist() {
+        String openApiYaml = """
+                openapi: 3.0.1
+                info:
+                  title: Empty Union Branch
+                  version: '1.0'
+                paths: {}
+                components:
+                  schemas:
+                    UpdateAuth:
+                      type: object
+                      required: [psuData]
+                      properties:
+                        psuData:
+                          type: string
+                    SelectMethod:
+                      type: object
+                      required: [authenticationMethodId]
+                      properties:
+                        authenticationMethodId:
+                          type: string
+                    AuthorisationBody:
+                      oneOf:
+                        - {}
+                        - $ref: '#/components/schemas/UpdateAuth'
+                        - $ref: '#/components/schemas/SelectMethod'
+                """;
+        OpenAPI openAPI = parseOpenApi(openApiYaml);
+        globalContext.getSchemaMap().clear();
+        globalContext.getSchemaMap().putAll(OpenApiUtils.getSchemas(openAPI, List.of("application/json")));
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                globalContext, validDataFormat, new ProcessingArguments.ExamplesFlags(true, true, true, true), 5, true, 2);
+
+        List<String> examples = generator.generate("AuthorisationBody");
+        Assertions.assertThat(examples).hasSize(2);
+        Assertions.assertThat(examples).noneMatch(json -> "{}".equals(json.trim()));
+    }
+
     private static OpenAPI parseOpenApi(String openApiJson) {
         ParseOptions options = new ParseOptions();
         options.setResolve(true);

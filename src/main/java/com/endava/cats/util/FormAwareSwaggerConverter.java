@@ -1,6 +1,9 @@
 package com.endava.cats.util;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.fasterxml.jackson.databind.node.TextNode;
 import io.swagger.models.Operation;
 import io.swagger.models.Path;
 import io.swagger.models.Swagger;
@@ -11,11 +14,13 @@ import io.swagger.parser.SwaggerParser;
 import io.swagger.parser.util.DeserializationUtils;
 import io.swagger.parser.util.SwaggerDeserializationResult;
 import io.swagger.v3.core.util.Yaml;
+import io.swagger.v3.oas.models.media.Discriminator;
 import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.parser.converter.SwaggerConverter;
 import io.swagger.v3.parser.core.models.AuthorizationValue;
 import io.swagger.v3.parser.core.models.ParseOptions;
 import io.swagger.v3.parser.core.models.SwaggerParseResult;
+import io.swagger.v3.parser.util.OpenAPIDeserializer;
 import io.swagger.v3.parser.util.ResolverFully;
 
 import java.io.IOException;
@@ -49,8 +54,8 @@ final class FormAwareSwaggerConverter extends SwaggerConverter {
     }
 
     private SwaggerParseResult readLocalLocation(String contents, String url, List<AuthorizationValue> auth, ParseOptions options) {
-        String quoted = YamlTextScalars.quote(contents);
-        SwaggerDeserializationResult parsed = new SwaggerParser().readWithInfo(quoted, false);
+        String prepared = Yaml12OpenApiParser.normalizeSwagger2MismatchedStructures(YamlTextScalars.quote(contents));
+        SwaggerDeserializationResult parsed = new SwaggerParser().readWithInfo(prepared, false);
         if (parsed != null && parsed.getSwagger() != null && "2.0".equals(parsed.getSwagger().getSwagger())
                 && options != null && options.isResolve()) {
             try {
@@ -59,7 +64,7 @@ final class FormAwareSwaggerConverter extends SwaggerConverter {
                 parsed.message(e.getMessage());
             }
         }
-        return finalizeConverted(convert(parsed), quoted, auth, options);
+        return finalizeConverted(convert(parsed), prepared, auth, options);
     }
 
     private static String readLocalContents(String url) {
@@ -76,9 +81,9 @@ final class FormAwareSwaggerConverter extends SwaggerConverter {
 
     @Override
     public SwaggerParseResult readContents(String swaggerAsString, List<AuthorizationValue> auth, ParseOptions options) {
-        String quoted = YamlTextScalars.quote(swaggerAsString);
-        SwaggerParseResult converted = super.readContents(quoted, auth, withoutFlattening(options));
-        return finalizeConverted(converted, quoted, auth, options);
+        String prepared = Yaml12OpenApiParser.normalizeSwagger2MismatchedStructures(YamlTextScalars.quote(swaggerAsString));
+        SwaggerParseResult converted = super.readContents(prepared, auth, withoutFlattening(options));
+        return finalizeConverted(converted, prepared, auth, options);
     }
 
     private static SwaggerParseResult finalizeConverted(SwaggerParseResult converted, String rawContent,
@@ -162,6 +167,7 @@ final class FormAwareSwaggerConverter extends SwaggerConverter {
             return;
         }
         restoreIntegerEnumOnNode(rawSchemaNode, convertedSchema);
+        restoreHybridMapProperties(rawSchemaNode, convertedSchema);
         JsonNode rawProps = rawSchemaNode.get("properties");
         if (rawProps != null && rawProps.isObject() && convertedSchema.getProperties() != null) {
             rawProps.properties().forEach(prop ->
@@ -177,6 +183,48 @@ final class FormAwareSwaggerConverter extends SwaggerConverter {
             for (int i = 0; i < count; i++) {
                 restoreMissingIntegerEnums(rawAllOf.get(i), convertedSchema.getAllOf().get(i));
             }
+        }
+    }
+
+    @SuppressWarnings("rawtypes")
+    private static void restoreHybridMapProperties(JsonNode rawSchemaNode, Schema<?> convertedSchema) {
+        if (convertedSchema.getAdditionalProperties() == null
+                || !CatsUtil.isEmpty(convertedSchema.getProperties())
+                || !(rawSchemaNode.get("properties") instanceof ObjectNode rawProps)
+                || rawProps.isEmpty()) {
+            return;
+        }
+        ObjectNode normalized = rewriteSwagger2SchemaForOas3((ObjectNode) rawSchemaNode.deepCopy());
+        Schema<?> parsed = new OpenAPIDeserializer().getSchema(normalized, "", new OpenAPIDeserializer.ParseResult());
+        if (parsed == null || CatsUtil.isEmpty(parsed.getProperties())) {
+            return;
+        }
+        convertedSchema.setProperties((Map<String, Schema>) parsed.getProperties());
+        if (!CatsUtil.isEmpty(parsed.getRequired()) && CatsUtil.isEmpty(convertedSchema.getRequired())) {
+            convertedSchema.setRequired(new ArrayList<>(parsed.getRequired()));
+        }
+        if (convertedSchema.getDiscriminator() == null && rawSchemaNode.path("discriminator").isTextual()) {
+            convertedSchema.setDiscriminator(new Discriminator().propertyName(rawSchemaNode.get("discriminator").asText()));
+        }
+    }
+
+    private static ObjectNode rewriteSwagger2SchemaForOas3(ObjectNode schemaNode) {
+        rewriteSwagger2NodeForOas3(schemaNode);
+        return schemaNode;
+    }
+
+    private static void rewriteSwagger2NodeForOas3(JsonNode node) {
+        if (node instanceof ObjectNode obj) {
+            if (obj.has("discriminator") && obj.get("discriminator").isTextual()) {
+                obj.remove("discriminator");
+            }
+            JsonNode refNode = obj.get("$ref");
+            if (refNode != null && refNode.isTextual() && refNode.asText().startsWith("#/definitions/")) {
+                obj.set("$ref", TextNode.valueOf("#/components/schemas/" + refNode.asText().substring("#/definitions/".length())));
+            }
+            obj.properties().forEach(entry -> rewriteSwagger2NodeForOas3(entry.getValue()));
+        } else if (node instanceof ArrayNode array) {
+            array.forEach(FormAwareSwaggerConverter::rewriteSwagger2NodeForOas3);
         }
     }
 

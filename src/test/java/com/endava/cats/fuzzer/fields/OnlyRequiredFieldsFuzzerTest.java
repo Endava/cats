@@ -483,6 +483,42 @@ class OnlyRequiredFieldsFuzzerTest {
         Assertions.assertThat(switches.size()).isEqualTo(1);
     }
 
+    @Test
+    void shouldPopulateEveryEmptyRequiredObjectInFormBodyAndRetainNonFirstOneOfArrayItemRequiredFields() {
+        ObjectSchema history = objectSchema(Map.of("enabled", new Schema<>().type("boolean")), List.of());
+        ObjectSchema features = objectSchema(Map.of("invoice_history", history), List.of("invoice_history"));
+        ObjectSchema businessProfile = objectSchema(Map.of("headline", new StringSchema()), List.of());
+        ObjectSchema formRoot = objectSchema(Map.of("features", features, "business_profile", businessProfile),
+                List.of("features", "business_profile"));
+
+        String formResult = RequiredOnlyPayloadGenerator.generate(
+                "{\"features\":{\"invoice_history\":{\"enabled\":true}},\"business_profile\":{\"headline\":\"Acme\"}}",
+                List.of("features", "features#invoice_history", "features#invoice_history#enabled", "business_profile"),
+                new RequiredOnlyPayloadGenerator.GenerationContext("/v1/billing_portal/configurations", true, formRoot,
+                        Map.of(), Map.of(), true, PayloadFormat.FORM));
+        var formJson = JsonUtils.parseAsJsonElement(formResult).getAsJsonObject();
+        Assertions.assertThat(formJson.getAsJsonObject("business_profile").get("headline").getAsString()).isEqualTo("Acme");
+        Assertions.assertThat(formJson.getAsJsonObject("features").getAsJsonObject("invoice_history").get("enabled").getAsBoolean()).isTrue();
+
+        Schema<?> returnsBranch = objectSchema(Map.of("assets", new ArraySchema().items(
+                objectSchema(Map.of("assetReturns", new ArraySchema().items(new Schema<>().type("number"))), List.of("assetReturns")))),
+                List.of("assets"));
+        Schema<?> varianceBranch = objectSchema(Map.of("assets", new ArraySchema().items(
+                objectSchema(Map.of("assetVariance", new Schema<>().type("number"), "note", new StringSchema()), List.of("assetVariance")))),
+                List.of("assets"));
+        Schema<?> oneOfRoot = new Schema<>().oneOf(List.of(returnsBranch, varianceBranch));
+
+        String unionResult = RequiredOnlyPayloadGenerator.generate(
+                "{\"assets\":[{\"assetVariance\":0.01,\"note\":\"a\"},{\"assetVariance\":0.0025,\"note\":\"b\"}]}",
+                List.of("assets", "assets#assetReturns"),
+                new RequiredOnlyPayloadGenerator.GenerationContext("/assets/volatility", true, oneOfRoot,
+                        Map.of(), Map.of(), true, PayloadFormat.JSON));
+        var assets = JsonUtils.parseAsJsonElement(unionResult).getAsJsonObject().getAsJsonArray("assets");
+        Assertions.assertThat(assets).hasSize(2);
+        Assertions.assertThat(assets.get(0).getAsJsonObject().keySet()).containsExactly("assetVariance");
+        Assertions.assertThat(assets.get(1).getAsJsonObject().keySet()).containsExactly("assetVariance");
+    }
+
     private FuzzingData fuzzingData(String payload, Schema<?> schema, Map<String, Schema> schemaMap,
                                     List<String> requiredFields) {
         return FuzzingData.builder()

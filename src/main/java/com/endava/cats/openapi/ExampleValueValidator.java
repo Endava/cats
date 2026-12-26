@@ -36,7 +36,7 @@ import java.util.regex.PatternSyntaxException;
  * scalar constraints, and direction-aware {@code readOnly}/{@code writeOnly} required-property semantics.
  */
 public final class ExampleValueValidator {
-    private static final int MAX_DEPTH = 8;
+    private static final int MAX_DEPTH = 16;
     private static final String STRING = "string";
     private static final String INTEGER = "integer";
     private static final String NUMBER = "number";
@@ -147,7 +147,27 @@ public final class ExampleValueValidator {
     private boolean isDegenerateEmptyObject(JsonNode value, Schema<?> schema) {
         return value.isObject() && value.isEmpty()
                 && !anyInAllOfChain(schema, candidate -> Integer.valueOf(0).equals(candidate.getMaxProperties()))
-                && anyInAllOfChain(schema, this::declaresWritableProperty);
+                && anyInComposedChain(schema, this::declaresWritableProperty);
+    }
+
+    private boolean anyInComposedChain(Schema<?> schema, Predicate<Schema<?>> predicate) {
+        return anyInComposedChain(schema, predicate, Collections.newSetFromMap(new IdentityHashMap<>()));
+    }
+
+    private boolean anyInComposedChain(Schema<?> schema, Predicate<Schema<?>> predicate, Set<Schema<?>> visited) {
+        if (schema == null || !visited.add(schema)) {
+            return false;
+        }
+        return predicate.test(schema)
+                || (schema.get$ref() != null && anyInComposedChain(resolveSchemaByRef(schema.get$ref()), predicate, visited))
+                || anyBranchMatches(schema.getAllOf(), predicate, visited)
+                || anyBranchMatches(schema.getOneOf(), predicate, visited)
+                || anyBranchMatches(schema.getAnyOf(), predicate, visited);
+    }
+
+    @SuppressWarnings("rawtypes")
+    private boolean anyBranchMatches(List<Schema> branches, Predicate<Schema<?>> predicate, Set<Schema<?>> visited) {
+        return branches != null && branches.stream().anyMatch(branch -> anyInComposedChain(branch, predicate, visited));
     }
 
     private boolean declaresWritableProperty(Schema<?> schema) {

@@ -19,6 +19,7 @@ import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
@@ -93,6 +94,9 @@ public final class RequiredOnlyPayloadGenerator {
                 }
             }
             JsonElement requiredOnly = retainRequired(root, required, "", effectiveContext);
+            if (isFormOrMultipartBody(root, requiredOnly, effectiveContext)) {
+                requiredOnly = populateEmptyRequiredFormObjects(root.getAsJsonObject(), requiredOnly.getAsJsonObject());
+            }
             if (shouldPreserveNonEmptyRoot(root, requiredOnly, effectiveContext)) {
                 requiredOnly = retainMinimalFormBody(root.getAsJsonObject(), requiredOnly.getAsJsonObject(), effectiveContext);
             }
@@ -101,6 +105,34 @@ public final class RequiredOnlyPayloadGenerator {
             LOGGER.debug("Could not create a required-only payload. Using the original payload: {}", exception.getMessage());
             return payload;
         }
+    }
+
+    private static boolean isFormOrMultipartBody(JsonElement root, JsonElement requiredOnly, GenerationContext context) {
+        return context.bodyMethod()
+                && root.isJsonObject() && !root.getAsJsonObject().isEmpty()
+                && requiredOnly.isJsonObject()
+                && (context.payloadFormat() == PayloadFormat.FORM || context.payloadFormat() == PayloadFormat.MULTIPART);
+    }
+
+    private static JsonObject populateEmptyRequiredFormObjects(JsonObject rootObj, JsonObject requiredObj) {
+        JsonObject populated = new JsonObject();
+        for (Map.Entry<String, JsonElement> entry : requiredObj.entrySet()) {
+            String key = entry.getKey();
+            JsonElement value = entry.getValue();
+            JsonElement sourceChild = rootObj.get(key);
+            if (value.isJsonObject() && sourceChild != null && sourceChild.isJsonObject()) {
+                JsonObject sourceObj = sourceChild.getAsJsonObject();
+                JsonObject valueObj = value.getAsJsonObject();
+                if (hasNoFormLeafValues(valueObj) && !hasNoFormLeafValues(sourceObj)) {
+                    populated.add(key, extractSingleLeafPath(sourceObj));
+                } else {
+                    populated.add(key, populateEmptyRequiredFormObjects(sourceObj, valueObj));
+                }
+            } else {
+                populated.add(key, value.deepCopy());
+            }
+        }
+        return populated;
     }
 
     private static boolean shouldPreserveNonEmptyRoot(JsonElement root, JsonElement requiredOnly, GenerationContext context) {
@@ -271,9 +303,92 @@ public final class RequiredOnlyPayloadGenerator {
         Schema<?> containerSchema = unwrapArrayItemSchema(resolveContainerSchema(parent, context), context.schemaMap());
         preserveRequiredChoiceBranches(source, result, containerSchema, requiredFields, parent, context);
         if (result.isEmpty() && !source.isEmpty()) {
+            preserveMatchingUnionVariantRequired(source, result, new UnionBranchContext(requiredFields, parent, context));
+        }
+        if (result.isEmpty() && !source.isEmpty()) {
             preserveMinPropertiesEntries(source, result, containerSchema, context);
         }
         return result;
+    }
+
+    private record UnionBranchContext(Set<String> requiredFields, String parent, GenerationContext context) {
+    }
+
+    private record PropertyLookup(String propertyName, Map<String, Schema> schemaMap, Set<Schema<?>> visited,
+                                  List<Schema<?>> matches) {
+    }
+
+    private static void preserveMatchingUnionVariantRequired(JsonObject source, JsonObject result,
+                                                             UnionBranchContext branchContext) {
+        if (branchContext.parent().isEmpty() || branchContext.context() == null || branchContext.context().rootSchema() == null) {
+            return;
+        }
+        Map<String, Schema> schemaMap = branchContext.context().schemaMap();
+        List<Schema<?>> candidates = resolveAllContainerSchemas(branchContext.context().rootSchema(), branchContext.parent(), schemaMap).stream()
+                .<Schema<?>>map(candidate -> unwrapArrayItemSchema(candidate, schemaMap))
+                .filter(Objects::nonNull)
+                .toList();
+        List<List<String>> branchRequiredLists = candidates.stream()
+                .map(candidate -> extractBranchRequired(candidate, schemaMap))
+                .filter(list -> !list.isEmpty())
+                .toList();
+        if (branchRequiredLists.isEmpty()) {
+            return;
+        }
+        List<String> chosen = selectSatisfiedBranch(source, result, branchRequiredLists, true);
+        for (String key : chosen) {
+            if (!result.has(key) && source.has(key)) {
+                String path = appendPath(branchContext.parent(), key);
+                result.add(key, retainRequired(source.get(key), branchContext.requiredFields(), path, branchContext.context()));
+            }
+        }
+    }
+
+    private static List<Schema<?>> resolveAllContainerSchemas(Schema<?> root, String path, Map<String, Schema> schemaMap) {
+        Schema<?> resolvedRoot = CatsModelUtils.resolveSchema(root, schemaMap);
+        if (resolvedRoot == null || path == null || path.isEmpty()) {
+            return resolvedRoot == null ? List.of() : List.of(resolvedRoot);
+        }
+        List<Schema<?>> current = List.of(resolvedRoot);
+        for (String segment : Splitter.on('#').omitEmptyStrings().split(path)) {
+            List<Schema<?>> next = new ArrayList<>();
+            for (Schema<?> container : current) {
+                PropertyLookup lookup = new PropertyLookup(segment, schemaMap, Collections.newSetFromMap(new IdentityHashMap<>()), next);
+                collectPropertyCandidates(container, lookup);
+            }
+            if (next.isEmpty()) {
+                return List.of();
+            }
+            current = next;
+        }
+        return current;
+    }
+
+    private static void collectPropertyCandidates(Schema<?> container, PropertyLookup lookup) {
+        Schema<?> resolved = CatsModelUtils.resolveSchema(container, lookup.schemaMap());
+        if (resolved == null || !lookup.visited().add(resolved)) {
+            return;
+        }
+        if (CatsModelUtils.isArraySchema(resolved) && resolved.getItems() != null) {
+            collectPropertyCandidates(resolved.getItems(), lookup);
+            return;
+        }
+        if (resolved.getProperties() != null && resolved.getProperties().containsKey(lookup.propertyName())) {
+            Schema<?> target = CatsModelUtils.resolveSchema(resolved.getProperties().get(lookup.propertyName()), lookup.schemaMap());
+            if (target != null) {
+                lookup.matches().add(target);
+            }
+        }
+        collectFromComposedBranches(resolved.getAllOf(), lookup);
+        collectFromComposedBranches(resolved.getOneOf(), lookup);
+        collectFromComposedBranches(resolved.getAnyOf(), lookup);
+    }
+
+    @SuppressWarnings("rawtypes")
+    private static void collectFromComposedBranches(List<Schema> branches, PropertyLookup lookup) {
+        if (branches != null) {
+            branches.forEach(branch -> collectPropertyCandidates(branch, lookup));
+        }
     }
 
     private static Schema<?> unwrapArrayItemSchema(Schema<?> schema, Map<String, Schema> schemaMap) {
