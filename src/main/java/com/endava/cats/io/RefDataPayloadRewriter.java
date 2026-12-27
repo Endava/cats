@@ -315,19 +315,8 @@ final class RefDataPayloadRewriter {
     private static Set<String> collectProtectedPayloadFields(ServiceData data) {
         return data.getAllMutationTargets().stream()
                 .filter(t -> t.location() == RequestTarget.Location.BODY || t.location() == RequestTarget.Location.QUERY)
-                .map(t -> toProtectedPayloadPath(data, t))
+                .map(t -> data.payloadPath(t.location(), FieldCorrelationEvaluator.normalizeFieldPath(t.name())))
                 .collect(Collectors.toSet());
-    }
-
-    private static String toProtectedPayloadPath(ServiceData data, RequestTarget target) {
-        String normalized = FieldCorrelationEvaluator.normalizeFieldPath(target.name());
-        if (target.location() != RequestTarget.Location.QUERY) {
-            return normalized;
-        }
-        int sep = normalized.indexOf('#');
-        String root = sep < 0 ? normalized : normalized.substring(0, sep);
-        String payloadRoot = data.queryParamPayloadKey(root);
-        return sep < 0 ? payloadRoot : payloadRoot + normalized.substring(sep);
     }
 
     private Map<String, String> buildDynamicContext(ServiceData data) {

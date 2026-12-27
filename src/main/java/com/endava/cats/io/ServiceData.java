@@ -18,7 +18,6 @@ import org.apache.commons.lang3.StringUtils;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
-import java.net.URI;
 import java.util.Base64;
 import java.util.Collection;
 import java.util.Collections;
@@ -47,8 +46,6 @@ public class ServiceData {
     private static final BigDecimal INT64_MAX = BigDecimal.valueOf(Long.MAX_VALUE);
     private static final Pattern TIME_PATTERN = Pattern.compile(
             "^([01]\\d|2[0-3]):[0-5]\\d:([0-5]\\d|60)(\\.\\d+)?([zZ]|[+-]([01]\\d|2[0-3]):[0-5]\\d)?$");
-    private static final Pattern DURATION_PATTERN = Pattern.compile(
-            "^P(?=\\d|T\\d)(?:\\d+Y)?(?:\\d+M)?(?:\\d+W)?(?:\\d+D)?(?:T(?=\\d)(?:\\d+H)?(?:\\d+M)?(?:\\d+(?:\\.\\d+)?S)?)?$");
 
     /**
      * Explicit builder type kept visible to Javadoc and other source-level API tools.
@@ -557,15 +554,15 @@ public class ServiceData {
             return true;
         }
         return switch (format.toLowerCase(Locale.ROOT)) {
-            case "email", "idn-email" -> isPlausibleEmail(value);
+            case "email", "idn-email" -> CatsModelUtils.isValidEmail(value);
             case "byte" -> isValidBase64(value);
-            case "uri", "url" -> isValidUri(value);
+            case "uri", "url" -> CatsModelUtils.isValidUri(value);
             case "int32" -> isIntegerInRange(value, INT32_MIN, INT32_MAX);
             case "int64" -> isIntegerInRange(value, INT64_MIN, INT64_MAX);
             case "float" -> isFiniteFloat(value);
             case "double" -> isFiniteDouble(value);
             case "time" -> isValidTime(value);
-            case "duration" -> isValidDuration(value);
+            case "duration" -> CatsModelUtils.isValidDuration(value);
             default -> true;
         };
     }
@@ -611,34 +608,6 @@ public class ServiceData {
 
     private static boolean isValidTime(String value) {
         return value != null && TIME_PATTERN.matcher(value).matches();
-    }
-
-    private static boolean isValidDuration(String value) {
-        return value != null && DURATION_PATTERN.matcher(value).matches();
-    }
-
-    private static boolean isValidUri(String value) {
-        if (StringUtils.isBlank(value) || value.chars().anyMatch(Character::isWhitespace)) {
-            return false;
-        }
-        try {
-            return URI.create(value).getScheme() != null;
-        } catch (IllegalArgumentException _) {
-            return false;
-        }
-    }
-
-    private static boolean isPlausibleEmail(String value) {
-        if (StringUtils.isBlank(value) || value.chars().anyMatch(Character::isWhitespace)) {
-            return false;
-        }
-        int at = value.indexOf('@');
-        if (at <= 0 || at != value.lastIndexOf('@') || at >= value.length() - 3) {
-            return false;
-        }
-        String domain = value.substring(at + 1);
-        int dot = domain.lastIndexOf('.');
-        return dot > 0 && dot < domain.length() - 1;
     }
 
     private static boolean isValidBase64(String value) {
@@ -724,6 +693,17 @@ public class ServiceData {
 
     public String queryParamPayloadKey(String wireName) {
         return QueryParamAliases.toPayloadKey(this.queryParamAliases, wireName);
+    }
+
+    /**
+     * Finds where the field of a mutation target is stored in the payload.
+     *
+     * @param location  the location of the mutation target
+     * @param fieldPath the normalized path of the mutated field
+     * @return the path inside the payload, which differs for query parameters sharing their name with a path parameter
+     */
+    String payloadPath(RequestTarget.Location location, String fieldPath) {
+        return location == RequestTarget.Location.QUERY ? QueryParamAliases.toPayloadPath(this.queryParamAliases, fieldPath) : fieldPath;
     }
 
     /**

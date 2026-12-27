@@ -143,18 +143,7 @@ final class RefDataMapInserter {
     private boolean isProtected(String path, boolean inserting) {
         String field = withoutIndices(path);
         return data.getAllMutationTargets().stream().anyMatch(target -> target.location() == RequestTarget.Location.REQUEST_BODY
-                || (isPayloadTarget(target) && protectsTarget(path, field, targetPayloadPath(target), inserting)));
-    }
-
-    private String targetPayloadPath(RequestTarget target) {
-        String normalized = normalize(target.name());
-        if (target.location() != RequestTarget.Location.QUERY) {
-            return normalized;
-        }
-        int sep = normalized.indexOf('#');
-        String root = sep < 0 ? normalized : normalized.substring(0, sep);
-        String payloadRoot = data.queryParamPayloadKey(root);
-        return sep < 0 ? payloadRoot : payloadRoot + normalized.substring(sep);
+                || (isPayloadTarget(target) && protectsTarget(path, field, data.payloadPath(target.location(), normalize(target.name())), inserting)));
     }
 
     private static boolean protectsTarget(String path, String field, String mutated, boolean inserting) {

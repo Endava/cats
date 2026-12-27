@@ -282,7 +282,13 @@ public abstract class CatsModelUtils {
         };
     }
 
-    private static boolean isValidEmail(String value) {
+    /**
+     * Checks that a value looks like an email address with a domain containing a dot.
+     *
+     * @param value the value to check, possibly null
+     * @return true if the value is a plausible email address
+     */
+    public static boolean isValidEmail(String value) {
         if (value == null || value.isBlank() || containsWhitespace(value)) {
             return false;
         }
@@ -295,7 +301,13 @@ public abstract class CatsModelUtils {
         return dot > 0 && !domain.endsWith(".") && !domain.contains("..");
     }
 
-    private static boolean isValidUri(String value) {
+    /**
+     * Checks that a value is an absolute URI.
+     *
+     * @param value the value to check, possibly null
+     * @return true if the value is a URI with a scheme
+     */
+    public static boolean isValidUri(String value) {
         if (value == null || value.isBlank() || containsWhitespace(value)) {
             return false;
         }
@@ -323,7 +335,13 @@ public abstract class CatsModelUtils {
         }
     }
 
-    private static boolean isValidDuration(String value) {
+    /**
+     * Checks that a value is an ISO 8601 duration.
+     *
+     * @param value the value to check, possibly null
+     * @return true if the value is a duration with at least one component
+     */
+    public static boolean isValidDuration(String value) {
         if (value == null || value.length() < 3 || value.endsWith("T") || value.endsWith("P")) {
             return false;
         }

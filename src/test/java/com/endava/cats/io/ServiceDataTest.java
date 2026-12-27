@@ -43,7 +43,7 @@ class ServiceDataTest {
     @ParameterizedTest
     @CsvSource({
             "email,reader@example.test,true", "email,reader@@example.test,false", "email,reader@localhost,false",
-            "email,reader @example.test,false", "email,reader@example.,false", "email,reader@x.io,true",
+            "email,reader @example.test,false", "email,reader@example.,false", "email,reader@x.io,true", "Email,reader@localhost,false", "URI,/relative,false",
             "uri,https://example.test/items,true", "uri,/relative,false", "uri,http://[broken,false",
             "url,'https://example.test/with space',false", "byte,Y2F0cw==,true", "byte,?invalid,false",
             "byte,'Y2F0 cw==',false", "custom-format,example,true", ",example,true", "email,,true",

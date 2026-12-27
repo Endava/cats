@@ -64,6 +64,18 @@ public final class QueryParamAliases {
                 .orElse(wireName);
     }
 
+    /**
+     * Replaces the name of the parameter at the start of a field path with its payload key.
+     *
+     * @param aliases  wire names by payload key
+     * @param wirePath the field path starting with a query parameter name, using {@code #} as the nesting separator
+     * @return the path of the same field inside the payload
+     */
+    public static String toPayloadPath(Map<String, String> aliases, String wirePath) {
+        String root = rootSegment(wirePath);
+        return toPayloadKey(aliases, root) + wirePath.substring(root.length());
+    }
+
     public static boolean isQueryParamKey(Set<String> queryParams, Map<String, String> aliases, String key) {
         if (key == null) {
             return false;
@@ -82,10 +94,7 @@ public final class QueryParamAliases {
             return selector;
         }
         if (selector.startsWith("query#")) {
-            String rest = selector.substring("query#".length());
-            String root = rootSegment(rest);
-            String payloadRoot = toPayloadKey(aliases, root);
-            return root.length() == rest.length() ? payloadRoot : payloadRoot + rest.substring(root.length());
+            return toPayloadPath(aliases, selector.substring("query#".length()));
         }
         if (selector.startsWith("path#")) {
             String rest = selector.substring("path#".length());
