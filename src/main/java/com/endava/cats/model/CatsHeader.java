@@ -11,6 +11,7 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
+import org.apache.commons.lang3.ObjectUtils;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
@@ -344,14 +345,20 @@ public class CatsHeader {
         } else if (schema.getExclusiveMaximumValue() != null) {
             max = schema.getExclusiveMaximumValue().longValue() - 1L;
         }
+        if (max < min && schema.getMinimum() == null && schema.getExclusiveMinimumValue() == null) {
+            min = max - 100L;
+        }
         long bound = Math.max(min, max);
         long value = bound > min ? min + CatsRandom.instance().nextLong(bound - min + 1) : min;
         return String.valueOf(value);
     }
 
     private static String generateNumberHeaderValue(Schema<?> schema) {
-        BigDecimal min = schema.getMinimum() != null ? schema.getMinimum() : BigDecimal.ONE;
-        BigDecimal max = schema.getMaximum() != null ? schema.getMaximum() : min.add(BigDecimal.TEN);
+        BigDecimal lower = ObjectUtils.firstNonNull(schema.getMinimum(), schema.getExclusiveMinimumValue());
+        BigDecimal upper = ObjectUtils.firstNonNull(schema.getMaximum(), schema.getExclusiveMaximumValue());
+        boolean allowsOne = upper == null || upper.compareTo(BigDecimal.ONE) > 0;
+        BigDecimal min = ObjectUtils.firstNonNull(lower, allowsOne ? BigDecimal.ONE : upper.subtract(BigDecimal.TEN));
+        BigDecimal max = upper != null ? upper : min.add(BigDecimal.TEN);
         if (max.compareTo(min) <= 0) {
             return min.stripTrailingZeros().toPlainString();
         }

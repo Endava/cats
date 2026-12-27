@@ -3827,7 +3827,7 @@ public class OpenAPIModelGeneratorV2 {
             if (max == 0.0) {
                 return 0.0;
             }
-            return random.nextDouble() * max;
+            return max > 0 ? random.nextDouble() * max : max - random.nextDouble() * 100000.0;
         } else {
             return random.nextDouble() * 100000.0;
         }

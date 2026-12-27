@@ -1,5 +1,6 @@
 package com.endava.cats.model;
 
+import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.JsonUtils;
 import com.google.gson.JsonObject;
 import io.quarkus.test.junit.QuarkusTest;
@@ -294,5 +295,18 @@ class CatsHeaderTest {
 
         Assertions.assertThat(CatsHeader.fromHeaderParameter(new Parameter().name("X-Size").schema(schema.example(12))).getValue()).isEqualTo("15");
         Assertions.assertThat(CatsHeader.fromHeaderParameter(new Parameter().name("X-Size").schema(schema.example(20))).getValue()).isEqualTo("20");
+    }
+
+    @ParameterizedTest
+    @CsvSource(nullValues = "-", value = {
+            "integer,-5,-,-", "integer,0,true,-", "integer,-,-,0", "integer,1,-,-",
+            "number,-5,-,-", "number,0,true,-", "number,-,-,0", "number,-,-,5"})
+    void shouldGenerateNumbersWithinAMaximumWithoutMinimum(String type, BigDecimal maximum, Boolean exclusive, BigDecimal exclusiveValue) {
+        Schema<?> schema = new Schema<>().type(type).maximum(maximum).exclusiveMaximum(exclusive);
+        schema.setExclusiveMaximumValue(exclusiveValue);
+
+        String value = CatsHeader.fromHeaderParameter(new Parameter().name("X-Limit").schema(schema)).getValue();
+
+        Assertions.assertThat(CatsModelUtils.isWithinNumericConstraints(schema, new BigDecimal(value))).as(value).isTrue();
     }
 }

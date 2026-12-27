@@ -1068,6 +1068,7 @@ class OpenAPIModelGeneratorV2Test {
         Assertions.assertThat(generator.randomNumber(5.0, 5.0)).isEqualTo(5.0);
         Assertions.assertThat(generator.randomNumber(null, 0.0)).isZero();
         Assertions.assertThat(generator.randomNumber(null, 10.0)).isBetween(0.0, 10.0);
+        Assertions.assertThat(generator.randomNumber(null, -10.0)).isLessThanOrEqualTo(-10.0);
         Assertions.assertThat(generator.generateAndRecordIfExceptionThrown("prop", "[a-z]", () -> {
             throw new IllegalStateException("fail");
         })).isEqualTo(OpenAPIModelGeneratorV2.DEFAULT_STRING_WHEN_GENERATION_FAILS);
@@ -3460,6 +3461,24 @@ class OpenAPIModelGeneratorV2Test {
         Assertions.assertThat(second.getReadOnly()).isNotEqualTo(true);
         Assertions.assertThat(second.getExample()).isEqualTo("AB");
         Assertions.assertThat(globalContext.getSchemaMap().get("Code").getReadOnly()).isNull();
+    }
+
+    @ParameterizedTest
+    @CsvSource(nullValues = "-", value = {
+            "integer,-5,-,-", "integer,0,true,-", "integer,-6,-,5", "integer,3,-,-", "integer,-,-,-",
+            "number,-5,-,-", "number,-5,true,-", "number,-0.5,-,0.25", "number,0,-,-", "number,3,-,-"})
+    void shouldGenerateNumbersWithinAMaximumWithoutMinimum(String type, BigDecimal maximum, Boolean exclusive, BigDecimal step) {
+        Schema<?> field = new Schema<>().type(type).maximum(maximum).exclusiveMaximum(exclusive).multipleOf(step);
+        globalContext.putSchemaReference("OnlyMaximum", new ObjectSchema().addProperty("field", field));
+
+        for (int seed = 0; seed < 20; seed++) {
+            CatsRandom.initRandom(seed);
+            OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                    globalContext, validDataFormat, new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+            BigDecimal value = JsonParser.parseString(generator.generate("OnlyMaximum").getFirst()).getAsJsonObject().get("field").getAsBigDecimal();
+
+            Assertions.assertThat(CatsModelUtils.isWithinNumericConstraints(field, value)).as("%s for %s", value, field).isTrue();
+        }
     }
 
     private static Stream<Arguments> inlineScalarAllOfVariants() {
