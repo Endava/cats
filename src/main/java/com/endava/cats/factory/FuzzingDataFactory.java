@@ -282,16 +282,24 @@ public class FuzzingDataFactory {
                 && schemaCopy.getDefault() == null && schemaCopy.getExample() == null) {
             return;
         }
-        String propertyKey = parameter.getName();
-        if ("query".equalsIgnoreCase(parameter.getIn())
-                && syntheticSchema.getProperties() != null
-                && syntheticSchema.getProperties().containsKey(propertyKey)) {
-            propertyKey = QueryParamAliases.allocate(propertyKey, syntheticSchema.getProperties().keySet());
+        if (isAlreadyAdded(syntheticSchema, schemaCopy)) {
+            return;
         }
+        // only a path parameter can still use the name at this point
+        String propertyKey = "query".equalsIgnoreCase(parameter.getIn()) && syntheticSchema.getProperties().containsKey(parameter.getName())
+                ? QueryParamAliases.allocate(parameter.getName(), syntheticSchema.getProperties().keySet()) : parameter.getName();
         syntheticSchema.addProperty(propertyKey, schemaCopy);
         if (Boolean.TRUE.equals(parameter.getRequired())) {
             required.add(propertyKey);
         }
+    }
+
+    /**
+     * Contracts can declare the same parameter twice, in which case the first declaration is used.
+     */
+    private static boolean isAlreadyAdded(Schema<?> syntheticSchema, Schema<?> parameterSchema) {
+        return syntheticSchema.getProperties().values().stream()
+                .anyMatch(existing -> parameterSchema.getName().equals(existing.getName()));
     }
 
     private boolean isFuzzableGetParameter(Parameter parameter) {

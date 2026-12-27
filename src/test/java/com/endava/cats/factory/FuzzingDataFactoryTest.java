@@ -2724,6 +2724,36 @@ class FuzzingDataFactoryTest {
     }
 
     @Test
+    void shouldSendQueryParametersDeclaredTwiceOnlyOnce() {
+        Mockito.when(filesArguments.isNotUrlParam(Mockito.anyString())).thenReturn(true);
+        String yaml = """
+                openapi: 3.0.3
+                info: {title: t, version: '1'}
+                paths:
+                  /tags/{tag}:
+                    get:
+                      parameters:
+                        - {name: tag, in: path, required: true, schema: {type: string, enum: [PATH]}}
+                        - {name: tag, in: query, required: true, schema: {type: string, enum: [FIRST]}}
+                        - {name: tag, in: query, required: true, schema: {type: string, enum: [SECOND]}}
+                        - {name: q, in: query, required: true, schema: {type: string, enum: [FIRST]}}
+                        - {name: q, in: query, required: true, schema: {type: string, enum: [SECOND]}}
+                      responses: {'200': {description: ok}}
+                """;
+        OpenAPI openAPI = OpenApiUtils.readOpenApiFromContents(yaml);
+        catsGlobalContext.init(openAPI, List.of("application/json"), new Properties(),
+                new CatsConfiguration("1", "2", "3", List.of(), 4, 4, 5, 6), Set.of(), Set.of());
+
+        FuzzingData data = fuzzingDataFactory.fromPathItem("/tags/{tag}", openAPI.getPaths().get("/tags/{tag}"), openAPI).getFirst();
+        JsonObject payload = JsonUtils.parseAsJsonElement(data.getPayload()).getAsJsonObject();
+
+        Assertions.assertThat(payload.keySet()).containsExactlyInAnyOrder("tag", "q", data.queryParamPayloadKey("tag"));
+        Assertions.assertThat(payload.get("tag").getAsString()).isEqualTo("PATH");
+        Assertions.assertThat(payload.get("q").getAsString()).isEqualTo("FIRST");
+        Assertions.assertThat(payload.get(data.queryParamPayloadKey("tag")).getAsString()).isEqualTo("FIRST");
+    }
+
+    @Test
     void shouldPreserveCollidingQueryParamAndDefaultUntypedParameterSchemasToString() {
         Mockito.when(filesArguments.isNotUrlParam(Mockito.anyString())).thenReturn(true);
         OpenAPI openAPI = new OpenAPI();

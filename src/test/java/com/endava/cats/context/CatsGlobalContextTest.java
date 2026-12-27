@@ -18,6 +18,9 @@ import io.swagger.v3.parser.OpenAPIV3Parser;
 import io.swagger.v3.parser.core.models.ParseOptions;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
+import com.endava.cats.util.OpenApiUtils;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mockito;
 
@@ -355,6 +358,41 @@ class CatsGlobalContextTest {
         Object resolved = context.getObjectFromPathsReference("#/paths/~1opportunities~1%7Bid%7D/get/parameters/1");
         Assertions.assertThat(resolved).isInstanceOf(Parameter.class);
         Assertions.assertThat(((Parameter) resolved).getName()).isEqualTo("field");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "3.0.3,#/paths/~1b~1{id}/get/parameters/0,OPERATION", "3.1.0,#/paths/~1b~1{id}/get/parameters/0,OPERATION",
+            "3.0.3,#/paths/~1b~1{id}/get/parameters/0/schema,OPERATION", "3.1.0,#/paths/~1b~1{id}/get/parameters/0/schema,OPERATION",
+            "3.0.3,#/paths/~1b~1{id}/parameters/1/schema,ZED", "3.1.0,#/paths/~1b~1{id}/parameters/1/schema,ZED",
+            "3.0.3,#/paths/~1b~1{id}/parameters/0/schema,PATHLEVEL", "3.1.0,#/paths/~1b~1{id}/parameters/0/schema,PATHLEVEL",
+            "3.0.3,#/paths/~1c/get/parameters/0/schema,OPERATION", "3.1.0,#/paths/~1c/get/parameters/0/schema,OPERATION"})
+    void shouldResolveParameterPointersUsingTheDeclaredPositions(String version, String pointer, String expected) {
+        String yaml = """
+                openapi: %s
+                info: {title: t, version: '1'}
+                paths:
+                  /b/{id}:
+                    parameters:
+                      - {name: q, in: query, schema: {type: string, enum: [PATHLEVEL]}}
+                      - {name: z, in: query, schema: {type: string, enum: [ZED]}}
+                      - {name: id, in: path, required: true, schema: {type: string}}
+                    get:
+                      parameters:
+                        - {name: q, in: query, schema: {type: string, enum: [OPERATION]}}
+                      responses: {'200': {description: ok}}
+                  /c:
+                    get:
+                      parameters:
+                        - $ref: '#/paths/~1b~1{id}/get/parameters/0'
+                      responses: {'200': {description: ok}}
+                """.formatted(version);
+        CatsGlobalContext context = new CatsGlobalContext();
+        context.init(OpenApiUtils.readOpenApiFromContents(yaml), List.of("application/json"), new Properties(),
+                new CatsConfiguration("1", "2", "3", List.of(), 4, 4, 5, 6), Set.of(), Set.of());
+        context.setRawOpenApiDocument(RawOpenApiLoader.loadFromContent(yaml).orElseThrow());
+
+        Assertions.assertThat(context.getSchemaFromReference(pointer).getEnum()).asString().isEqualTo("[" + expected + "]");
     }
 
     private static Discriminator discriminator(String propertyName, Map<String, String> mapping) {

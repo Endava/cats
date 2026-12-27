@@ -39,6 +39,7 @@ import org.slf4j.MDC;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -406,71 +407,89 @@ public class CatsGlobalContext {
         if (reference == null || !reference.startsWith("#/") || !visited.add(reference)) {
             return null;
         }
-        String jsonPointer = reference.substring(2);
-        String[] parts = jsonPointer.split("/", -1);
+        String[] parts = reference.substring(2).split("/", -1);
+        int parameterDepth = parameterPointerDepth(parts);
+        Parameter declaredParameter = parameterDepth == 0 ? null : resolveDeclaredParameter(parts, parameterDepth, visited);
 
-        Parameter rawMatchedParameter = resolveOperationParameterFromRawPointer(reference, parts, visited);
-        if (rawMatchedParameter != null) {
-            return rawMatchedParameter;
+        Object resolvedDefinition = declaredParameter == null ? openAPI : declaredParameter;
+        for (int i = declaredParameter == null ? 0 : parameterDepth; i < parts.length && resolvedDefinition != null; i++) {
+            resolvedDefinition = resolvePointerSegment(resolvedDefinition, OpenApiUtils.decodePointerSegment(parts[i]));
         }
-
-        Object resolvedDefinition = openAPI;
-
-        for (String part : parts) {
-            part = OpenApiUtils.decodePointerSegment(part);
-            String finalPart = part;
-            resolvedDefinition = switch (resolvedDefinition) {
-                case Map<?, ?> map -> map.get(finalPart);
-                case OpenAPI _ when finalPart.equals("paths") -> openAPI.getPaths();
-                case PathItem item when finalPart.equalsIgnoreCase("parameters") -> extractParameters(item);
-                case PathItem item -> extractOperationFromPathItem(finalPart, item);
-                case Operation operation -> extractFromOperation(finalPart, operation, resolvedDefinition);
-                case Parameter parameter -> extractFromParameter(finalPart, parameter);
-                case RequestBody requestBody when finalPart.equals("content") -> requestBody.getContent();
-                case ApiResponse apiResponse -> extractFromApiResponse(finalPart, apiResponse, resolvedDefinition);
-                case MediaType mediaType when "schema".equals(finalPart) -> mediaType.getSchema();
-                case MediaType mediaType when "examples".equals(finalPart) -> mediaType.getExamples();
-                case Schema<?> schema when "example".equals(finalPart) -> schema.getExample();
-                case Schema<?> schema when "examples".equals(finalPart) -> schema.getExamples();
-                case Schema<?> schema -> extractFromSchema(finalPart, schema);
-                case List<?> asList -> extractFromList(asList, finalPart);
-                case Object _ when "components".equals(finalPart) -> openAPI.getComponents();
-                case Components components when "schemas".equals(finalPart) -> components.getSchemas();
-                case Components components when "parameters".equalsIgnoreCase(finalPart) -> components.getParameters();
-                case Components components when "headers".equalsIgnoreCase(finalPart) -> components.getHeaders();
-                case Components components when "requestBodies".equalsIgnoreCase(finalPart) ->
-                        components.getRequestBodies();
-                case Components components when "responses".equalsIgnoreCase(finalPart) -> components.getResponses();
-                case Components components when "examples".equalsIgnoreCase(finalPart) -> components.getExamples();
-                case Example example -> example.getValue();
-                case ObjectNode node -> node.get(finalPart);
-                case ArrayNode arrayNode -> extractFromArrayNode(arrayNode, finalPart);
-                default -> null;
-            };
-
-            if (resolvedDefinition == null) break;
-        }
-
         return resolvedDefinition;
     }
 
-    private Parameter resolveOperationParameterFromRawPointer(String reference, String[] parts, Set<String> visited) {
-        if (parts.length != 5 || !"paths".equals(parts[0]) || !"parameters".equals(parts[3])
-                || openAPI == null || openAPI.getPaths() == null) {
+    private Object resolvePointerSegment(Object current, String segment) {
+        return switch (current) {
+            case Map<?, ?> map -> map.get(segment);
+            case OpenAPI _ when segment.equals("paths") -> openAPI.getPaths();
+            case PathItem item when segment.equalsIgnoreCase("parameters") -> extractParameters(item);
+            case PathItem item -> extractOperationFromPathItem(segment, item);
+            case Operation operation -> extractFromOperation(segment, operation, current);
+            case Parameter parameter -> extractFromParameter(segment, parameter);
+            case RequestBody requestBody when segment.equals("content") -> requestBody.getContent();
+            case ApiResponse apiResponse -> extractFromApiResponse(segment, apiResponse, current);
+            case MediaType mediaType when "schema".equals(segment) -> mediaType.getSchema();
+            case MediaType mediaType when "examples".equals(segment) -> mediaType.getExamples();
+            case Schema<?> schema when "example".equals(segment) -> schema.getExample();
+            case Schema<?> schema when "examples".equals(segment) -> schema.getExamples();
+            case Schema<?> schema -> extractFromSchema(segment, schema);
+            case List<?> asList -> extractFromList(asList, segment);
+            case Object _ when "components".equals(segment) -> openAPI.getComponents();
+            case Components components -> extractFromComponents(segment, components);
+            case Example example -> example.getValue();
+            case ObjectNode node -> node.get(segment);
+            case ArrayNode arrayNode -> extractFromArrayNode(arrayNode, segment);
+            default -> null;
+        };
+    }
+
+    private static Object extractFromComponents(String part, Components components) {
+        return switch (part.toLowerCase(Locale.ROOT)) {
+            case "schemas" -> components.getSchemas();
+            case "parameters" -> components.getParameters();
+            case "headers" -> components.getHeaders();
+            case "requestbodies" -> components.getRequestBodies();
+            case "responses" -> components.getResponses();
+            case "examples" -> components.getExamples();
+            default -> null;
+        };
+    }
+
+    /**
+     * Returns how many segments of a pointer lead to a parameter of a path ({@code paths/~1pets/parameters/0}) or of an operation
+     * ({@code paths/~1pets/get/parameters/0}), or 0 when the pointer does not go through a parameter.
+     */
+    private static int parameterPointerDepth(String[] parts) {
+        if (!"paths".equals(parts[0])) {
+            return 0;
+        }
+        if (parts.length > 3 && "parameters".equals(parts[2])) {
+            return 4;
+        }
+        return parts.length > 4 && "parameters".equals(parts[3]) ? 5 : 0;
+    }
+
+    /**
+     * Finds a parameter by its position in the contract. Positions in the parsed model are different, because the parser adds the
+     * parameters of a path to each of its operations.
+     */
+    private Parameter resolveDeclaredParameter(String[] parts, int depth, Set<String> visited) {
+        if (openAPI == null || openAPI.getPaths() == null) {
             return null;
         }
+        String pointer = "/" + String.join("/", Arrays.copyOf(parts, depth));
         JsonNode rawParam = getRawOpenApiDocument()
-                .map(rawDoc -> resolveRawPointerFollowingRefs(rawDoc.root(), reference.substring(1), new HashSet<>()))
-                .filter(JsonNode::isObject)
+                .map(rawDoc -> resolveRawPointerFollowingRefs(rawDoc.root(), pointer, new HashSet<>()))
                 .orElse(null);
-        if (rawParam == null) {
+        if (!(rawParam instanceof ObjectNode declared)) {
             return null;
         }
-        String rawRef = rawParam.path("$ref").asText(null);
-        if (rawRef != null && rawRef.startsWith("#/")) {
+        String rawRef = declared.path("$ref").asText("");
+        if (!rawRef.isEmpty()) {
             return getObjectFromPathsReference(rawRef, visited) instanceof Parameter refParam ? refParam : null;
         }
-        return findOperationParameter(parts, rawParam.path("name").asText(null), rawParam.path("in").asText(null));
+        Parameter parsed = depth == 5 ? findOperationParameter(parts, declared.path("name").asText(null), declared.path("in").asText(null)) : null;
+        return parsed != null ? parsed : new OpenAPIDeserializer().getParameter(declared, "", new OpenAPIDeserializer.ParseResult().openapi31(isOpenApi31()));
     }
 
     private Parameter findOperationParameter(String[] parts, String expectedName, String expectedIn) {
