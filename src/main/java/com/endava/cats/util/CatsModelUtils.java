@@ -74,6 +74,7 @@ public abstract class CatsModelUtils {
             "uri",
             "time",
             "duration");
+    private static final int MAX_INTEGER_DIGITS = 1_000;
     private static final Pattern ISO_DURATION_PATTERN = Pattern.compile(
             "^[-+]?P(?:(?:\\d+Y)?(?:\\d+M)?(?:\\d+D)?(?:T(?:\\d+H)?(?:\\d+M)?(?:\\d+(?:[.,]\\d+)?S)?)?|\\d+W)$");
     private static final Pattern SYNTHETIC_GET_SCHEMA = Pattern.compile("^" + SYNTH_SCHEMA_NAME + ".*");
@@ -253,12 +254,18 @@ public abstract class CatsModelUtils {
      * @return true if the number satisfies all declared numeric constraints
      */
     public static boolean isWithinNumericConstraints(Schema<?> schema, BigDecimal value) {
-        BigDecimal step = schema.getMultipleOf();
         return isOrdered(schema.getMinimum(), value, schema.getExclusiveMinimum())
                 && isOrdered(schema.getExclusiveMinimumValue(), value, true)
                 && isOrdered(value, schema.getMaximum(), schema.getExclusiveMaximum())
                 && isOrdered(value, schema.getExclusiveMaximumValue(), true)
-                && (step == null || (step.signum() > 0 && value.remainder(step).signum() == 0));
+                && (schema.getMultipleOf() == null || isMultipleOf(value, schema.getMultipleOf()));
+    }
+
+    /**
+     * Values can come from API responses, so numbers with huge exponents, which are very slow to divide, are never multiples.
+     */
+    private static boolean isMultipleOf(BigDecimal value, BigDecimal step) {
+        return step.signum() > 0 && (long) value.precision() - value.scale() <= MAX_INTEGER_DIGITS && value.remainder(step).signum() == 0;
     }
 
     private static boolean isOrdered(BigDecimal lower, BigDecimal upper, Boolean exclusive) {

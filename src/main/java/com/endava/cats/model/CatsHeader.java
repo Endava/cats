@@ -14,6 +14,7 @@ import lombok.Getter;
 import org.apache.commons.lang3.ObjectUtils;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -27,6 +28,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
+import java.util.stream.Stream;
 
 /**
  * This class represents the HTTP headers from the OpenAPI contract and use them as the data model across all layers.
@@ -137,10 +139,10 @@ public class CatsHeader {
             return String.valueOf(CatsRandom.instance().nextBoolean());
         }
         if (CatsModelUtils.isIntegerSchema(schema)) {
-            return generateIntegerHeaderValue(schema);
+            return toMultiple(schema, generateIntegerHeaderValue(schema));
         }
         if (CatsModelUtils.isNumberSchema(schema)) {
-            return generateNumberHeaderValue(schema);
+            return toMultiple(schema, generateNumberHeaderValue(schema));
         }
         String formatted = generateFormattedHeaderValue(schema);
         if (formatted != null) {
@@ -351,6 +353,22 @@ public class CatsHeader {
         long bound = Math.max(min, max);
         long value = bound > min ? min + CatsRandom.instance().nextLong(bound - min + 1) : min;
         return String.valueOf(value);
+    }
+
+    /**
+     * Moves a generated number to the closest multiple allowed by the schema, or keeps it when no multiple is close enough.
+     */
+    private static String toMultiple(Schema<?> schema, String generated) {
+        BigDecimal step = schema.getMultipleOf();
+        if (step == null || step.signum() <= 0) {
+            return generated;
+        }
+        BigDecimal below = new BigDecimal(generated).divide(step, 0, RoundingMode.FLOOR).multiply(step);
+        return Stream.of(below, below.add(step))
+                .filter(multiple -> CatsModelUtils.isWithinNumericConstraints(schema, multiple))
+                .findFirst()
+                .map(multiple -> multiple.stripTrailingZeros().toPlainString())
+                .orElse(generated);
     }
 
     private static String generateNumberHeaderValue(Schema<?> schema) {

@@ -62,10 +62,7 @@ final class FormAwareSwaggerConverter extends SwaggerConverter {
 
     private SwaggerParseResult read(String contents, String url, List<AuthorizationValue> auth, ParseOptions options) {
         JsonNode root = parseTree(contents, url);
-        if (root == null) {
-            return convert(new SwaggerDeserializationResult().message("malformed or unreadable swagger supplied"));
-        }
-        SwaggerDeserializationResult parsed = new SwaggerDeserializer().deserialize(root);
+        SwaggerDeserializationResult parsed = deserialize(root);
         if (parsed.getSwagger() != null && "2.0".equals(parsed.getSwagger().getSwagger()) && options != null && options.isResolve()) {
             try {
                 parsed.setSwagger(Yaml12Swagger2Resolver.resolve(parsed.getSwagger(), convert(auth), url));
@@ -74,6 +71,18 @@ final class FormAwareSwaggerConverter extends SwaggerConverter {
             }
         }
         return finalizeConverted(convert(parsed), root, auth, options);
+    }
+
+    private static SwaggerDeserializationResult deserialize(JsonNode root) {
+        SwaggerDeserializationResult malformed = new SwaggerDeserializationResult().message("malformed or unreadable swagger supplied");
+        if (root == null) {
+            return malformed;
+        }
+        try {
+            return new SwaggerDeserializer().deserialize(root);
+        } catch (RuntimeException _) {
+            return malformed;
+        }
     }
 
     private static JsonNode parseTree(String contents, String url) {

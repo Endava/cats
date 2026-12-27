@@ -1,6 +1,7 @@
 package com.endava.cats.model;
 
 import com.endava.cats.util.CatsModelUtils;
+import com.endava.cats.util.CatsRandom;
 import com.endava.cats.util.JsonUtils;
 import com.google.gson.JsonObject;
 import io.quarkus.test.junit.QuarkusTest;
@@ -308,5 +309,26 @@ class CatsHeaderTest {
         String value = CatsHeader.fromHeaderParameter(new Parameter().name("X-Limit").schema(schema)).getValue();
 
         Assertions.assertThat(CatsModelUtils.isWithinNumericConstraints(schema, new BigDecimal(value))).as(value).isTrue();
+    }
+
+    @ParameterizedTest
+    @CsvSource(nullValues = "-", value = {
+            "integer,-,-,5", "integer,3,17,5", "integer,-,-5,5", "integer,12,15,5",
+            "number,1,2,0.3", "number,-,-,7", "number,-,-1,0.25"})
+    void shouldGenerateMultiplesForNumericHeaders(String type, BigDecimal minimum, BigDecimal maximum, BigDecimal step) {
+        Schema<?> schema = new Schema<>().type(type).minimum(minimum).maximum(maximum).multipleOf(step);
+
+        for (int seed = 0; seed < 10; seed++) {
+            CatsRandom.initRandom(seed);
+            String value = CatsHeader.fromHeaderParameter(new Parameter().name("X-Step").schema(schema)).getValue();
+            Assertions.assertThat(CatsModelUtils.isWithinNumericConstraints(schema, new BigDecimal(value))).as(value).isTrue();
+        }
+    }
+
+    @Test
+    void shouldKeepBoundsWhenNoMultipleFits() {
+        Schema<?> schema = new Schema<>().type("integer").minimum(BigDecimal.valueOf(11)).maximum(BigDecimal.valueOf(14)).multipleOf(BigDecimal.TEN);
+
+        Assertions.assertThat(Long.parseLong(CatsHeader.fromHeaderParameter(new Parameter().name("X-Step").schema(schema)).getValue())).isBetween(11L, 14L);
     }
 }

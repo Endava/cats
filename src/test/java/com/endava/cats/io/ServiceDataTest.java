@@ -336,7 +336,7 @@ class ServiceDataTest {
             "exclusive30, 1, false", "exclusive30, 1.01, true", "exclusive30, 9.99, true", "exclusive30, 10, false",
             "exclusive31, 1, false", "exclusive31, 2, true", "exclusive31, 10, false",
             "text, 5, true",
-            "step, 15, true", "step, 15.0, true", "step, 7, false", "decimalStep, 0.3, true", "decimalStep, 0.35, false"
+            "step, 15, true", "step, 15.0, true", "step, 7, false", "step, 1e10000000, false", "step, 1e3, true", "decimalStep, 0.3, true", "decimalStep, 0.35, false"
     })
     void shouldOnlyAllowReusedNumbersWithinTheDeclaredBounds(String field, String candidate, boolean expected) {
         Schema<Object> bounded = new Schema<>().type("integer").minimum(BigDecimal.valueOf(25)).maximum(BigDecimal.valueOf(500));

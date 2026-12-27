@@ -2828,6 +2828,15 @@ public class OpenAPIModelGeneratorV2 {
         parts.stream().map(Schema::getDefault).filter(Objects::nonNull).findFirst().ifPresent(target::setDefault);
     }
 
+    private static List<Object> commonEnumValues(List<?> current, List<?> added) {
+        if (CatsUtil.isEmpty(current)) {
+            return new ArrayList<>(added);
+        }
+        Set<String> accepted = added.stream().map(String::valueOf).collect(Collectors.toSet());
+        List<Object> common = current.stream().filter(value -> accepted.contains(String.valueOf(value))).collect(Collectors.toCollection(ArrayList::new));
+        return common.isEmpty() ? new ArrayList<>(current) : common;
+    }
+
     @SuppressWarnings("unchecked")
     private static void mergeScalarConstraintInto(Schema<?> target, Schema<?> source) {
         if (source.getPattern() != null && target.getPattern() == null) {
@@ -2839,8 +2848,8 @@ public class OpenAPIModelGeneratorV2 {
         if (source.getConst() != null && target.getConst() == null) {
             target.setConst(source.getConst());
         }
-        if (!CatsUtil.isEmpty(source.getEnum()) && CatsUtil.isEmpty(target.getEnum())) {
-            ((Schema<Object>) target).setEnum(new ArrayList<>(source.getEnum()));
+        if (!CatsUtil.isEmpty(source.getEnum())) {
+            ((Schema<Object>) target).setEnum(commonEnumValues(target.getEnum(), source.getEnum()));
         }
         if (source.getMinLength() != null) {
             target.setMinLength(target.getMinLength() == null

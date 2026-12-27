@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 
@@ -107,6 +108,20 @@ class FormAwareSwaggerConverterTest {
         Assertions.assertThat(result.getOpenAPI().getComponents().getSchemas())
                 .containsKeys("Base", "WithoutRequired", "InvalidRequired")
                 .doesNotContainKey("Item");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "swagger: '2.0'\npaths: {/a: {get: {parameters: [null], responses: {'200': null}}}}",
+            "swagger: '2.0'\npaths: {/a: {get: {parameters: [{in: body, name: b, schema: [1]}]}}}",
+            "swagger: '2.0'\npaths: {/a: null}\ndefinitions: {A: null, B: {properties: {c: null, d: {items: null}}}}",
+            "swagger: '2.0'\ndefinitions: {A: {allOf: [null, 1]}}",
+            "swagger: '2.0'\ndefinitions: {A: {type: string, enum: [null]}}",
+            "swagger: '2.0'\nsecurityDefinitions: {a: null}\ntags: [null, 1]",
+            "swagger: '2.0'\npaths: {/a: {get: {responses: [1], security: [null]}}}",
+            "- a", "a: [", "just text"})
+    void shouldReportMalformedContractsInsteadOfFailing(String content) {
+        Assertions.assertThatCode(() -> new FormAwareSwaggerConverter().readContents(content, null, new ParseOptions())).doesNotThrowAnyException();
     }
 
     @ParameterizedTest

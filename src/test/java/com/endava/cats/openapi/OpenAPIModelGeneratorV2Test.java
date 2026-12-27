@@ -3496,6 +3496,9 @@ class OpenAPIModelGeneratorV2Test {
                 Arguments.of(new Schema<>().allOf(List.of(limits, integer)), boundedInteger),
                 Arguments.of(new Schema<>().type("integer").allOf(List.of(integer, limits)), boundedInteger),
                 Arguments.of(new Schema<>().allOf(List.of(
+                                new Schema<>().type("string")._enum(List.of("a", "b")), new Schema<>().type("string")._enum(List.of("b", "c")))),
+                        (Consumer<Schema<?>>) recorded -> Assertions.assertThat(List.<Object>copyOf(recorded.getEnum())).containsExactly("b")),
+                Arguments.of(new Schema<>().allOf(List.of(
                                 new Schema<>().type("string").minLength(3).maxLength(9), new Schema<>().pattern("^[a-z]+$"))),
                         (Consumer<Schema<?>>) recorded -> {
                             Assertions.assertThat(CatsModelUtils.isStringSchema(recorded)).isTrue();
