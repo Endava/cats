@@ -1479,6 +1479,8 @@ public class TestCaseListener {
             this.reportRateLimitedResponse(logger, data, response);
         } else if (response.isRedirectLimitOrLoop()) {
             this.reportRedirectLimitOrLoopResponse(logger, data, response);
+        } else if (response.isEffectiveStatusUnknown() && !responseCodeExpected) {
+            this.reportResultInfo(logger, data, CatsResultFactory.UNKNOWN_EFFECTIVE_STATUS, response.getResponseCode());
         } else if (response.isBodyTruncated() && !responseCodeExpected) {
             reportUnexpectedResponseCode(logger, response, expectedResultCode, assertions);
         } else if (response.isBodyTruncated()) {

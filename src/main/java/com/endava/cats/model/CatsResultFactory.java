@@ -20,6 +20,7 @@ public interface CatsResultFactory {
     String SUCCESS = "success";
     String ERROR = "error";
     String WARN = "warn";
+    String UNKNOWN_EFFECTIVE_STATUS = "Inconclusive: the API reports its status in the response body, which HEAD responses do not have (wire status {})";
 
     /**
      * Checks if the provided reason indicates an error.

@@ -20,6 +20,10 @@ import com.endava.cats.exception.CatsExecutionLimitReachedException;
 import com.endava.cats.execution.ExecutionStopController;
 import com.endava.cats.execution.ExecutionSummaryProvider;
 import com.endava.cats.fuzzer.api.Fuzzer;
+import com.endava.cats.fuzzer.executor.SimpleExecutor;
+import com.endava.cats.fuzzer.http.BypassAuthenticationFuzzer;
+import com.endava.cats.fuzzer.http.HeadGetParityAndAuthBypassFuzzer;
+import com.endava.cats.fuzzer.http.HttpMethodFuzzerUtil;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.http.ResponseCodeFamilyPredefined;
 import com.endava.cats.logging.PrettyLogger;
@@ -707,6 +711,64 @@ class ResponseStatusMapperTest {
         Assertions.assertThat(resp2[0].effectiveWireResponseCode()).isEqualTo(401);
         Mockito.verify(wfcAuth).recordOutcome("/wire401-embedded200", "GET", 401);
         Mockito.verify(sessionHealth).recordOutcome("/wire401-embedded200", HttpMethod.GET, 401, true);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"200, false", "401, true"})
+    void shouldOnlyReportAuthenticationBypassForHeadWhenGetIsRejectedOnTheWire(int unauthenticatedWireStatus, boolean bypass) throws Exception {
+        wireMockServer.stubFor(WireMock.any(WireMock.urlEqualTo("/accounts")).willReturn(WireMock.aResponse().withStatus(unauthenticatedWireStatus)
+                .withHeader("Content-Type", "application/json").withBody("{\"status\":401}")));
+        wireMockServer.stubFor(WireMock.any(WireMock.urlEqualTo("/accounts")).withHeader("Authorization", WireMock.equalTo("Bearer ok"))
+                .willReturn(WireMock.okJson("{\"status\":200}")));
+        wireMockServer.stubFor(WireMock.head(WireMock.urlEqualTo("/accounts")).willReturn(WireMock.ok().withHeader("Content-Type", "application/json")));
+        ApiArguments apiArgs = new ApiArguments();
+        new CommandLine(apiArgs).parseArgs("-s", wireMockServer.baseUrl());
+        ProcessingArguments procArgs = new ProcessingArguments();
+        new CommandLine(procArgs).parseArgs("--responseStatusField", "status");
+        ReportingArguments reportArgs = new ReportingArguments();
+        new CommandLine(reportArgs).parseArgs("--reportFormat", "HTML_ONLY", "--output", tempDir.toString());
+        AuthArguments authArgs = new AuthArguments();
+        ReflectionTestUtils.setField(authArgs, "filterArguments", injectedFilterArguments);
+        FilesArguments filesArgs = new FilesArguments();
+        ExecutionStatisticsListener stats = new ExecutionStatisticsListener();
+        TestCaseListener listener = createRealListener(new CatsGlobalContext(), stats, reportArgs, procArgs, injectedFilterArguments);
+        WfcAuthProvider wfcAuth = new WfcAuthProvider(authArgs, apiArgs);
+        AccessOutcomeLedger ledger = new AccessOutcomeLedger();
+        ServiceCaller caller = new ServiceCaller(listener, filesArgs, authArgs, apiArgs, procArgs, reportArgs, wfcAuth,
+                new RuntimeResourcePool(procArgs, filesArgs), injectedFilterArguments, new SessionHealthMonitor(wfcAuth), ledger);
+        caller.initHttpClient();
+        caller.initRateLimiter();
+        SimpleExecutor executor = new SimpleExecutor(listener, caller);
+        FuzzingData get = FuzzingData.builder().openApi(new OpenAPI()).path("/accounts").contractPath("/accounts").method(HttpMethod.GET)
+                .headers(Set.of(CatsHeader.from("Authorization", "Bearer ok", true, null))).payload("{}").reqSchema(new Schema<>())
+                .requestContentTypes(List.of("application/json")).responseCodes(Set.of("200", "401")).build();
+        FuzzingData head = FuzzingData.builder().openApi(new OpenAPI()).path("/accounts").contractPath("/accounts").method(HttpMethod.HEAD)
+                .headers(get.getHeaders()).payload("{}").reqSchema(new Schema<>()).pathItem(new PathItem())
+                .requestContentTypes(List.of("application/json")).responseCodes(Set.of("200", "401")).build();
+
+        new HeadGetParityAndAuthBypassFuzzer(executor, listener, filesArgs, caller).fuzz(get);
+        Assertions.assertThat(stats.getErrors()).isEqualTo(bypass ? 1 : 0);
+        Assertions.assertThat(stats.getSuccess()).isEqualTo(bypass ? 1 : 2);
+
+        new BypassAuthenticationFuzzer(executor, filesArgs, caller).fuzz(head);
+        new HttpMethodFuzzerUtil(listener, executor, procArgs).process(Mockito.mock(Fuzzer.class), head, HttpMethod.HEAD);
+        Assertions.assertThat(stats.getErrors()).isEqualTo(bypass ? 1 : 0);
+        Assertions.assertThat(stats.getWarns()).isZero();
+        Assertions.assertThat(ledger.count(new AccessOutcomeLedger.Operation("/accounts", HttpMethod.HEAD),
+                AccessOutcomeLedger.Identity.anonymous(), AccessOutcomeLedger.StatusClass.of(200))).isZero();
+    }
+
+    @Test
+    void shouldMarkOnlySuccessfulHeadResponsesWithoutTheFieldAsUnknown() {
+        ResponseStatusMappingConfig config = ResponseStatusMappingConfig.forField("status");
+        CatsResponse head = CatsResponse.builder().httpMethod("HEAD").responseCode(200).body("").build();
+
+        Assertions.assertThat(ResponseStatusMapper.resolve(head, config).isEffectiveStatusUnknown()).isTrue();
+        Assertions.assertThat(ResponseStatusMapper.resolve(head, ResponseStatusMappingConfig.EMPTY).isEffectiveStatusUnknown()).isFalse();
+        Assertions.assertThat(ResponseStatusMapper.resolve(head.toBuilder().responseCode(401).build(), config).isEffectiveStatusUnknown()).isFalse();
+        Assertions.assertThat(ResponseStatusMapper.resolve(head.toBuilder().httpMethod("GET").build(), config).isEffectiveStatusUnknown()).isFalse();
+        Assertions.assertThat(ResponseStatusMapper.resolve(head.toBuilder().responseCode(500).build(),
+                new ResponseStatusMappingConfig("status", Set.of(200, 500), Map.of())).isEffectiveStatusUnknown()).isFalse();
     }
 
     @Test

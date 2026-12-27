@@ -7,6 +7,7 @@ import com.endava.cats.fuzzer.executor.SimpleExecutorContext;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.http.ResponseCodeFamily;
 import com.endava.cats.model.CatsResponse;
+import com.endava.cats.model.CatsResultFactory;
 import com.endava.cats.model.CatsResultFactory.Reason;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.model.RequestTarget;
@@ -89,6 +90,8 @@ public class HttpMethodFuzzerUtil {
             testCaseListener.reportResultInfo(logger, data,
                     "Request failed as expected for http method [{}] with response code [{}] (path is shadowed by a sibling path template handling this method)",
                     response.getHttpMethod(), response.getResponseCode());
+        } else if (response.isEffectiveStatusUnknown()) {
+            testCaseListener.reportResultInfo(logger, data, CatsResultFactory.UNKNOWN_EFFECTIVE_STATUS, response.getResponseCode());
         } else if (ResponseCodeFamily.is2xxCode(response.getResponseCode())) {
             testCaseListener.reportResultError(logger, data, "Unexpected response code: %s".formatted(response.getResponseCode()), "Request succeeded unexpectedly for http method [{}]: expected [{}], actual [{}]",
                     response.getHttpMethod(), 405, response.getResponseCode());

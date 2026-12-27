@@ -522,7 +522,7 @@ public class ServiceCaller {
 
     private void recordAccessOutcome(ServiceData data, CatsRequest catsRequest, CatsResponse response,
                                      AccessOutcomeLedger.Identity identity, String pathParamsPayload) {
-        if (accessOutcomeLedger == null || isWfcAuthBootstrapInProgress()) {
+        if (accessOutcomeLedger == null || isWfcAuthBootstrapInProgress() || response.isEffectiveStatusUnknown()) {
             return;
         }
         String contractPath = StringUtils.defaultIfBlank(data.getContractPath(), data.getRelativePath());

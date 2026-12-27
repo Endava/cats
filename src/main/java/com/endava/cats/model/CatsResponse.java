@@ -58,6 +58,9 @@ public class CatsResponse {
     private final boolean rateLimited;
     @Exclude
     private final int rateLimitRetries;
+    // The API reports its status in the body, but this response cannot have one (HEAD), so only the wire status is known.
+    @Exclude
+    private final boolean effectiveStatusUnknown;
 
     /**
      * Returns a copy of this response marked as having exhausted rate-limit retries.

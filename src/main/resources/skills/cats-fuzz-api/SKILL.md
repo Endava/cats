@@ -87,7 +87,7 @@ For CI summary-only runs (e.g. `cats lint --reportFormat JUNIT --summaryOnly`), 
 - `--no-strictTypes` — type-coercion fuzzers accept `2XX` or `4XX` instead of requiring `4XX`.
 - `--allowDifferentCaseEnumValues` — `EnumCaseVariantFields` expects `2XX` (the default expects `4XX`, i.e. case-sensitive enums).
 - `--allowInvalidEnumValues` — `InvalidValuesInEnumsFields` expects `2XX`.
-- `--responseStatusField <dotPath>` — extracts the effective HTTP status code (`100`–`599`) from a JSON response body field (e.g. `result.providerCode`) when an API wraps errors inside HTTP `200` envelopes; for non-HTTP vendor codes or custom trigger statuses, configure `responseStatusMapping:` (`field`, `whenHttpStatus`, `values`) in `cats.yml`.
+- `--responseStatusField <dotPath>` — extracts the effective HTTP status code (`100`–`599`) from a JSON response body field (e.g. `result.providerCode`) when an API wraps errors inside HTTP `200` envelopes; for non-HTTP vendor codes or custom trigger statuses, configure `responseStatusMapping:` (`field`, `whenHttpStatus`, `values`) in `cats.yml`. `HEAD` responses have no body to read the status from, so a successful `HEAD` where a rejection is expected is reported as inconclusive.
 
 ### Built-In Fuzzer Profiles (`--profile`)
 | Profile | When to Use | Command |

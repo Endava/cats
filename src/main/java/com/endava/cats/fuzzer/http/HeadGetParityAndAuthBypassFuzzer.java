@@ -12,6 +12,7 @@ import com.endava.cats.io.ServiceCaller;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
 import com.endava.cats.model.CatsResponse;
+import com.endava.cats.model.CatsResultFactory;
 import com.endava.cats.model.CatsResultFactory.Reason;
 import com.endava.cats.model.FindingConfidence;
 import com.endava.cats.model.FuzzingData;
@@ -143,6 +144,10 @@ public class HeadGetParityAndAuthBypassFuzzer implements Fuzzer {
             return;
         }
         CatsResponse unauthGet = simpleExecutor.replay(unauthenticatedGetContext(data, auth));
+        if (unauthGet != null && isAuthRejected(unauthGet.getResponseCode()) && !isAuthRejected(CatsResponse.wireCode(unauthGet))) {
+            testCaseListener.reportResultInfo(logger, data, CatsResultFactory.UNKNOWN_EFFECTIVE_STATUS, code);
+            return;
+        }
         if (unauthGet != null && isAuthRejected(unauthGet.getResponseCode())) {
             String message = "Unauthenticated HEAD returned %d while unauthenticated GET returned %d on %s"
                     .formatted(code, unauthGet.getResponseCode(), data.getPath());

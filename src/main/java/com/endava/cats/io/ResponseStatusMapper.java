@@ -1,6 +1,7 @@
 package com.endava.cats.io;
 
 import com.endava.cats.config.ResponseStatusMappingConfig;
+import com.endava.cats.http.HttpMethod;
 import com.endava.cats.http.ResponseCodeFamily;
 import com.endava.cats.model.CatsResponse;
 import com.google.gson.JsonArray;
@@ -68,7 +69,8 @@ public final class ResponseStatusMapper {
      * Applies the configured status mapping to {@code response}. Returns the original instance unchanged
      * whenever mapping is disabled, the wire status is not eligible, the body is truncated or non-JSON,
      * or the field is absent/unmappable. A resolved field is recorded even if its status equals the wire status,
-     * so replay can use the same field later.
+     * so replay can use the same field later. A successful {@code HEAD} response without the field is marked as having an unknown
+     * effective status, because it has no body which could contain it.
      *
      * @param response the wire HTTP response
      * @param config   effective status mapping configuration
@@ -80,7 +82,7 @@ public final class ResponseStatusMapper {
         }
         FieldMatch field = findField(resolveJsonBody(response), config.field());
         if (field == null || !field.value().isJsonPrimitive()) {
-            return response;
+            return isSuccessfulHead(response) ? response.toBuilder().effectiveStatusUnknown(true).build() : response;
         }
         OptionalInt resolved = resolveStatusCode(field.value().getAsJsonPrimitive(), config.values());
         return resolved.isPresent() ? withMappedStatus(response, resolved.getAsInt(), config.field(), !config.values().isEmpty()) : response;
@@ -298,6 +300,10 @@ public final class ResponseStatusMapper {
     private static boolean isEligible(CatsResponse response, ResponseStatusMappingConfig config) {
         return response != null && config != null && config.isEnabled()
                 && config.matchesWireStatus(response.getResponseCode()) && !response.isBodyTruncated();
+    }
+
+    private static boolean isSuccessfulHead(CatsResponse response) {
+        return HttpMethod.HEAD.name().equalsIgnoreCase(response.getHttpMethod()) && ResponseCodeFamily.is2xxCode(response.getResponseCode());
     }
 
     private static boolean isJsonContainerString(String rawBody) {
