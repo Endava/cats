@@ -109,7 +109,7 @@ public class CatsMain implements QuarkusApplication {
         if (CommandLine.printHelpIfRequested(parsed)) {
             return CatsExitCode.OK;
         }
-        CliExecutionPolicy.restoreLiveOptions(parsed, configOptions.getProjectConfig());
+        CliExecutionPolicy.applyExplicitOptions(parsed);
         boolean dryRun = CliExecutionPolicy.dryRunRequested(parsed, configOptions.getProjectConfig());
         boolean flowConfigured = filesArguments.getFunctionalFlowFile() != null || filesArguments.getSecurityFuzzerFile() != null;
         String violation = CliExecutionPolicy.violation(parsed, dryRun, flowConfigured);

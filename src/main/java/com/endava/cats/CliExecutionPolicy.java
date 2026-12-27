@@ -11,8 +11,8 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 /** Checks shared options before a command starts its own execution. */
@@ -21,8 +21,6 @@ final class CliExecutionPolicy {
     private static final String DRY_RUN_CONFIG_KEY = "dryRun";
     private static final String SERVER = "--server";
     private static final String HEADER = "--header";
-    private static final Set<String> REPORT_COMMANDS = Set.of("replay", "triage");
-    private static final Set<String> SHARED_ARGUMENT_COMMANDS = Set.of("smoke", "run", "random");
     private static final Set<String> LIVE_OR_WRITING_COMMANDS = Set.of("run", "random", "template", "replay", "init");
     private static final Set<String> COMMANDS_WITH_OWN_SCOPE = Set.of("run", "random", "generate");
     private static final Set<String> COMMANDS_WITHOUT_LEGACY_FLOW = Set.of("smoke", "random", "run");
@@ -32,61 +30,32 @@ final class CliExecutionPolicy {
     private CliExecutionPolicy() {
     }
 
-    static void restoreLiveOptions(ParseResult root, CatsProjectConfig config) {
+    /**
+     * Applies the explicit options of the root command to the subcommand, which can have its own fields for them. Explicit values
+     * are set again even when both commands share a field, because Picocli applies the defaults of the root command last.
+     */
+    static void applyExplicitOptions(ParseResult root) {
         ParseResult command = selected(root);
-        String commandName = command.commandSpec().name();
-        restoreSharedOptions(root, command);
-        if (REPORT_COMMANDS.contains(commandName)) {
-            // Report commands bind their own fields. Only forward explicit flags.
-            restoreExplicitOption(root, command, SERVER);
-            restoreExplicitOption(root, command, "--responseStatusField");
-        } else if (SHARED_ARGUMENT_COMMANDS.contains(commandName)) {
-            restoreConfiguredOptions(root, command, config);
-        } else {
-            return;
-        }
-        restoreHeaders(root, command);
-    }
-
-    // The defaults of the root command are applied to the shared beans after the values parsed for the subcommand.
-    private static void restoreSharedOptions(ParseResult root, ParseResult command) {
         if (root == command) {
             return;
         }
         Stream.concat(root.matchedOptions().stream(), command.matchedOptions().stream())
                 .map(OptionSpec::longestName)
                 .distinct()
-                .filter(name -> !HEADER.equals(name) && bindsSameField(root, command, name))
+                .filter(Predicate.not(HEADER::equals))
                 .forEach(name -> restoreExplicitOption(root, command, name));
-    }
-
-    private static boolean bindsSameField(ParseResult root, ParseResult command, String name) {
-        OptionSpec rootOption = root.commandSpec().findOption(name);
-        OptionSpec commandOption = command.commandSpec().findOption(name);
-        return rootOption != null && commandOption != null && Objects.equals(rootOption.userObject(), commandOption.userObject());
-    }
-
-    // Picocli can apply defaults twice when root and subcommand bind the same argument beans.
-    private static void restoreConfiguredOptions(ParseResult root, ParseResult command, CatsProjectConfig config) {
-        if (config == null) {
-            return;
-        }
-        Set<String> defaults = new LinkedHashSet<>(config.rootOptionDefaults().keySet());
-        defaults.addAll(config.subcommandOptionDefaults().getOrDefault(command.commandSpec().name(), Map.of()).keySet());
-        defaults.remove("header");
-        for (String key : defaults) {
-            restoreExplicitOption(root, command, "--" + key);
-        }
+        restoreHeaders(root, command);
     }
 
     private static void restoreHeaders(ParseResult root, ParseResult command) {
-        if (!root.hasMatchedOption(HEADER) && !command.hasMatchedOption(HEADER)) {
+        OptionSpec option = command.commandSpec().findOption(HEADER);
+        if (option == null || (!root.hasMatchedOption(HEADER) && !command.hasMatchedOption(HEADER))) {
             return;
         }
         Map<String, String> headers = new LinkedHashMap<>();
         addHeaders(headers, root.matchedOption(HEADER));
         addHeaders(headers, command.matchedOption(HEADER));
-        command.commandSpec().findOption(HEADER).setValue(headers);
+        option.setValue(headers);
     }
 
     private static void addHeaders(Map<String, String> headers, OptionSpec option) {

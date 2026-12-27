@@ -18,6 +18,7 @@ import com.endava.cats.config.FingerprintingContext;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.report.ComparisonFixtures;
 import com.endava.cats.util.JsonUtils;
+import com.endava.cats.util.CatsRandom;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpServer;
@@ -1099,6 +1100,47 @@ class CatsMainTest {
             filesArguments.setHeadersMap(null);
             resetSharedSingletons();
         }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"0,true", "2,true", "4,false"})
+    void shouldApplyRootOptionsToTemplate(int position, boolean fixedRootSeed) throws IOException {
+        AtomicReference<List<String>> request = new AtomicReference<>();
+        HttpServer server = captureServer(request);
+        try {
+            List<String> args = new ArrayList<>(List.of("-H", "X-One=first", "-H", "X-Two=second"));
+            args.add(position, "template");
+            args.addAll(fixedRootSeed ? args.size() : 0, List.of("--seed", "4242"));
+            args.addAll(List.of("-X", "GET", "--targetFields", "limit", "--mc", "500", "-o", tempDir.resolve("report").toString(),
+                    localUrl(server) + "/alpha?limit=1"));
+
+            catsMain.run(args.toArray(String[]::new));
+
+            Assertions.assertThat(request.get()).isNotNull().endsWith("first", "second");
+            Assertions.assertThat(CatsRandom.getStoredSeed()).isEqualTo(4242L);
+        } finally {
+            server.stop(0);
+            processingArguments.setSeed(0L);
+            ReflectionTestUtils.setField(matchArguments, "matchResponseCodes", null);
+            resetSharedSingletons();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"validate", "stats"})
+    void shouldApplyRootJsonOptionToCommandsWithTheirOwnField(String command) throws IOException {
+        Path contract = smokeContract();
+        ByteArrayOutputStream captured = new ByteArrayOutputStream();
+        PrintStream original = System.out;
+        System.setOut(new PrintStream(captured, true, StandardCharsets.UTF_8));
+        try {
+            catsMain.run("-j", command, "-c", contract.toString());
+        } finally {
+            System.setOut(original);
+            resetSharedSingletons();
+        }
+
+        Assertions.assertThat(JsonParser.parseString(captured.toString(StandardCharsets.UTF_8)).isJsonObject()).isTrue();
     }
 
     private List<String> replaySelection(String command, String saved) throws IOException {
