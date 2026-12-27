@@ -24,8 +24,8 @@ import java.util.stream.Stream;
 /**
  * Swagger Parser reads YAML 1.1, where unquoted {@code OFF}, {@code no} or {@code 12:30} are booleans and numbers.
  * OpenAPI uses YAML 1.2, where they are text. This quotes them wherever a contract declares text: enum values, defaults
- * and examples of string schemas, names of properties, headers and components, and lists of required properties. Structured examples do not declare the
- * types of their values, so there it only quotes times, which are never meant as numbers.
+ * and examples of string schemas, names of properties, headers and components, and lists of required properties.
+ * Structured examples do not declare the types of their values, so there it only quotes times, which are never meant as numbers.
  */
 final class YamlTextScalars {
     private static final String TEXT = "(?:yes|Yes|YES|no|No|NO|on|On|ON|off|Off|OFF|[-+]?\\d[\\d_]*(?::[0-5]?\\d)+(?:\\.\\d*)?|[-+]?\\d+(?:_\\d+)+)";
