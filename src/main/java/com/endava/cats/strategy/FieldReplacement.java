@@ -2,10 +2,13 @@ package com.endava.cats.strategy;
 
 import com.endava.cats.util.CatsDSLWords;
 import com.endava.cats.util.CatsUtil;
+import com.endava.cats.util.FuzzingResult;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.WordUtils;
 import com.jayway.jsonpath.DocumentContext;
+import com.jayway.jsonpath.JsonPath;
 import net.minidev.json.JSONArray;
+import org.apache.commons.lang3.StringUtils;
 
 import java.util.Collections;
 import java.util.List;
@@ -20,6 +23,24 @@ import java.util.Map;
  * @param preserveStringValue whether strings are kept as they are instead of being read as JSON
  */
 public record FieldReplacement(String field, FuzzingStrategy strategy, boolean mergeFuzzing, boolean preserveStringValue) {
+
+    /**
+     * Replaces the field in a JSON payload, unless its fuzzed value must be kept.
+     *
+     * @param payload the JSON payload
+     * @return the changed payload and the value of the field, or an empty result for blank payloads
+     */
+    public FuzzingResult replaceIn(String payload) {
+        if (StringUtils.isBlank(payload)) {
+            return FuzzingResult.empty();
+        }
+        DocumentContext document = JsonPath.parse(payload);
+        if (keepsOldValue(document)) {
+            return new FuzzingResult(payload, readOldValue(document));
+        }
+        Object newValue = applyTo(document);
+        return new FuzzingResult(document.jsonString(), newValue);
+    }
 
     /**
      * Replaces the field, unless its fuzzed value must be kept.
@@ -53,16 +74,16 @@ public record FieldReplacement(String field, FuzzingStrategy strategy, boolean m
         return isRootArrayItem(document) ? JsonUtils.ALL_ELEMENTS_ROOT_ARRAY + field : field;
     }
 
-    Object readOldValue(DocumentContext document) {
+    private Object readOldValue(DocumentContext document) {
         return document.read(JsonUtils.sanitizeToJsonPath(readPath(document)));
     }
 
-    boolean keepsOldValue(DocumentContext document) {
+    private boolean keepsOldValue(DocumentContext document) {
         return mergeFuzzing && (CatsDSLWords.isFileReference(strategy.getData())
                 || shouldPreserveFuzzedStructuralValue(readOldValue(document), strategy.getData()));
     }
 
-    Object applyTo(DocumentContext document) {
+    private Object applyTo(DocumentContext document) {
         String readPath = readPath(document);
         String writePath = writePath(document);
         Object oldValue = readOldValue(document);

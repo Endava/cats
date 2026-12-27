@@ -13,6 +13,7 @@ import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
 import com.endava.cats.model.RequestTarget;
 import com.endava.cats.pool.RuntimeResourcePool;
+import com.endava.cats.strategy.FieldReplacement;
 import com.endava.cats.strategy.FuzzingStrategy;
 import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.CatsUtil;
@@ -292,8 +293,7 @@ final class RefDataPayloadRewriter {
                     SensitiveDataPolicy.maskFieldValueForDisplay(entry.target(), coerced.value(), reportingArguments));
             FuzzingStrategy strategy = FuzzingStrategy.replace().withData(coerced.value());
             String selector = RefDataPath.escapeWhitespaceKeys(entry.target());
-            String replaced = FuzzingStrategy.replaceField(
-                    payload, selector, strategy, fuzzedTarget, coerced.preserveString()).json();
+            String replaced = new FieldReplacement(selector, strategy, fuzzedTarget, coerced.preserveString()).replaceIn(payload).json();
             return entry.allowInsertion() && (entry.field().contains("[*]") || JsonUtils.isJsonArray(replaced))
                     ? insertMissing(entry, replaced, inserter)
                     : replaced;

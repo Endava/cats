@@ -145,7 +145,8 @@ final class RequestUrlBuilder {
             if (topLevel.has(payloadKey)) {
                 appendDirectQueryElement(httpUrl, queryParam, topLevel.get(payloadKey), data);
             } else {
-                appendQueryParamFromJson(httpUrl, queryParam, payloadKey, pathParamsPayload, data);
+                queryElementFromJson(pathParamsPayload, payloadKey)
+                        .ifPresent(element -> appendDirectQueryElement(httpUrl, queryParam, element, data));
             }
         }
         return httpUrl.build().toString();
@@ -235,16 +236,11 @@ final class RequestUrlBuilder {
         }
     }
 
-    private void appendQueryParamFromJson(HttpUrl.Builder httpUrl, String wireQueryParam, String payloadKey,
-                                          String pathParamsPayload, ServiceData data) {
-        Object paramValue = JsonUtils.getVariableFromJson(pathParamsPayload, payloadKey);
-        if (paramValue == null || JsonUtils.NOT_SET.equals(String.valueOf(paramValue))) {
-            return;
-        }
-        String serializedValue = JsonUtils.serialize(paramValue);
-        if (serializedValue != null) {
-            appendDirectQueryElement(httpUrl, wireQueryParam, JsonParser.parseString(serializedValue), data);
-        }
+    private static Optional<JsonElement> queryElementFromJson(String pathParamsPayload, String payloadKey) {
+        return Optional.ofNullable(JsonUtils.getVariableFromJson(pathParamsPayload, payloadKey))
+                .filter(value -> !JsonUtils.NOT_SET.equals(String.valueOf(value)))
+                .map(JsonUtils::serialize)
+                .map(JsonParser::parseString);
     }
 
     private String addUriParams(JsonObject parameters, ServiceData data, String currentUrl) {

@@ -7,8 +7,6 @@ import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.CatsUtil;
 import com.endava.cats.util.FuzzingResult;
 import com.endava.cats.util.JsonUtils;
-import com.jayway.jsonpath.DocumentContext;
-import com.jayway.jsonpath.JsonPath;
 import io.swagger.v3.oas.models.media.Schema;
 import lombok.Getter;
 import org.apache.commons.lang3.StringUtils;
@@ -399,20 +397,6 @@ public abstract sealed class FuzzingStrategy permits InsertFuzzingStrategy, Noop
      * @return a FuzzingResult containing the modified payload and information about the replacement
      */
     public static FuzzingResult replaceField(String payload, String jsonPropertyForReplacement, FuzzingStrategy fuzzingStrategyToApply, boolean mergeFuzzing) {
-        return replaceField(payload, jsonPropertyForReplacement, fuzzingStrategyToApply, mergeFuzzing, false);
-    }
-
-    public static FuzzingResult replaceField(String payload, String jsonPropertyForReplacement, FuzzingStrategy fuzzingStrategyToApply,
-                                             boolean mergeFuzzing, boolean preserveStringValue) {
-        if (StringUtils.isBlank(payload)) {
-            return FuzzingResult.empty();
-        }
-        DocumentContext document = JsonPath.parse(payload);
-        FieldReplacement replacement = new FieldReplacement(jsonPropertyForReplacement, fuzzingStrategyToApply, mergeFuzzing, preserveStringValue);
-        if (replacement.keepsOldValue(document)) {
-            return new FuzzingResult(payload, replacement.readOldValue(document));
-        }
-        Object newValue = replacement.applyTo(document);
-        return new FuzzingResult(document.jsonString(), newValue);
+        return new FieldReplacement(jsonPropertyForReplacement, fuzzingStrategyToApply, mergeFuzzing, false).replaceIn(payload);
     }
 }

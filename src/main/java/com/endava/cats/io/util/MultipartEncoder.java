@@ -60,7 +60,8 @@ public final class MultipartEncoder {
         String boundary = nextBoundary();
         Map<String, Object> fields = parseObject(payload, validJson);
         if (fields.isEmpty()) {
-            Result nonObjectResult = encodeNonObjectPayload(payload, validJson, boundary, propertyTypes, isFuzzedField);
+            PartCollector collector = new PartCollector(propertyTypes, isFuzzedField, new ArrayList<>(), null);
+            Result nonObjectResult = validJson ? encodeNonObjectPayload(payload, boundary, collector) : null;
             if (nonObjectResult != null) {
                 return nonObjectResult;
             }
@@ -176,18 +177,17 @@ public final class MultipartEncoder {
         }
     }
 
-    private static Result encodeNonObjectPayload(String payload, boolean validJson, String boundary,
-                                                 Map<String, Schema> propertyTypes, Predicate<String> isFuzzedField) {
-        if (!validJson || StringUtils.isBlank(payload)) {
+    private static Result encodeNonObjectPayload(String payload, String boundary, PartCollector collector) {
+        if (StringUtils.isBlank(payload)) {
             return null;
         }
         try {
             Object parsed = JsonUtils.getSimpleObjectMapper().readValue(payload, Object.class);
             if (parsed instanceof String text) {
-                return encodeStringPayload(text, boundary, propertyTypes, isFuzzedField);
+                return encodeStringPayload(text, boundary, collector);
             }
-            if (parsed instanceof List<?> list && !list.isEmpty() && propertyTypes != null && !propertyTypes.isEmpty()) {
-                return encodeListPayload(list, boundary, new PartCollector(propertyTypes, isFuzzedField, new ArrayList<>(), null));
+            if (parsed instanceof List<?> list && !list.isEmpty() && collector.propertyTypes() != null && !collector.propertyTypes().isEmpty()) {
+                return encodeListPayload(list, boundary, collector);
             }
             return null;
         } catch (IOException _) {
@@ -195,11 +195,10 @@ public final class MultipartEncoder {
         }
     }
 
-    private static Result encodeStringPayload(String text, String boundary, Map<String, Schema> propertyTypes,
-                                              Predicate<String> isFuzzedField) {
-        boolean binary = text.startsWith(FILE_PREFIX) || isRootBinarySchema(propertyTypes);
+    private static Result encodeStringPayload(String text, String boundary, PartCollector collector) {
+        boolean binary = text.startsWith(FILE_PREFIX) || isRootBinarySchema(collector.propertyTypes());
         Part part = binary
-                ? toFilePart("file", text, isFuzzedField.test("file"))
+                ? toFilePart("file", text, collector.isFuzzedField().test("file"))
                 : new Part("payload", null, null, text.getBytes(StandardCharsets.UTF_8));
         String summary = binary ? describe(part) : text;
         return new Result(render(boundary, List.of(part)), contentType(boundary), summary, boundary, List.of(part));
