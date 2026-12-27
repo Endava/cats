@@ -117,7 +117,7 @@ public class InsecureDirectObjectReferencesFuzzer implements Fuzzer {
         LOGGER.info("Found {} ID-like field(s) to test for IDOR: {}", idFields.size(), idFields);
 
         for (String idField : idFields) {
-            if (!isIdFieldRefData(data, idField)) {
+            if (!FilesArguments.isRefDataField(filesArguments, data, idField)) {
                 fuzzIdField(data, idField);
             } else {
                 LOGGER.skip("Field {} is reference data, skipping",
@@ -150,18 +150,6 @@ public class InsecureDirectObjectReferencesFuzzer implements Fuzzer {
     }
 
     private record UrlIdTarget(String wireName, String payloadKey, boolean pathParameter) {
-    }
-
-    private boolean isIdFieldRefData(FuzzingData data, String idField) {
-        if (FilesArguments.isRefDataField(filesArguments, data.getPath(), data.getMethod(), idField)) {
-            return true;
-        }
-        if (QueryParamAliases.isAliasedKey(data.getQueryParamAliases(), idField)) {
-            return FilesArguments.isRefDataField(filesArguments, data.getPath(), data.getMethod(),
-                    "query." + QueryParamAliases.toWireName(data.getQueryParamAliases(), idField));
-        }
-        return !data.sendsRequestBody() && QueryParamAliases.hasCollidingWireName(data.getQueryParamAliases(), idField)
-                && FilesArguments.isRefDataField(filesArguments, data.getPath(), data.getMethod(), "path." + idField);
     }
 
     private boolean isUrlTargetRefData(FuzzingData data, UrlIdTarget target) {

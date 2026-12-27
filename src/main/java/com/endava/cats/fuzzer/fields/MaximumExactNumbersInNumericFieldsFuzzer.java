@@ -53,7 +53,7 @@ public class MaximumExactNumbersInNumericFieldsFuzzer extends ExactValuesInField
     @Override
     public boolean hasBoundaryDefined(String fuzzedField, FuzzingData data) {
         Schema schema = data.getRequestPropertyTypes().get(fuzzedField);
-        boolean isRefDataField = FilesArguments.isRefDataField(filesArguments, data.getPath(), data.getMethod(), fuzzedField);
+        boolean isRefDataField = FilesArguments.isRefDataField(filesArguments, data, fuzzedField);
         return !isRefDataField && getExactMethod().apply(schema) != null;
     }
 }

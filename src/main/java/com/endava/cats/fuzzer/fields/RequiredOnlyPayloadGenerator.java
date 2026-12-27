@@ -4,6 +4,7 @@ import com.endava.cats.model.FuzzingData;
 import com.endava.cats.model.PayloadFormat;
 import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.JsonUtils;
+import com.endava.cats.util.SchemaPathResolver;
 import com.endava.cats.util.WordUtils;
 import com.google.common.base.Splitter;
 import com.google.gson.JsonArray;
@@ -20,6 +21,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
@@ -50,6 +52,10 @@ public final class RequiredOnlyPayloadGenerator {
                     data.getPath(), FuzzingData.sendsRequestBody(data), data.getReqSchema(),
                     data.getRequestPropertyTypes(), data.getSchemaMap(),
                     data.isRequestBodyRequired(), data.getPayloadFormat());
+        }
+
+        private SchemaPathResolver schemas() {
+            return new SchemaPathResolver(schemaMap);
         }
     }
 
@@ -300,10 +306,12 @@ public final class RequiredOnlyPayloadGenerator {
                 result.add(property.getKey(), retainRequired(property.getValue(), requiredFields, propertyPath, context));
             }
         }
-        Schema<?> containerSchema = unwrapArrayItemSchema(resolveContainerSchema(parent, context), context.schemaMap());
-        preserveRequiredChoiceBranches(source, result, containerSchema, requiredFields, parent, context);
+        Schema<?> containerSchema = context.schemas().unwrapArrayItems(resolveContainerSchema(parent, context));
+        RetainedObject retained = new RetainedObject(source, result);
+        RetentionContext retention = new RetentionContext(requiredFields, parent, context);
+        preserveRequiredChoiceBranches(retained, containerSchema, retention);
         if (result.isEmpty() && !source.isEmpty()) {
-            preserveMatchingUnionVariantRequired(source, result, new UnionBranchContext(requiredFields, parent, context));
+            preserveMatchingUnionVariantRequired(retained, retention);
         }
         if (result.isEmpty() && !source.isEmpty()) {
             preserveMinPropertiesEntries(source, result, containerSchema, context);
@@ -311,93 +319,28 @@ public final class RequiredOnlyPayloadGenerator {
         return result;
     }
 
-    private record UnionBranchContext(Set<String> requiredFields, String parent, GenerationContext context) {
+    private record RetentionContext(Set<String> requiredFields, String parent, GenerationContext context) {
     }
 
-    private record PropertyLookup(String propertyName, Map<String, Schema> schemaMap, Set<Schema<?>> visited,
-                                  List<Schema<?>> matches) {
+    private record RetainedObject(JsonObject source, JsonObject result) {
+        private void addAllOf(List<String> keys, RetentionContext context) {
+            keys.stream().filter(key -> !result.has(key) && source.has(key)).forEach(key -> result.add(key, retainRequired(
+                    source.get(key), context.requiredFields(), appendPath(context.parent(), key), context.context())));
+        }
     }
 
-    private static void preserveMatchingUnionVariantRequired(JsonObject source, JsonObject result,
-                                                             UnionBranchContext branchContext) {
-        if (branchContext.parent().isEmpty() || branchContext.context() == null || branchContext.context().rootSchema() == null) {
+    private static void preserveMatchingUnionVariantRequired(RetainedObject retained, RetentionContext retention) {
+        GenerationContext context = retention.context();
+        if (retention.parent().isEmpty() || context == null || context.rootSchema() == null) {
             return;
         }
-        Map<String, Schema> schemaMap = branchContext.context().schemaMap();
-        List<Schema<?>> candidates = resolveAllContainerSchemas(branchContext.context().rootSchema(), branchContext.parent(), schemaMap).stream()
-                .<Schema<?>>map(candidate -> unwrapArrayItemSchema(candidate, schemaMap))
+        List<List<String>> requiredByVariant = context.schemas().findAll(context.rootSchema(), retention.parent()).stream()
+                .<Schema<?>>map(context.schemas()::unwrapArrayItems)
                 .filter(Objects::nonNull)
+                .map(variant -> extractBranchRequired(variant, context.schemaMap()))
+                .filter(Predicate.not(List::isEmpty))
                 .toList();
-        List<List<String>> branchRequiredLists = candidates.stream()
-                .map(candidate -> extractBranchRequired(candidate, schemaMap))
-                .filter(list -> !list.isEmpty())
-                .toList();
-        if (branchRequiredLists.isEmpty()) {
-            return;
-        }
-        List<String> chosen = selectSatisfiedBranch(source, result, branchRequiredLists, true);
-        for (String key : chosen) {
-            if (!result.has(key) && source.has(key)) {
-                String path = appendPath(branchContext.parent(), key);
-                result.add(key, retainRequired(source.get(key), branchContext.requiredFields(), path, branchContext.context()));
-            }
-        }
-    }
-
-    private static List<Schema<?>> resolveAllContainerSchemas(Schema<?> root, String path, Map<String, Schema> schemaMap) {
-        Schema<?> resolvedRoot = CatsModelUtils.resolveSchema(root, schemaMap);
-        if (resolvedRoot == null || path == null || path.isEmpty()) {
-            return resolvedRoot == null ? List.of() : List.of(resolvedRoot);
-        }
-        List<Schema<?>> current = List.of(resolvedRoot);
-        for (String segment : Splitter.on('#').omitEmptyStrings().split(path)) {
-            List<Schema<?>> next = new ArrayList<>();
-            for (Schema<?> container : current) {
-                PropertyLookup lookup = new PropertyLookup(segment, schemaMap, Collections.newSetFromMap(new IdentityHashMap<>()), next);
-                collectPropertyCandidates(container, lookup);
-            }
-            if (next.isEmpty()) {
-                return List.of();
-            }
-            current = next;
-        }
-        return current;
-    }
-
-    private static void collectPropertyCandidates(Schema<?> container, PropertyLookup lookup) {
-        Schema<?> resolved = CatsModelUtils.resolveSchema(container, lookup.schemaMap());
-        if (resolved == null || !lookup.visited().add(resolved)) {
-            return;
-        }
-        if (CatsModelUtils.isArraySchema(resolved) && resolved.getItems() != null) {
-            collectPropertyCandidates(resolved.getItems(), lookup);
-            return;
-        }
-        if (resolved.getProperties() != null && resolved.getProperties().containsKey(lookup.propertyName())) {
-            Schema<?> target = CatsModelUtils.resolveSchema(resolved.getProperties().get(lookup.propertyName()), lookup.schemaMap());
-            if (target != null) {
-                lookup.matches().add(target);
-            }
-        }
-        collectFromComposedBranches(resolved.getAllOf(), lookup);
-        collectFromComposedBranches(resolved.getOneOf(), lookup);
-        collectFromComposedBranches(resolved.getAnyOf(), lookup);
-    }
-
-    @SuppressWarnings("rawtypes")
-    private static void collectFromComposedBranches(List<Schema> branches, PropertyLookup lookup) {
-        if (branches != null) {
-            branches.forEach(branch -> collectPropertyCandidates(branch, lookup));
-        }
-    }
-
-    private static Schema<?> unwrapArrayItemSchema(Schema<?> schema, Map<String, Schema> schemaMap) {
-        Schema<?> current = CatsModelUtils.resolveSchema(schema, schemaMap);
-        int guard = 0;
-        while (current != null && CatsModelUtils.isArraySchema(current) && current.getItems() != null && guard++ < 8) {
-            current = CatsModelUtils.resolveSchema(current.getItems(), schemaMap);
-        }
-        return current;
+        retained.addAllOf(selectSatisfiedBranch(retained, requiredByVariant, true), retention);
     }
 
     private static JsonArray enforceUniqueArrayItems(JsonArray source, JsonArray retained, Schema<?> arraySchema) {
@@ -430,16 +373,15 @@ public final class RequiredOnlyPayloadGenerator {
         return distinctSource.size() >= unique.size() ? distinctSource : unique;
     }
 
-    private static void preserveRequiredChoiceBranches(JsonObject source, JsonObject result, Schema<?> containerSchema,
-                                                       Set<String> requiredFields, String parent, GenerationContext context) {
-        if (containerSchema == null || source.isEmpty()) {
+    private static void preserveRequiredChoiceBranches(RetainedObject retained, Schema<?> containerSchema, RetentionContext retention) {
+        if (containerSchema == null || retained.source().isEmpty()) {
             return;
         }
         List<Schema<?>> choiceOwners = new ArrayList<>();
-        collectChoiceOwners(containerSchema, context.schemaMap(), choiceOwners, Collections.newSetFromMap(new IdentityHashMap<>()));
+        collectChoiceOwners(containerSchema, retention.context().schemaMap(), choiceOwners, Collections.newSetFromMap(new IdentityHashMap<>()));
         for (Schema<?> owner : choiceOwners) {
-            preserveSingleChoiceGroup(source, result, owner.getAnyOf(), false, requiredFields, parent, context);
-            preserveSingleChoiceGroup(source, result, owner.getOneOf(), true, requiredFields, parent, context);
+            preserveSingleChoiceGroup(retained, owner.getAnyOf(), false, retention);
+            preserveSingleChoiceGroup(retained, owner.getOneOf(), true, retention);
         }
     }
 
@@ -457,48 +399,25 @@ public final class RequiredOnlyPayloadGenerator {
         }
     }
 
-    private static void preserveSingleChoiceGroup(JsonObject source, JsonObject result, List<Schema> branches,
-                                                  boolean exclusive, Set<String> requiredFields, String parent,
-                                                  GenerationContext context) {
-        if (branches == null || branches.isEmpty()) {
-            return;
-        }
-        List<List<String>> branchRequiredLists = branches.stream()
-                .map(branch -> extractBranchRequired(branch, context.schemaMap()))
+    private static void preserveSingleChoiceGroup(RetainedObject retained, List<Schema> branches, boolean exclusive, RetentionContext retention) {
+        List<List<String>> requiredByBranch = Optional.ofNullable(branches).orElse(List.of()).stream()
+                .map(branch -> extractBranchRequired(branch, retention.context().schemaMap()))
+                .filter(Predicate.not(List::isEmpty))
                 .toList();
-        if (branchRequiredLists.stream().noneMatch(list -> !list.isEmpty())) {
-            return;
-        }
-        long satisfied = branchRequiredLists.stream()
-                .filter(list -> !list.isEmpty() && list.stream().allMatch(result::has))
-                .count();
-        if (satisfied > 0) {
-            return;
-        }
-        List<String> chosen = selectSatisfiedBranch(source, result, branchRequiredLists, exclusive);
-        for (String key : chosen) {
-            if (!result.has(key) && source.has(key)) {
-                String path = appendPath(parent, key);
-                result.add(key, retainRequired(source.get(key), requiredFields, path, context));
-            }
+        if (requiredByBranch.stream().noneMatch(required -> required.stream().allMatch(retained.result()::has))) {
+            retained.addAllOf(selectSatisfiedBranch(retained, requiredByBranch, exclusive), retention);
         }
     }
 
-    private static List<String> selectSatisfiedBranch(JsonObject source, JsonObject result,
-                                                      List<List<String>> branchRequiredLists, boolean exclusive) {
-        List<List<String>> candidates = branchRequiredLists.stream()
-                .filter(list -> !list.isEmpty() && list.stream().allMatch(source::has))
+    private static List<String> selectSatisfiedBranch(RetainedObject retained, List<List<String>> requiredByBranch, boolean exclusive) {
+        List<List<String>> candidates = requiredByBranch.stream()
+                .filter(required -> required.stream().allMatch(retained.source()::has))
                 .toList();
-        if (candidates.isEmpty()) {
-            return List.of();
-        }
-        if (!exclusive) {
-            return candidates.getFirst();
-        }
         return candidates.stream()
-                .filter(candidate -> matchesExactlyOneBranch(result, candidate, branchRequiredLists))
+                .filter(candidate -> !exclusive || matchesExactlyOneBranch(retained.result(), candidate, requiredByBranch))
                 .findFirst()
-                .orElse(candidates.getFirst());
+                .or(() -> candidates.stream().findFirst())
+                .orElse(List.of());
     }
 
     private static boolean matchesExactlyOneBranch(JsonObject result, List<String> addedKeys,
@@ -541,55 +460,8 @@ public final class RequiredOnlyPayloadGenerator {
         if (schema != null) {
             return CatsModelUtils.resolveSchema(schema, context.schemaMap());
         }
-        return walkSchemaByPath(context.rootSchema(), parent, context.schemaMap());
-    }
-
-    private static Schema<?> walkSchemaByPath(Schema<?> root, String path, Map<String, Schema> schemaMap) {
-        if (root == null || path == null || path.isEmpty()) {
-            return CatsModelUtils.resolveSchema(root, schemaMap);
-        }
-        Schema<?> current = CatsModelUtils.resolveSchema(root, schemaMap);
-        for (String segment : Splitter.on('#').omitEmptyStrings().split(path)) {
-            current = stepIntoProperty(current, segment, schemaMap, Collections.newSetFromMap(new IdentityHashMap<>()));
-            if (current == null) {
-                return null;
-            }
-        }
-        return current;
-    }
-
-    private static Schema<?> stepIntoProperty(Schema<?> container, String propertyName,
-                                              Map<String, Schema> schemaMap, Set<Schema<?>> visited) {
-        Schema<?> resolved = CatsModelUtils.resolveSchema(container, schemaMap);
-        if (resolved == null || !visited.add(resolved)) {
-            return null;
-        }
-        if (CatsModelUtils.isArraySchema(resolved) && resolved.getItems() != null) {
-            return stepIntoProperty(resolved.getItems(), propertyName, schemaMap, visited);
-        }
-        if (resolved.getProperties() != null && resolved.getProperties().containsKey(propertyName)) {
-            return CatsModelUtils.resolveSchema(resolved.getProperties().get(propertyName), schemaMap);
-        }
-        Schema<?> fromComposed = stepIntoComposedBranches(resolved.getAllOf(), propertyName, schemaMap, visited);
-        if (fromComposed != null) {
-            return fromComposed;
-        }
-        fromComposed = stepIntoComposedBranches(resolved.getOneOf(), propertyName, schemaMap, visited);
-        return fromComposed != null ? fromComposed : stepIntoComposedBranches(resolved.getAnyOf(), propertyName, schemaMap, visited);
-    }
-
-    private static Schema<?> stepIntoComposedBranches(List<Schema> branches, String propertyName,
-                                                      Map<String, Schema> schemaMap, Set<Schema<?>> visited) {
-        if (branches == null) {
-            return null;
-        }
-        for (Schema<?> branch : branches) {
-            Schema<?> match = stepIntoProperty(branch, propertyName, schemaMap, visited);
-            if (match != null) {
-                return match;
-            }
-        }
-        return null;
+        List<Schema<?>> candidates = context.schemas().findAll(context.rootSchema(), parent);
+        return candidates.isEmpty() ? null : candidates.getFirst();
     }
 
     private static void preserveMinPropertiesEntries(JsonObject source, JsonObject result,

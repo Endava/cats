@@ -10,6 +10,8 @@ import com.endava.cats.fuzzer.special.FunctionalFlowDocument;
 import com.endava.cats.fuzzer.special.FunctionalFlowParser;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.io.ServiceCaller;
+import com.endava.cats.model.FuzzingData;
+import com.endava.cats.model.QueryParamAliases;
 import com.endava.cats.util.AnsiUtils;
 import com.endava.cats.util.CatsDSLWords;
 import com.endava.cats.util.CatsUtil;
@@ -44,6 +46,7 @@ import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
 import java.util.function.Predicate;
+import java.util.stream.Stream;
 
 /**
  * Holds all arguments related to different files used by CATS like: headers, reference data, etc.
@@ -512,6 +515,45 @@ public class FilesArguments {
             return Optional.empty();
         }
         return Optional.of(value);
+    }
+
+    /**
+     * Checks if a field is pinned in {@code --refData} for the path and method being fuzzed. Path and query parameters sharing
+     * a name can be pinned separately, using the {@code path.} and {@code query.} prefixes.
+     *
+     * @param filesArguments the files arguments, possibly null
+     * @param data           the current fuzzing data
+     * @param field          the field path inside the payload
+     * @return true if the field has a reference data entry
+     */
+    public static boolean isRefDataField(FilesArguments filesArguments, FuzzingData data, String field) {
+        return refDataKeys(data, field).anyMatch(key -> isRefDataField(filesArguments, data.getPath(), data.getMethod(), key));
+    }
+
+    /**
+     * Resolves the pinned {@code --refData} value of a field for the path and method being fuzzed.
+     *
+     * @param filesArguments the files arguments, possibly null
+     * @param data           the current fuzzing data
+     * @param field          the field path inside the payload
+     * @return the pinned reference data value, or empty if absent or marked for removal
+     */
+    public static Optional<Object> resolveRefDataValue(FilesArguments filesArguments, FuzzingData data, String field) {
+        return refDataKeys(data, field)
+                .flatMap(key -> resolveRefDataValue(filesArguments, data.getPath(), data.getMethod(), key).stream())
+                .findFirst();
+    }
+
+    private static Stream<String> refDataKeys(FuzzingData data, String field) {
+        if (data == null || field == null) {
+            return Stream.empty();
+        }
+        Map<String, String> aliases = data.getQueryParamAliases();
+        if (QueryParamAliases.isAliasedKey(aliases, field)) {
+            return Stream.of("query." + QueryParamAliases.toWireName(aliases, field), field);
+        }
+        return !data.sendsRequestBody() && QueryParamAliases.hasCollidingWireName(aliases, field)
+                ? Stream.of("path." + field, field) : Stream.of(field);
     }
 
     private static String normalizeRefDataKey(String key) {

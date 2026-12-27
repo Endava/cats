@@ -330,7 +330,7 @@ public abstract class BaseFieldsFuzzer implements Fuzzer {
      */
     public boolean isFieldSkippableForSpecialCharsFuzzers(FuzzingData data, String fuzzedField) {
         Schema<?> fuzzedFieldSchema = data.getRequestPropertyTypes().get(fuzzedField);
-        boolean isRefDataField = FilesArguments.isRefDataField(filesArguments, data.getPath(), data.getMethod(), fuzzedField);
+        boolean isRefDataField = FilesArguments.isRefDataField(filesArguments, data, fuzzedField);
         return testCaseListener.isFieldNotADiscriminator(fuzzedField) && fuzzedFieldSchema.getEnum() == null && !isRefDataField;
     }
 

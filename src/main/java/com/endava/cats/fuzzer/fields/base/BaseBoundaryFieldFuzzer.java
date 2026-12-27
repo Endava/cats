@@ -88,7 +88,7 @@ public abstract class BaseBoundaryFieldFuzzer extends ExpectOnly4XXBaseFieldsFuz
 
     @Override
     public boolean isFuzzerWillingToFuzz(FuzzingData data, String fuzzedField) {
-        return !FilesArguments.isRefDataField(filesArguments, data.getPath(), data.getMethod(), fuzzedField);
+        return !FilesArguments.isRefDataField(filesArguments, data, fuzzedField);
     }
 
     private boolean fuzzedFieldHasAnAssociatedSchema(Schema schema) {

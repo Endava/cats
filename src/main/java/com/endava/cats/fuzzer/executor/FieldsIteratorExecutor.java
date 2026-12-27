@@ -182,17 +182,7 @@ public class FieldsIteratorExecutor {
      * @return {@code true} if the field has a reference data entry
      */
     public boolean isRefDataField(FuzzingData data, String field) {
-        if (data == null) {
-            return false;
-        }
-        return FilesArguments.isRefDataField(filesArguments, data.getPath(), data.getMethod(), field)
-                || (QueryParamAliases.isAliasedKey(data.getQueryParamAliases(), field)
-                        && FilesArguments.isRefDataField(filesArguments, data.getPath(), data.getMethod(),
-                                "query." + QueryParamAliases.toWireName(data.getQueryParamAliases(), field)))
-                || (!data.sendsRequestBody()
-                        && QueryParamAliases.hasCollidingWireName(data.getQueryParamAliases(), field)
-                        && FilesArguments.isRefDataField(filesArguments, data.getPath(), data.getMethod(),
-                                "path." + field));
+        return FilesArguments.isRefDataField(filesArguments, data, field);
     }
 
     /**
@@ -203,23 +193,6 @@ public class FieldsIteratorExecutor {
      * @return the pinned reference data value, or empty if not pinned
      */
     public Optional<Object> getRefDataValue(FuzzingData data, String field) {
-        if (data == null) {
-            return Optional.empty();
-        }
-        if (QueryParamAliases.isAliasedKey(data.getQueryParamAliases(), field)) {
-            Optional<Object> explicit = FilesArguments.resolveRefDataValue(filesArguments, data.getPath(),
-                    data.getMethod(), "query." + QueryParamAliases.toWireName(data.getQueryParamAliases(), field));
-            if (explicit.isPresent()) {
-                return explicit;
-            }
-        } else if (!data.sendsRequestBody()
-                && QueryParamAliases.hasCollidingWireName(data.getQueryParamAliases(), field)) {
-            Optional<Object> explicit = FilesArguments.resolveRefDataValue(
-                    filesArguments, data.getPath(), data.getMethod(), "path." + field);
-            if (explicit.isPresent()) {
-                return explicit;
-            }
-        }
-        return FilesArguments.resolveRefDataValue(filesArguments, data.getPath(), data.getMethod(), field);
+        return FilesArguments.resolveRefDataValue(filesArguments, data, field);
     }
 }

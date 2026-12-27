@@ -7,7 +7,10 @@ import com.endava.cats.fuzzer.special.FunctionalFlowDocument;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.io.ServiceCaller;
 import io.quarkus.test.junit.QuarkusTest;
+import com.endava.cats.model.FuzzingData;
 import org.assertj.core.api.Assertions;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -494,5 +497,20 @@ class FilesArgumentsTest {
         Assertions.assertThat(filesArguments.getConfiguredCorrelations())
                 .extracting(FunctionalFlowDocument.FieldCorrelationRule::when)
                 .containsExactly("type == 'A'", "type == 'B'");
+    }
+
+    @ParameterizedTest
+    @CsvSource(nullValues = "-", value = {
+            "GET,path.id,id,true", "GET,query.id,id,false", "GET,query.id,__cats_query_id,true", "GET,path.id,__cats_query_id,false",
+            "GET,query.id,id2,false", "POST,path.id,id,false", "POST,query.id,__cats_query_id,true", "POST,id,id,true"})
+    void shouldFindParametersPinnedByLocation(HttpMethod method, String pinned, String field, boolean expected) {
+        FilesArguments target = new FilesArguments();
+        ReflectionTestUtils.setField(target, "refData", Map.of("/orders/{id}", Map.of(pinned, "7")));
+        FuzzingData data = FuzzingData.builder().path("/orders/{id}").method(method).hasRequestBody(method == HttpMethod.POST)
+                .queryParams(Set.of("id")).queryParamAliases(Map.of("__cats_query_id", "id")).build();
+
+        Assertions.assertThat(FilesArguments.isRefDataField(target, data, field)).isEqualTo(expected);
+        Assertions.assertThat(FilesArguments.resolveRefDataValue(target, data, field).isPresent()).isEqualTo(expected);
+        Assertions.assertThat(FilesArguments.isRefDataField(target, null, field)).isFalse();
     }
 }

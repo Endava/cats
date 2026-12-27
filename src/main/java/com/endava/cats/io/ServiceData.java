@@ -10,6 +10,7 @@ import com.endava.cats.model.QueryParameterSerialization;
 import com.endava.cats.model.RequestTarget;
 import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.ContentTypeUtils;
+import com.endava.cats.util.SchemaPathResolver;
 import io.swagger.v3.oas.models.media.Schema;
 import lombok.Builder;
 import lombok.Getter;
@@ -32,7 +33,6 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
-import java.util.regex.Pattern;
 
 /**
  * DTO holding all data needed to do a call to a service.
@@ -246,21 +246,7 @@ public class ServiceData {
     }
 
     private Schema<?> lookupInRootSchema(String fieldPath, RequestTarget.Location location) {
-        Schema<?> root = rootSchemaFor(location);
-        if (root == null) {
-            return null;
-        }
-        Schema<?> current = root;
-        for (String segment : fieldPath.split("#")) {
-            if (segment.isEmpty()) {
-                return null;
-            }
-            current = findPropertySchema(current, segment, identitySet());
-            if (current == null) {
-                return null;
-            }
-        }
-        return current;
+        return new SchemaPathResolver(schemaMap).findUnambiguous(rootSchemaFor(location), fieldPath).orElse(null);
     }
 
     private Schema<?> rootSchemaFor(RequestTarget.Location location) {
@@ -268,56 +254,6 @@ public class ServiceData {
             return requestBodySchema != null ? requestBodySchema : reqSchema;
         }
         return hasRequestBody() ? null : reqSchema;
-    }
-
-    private Schema<?> findPropertySchema(Schema<?> schema, String propertyName, Set<Schema<?>> visited) {
-        Schema<?> resolved = unwrapArrayItems(CatsModelUtils.resolveSchema(schema, schemaMap));
-        if (resolved == null || !visited.add(resolved)) {
-            return null;
-        }
-        if (resolved.getProperties() != null && resolved.getProperties().containsKey(propertyName)) {
-            return resolved.getProperties().get(propertyName);
-        }
-        Schema<?> fromAllOf = findPropertyInAllOf(resolved.getAllOf(), propertyName, visited);
-        if (fromAllOf != null) {
-            return fromAllOf;
-        }
-        Schema<?> fromUnion = findUniquePropertyInUnion(resolved, propertyName, visited);
-        return fromUnion != null ? fromUnion : additionalPropertiesSchema(resolved);
-    }
-
-    private Schema<?> unwrapArrayItems(Schema<?> schema) {
-        Schema<?> current = schema;
-        Set<Schema<?>> seen = identitySet();
-        while (current != null && seen.add(current) && CatsModelUtils.isArraySchema(current) && current.getItems() != null) {
-            current = CatsModelUtils.resolveSchema(current.getItems(), schemaMap);
-        }
-        return current;
-    }
-
-    private Schema<?> findPropertyInAllOf(List<Schema> branches, String propertyName, Set<Schema<?>> visited) {
-        if (branches == null || branches.isEmpty()) {
-            return null;
-        }
-        return branches.stream()
-                .map(branch -> findPropertySchema(branch, propertyName, visited))
-                .filter(Objects::nonNull)
-                .findFirst()
-                .orElse(null);
-    }
-
-    private Schema<?> findUniquePropertyInUnion(Schema<?> schema, String propertyName, Set<Schema<?>> visited) {
-        List<Schema> branches = schema.getOneOf() != null && !schema.getOneOf().isEmpty()
-                ? schema.getOneOf() : schema.getAnyOf();
-        if (branches == null || branches.isEmpty()) {
-            return null;
-        }
-        Set<Schema<?>> uniqueMatches = identitySet();
-        branches.stream()
-                .<Schema<?>>map(branch -> findPropertySchema(branch, propertyName, visited))
-                .filter(Objects::nonNull)
-                .forEach(uniqueMatches::add);
-        return uniqueMatches.size() == 1 ? uniqueMatches.iterator().next() : null;
     }
 
     /**

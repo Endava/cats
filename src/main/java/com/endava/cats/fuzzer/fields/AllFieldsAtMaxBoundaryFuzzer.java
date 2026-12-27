@@ -87,7 +87,7 @@ public class AllFieldsAtMaxBoundaryFuzzer implements Fuzzer {
         List<String> mutatedFields = new ArrayList<>();
 
         for (String field : allFields.stream().sorted().toList()) {
-            if (!FilesArguments.isRefDataField(filesArguments, data.getPath(), data.getMethod(), field)
+            if (!FilesArguments.isRefDataField(filesArguments, data, field)
                     && JsonUtils.isFieldInJson(currentPayload, field)) {
                 Schema<?> schema = data.getRequestPropertyTypes().get(field);
                 Optional<Object> maxVal = computeMaxValidValue(schema, field, validDataFormat);
