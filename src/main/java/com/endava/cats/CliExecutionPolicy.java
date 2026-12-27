@@ -11,7 +11,9 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Stream;
 
 /** Checks shared options before a command starts its own execution. */
 final class CliExecutionPolicy {
@@ -33,6 +35,7 @@ final class CliExecutionPolicy {
     static void restoreLiveOptions(ParseResult root, CatsProjectConfig config) {
         ParseResult command = selected(root);
         String commandName = command.commandSpec().name();
+        restoreSharedOptions(root, command);
         if (REPORT_COMMANDS.contains(commandName)) {
             // Report commands bind their own fields. Only forward explicit flags.
             restoreExplicitOption(root, command, SERVER);
@@ -43,6 +46,24 @@ final class CliExecutionPolicy {
             return;
         }
         restoreHeaders(root, command);
+    }
+
+    // The defaults of the root command are applied to the shared beans after the values parsed for the subcommand.
+    private static void restoreSharedOptions(ParseResult root, ParseResult command) {
+        if (root == command) {
+            return;
+        }
+        Stream.concat(root.matchedOptions().stream(), command.matchedOptions().stream())
+                .map(OptionSpec::longestName)
+                .distinct()
+                .filter(name -> !HEADER.equals(name) && bindsSameField(root, command, name))
+                .forEach(name -> restoreExplicitOption(root, command, name));
+    }
+
+    private static boolean bindsSameField(ParseResult root, ParseResult command, String name) {
+        OptionSpec rootOption = root.commandSpec().findOption(name);
+        OptionSpec commandOption = command.commandSpec().findOption(name);
+        return rootOption != null && commandOption != null && Objects.equals(rootOption.userObject(), commandOption.userObject());
     }
 
     // Picocli can apply defaults twice when root and subcommand bind the same argument beans.

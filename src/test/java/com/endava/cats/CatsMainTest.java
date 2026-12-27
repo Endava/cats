@@ -857,6 +857,38 @@ class CatsMainTest {
         }
     }
 
+    @ParameterizedTest
+    @CsvSource({
+            "smoke, true, --maxRequestsPerMinute, 60", "smoke, false, --maxRequestsPerMinute, 60", "smoke, true, --readTimeout, 3",
+            "run, true, --maxRequestsPerMinute, 60", "run, false, --readTimeout, 3", "random, true, --maxRequestsPerMinute, 60",
+            "smoke, true, --maxHtmlPerProblem, 1", "run, true, --maxHtmlPerProblem, 1", "lint, true, --maxHtmlPerProblem, 1", "lint, false, --maxHtmlPerProblem, 1"
+    })
+    void shouldKeepExplicitValuesOfOptionsWithDefaults(String command, boolean afterCommand, String option, String value) throws IOException {
+        HttpServer server = smokeServer(new AtomicInteger());
+        try {
+            List<String> args = new ArrayList<>(List.of("-c", smokeContract().toString(), "-o", tempDir.resolve("report").toString()));
+            if (!"lint".equals(command)) {
+                args.addAll(List.of("-s", localUrl(server)));
+            }
+            addCommandInputs(command, args);
+            args.addFirst(command);
+            args.addAll(afterCommand ? args.size() : 0, List.of(option, value));
+
+            catsMain.run(args.toArray(String[]::new));
+
+            Object holder = option.contains("Html") ? reportingArguments : apiArguments;
+            Assertions.assertThat(ReflectionTestUtils.getField(holder, option.substring(2))).hasToString(value);
+        } finally {
+            server.stop(0);
+            processingArguments.setSeed(0L);
+            ReflectionTestUtils.setField(stopArguments, "stopAfterMutations", 0L);
+            ReflectionTestUtils.setField(reportingArguments, "maxHtmlPerProblem", 0);
+            ReflectionTestUtils.setField(apiArguments, "maxRequestsPerMinute", 10_000);
+            ReflectionTestUtils.setField(apiArguments, "readTimeout", 10);
+            resetSharedSingletons();
+        }
+    }
+
     @Test
     void shouldHonorSmokeDefaultsWhenNoExplicitOverrideIsPresent() throws IOException {
         Path contract = smokeContract();
