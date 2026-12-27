@@ -50,7 +50,7 @@ class ServiceDataTest {
             "int32,2147483647,true", "int32,2147483648,false", "int32,1.5,false",
             "int64,9223372036854775807,true", "int64,9430304503045030450304503045030450304503,false",
             "float,3.14,true", "float,1e500,false", "double,1e200,true", "double,NaN,false",
-            "time,12:34:56Z,true", "time,23:59:59+02:00,true", "time,25:00:00Z,false", "time,not-a-time,false",
+            "time,12:34:56Z,true", "time,23:59:60Z,true", "url,/relative,false", "idn-email,reader@localhost,false", "time,23:59:59+02:00,true", "time,25:00:00Z,false", "time,not-a-time,false",
             "duration,PT30M,true", "duration,P1Y2M3DT4H5M6.5S,true", "duration,DKME,false", "duration,P,false", "duration,P1DT,false"
     })
     void shouldValidateRuntimeFormats(String format, String value, boolean expected) {

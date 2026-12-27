@@ -44,9 +44,6 @@ public class ServiceData {
     private static final BigDecimal INT32_MAX = BigDecimal.valueOf(Integer.MAX_VALUE);
     private static final BigDecimal INT64_MIN = BigDecimal.valueOf(Long.MIN_VALUE);
     private static final BigDecimal INT64_MAX = BigDecimal.valueOf(Long.MAX_VALUE);
-    private static final Pattern TIME_PATTERN = Pattern.compile(
-            "^([01]\\d|2[0-3]):[0-5]\\d:([0-5]\\d|60)(\\.\\d+)?([zZ]|[+-]([01]\\d|2[0-3]):[0-5]\\d)?$");
-
     /**
      * Explicit builder type kept visible to Javadoc and other source-level API tools.
      * Lombok augments this class with the generated builder fields and methods.
@@ -442,8 +439,7 @@ public class ServiceData {
         return matchesSchemaPrimitiveType(leaf, candidateValue, candidateStr)
                 && matchesLengthAndPattern(leaf, candidateStr)
                 && matchesNumericConstraints(leaf, candidateStr)
-                && CatsModelUtils.isValueMatchingSchemaFormat(leaf, candidateStr)
-                && matchesExtendedRuntimeFormat(leaf.getFormat(), candidateStr);
+                && isValidRuntimeFormat(leaf.getFormat(), candidateStr);
     }
 
     private static boolean matchesLengthAndPattern(Schema<?> leaf, String candidateStr) {
@@ -545,24 +541,21 @@ public class ServiceData {
         if (StringUtils.isBlank(format) || value == null) {
             return true;
         }
-        return CatsModelUtils.isValueMatchingSchemaFormat(new Schema<>().format(format), value)
-                && matchesExtendedRuntimeFormat(format, value);
+        String lowercaseFormat = format.toLowerCase(Locale.ROOT);
+        return CatsModelUtils.isValueMatchingSchemaFormat(new Schema<>().format(lowercaseFormat), value)
+                && matchesExtendedRuntimeFormat(lowercaseFormat, value);
     }
 
     private static boolean matchesExtendedRuntimeFormat(String format, String value) {
-        if (format == null) {
-            return true;
-        }
-        return switch (format.toLowerCase(Locale.ROOT)) {
-            case "email", "idn-email" -> CatsModelUtils.isValidEmail(value);
+        return switch (format) {
+            // Emails without a full domain are valid, but APIs are likely to reject them.
+            case "email", "idn-email" -> CatsModelUtils.isValidEmail(value) && StringUtils.substringAfterLast(value, "@").contains(".");
             case "byte" -> isValidBase64(value);
-            case "uri", "url" -> CatsModelUtils.isValidUri(value);
+            case "url" -> CatsModelUtils.isValidUri(value);
             case "int32" -> isIntegerInRange(value, INT32_MIN, INT32_MAX);
             case "int64" -> isIntegerInRange(value, INT64_MIN, INT64_MAX);
             case "float" -> isFiniteFloat(value);
             case "double" -> isFiniteDouble(value);
-            case "time" -> isValidTime(value);
-            case "duration" -> CatsModelUtils.isValidDuration(value);
             default -> true;
         };
     }
@@ -604,10 +597,6 @@ public class ServiceData {
         } catch (NumberFormatException _) {
             return false;
         }
-    }
-
-    private static boolean isValidTime(String value) {
-        return value != null && TIME_PATTERN.matcher(value).matches();
     }
 
     private static boolean isValidBase64(String value) {

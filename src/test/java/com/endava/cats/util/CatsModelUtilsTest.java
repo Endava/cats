@@ -379,6 +379,12 @@ class CatsModelUtilsTest {
         Assertions.assertThat(CatsModelUtils.isValueMatchingSchemaFormat(new Schema<>().format("email"), "")).isFalse();
         Assertions.assertThat(CatsModelUtils.isValueMatchingSchemaFormat(new Schema<>().format("email"), "not-an-email")).isFalse();
         Assertions.assertThat(CatsModelUtils.isValueMatchingFormat(new Schema<>().format("email"), "somevalue")).isTrue();
+        for (String localDomain : List.of("admin@localhost", "root@mail-server", "user@[192.168.0.1]", "user@xn--bcher-kva.example")) {
+            Assertions.assertThat(CatsModelUtils.isValueMatchingSchemaFormat(new Schema<>().format("email"), localDomain)).as(localDomain).isTrue();
+        }
+        for (String invalid : List.of("a@@b.c", "@b.c", "a@", "a b@c.d", "a@.c", "a@b.", "a@b..c")) {
+            Assertions.assertThat(CatsModelUtils.isValueMatchingSchemaFormat(new Schema<>().format("email"), invalid)).as(invalid).isFalse();
+        }
 
         Assertions.assertThat(CatsModelUtils.isValueMatchingSchemaFormat(new Schema<>().format("uri"), "https://example.com/a")).isTrue();
         Assertions.assertThat(CatsModelUtils.isValueMatchingSchemaFormat(new Schema<>().format("uri"), "not a uri")).isFalse();
@@ -387,6 +393,9 @@ class CatsModelUtilsTest {
         Assertions.assertThat(CatsModelUtils.isValueMatchingSchemaFormat(new Schema<>().format("time"), "18:20:00Z")).isTrue();
         Assertions.assertThat(CatsModelUtils.isValueMatchingSchemaFormat(new Schema<>().format("time"), "18:20:00")).isTrue();
         Assertions.assertThat(CatsModelUtils.isValueMatchingSchemaFormat(new Schema<>().format("time"), "66000")).isFalse();
+        Assertions.assertThat(CatsModelUtils.isValueMatchingSchemaFormat(new Schema<>().format("time"), "23:59:60Z")).isTrue();
+        Assertions.assertThat(CatsModelUtils.isValueMatchingSchemaFormat(new Schema<>().format("time"), "18:20")).isTrue();
+        Assertions.assertThat(CatsModelUtils.isValueMatchingSchemaFormat(new Schema<>().format("time"), "24:00:00")).isFalse();
 
         Assertions.assertThat(CatsModelUtils.isValueMatchingSchemaFormat(new Schema<>().format("duration"), "PT30M")).isTrue();
         Assertions.assertThat(CatsModelUtils.isValueMatchingSchemaFormat(new Schema<>().format("duration"), "P2W")).isTrue();

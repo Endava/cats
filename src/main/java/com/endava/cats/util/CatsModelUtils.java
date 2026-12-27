@@ -32,9 +32,7 @@ import org.apache.commons.lang3.StringUtils;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.time.LocalDate;
-import java.time.LocalTime;
 import java.time.OffsetDateTime;
-import java.time.OffsetTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
@@ -76,6 +74,9 @@ public abstract class CatsModelUtils {
             "time",
             "duration");
     private static final int MAX_INTEGER_DIGITS = 1_000;
+    /** Times in contracts often leave out the seconds or the offset required by RFC 3339. */
+    private static final Pattern TIME_PATTERN = Pattern.compile(
+            "^([01]\\d|2[0-3]):[0-5]\\d(:([0-5]\\d|60)(\\.\\d+)?)?([zZ]|[+-]([01]\\d|2[0-3]):[0-5]\\d)?$");
     private static final Pattern ISO_DURATION_PATTERN = Pattern.compile(
             "^[-+]?P(?:(?:\\d+Y)?(?:\\d+M)?(?:\\d+D)?(?:T(?:\\d+H)?(?:\\d+M)?(?:\\d+(?:[.,]\\d+)?S)?)?|\\d+W)$");
     private static final Pattern SYNTHETIC_GET_SCHEMA = Pattern.compile("^" + SYNTH_SCHEMA_NAME + ".*");
@@ -306,7 +307,7 @@ public abstract class CatsModelUtils {
     }
 
     /**
-     * Checks that a value looks like an email address with a domain containing a dot.
+     * Checks that a value looks like an email address. Domains without a dot, such as {@code localhost}, are valid.
      *
      * @param value the value to check, possibly null
      * @return true if the value is a plausible email address
@@ -320,8 +321,7 @@ public abstract class CatsModelUtils {
             return false;
         }
         String domain = value.substring(at + 1);
-        int dot = domain.indexOf('.');
-        return dot > 0 && !domain.endsWith(".") && !domain.contains("..");
+        return !domain.startsWith(".") && !domain.endsWith(".") && !domain.contains("..");
     }
 
     /**
@@ -342,20 +342,7 @@ public abstract class CatsModelUtils {
     }
 
     private static boolean isValidTime(String value) {
-        if (value == null || value.isBlank()) {
-            return false;
-        }
-        try {
-            OffsetTime.parse(value, DateTimeFormatter.ISO_OFFSET_TIME);
-            return true;
-        } catch (DateTimeParseException _) {
-            try {
-                LocalTime.parse(value, DateTimeFormatter.ISO_LOCAL_TIME);
-                return true;
-            } catch (DateTimeParseException _) {
-                return false;
-            }
-        }
+        return value != null && TIME_PATTERN.matcher(value).matches();
     }
 
     /**
