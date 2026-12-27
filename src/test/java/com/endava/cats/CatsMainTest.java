@@ -340,6 +340,28 @@ class CatsMainTest {
         }
     }
 
+    @Test
+    void shouldNotPrintPlannedTestsForADryRunWithoutServer() throws IOException {
+        Path contract = Files.writeString(tempDir.resolve("no-server.yml"), """
+                openapi: 3.0.3
+                info: {title: API, version: '1'}
+                paths:
+                  /alpha: {get: {responses: {'200': {description: OK}}}}
+                """);
+        PrintStream originalOut = System.out;
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try {
+            System.setOut(new PrintStream(out, true, StandardCharsets.UTF_8));
+
+            Assertions.assertThat(catsMain.run("-c", contract.toString(), "--dryRun")).isEqualTo(CatsExitCode.USAGE);
+
+            Assertions.assertThat(out.toString(StandardCharsets.UTF_8)).doesNotContain("planned");
+        } finally {
+            System.setOut(originalOut);
+            resetSharedSingletons();
+        }
+    }
+
     private static final class RecordingHandler extends Handler {
         private final List<String> messages = new ArrayList<>();
 

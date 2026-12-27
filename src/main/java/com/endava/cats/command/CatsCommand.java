@@ -424,6 +424,7 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
             executionStatisticsListener.markLimitReached(e.getMessage());
             logger.complete(e.getMessage());
         } catch (CommandLine.ParameterException e) {
+            markFailed(e.getMessage());
             parameterError = true;
             exitCodeDueToErrors = CatsExitCode.USAGE;
             throw e;
