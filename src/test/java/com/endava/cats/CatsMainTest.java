@@ -915,6 +915,24 @@ class CatsMainTest {
         }
     }
 
+    @Test
+    void shouldRejectTriageAndReplayOfSummaryOnlyReports() throws IOException {
+        Path report = tempDir.resolve("summary-only");
+        HttpServer server = smokeServer(new AtomicInteger());
+        try {
+            catsMain.run("-c", smokeContract().toString(), "-s", localUrl(server), "-o", report.toString(), "-f", "HappyPath", "--summaryOnly");
+
+            Assertions.assertThat(catsMain.run("triage", "-r", report.toString())).isEqualTo(CatsExitCode.USAGE);
+            Assertions.assertThat(catsMain.run("replay", "Test1", "-r", report.toString())).isEqualTo(CatsExitCode.USAGE);
+            Assertions.assertThat(catsMain.run("replay", "Test1", "-r", report.toString(), "--exportHar", report.resolve("a.har").toString()))
+                    .isEqualTo(CatsExitCode.USAGE);
+        } finally {
+            server.stop(0);
+            ReflectionTestUtils.setField(reportingArguments, "summaryOnly", false);
+            resetSharedSingletons();
+        }
+    }
+
     private static List<String> reportFiles(Path report) throws IOException {
         try (Stream<Path> files = Files.list(report)) {
             return files.map(file -> file.getFileName().toString()).toList();

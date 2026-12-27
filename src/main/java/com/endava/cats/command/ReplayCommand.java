@@ -4,6 +4,7 @@ import com.endava.cats.args.ApiArguments;
 import com.endava.cats.args.AuthArguments;
 import com.endava.cats.args.ReportingArguments;
 import com.endava.cats.command.model.ConfigOptions;
+import com.endava.cats.command.triage.ReportCompleteness;
 import com.endava.cats.config.CatsProjectConfig;
 import com.endava.cats.config.ResponseStatusMappingConfig;
 import com.endava.cats.dsl.DynamicValueResolver;
@@ -910,7 +911,7 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
         }
         ReplayStats stats = errors || warnings ? new ReplayStats() : null;
         List<String> testCases = parseTestCases(stats);
-        if (testCases.isEmpty() || exportSelectedTestsIfRequested(testCases) || !this.initReportingPath()) {
+        if (testCases.isEmpty() || lacksOmittedTestFiles(testCases) || exportSelectedTestsIfRequested(testCases) || !this.initReportingPath()) {
             return;
         }
         try {
@@ -920,6 +921,18 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
                 testCaseListener.awaitPendingReportCleanup();
             }
         }
+    }
+
+    private boolean lacksOmittedTestFiles(List<String> testCases) {
+        if (testCases.stream().map(Path::of).filter(file -> file.startsWith(reportFolder)).allMatch(Files::exists)) {
+            return false;
+        }
+        Optional<String> reason = ReportCompleteness.omittedTestFilesReason(Path.of(reportFolder));
+        reason.ifPresent(message -> {
+            logger.error("Cannot replay tests from {}: {}", reportFolder, message);
+            exitCode = CatsExitCode.USAGE;
+        });
+        return reason.isPresent();
     }
 
     private void configureRuntimeEnvironment() {

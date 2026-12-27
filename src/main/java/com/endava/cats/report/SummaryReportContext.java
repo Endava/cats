@@ -209,7 +209,7 @@ public final class SummaryReportContext {
                 .warnPercentage(percentage(report.getWarnings(), report.getReportedResults()))
                 .errorPercentage(percentage(report.getErrors(), report.getReportedResults()))
                 .successPercentage(percentage(report.getSuccess(), report.getReportedResults()))
-                .problemPage(ProblemPage.of(report.getProblems(), report.getTestCases(), javascript))
+                .problemPage(ProblemPage.of(report, javascript))
                 .responseCodeDistribution(responseCodes)
                 .hasResponseCodes(!responseCodes.isEmpty())
                 .topFailingPaths(failingPaths)

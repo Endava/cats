@@ -6,6 +6,7 @@ import io.quarkus.test.junit.QuarkusTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
@@ -68,19 +69,22 @@ class ReportCompletenessTest {
         assertThat(engine().triage(folder, null).problems()).isEmpty();
     }
 
-    @Test
-    void shouldExplainHowToTriageALintReport(@TempDir Path folder) throws IOException {
-        var test = TriageFixtures.rejected("PathTagsLinter", "2XX", "/items", "{}", 500, "Failure");
+    @ParameterizedTest
+    @CsvSource({"PathTagsLinter,true,cats lint again with --reportFormat", "HappyPath,true,without --summaryOnly", "HappyPath,false,Incomplete report"})
+    void shouldExplainHowToTriageReportsWithoutTestFiles(String fuzzer, boolean omitted, String explanation, @TempDir Path folder) throws IOException {
+        var test = TriageFixtures.rejected(fuzzer, "2XX", "/items", "{}", 500, "Failure");
         Files.writeString(folder.resolve("Test1.json"), JsonUtils.GSON.toJson(test.testCase()));
         TriageReportFixtures.writeSummary(folder);
         var summary = JsonUtils.parseAsJsonElement(Files.readString(folder.resolve(TriageEngine.SUMMARY_FILE))).getAsJsonObject();
         summary.addProperty("requestsAttempted", 0);
+        summary.addProperty("testFilesOmitted", omitted);
         Files.writeString(folder.resolve(TriageEngine.SUMMARY_FILE), summary.toString());
         Files.delete(folder.resolve("Test1.json"));
         TriageEngine engine = engine();
 
         assertThatThrownBy(() -> engine.triage(folder, null)).isInstanceOf(UnsupportedReportException.class)
-                .hasMessageContainingAll("cats lint", "--reportFormat HTML_JS,HAR");
+                .hasMessageContaining(explanation);
+        assertThat(ReportCompleteness.omittedTestFilesReason(folder).isPresent()).isEqualTo(omitted);
     }
 
     private static TriageEngine engine() {

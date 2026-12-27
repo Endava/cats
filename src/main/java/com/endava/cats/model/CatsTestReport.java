@@ -68,6 +68,8 @@ public class CatsTestReport {
     private final List<String> addedOperations;
     /** Operations declared in the OpenAPI contract ({@code METHOD /path}), so comparisons distinguish new endpoints from skipped ones. */
     private final List<String> contractOperations;
+    /** Whether the run was configured not to write the {@code Test*.json} files, which are needed for triage and replay. */
+    private final boolean testFilesOmitted;
 
     public List<JunitTestSuite> getTestSuites() {
         List<CatsTestCaseSummary> safeCases = safeTestCases();

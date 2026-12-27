@@ -114,6 +114,19 @@ class HtmlPageLimitTest {
         assertThat(index).contains("href=\"Test1.html\"").doesNotContain(".json\"", "have no HTML page");
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void shouldSuggestTriageOnlyWhenTestFilesAreWritten(boolean summaryOnly) throws Exception {
+        TestCaseExporter exporter = exporter(ReportingArguments.ReportFormat.HTML_JS, 1);
+        ReflectionTestUtils.setField(exporter.reportingArguments, "summaryOnly", summaryOnly);
+
+        String index = writeReport(exporter, 60);
+
+        assertThat(index).contains("This usually means a configuration problem");
+        assertThat(index.contains("Run cats triage")).isNotEqualTo(summaryOnly);
+        assertThat(Files.readString(directory.resolve("cats-summary-report.json"))).contains("\"testFilesOmitted\": " + summaryOnly);
+    }
+
     @Test
     void shouldCountFromZeroForEveryReport() throws Exception {
         TestCaseExporter exporter = exporter(ReportingArguments.ReportFormat.HTML_JS, 1);

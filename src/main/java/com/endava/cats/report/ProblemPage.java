@@ -1,6 +1,7 @@
 package com.endava.cats.report;
 
 import com.endava.cats.model.CatsTestCaseSummary;
+import com.endava.cats.model.CatsTestReport;
 import com.endava.cats.model.Problem;
 import com.endava.cats.report.problem.ProblemCatalog;
 import org.apache.commons.lang3.StringUtils;
@@ -49,13 +50,26 @@ public record ProblemPage(boolean hasProblems, int problemCount, String headline
      * @return the problems view
      */
     public static ProblemPage of(List<Problem> problems, List<CatsTestCaseSummary> testCases, boolean javascript) {
+        return of(CatsTestReport.builder().problems(problems).testCases(testCases).build(), javascript);
+    }
+
+    /**
+     * Builds the problems view of a report.
+     *
+     * @param report     the report with its ranked problems and tests
+     * @param javascript whether the report uses JavaScript
+     * @return the problems view
+     */
+    static ProblemPage of(CatsTestReport report, boolean javascript) {
+        List<Problem> problems = report.getProblems();
+        List<CatsTestCaseSummary> testCases = report.getTestCases();
         List<Problem> ranked = Optional.ofNullable(problems).orElse(List.of());
         List<CatsTestCaseSummary> tests = Optional.ofNullable(testCases).orElse(List.of()).stream().filter(Objects::nonNull).toList();
         Map<String, CatsTestCaseSummary> testsById = tests.stream()
                 .collect(Collectors.toMap(CatsTestCaseSummary::getId, Function.identity(), (left, _) -> left));
         List<ProblemCard> cards = ProblemCards.of(ranked, testsById, javascript);
         Map<String, ProblemCard> cardsById = cards.stream().collect(Collectors.toMap(ProblemCard::id, Function.identity(), (left, _) -> left));
-        return new ProblemPage(!ranked.isEmpty(), ranked.size(), headline(ranked, testsById), hint(ranked), cards,
+        return new ProblemPage(!ranked.isEmpty(), ranked.size(), headline(ranked, testsById), hint(ranked, !report.isTestFilesOmitted()), cards,
                 ProblemPivots.byReason(cards, ranked, testsById), ProblemPivots.byOperation(cards, ranked), ProblemPivots.byStatus(cards, ranked, testsById),
                 tests.stream().map(test -> TestRow.of(test, cardsById.get(test.getProblemId()))).toList(), javascript);
     }
@@ -88,12 +102,12 @@ public record ProblemPage(boolean hasProblems, int problemCount, String headline
                 plural(failing.size() - errors, "warning"), operations, plural(operations, "operation"));
     }
 
-    private static String hint(List<Problem> problems) {
+    private static String hint(List<Problem> problems, boolean canBeTriaged) {
         int tests = problems.stream().mapToInt(Problem::testCount).sum();
         return problems.stream().max(Comparator.comparingInt(Problem::testCount))
                 .filter(top -> tests >= CONFIGURATION_HINT_MIN_TESTS && top.testCount() >= CONFIGURATION_HINT_SHARE * tests)
                 .map(top -> ("Most tests failed the same way (%d of %d). This usually means a configuration problem (wrong --server or base path, "
-                        + "authentication, seed data), not %d bugs. Run cats triage for per-operation hints.").formatted(top.testCount(), tests, top.testCount()))
+                        + "authentication, seed data), not %d bugs.%s").formatted(top.testCount(), tests, top.testCount(), canBeTriaged ? " Run cats triage for per-operation hints." : ""))
                 .orElse(null);
     }
 

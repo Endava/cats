@@ -633,6 +633,7 @@ public abstract class TestCaseExporter {
                 .volatileFields(volatileFieldRegistry == null ? Map.of() : volatileFieldRegistry.volatileFieldsByOperation())
                 .addedOperations(persistedAddedOps)
                 .contractOperations(persistedContractOps.isEmpty() ? null : persistedContractOps)
+                .testFilesOmitted(!canBeTriaged())
                 .build();
     }
 
