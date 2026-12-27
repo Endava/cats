@@ -57,7 +57,7 @@ final class SchemaTreeNormalizer {
      * @return the same node
      */
     static JsonNode normalizeOpenApi30(JsonNode node, Class<?> type, boolean openapi31) {
-        boolean openApi30 = OpenAPI.class.equals(type) ? node.path("openapi").asText().startsWith("3.0.") : !openapi31;
+        boolean openApi30 = OpenAPI.class.equals(type) ? OpenApiUtils.isOpenApi30(node.path("openapi").asText()) : !openapi31;
         if (openApi30 && !TYPES_WITHOUT_SCHEMAS.contains(type)) {
             visitObjects(node, SchemaTreeNormalizer::normalizeOpenApi30Schema);
         }

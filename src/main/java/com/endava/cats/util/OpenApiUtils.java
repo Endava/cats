@@ -242,6 +242,16 @@ public abstract class OpenApiUtils {
         return tree;
     }
 
+    /**
+     * Checks if a contract declares OpenAPI 3.0. Like Swagger Parser, it also accepts versions without a patch number.
+     *
+     * @param version the value of the {@code openapi} field, possibly null
+     * @return true for versions such as {@code 3.0} and {@code 3.0.3}
+     */
+    public static boolean isOpenApi30(String version) {
+        return version != null && version.startsWith("3.0");
+    }
+
     static boolean hasExternalRef(JsonNode node) {
         if (node == null) {
             return false;

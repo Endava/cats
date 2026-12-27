@@ -152,6 +152,18 @@ class SchemaTreeNormalizerTest {
         Assertions.assertThat(header.getExtensions()).isNull();
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"3.0", "'3.0'", "3.0.4", "3.0.0-rc2"})
+    void shouldNormalizeEveryAcceptedOpenApi30Version(String version) throws IOException {
+        Schema<?> pet = schemas(read("version.yaml", openApi30("Pet:\n" + PET.replace("$ref: '%s'", "type: object").indent(2))
+                .replace("3.0.3", version))).get("Pet");
+
+        Schema<?> kind = pet.getProperties().get("kind");
+        Assertions.assertThat(kind.getConst()).isEqualTo("cat");
+        Schema<?> size = pet.getProperties().get("size");
+        Assertions.assertThat(size.getType()).isEqualTo("integer");
+    }
+
     @Test
     void shouldLeaveOpenApi31SchemasUnchanged() throws IOException {
         Schema<?> pet = schemas(read("v31.yaml", openApi30("""

@@ -1,5 +1,6 @@
 package com.endava.cats.openapi.raw;
 
+import com.endava.cats.util.OpenApiUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 
 import java.net.URLDecoder;
@@ -25,11 +26,11 @@ public record RawOpenApiDocument(
     }
 
     public boolean isOpenApi30() {
-        return openApiVersion != null && openApiVersion.startsWith("3.0");
+        return OpenApiUtils.isOpenApi30(openApiVersion);
     }
 
     public boolean isOpenApi31OrHigher() {
-        return openApiVersion != null && openApiVersion.startsWith("3.") && !openApiVersion.startsWith("3.0");
+        return openApiVersion != null && openApiVersion.startsWith("3.") && !isOpenApi30();
     }
 
     public boolean isSwagger20() {
