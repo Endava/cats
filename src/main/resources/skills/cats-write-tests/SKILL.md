@@ -363,6 +363,7 @@ Both `refData.yml` and `headers.yml` support:
 
 **refData notes:**
 - Pinning a path parameter disables runtime resource reuse for it on the matched scope, so non-`DELETE` tests hit that pinned ID.
+- Values pinned for path and query parameters are never added to request bodies which accept any field; body fields with the same name are still replaced. When a path and a query parameter share a name, or to pin only the URL parameter, prefix it with its location: `path.id: "7"` or `query.id: "8"`.
 - `cats run` (functional flows) applies `--refData` as base defaults before step overrides.
 - For `multipart/form-data` operations, use `cats_file:<path>` (in `refData.yml` or flow `body:`) to send the exact bytes of a file for `type: string, format: binary` parts (e.g., `file: "cats_file:samples/contract.pdf"`).
 

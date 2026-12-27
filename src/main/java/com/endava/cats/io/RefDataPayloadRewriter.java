@@ -96,11 +96,36 @@ final class RefDataPayloadRewriter {
             String target = resolveTargetKey(rewritten, resolvedKey);
             Object value = resolveRefDataValue(field.getValue(), target, rewritten);
             RefDataEntry entry = new RefDataEntry(target, FieldCorrelationEvaluator.normalizeFieldPath(target),
-                    value, !pooled.containsKey(rawKey));
+                    value, !pooled.containsKey(rawKey) && !namesOnlyUrlParameter(data, target));
             rewritten = applyEntry(data, entry, rewritten, inserter);
             rewritten = mirrorCompatibleCollidingQuery(context, rawKey, entry, rewritten);
         }
         return rewritten;
+    }
+
+    /**
+     * Open bodies accept any field, but values pinned for path and query parameters are only meant for the URL.
+     */
+    private static boolean namesOnlyUrlParameter(ServiceData data, String field) {
+        String path = FieldCorrelationEvaluator.normalizeFieldPath(field);
+        String root = StringUtils.substringBefore(path, "#");
+        if (!data.hasRequestBody() || (data.getRequestPropertyTypes() != null && data.getRequestPropertyTypes().containsKey(root))) {
+            return false;
+        }
+        String unprefixed = StringUtils.substringBefore(StringUtils.substringAfter(path, "#"), "#");
+        return switch (root) {
+            case "path" -> isPathParameter(data, unprefixed) || isPathParameter(data, path);
+            case "query" -> isQueryParameter(data, unprefixed) || isQueryParameter(data, root);
+            default -> isPathParameter(data, path) || isQueryParameter(data, root);
+        };
+    }
+
+    private static boolean isPathParameter(ServiceData data, String name) {
+        return OpenApiUtils.getPathVariables(StringUtils.defaultIfBlank(data.getContractPath(), data.getRelativePath())).contains(name);
+    }
+
+    private static boolean isQueryParameter(ServiceData data, String name) {
+        return data.getQueryParams() != null && data.getQueryParams().contains(name);
     }
 
     private String mirrorCompatibleCollidingQuery(RewriteContext context, String rawKey,

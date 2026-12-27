@@ -1201,6 +1201,46 @@ class RefDataPayloadRewriterTest {
         Assertions.assertThat(queryProtected.get("__cats_query_token").getAsString()).isEqualTo("FUZZED_Q");
     }
 
+    @ParameterizedTest
+    @CsvSource({
+            "configId,true", "path.configId,true", "path#configId,true", "mode,true", "query.mode,true", "query#mode,true", "filter.id,true",
+            "region,false", "path.other,false", "labels.configId,false"})
+    void shouldNotAddUrlParametersToOpenBodies(String selector, boolean urlParameter) {
+        ReflectionTestUtils.setField(filesArguments, "refData", Map.of("/configs/{configId}", Map.of(selector, "pinned")));
+        Schema<?> labels = mapOf(schemaOfType("string"));
+        ServiceData data = ServiceData.builder()
+                .relativePath("/configs/{configId}")
+                .httpMethod(HttpMethod.PUT)
+                .contentType("application/json")
+                .queryParams(Set.of("mode", "filter"))
+                .requestBodySchema(new Schema<>().type("object").properties(Map.of("labels", labels))
+                        .additionalProperties(new Schema<>().additionalProperties(true)))
+                .requestPropertyTypes(Map.of("labels", labels))
+                .build();
+
+        String rewritten = rewrite(data, "{\"labels\":{}}").toString();
+
+        Assertions.assertThat(rewritten.contains("pinned")).isEqualTo(!urlParameter);
+    }
+
+    @Test
+    void shouldReplaceBodyFieldsNamedLikeUrlParameters() {
+        ReflectionTestUtils.setField(filesArguments, "refData", Map.of("/configs/{configId}", Map.of("configId", "pinned", "mode.level", "high")));
+        Schema<?> mode = mapOf(schemaOfType("string"));
+        ServiceData data = ServiceData.builder()
+                .relativePath("/configs/{configId}")
+                .httpMethod(HttpMethod.PUT)
+                .contentType("application/json")
+                .queryParams(Set.of("mode"))
+                .requestBodySchema(schemaOfType("object").properties(Map.of("configId", schemaOfType("string"), "mode", mode)))
+                .requestPropertyTypes(Map.of("configId", schemaOfType("string"), "mode", mode))
+                .build();
+
+        JsonObject rewritten = rewrite(data, "{\"configId\":\"old\",\"mode\":{}}");
+
+        Assertions.assertThat(rewritten).hasToString("{\"configId\":\"pinned\",\"mode\":{\"level\":\"high\"}}");
+    }
+
     private JsonObject rewrite(ServiceData data, String payload) {
         return JsonParser.parseString(rewriter.replacePayloadWithRefData(data, payload)).getAsJsonObject();
     }
