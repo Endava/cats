@@ -28,7 +28,6 @@ import io.swagger.v3.oas.models.tags.Tag;
 import io.swagger.v3.parser.core.extensions.SwaggerParserExtension;
 import io.swagger.v3.parser.core.models.ParseOptions;
 import io.swagger.v3.parser.core.models.SwaggerParseResult;
-import io.swagger.v3.parser.util.DeserializationUtils;
 import org.apache.commons.lang3.StringUtils;
 
 import java.io.File;
@@ -71,11 +70,6 @@ public abstract class OpenApiUtils {
 
     private static final Set<String> MONITORING_MATCHES = Set.of("[version\\d*\\.?|v\\d+\\.?]/status", "/status", ".*/health", ".*/healthcheck", ".*/health-check", ".*/monitoring/status", ".*/ping", ".*/healthz", ".*/monitor", ".*/monitoring");
     private static final List<Pattern> MONITORING_PATTERNS = MONITORING_MATCHES.stream().map(Pattern::compile).toList();
-
-    static {
-        DeserializationUtils.getOptions().setMaxYamlCodePoints(MAX_YAML_CODE_POINTS);
-        DeserializationUtils.getOptions().setYamlPreprocessor(YamlTextScalars::quote);
-    }
 
     private OpenApiUtils() {
         //ntd

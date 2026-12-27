@@ -96,7 +96,7 @@ final class Yaml12Swagger2Resolver {
 
         @Override
         protected JsonNode deserialize(String contents, String file) {
-            return super.deserialize(prepareExternalContents(contents), file);
+            return SchemaTreeNormalizer.normalizeSwagger2(super.deserialize(YamlTextScalars.quote(contents), file));
         }
 
         @Override
@@ -117,14 +117,10 @@ final class Yaml12Swagger2Resolver {
             if (raw == null) {
                 return null;
             }
-            T result = DeserializationUtils.deserialize(prepareExternalContents(raw), file, expectedType);
+            T result = DeserializationUtils.deserialize(deserialize(raw, file), file, expectedType);
             updateLocalRefs(file, result);
             wholeFileCache.put(key, result);
             return result;
-        }
-
-        private static String prepareExternalContents(String raw) {
-            return Yaml12OpenApiParser.normalizeSwagger2Schemas(YamlTextScalars.quote(raw));
         }
 
         private String readExternal(String file, RefFormat refFormat) {

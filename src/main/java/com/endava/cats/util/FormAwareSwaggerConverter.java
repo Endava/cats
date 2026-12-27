@@ -9,10 +9,10 @@ import io.swagger.models.Swagger;
 import io.swagger.models.parameters.Parameter;
 import io.swagger.models.parameters.RefParameter;
 import io.swagger.models.parameters.SerializableParameter;
-import io.swagger.parser.SwaggerParser;
 import io.swagger.parser.util.DeserializationUtils;
 import io.swagger.parser.util.RemoteUrl;
 import io.swagger.parser.util.SwaggerDeserializationResult;
+import io.swagger.parser.util.SwaggerDeserializer;
 import io.swagger.v3.core.util.Yaml;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.Operation;
@@ -26,6 +26,8 @@ import io.swagger.v3.parser.core.models.ParseOptions;
 import io.swagger.v3.parser.core.models.SwaggerParseResult;
 import io.swagger.v3.parser.util.OpenAPIDeserializer;
 import io.swagger.v3.parser.util.ResolverFully;
+
+import org.apache.commons.lang3.StringUtils;
 
 import java.io.IOException;
 import java.net.URI;
@@ -53,23 +55,34 @@ final class FormAwareSwaggerConverter extends SwaggerConverter {
     public SwaggerParseResult readLocation(String url, List<AuthorizationValue> auth, ParseOptions options) {
         String contents = readLocationContents(url, auth);
         if (contents != null) {
-            return readPreparedLocation(contents, url, auth, options);
+            return read(contents, url, auth, options);
         }
         return flatten(super.readLocation(url, auth, withoutFlattening(options)), auth, options);
     }
 
-    private SwaggerParseResult readPreparedLocation(String contents, String url, List<AuthorizationValue> auth, ParseOptions options) {
-        String prepared = Yaml12OpenApiParser.normalizeSwagger2Schemas(YamlTextScalars.quote(contents));
-        SwaggerDeserializationResult parsed = new SwaggerParser().readWithInfo(prepared, false);
-        if (parsed != null && parsed.getSwagger() != null && "2.0".equals(parsed.getSwagger().getSwagger())
-                && options != null && options.isResolve()) {
+    private SwaggerParseResult read(String contents, String url, List<AuthorizationValue> auth, ParseOptions options) {
+        JsonNode root = parseTree(contents, url);
+        if (root == null) {
+            return convert(new SwaggerDeserializationResult().message("malformed or unreadable swagger supplied"));
+        }
+        SwaggerDeserializationResult parsed = new SwaggerDeserializer().deserialize(root);
+        if (parsed.getSwagger() != null && "2.0".equals(parsed.getSwagger().getSwagger()) && options != null && options.isResolve()) {
             try {
                 parsed.setSwagger(Yaml12Swagger2Resolver.resolve(parsed.getSwagger(), convert(auth), url));
             } catch (RuntimeException e) {
                 parsed.message(e.getMessage());
             }
         }
-        return finalizeConverted(convert(parsed), prepared, auth, options);
+        return finalizeConverted(convert(parsed), root, auth, options);
+    }
+
+    private static JsonNode parseTree(String contents, String url) {
+        try {
+            JsonNode root = DeserializationUtils.deserializeIntoTree(YamlTextScalars.quote(contents), url);
+            return root != null && root.isObject() ? SchemaTreeNormalizer.normalizeSwagger2(root) : null;
+        } catch (RuntimeException _) {
+            return null;
+        }
     }
 
     private String readLocationContents(String url, List<AuthorizationValue> auth) {
@@ -103,19 +116,19 @@ final class FormAwareSwaggerConverter extends SwaggerConverter {
 
     @Override
     public SwaggerParseResult readContents(String swaggerAsString, List<AuthorizationValue> auth, ParseOptions options) {
-        String prepared = Yaml12OpenApiParser.normalizeSwagger2Schemas(YamlTextScalars.quote(swaggerAsString));
-        SwaggerParseResult converted = super.readContents(prepared, auth, withoutFlattening(options));
-        return finalizeConverted(converted, prepared, auth, options);
+        return StringUtils.isBlank(swaggerAsString)
+                ? super.readContents(swaggerAsString, auth, withoutFlattening(options))
+                : read(swaggerAsString, null, auth, options);
     }
 
-    private static SwaggerParseResult finalizeConverted(SwaggerParseResult converted, String rawContent,
+    private static SwaggerParseResult finalizeConverted(SwaggerParseResult converted, JsonNode root,
                                                         List<AuthorizationValue> auth, ParseOptions options) {
         if (converted != null && converted.getOpenAPI() != null && options != null && options.isResolveFully()) {
             new ResolverFully(options).resolveFully(converted.getOpenAPI());
         }
         SwaggerParseResult result = flatten(converted, auth, options);
-        if (result != null && result.getOpenAPI() != null && rawContent != null) {
-            restoreAllOfRequired(rawContent, result);
+        if (result != null && result.getOpenAPI() != null) {
+            restoreAllOfRequired(root, result);
         }
         return result;
     }
@@ -163,12 +176,8 @@ final class FormAwareSwaggerConverter extends SwaggerConverter {
         return super.convert(parseResult);
     }
 
-    private static void restoreAllOfRequired(String rawContent, SwaggerParseResult result) {
+    private static void restoreAllOfRequired(JsonNode root, SwaggerParseResult result) {
         OpenAPI openAPI = result.getOpenAPI();
-        JsonNode root = parseRootNode(rawContent);
-        if (root == null || !root.isObject()) {
-            return;
-        }
         restoreDefinitionsSchemas(root.get("definitions"), openAPI);
         restoreGlobalParameterSchemas(root.get("parameters"), openAPI);
         restorePathParameterSchemas(root.get("paths"), openAPI);
@@ -365,14 +374,6 @@ final class FormAwareSwaggerConverter extends SwaggerConverter {
         }
         if (!restored.isEmpty()) {
             ((Schema<Object>) convertedSchema).setEnum(restored);
-        }
-    }
-
-    private static JsonNode parseRootNode(String rawContent) {
-        try {
-            return OpenApiUtils.parseJsonOrYamlTree(rawContent);
-        } catch (IOException _) {
-            return null;
         }
     }
 

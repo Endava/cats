@@ -1,0 +1,262 @@
+package com.endava.cats.util;
+
+import com.endava.cats.openapi.DeclaredSchemas;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.NullNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.fasterxml.jackson.databind.node.TextNode;
+import io.swagger.v3.oas.models.OpenAPI;
+import io.swagger.v3.oas.models.examples.Example;
+import io.swagger.v3.oas.models.links.Link;
+import io.swagger.v3.oas.models.media.Schema;
+import io.swagger.v3.oas.models.security.SecurityScheme;
+
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeParseException;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Consumer;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
+import java.util.stream.StreamSupport;
+
+/**
+ * Tolerates schemas which contracts commonly declare although their OpenAPI version does not support them, before Swagger Parser
+ * drops them: {@code const}, lists of types and constraints next to {@code $ref} in OpenAPI 3.0, keywords of other types, and enums
+ * which do not match a date format. It works on parsed trees, so it does not depend on how the contract is written.
+ */
+final class SchemaTreeNormalizer {
+    private static final String X_CATS_CONST = "x-cats-const";
+    private static final String X_CATS_TYPES = "x-cats-types";
+    private static final String NULL_CONST_SENTINEL = "__cats_const_null__";
+    private static final Pattern NON_SCHEMA_COMPONENT_REF = Pattern.compile(
+            "^#/components/(?:parameters|responses|requestBodies|headers|examples|links|callbacks|securitySchemes)/");
+    private static final Set<String> JSON_SCHEMA_TYPES = Set.of("string", "integer", "number", "boolean", "array", "object", "null");
+    private static final Set<Class<?>> TYPES_WITHOUT_SCHEMAS = Set.of(Example.class, Link.class, SecurityScheme.class);
+    private static final Set<String> NAMED_MAP_KEYS = Set.of(
+            "properties", "patternProperties", "schemas", "$defs", "definitions",
+            "parameters", "responses", "requestBodies", "headers",
+            "links", "callbacks", "paths", "content", "encoding", "mapping");
+    private static final Set<String> NON_SCHEMA_KEYS = Set.of(
+            "example", "examples", "default", "const", "enum",
+            "info", "servers", "tags", "security", "securitySchemes", "externalDocs", "xml");
+
+    private SchemaTreeNormalizer() {
+    }
+
+    /**
+     * Normalizes a node of an OpenAPI 3.0 contract in place. Nodes of other versions are not changed.
+     *
+     * @param node      the root document, or a node resolved from another file
+     * @param type      the model the node is read as
+     * @param openapi31 whether the root document uses OpenAPI 3.1
+     * @return the same node
+     */
+    static JsonNode normalizeOpenApi30(JsonNode node, Class<?> type, boolean openapi31) {
+        boolean openApi30 = OpenAPI.class.equals(type) ? node.path("openapi").asText().startsWith("3.0.") : !openapi31;
+        if (openApi30 && !TYPES_WITHOUT_SCHEMAS.contains(type)) {
+            visitObjects(node, SchemaTreeNormalizer::normalizeOpenApi30Schema);
+        }
+        return node;
+    }
+
+    /**
+     * Normalizes a Swagger 2.0 contract, or a file referenced by one, in place.
+     *
+     * @param node the parsed file
+     * @return the same node
+     */
+    static JsonNode normalizeSwagger2(JsonNode node) {
+        visitObjects(node, SchemaTreeNormalizer::normalizeSwagger2Schema);
+        return node;
+    }
+
+    /**
+     * Moves the keywords kept as extensions by {@link #normalizeOpenApi30(JsonNode, Class, boolean)} to the parsed schemas.
+     *
+     * @param openAPI the parsed contract
+     */
+    static void restoreKeywords(OpenAPI openAPI) {
+        DeclaredSchemas.forEach(openAPI, SchemaTreeNormalizer::restoreKeywords);
+    }
+
+    private static void visitObjects(JsonNode node, Consumer<ObjectNode> visitor) {
+        if (node instanceof ObjectNode object) {
+            visitor.accept(object);
+            object.properties().forEach(entry -> visitEntry(entry, visitor));
+        } else if (node instanceof ArrayNode array) {
+            array.forEach(item -> visitObjects(item, visitor));
+        }
+    }
+
+    private static void visitEntry(Map.Entry<String, JsonNode> entry, Consumer<ObjectNode> visitor) {
+        String key = entry.getKey();
+        if (NON_SCHEMA_KEYS.contains(key) || key.startsWith("x-")) {
+            return;
+        }
+        if (NAMED_MAP_KEYS.contains(key) && entry.getValue() instanceof ObjectNode namedValues) {
+            namedValues.forEach(value -> visitObjects(value, visitor));
+        } else {
+            visitObjects(entry.getValue(), visitor);
+        }
+    }
+
+    private static void normalizeOpenApi30Schema(ObjectNode object) {
+        if (mightBeSchema(object) && !object.has("in")) {
+            keepConst(object);
+            replaceTypeList(object);
+            moveConstrainedRefIntoAllOf(object);
+            removeKeywordsOfOtherTypes(object);
+            removeMismatchedTemporalFormat(object);
+        }
+    }
+
+    private static void normalizeSwagger2Schema(ObjectNode object) {
+        if (!mightBeSchema(object)) {
+            return;
+        }
+        if (!object.has("in")) {
+            removeKeywordsOfOtherTypes(object);
+        }
+        removeMismatchedTemporalFormat(object);
+    }
+
+    private static boolean mightBeSchema(ObjectNode object) {
+        return Stream.of("openapi", "swagger", "paths", "responses").noneMatch(object::has);
+    }
+
+    private static void keepConst(ObjectNode schema) {
+        JsonNode constant = schema.get("const");
+        if (constant != null && !schema.has(X_CATS_CONST)) {
+            schema.set(X_CATS_CONST, constant.isNull() ? TextNode.valueOf(NULL_CONST_SENTINEL) : constant.deepCopy());
+        }
+    }
+
+    private static void replaceTypeList(ObjectNode schema) {
+        List<String> types = declaredTypes(schema.get("type"));
+        if (types.isEmpty()) {
+            return;
+        }
+        List<String> nonNullTypes = types.stream().filter(type -> !"null".equals(type)).toList();
+        if (types.size() > nonNullTypes.size() && !schema.has("nullable")) {
+            schema.put("nullable", true);
+        }
+        if (nonNullTypes.isEmpty()) {
+            acceptOnlyNull(schema);
+            return;
+        }
+        schema.put("type", selectPrimaryType(schema, nonNullTypes));
+        if (nonNullTypes.size() > 1 && !schema.has(X_CATS_TYPES)) {
+            types.forEach(schema.putArray(X_CATS_TYPES)::add);
+        }
+    }
+
+    /**
+     * Returns the distinct types of a list, or an empty list when the node is not a list or contains anything else.
+     */
+    private static List<String> declaredTypes(JsonNode type) {
+        if (!(type instanceof ArrayNode array)) {
+            return List.of();
+        }
+        List<String> types = StreamSupport.stream(array.spliterator(), false)
+                .map(item -> item.isNull() ? "null" : item.asText()).distinct().toList();
+        return JSON_SCHEMA_TYPES.containsAll(types) ? types : List.of();
+    }
+
+    private static void acceptOnlyNull(ObjectNode schema) {
+        schema.remove("type");
+        if (!schema.has("const") && !schema.has(X_CATS_CONST)) {
+            schema.put(X_CATS_CONST, NULL_CONST_SENTINEL);
+        }
+    }
+
+    private static String selectPrimaryType(ObjectNode schema, List<String> types) {
+        if (schema.has("properties") && types.contains("object")) {
+            return "object";
+        }
+        return schema.has("items") && types.contains("array") ? "array" : types.getFirst();
+    }
+
+    private static void moveConstrainedRefIntoAllOf(ObjectNode schema) {
+        JsonNode ref = schema.get("$ref");
+        if (ref == null || !ref.isTextual() || schema.has("content") || !hasConstraintNextToRef(schema)
+                || NON_SCHEMA_COMPONENT_REF.matcher(ref.asText()).find()) {
+            return;
+        }
+        schema.remove("$ref");
+        ArrayNode allOf = schema.get("allOf") instanceof ArrayNode existing ? existing : schema.putArray("allOf");
+        allOf.addObject().set("$ref", ref);
+    }
+
+    private static boolean hasConstraintNextToRef(ObjectNode schema) {
+        return isListOfText(schema.get("required"))
+                || (schema.get("enum") instanceof ArrayNode values && !values.isEmpty())
+                || schema.path("pattern").isTextual();
+    }
+
+    private static boolean isListOfText(JsonNode node) {
+        return node instanceof ArrayNode array && !array.isEmpty()
+                && StreamSupport.stream(array.spliterator(), false).allMatch(JsonNode::isTextual);
+    }
+
+    private static void removeKeywordsOfOtherTypes(ObjectNode schema) {
+        String type = schema.path("type").asText();
+        if ("array".equals(type)) {
+            removeObject(schema, "properties");
+        } else if (JSON_SCHEMA_TYPES.contains(type) && !"null".equals(type)) {
+            removeObject(schema, "items");
+        }
+    }
+
+    private static void removeObject(ObjectNode schema, String keyword) {
+        if (schema.get(keyword) instanceof ObjectNode) {
+            schema.remove(keyword);
+        }
+    }
+
+    private static void removeMismatchedTemporalFormat(ObjectNode schema) {
+        String format = schema.path("format").asText();
+        if (("date".equals(format) || "date-time".equals(format)) && schema.get("enum") instanceof ArrayNode values
+                && StreamSupport.stream(values.spliterator(), false).anyMatch(value -> !isNullOrTemporal(value, format))) {
+            schema.remove("format");
+        }
+    }
+
+    private static boolean isNullOrTemporal(JsonNode value, String format) {
+        return value.isNull() || (value.isTextual() && isTemporal(value.asText(), format));
+    }
+
+    private static boolean isTemporal(String value, String format) {
+        try {
+            if ("date".equals(format)) {
+                LocalDate.parse(value);
+            } else {
+                OffsetDateTime.parse(value);
+            }
+            return true;
+        } catch (DateTimeParseException _) {
+            return false;
+        }
+    }
+
+    private static void restoreKeywords(Schema<?> schema) {
+        Map<String, Object> extensions = schema.getExtensions();
+        if (extensions == null) {
+            return;
+        }
+        Object constant = extensions.remove(X_CATS_CONST);
+        if (constant != null && schema.getConst() == null) {
+            schema.setConst(NULL_CONST_SENTINEL.equals(constant) ? NullNode.getInstance() : constant);
+        }
+        if (extensions.remove(X_CATS_TYPES) instanceof List<?> types && !types.isEmpty()) {
+            schema.setTypes(types.stream().map(String::valueOf).collect(LinkedHashSet::new, Set::add, Set::addAll));
+        }
+        if (extensions.isEmpty()) {
+            schema.setExtensions(null);
+        }
+    }
+}

@@ -94,18 +94,6 @@ class FormAwareSwaggerConverterTest {
     }
 
     @Test
-    void shouldKeepConvertedSchemaWhenRequiredFieldRecoveryCannotParseOriginalText() {
-        try (MockedStatic<OpenApiUtils> parser = Mockito.mockStatic(OpenApiUtils.class, Mockito.CALLS_REAL_METHODS)) {
-            parser.when(() -> OpenApiUtils.parseJsonOrYamlTree(COMPOSED_SPEC))
-                    .thenThrow(new IOException("Unable to parse definitions for required-field recovery"));
-
-            SwaggerParseResult result = readContents(COMPOSED_SPEC);
-
-            Assertions.assertThat(result.getOpenAPI().getComponents().getSchemas().get("Item").getAllOf()).hasSize(2);
-        }
-    }
-
-    @Test
     void shouldSkipRequiredFieldRecoveryForASchemaMissingFromTheConvertedModel() {
         FormAwareSwaggerConverter converter = Mockito.spy(new FormAwareSwaggerConverter());
         Mockito.doAnswer(invocation -> {

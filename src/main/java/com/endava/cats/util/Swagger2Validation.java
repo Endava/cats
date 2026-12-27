@@ -9,7 +9,6 @@ import com.fasterxml.jackson.databind.ser.BeanPropertyWriter;
 import com.fasterxml.jackson.databind.ser.BeanSerializerModifier;
 import io.swagger.v3.core.util.Json;
 import io.swagger.v3.oas.models.OpenAPI;
-import io.swagger.v3.parser.OpenAPIV3Parser;
 import io.swagger.v3.parser.core.models.ParseOptions;
 import io.swagger.v3.parser.core.models.SwaggerParseResult;
 
@@ -32,7 +31,7 @@ final class Swagger2Validation {
             return converted;
         }
         String source = serialize(converted.getOpenAPI()).toString();
-        SwaggerParseResult parsed = new OpenAPIV3Parser().readContents(source, null, options);
+        SwaggerParseResult parsed = new Yaml12OpenApiParser().readContents(source, null, options);
         List<String> diagnostics = Stream.concat(messages(converted), messages(parsed)).distinct().toList();
         return parsed.messages(diagnostics);
     }
