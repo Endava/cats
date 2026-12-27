@@ -51,13 +51,13 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Consumer;
-import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -835,11 +835,11 @@ public abstract class JsonUtils {
      * @return true if the given property is cyclic with the given depth, false otherwise
      */
     public static boolean isCyclicReference(String currentProperty, int depth) {
-        if (currentProperty == null) {
+        if (currentProperty == null || StringUtils.countMatches(currentProperty, '#') < depth) {
             return false;
         }
 
-        List<String> levels = new ArrayList<>();
+        Map<String, Integer> levelCounts = new HashMap<>();
         String previousLevel = null;
         boolean previousWasItems = false;
 
@@ -858,19 +858,14 @@ public abstract class JsonUtils {
                 previousWasItems = true;
                 continue;
             }
-            levels.add(level);
+            if (levelCounts.merge(level, 1, Integer::sum) > depth) {
+                return true;
+            }
             previousLevel = level;
             previousWasItems = isItems;
         }
 
-        if (levels.size() < depth) {
-            return false;
-        }
-
-        Map<String, Long> levelCounts = levels.stream()
-                .collect(Collectors.groupingBy(Function.identity(), Collectors.counting()));
-
-        return levelCounts.values().stream().anyMatch(count -> count > depth);
+        return false;
     }
 
     /**

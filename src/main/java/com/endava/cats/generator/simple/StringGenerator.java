@@ -67,6 +67,7 @@ public class StringGenerator {
     private static final long REGEX_MATCH_STACK_SIZE = 16L * 1024 * 1024;
     private static final int MAX_CACHED_PATTERNS = 1024;
     private static final Map<String, Pattern> PATTERN_CACHE = new ConcurrentHashMap<>();
+    private static final Map<String, SimplifiedPattern> SIMPLIFIED_PATTERN_CACHE = new ConcurrentHashMap<>();
 
     private static final List<String> SIMPLE_REGEXES = List.of("[A-Z]+", "[a-z]+", "[A-Za-z]+", "[0-9]+", "[A-Za-z0-9]+", "[A-Z0-9]+", "[a-z0-9]+", "\\w+", "[A-Za-z0-9_\\-#!]");
 
@@ -190,8 +191,9 @@ public class StringGenerator {
             effectiveMin = 1;
             effectiveMax = 1;
         }
-        String cleanedPattern = RegexCleaner.cleanPattern(pattern);
-        String flattenedPattern = RegexFlattener.flattenRegex(cleanedPattern);
+        SimplifiedPattern simplified = simplify(pattern);
+        String cleanedPattern = simplified.cleaned();
+        String flattenedPattern = simplified.flattened();
         int finalMin = effectiveMin;
         int finalMax = effectiveMax;
 
@@ -563,15 +565,30 @@ public class StringGenerator {
         return matchWithStackRetry(() -> compiled.matcher(value).matches());
     }
 
+    private record SimplifiedPattern(String cleaned, String flattened) {
+        private static SimplifiedPattern of(String pattern) {
+            String cleaned = RegexCleaner.cleanPattern(pattern);
+            return new SimplifiedPattern(cleaned, RegexFlattener.flattenRegex(cleaned));
+        }
+    }
+
+    private static SimplifiedPattern simplify(String pattern) {
+        return computeBounded(SIMPLIFIED_PATTERN_CACHE, pattern, SimplifiedPattern::of);
+    }
+
     private static Pattern compileCachedPattern(String pattern) {
-        Pattern cached = PATTERN_CACHE.get(pattern);
+        return computeBounded(PATTERN_CACHE, pattern, Pattern::compile);
+    }
+
+    private static <T> T computeBounded(Map<String, T> cache, String pattern, Function<String, T> producer) {
+        T cached = cache.get(pattern);
         if (cached != null) {
             return cached;
         }
-        if (PATTERN_CACHE.size() >= MAX_CACHED_PATTERNS) {
-            PATTERN_CACHE.clear();
+        if (cache.size() >= MAX_CACHED_PATTERNS) {
+            cache.clear();
         }
-        return PATTERN_CACHE.computeIfAbsent(pattern, Pattern::compile);
+        return cache.computeIfAbsent(pattern, producer);
     }
 
     /**

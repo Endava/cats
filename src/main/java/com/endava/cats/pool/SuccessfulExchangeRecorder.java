@@ -9,6 +9,7 @@ import com.endava.cats.model.RequestTarget;
 import com.endava.cats.model.ResourceCorrelation;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.KeyValuePair;
+import com.google.common.base.Suppliers;
 import com.google.gson.JsonElement;
 import org.apache.commons.lang3.StringUtils;
 
@@ -21,6 +22,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.BiPredicate;
 import java.util.function.Function;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
@@ -89,10 +92,11 @@ final class SuccessfulExchangeRecorder {
                 .map(RuntimeResourcePool.ResolvedRequest::correlations)
                 .orElse(List.of()).stream().map(ResourceCorrelation::getTarget).collect(Collectors.toSet());
         Map<String, StoredValue> actualPathValues = ResourceValueExtractor.extractPathValues(data.getRelativePath(), request.getUrl());
+        PayloadComparison payloads = PayloadComparison.of(effectivePayload, data.getPayload());
         for (TargetField target : diagnosticTargetsSupplier.apply(data)) {
             RequestTarget requestTarget = new RequestTarget(target.location(), target.path());
             Optional<Boolean> resolved = correlatedTargets.contains(requestTarget) ? Optional.of(true) :
-                    valueReplaced(data, effectivePayload, target, actualPathValues);
+                    valueReplaced(data, payloads, target, actualPathValues);
             OperationDiagnostics current = diagnostics;
             resolved.ifPresent(value -> current.recordParameter(requestTarget, value, responseCode));
         }
@@ -162,7 +166,24 @@ final class SuccessfulExchangeRecorder {
                 .orElse(null);
     }
 
-    private Optional<Boolean> valueReplaced(ServiceData data, String effectivePayload,
+    /** The payload sent to the API and the generated one, parsed only once because they are compared field by field. */
+    private record PayloadComparison(Supplier<Optional<JsonElement>> sent, Supplier<Optional<JsonElement>> generated) {
+        private static PayloadComparison of(String sent, String generated) {
+            return new PayloadComparison(Suppliers.memoize(() -> parse(sent)), Suppliers.memoize(() -> parse(generated)));
+        }
+
+        private static Optional<JsonElement> parse(String payload) {
+            return JsonUtils.isValidJson(payload) ? Optional.of(JsonUtils.parseAsJsonElement(payload)) : Optional.empty();
+        }
+
+        private Optional<Boolean> isReplaced(String path) {
+            return sent.get().map(root -> ResourceValueExtractor.valuesAtPath(root, path))
+                    .filter(Predicate.not(List::isEmpty))
+                    .map(values -> !values.equals(ResourceValueExtractor.valuesAtPath(generated.get().orElse(null), path)));
+        }
+    }
+
+    private Optional<Boolean> valueReplaced(ServiceData data, PayloadComparison payloads,
                                             TargetField target, Map<String, StoredValue> actualPathValues) {
         if (target.location() == RequestTarget.Location.PATH) {
             StoredValue actual = actualPathValues.get(target.name());
@@ -172,14 +193,7 @@ final class SuccessfulExchangeRecorder {
             }
             return Optional.of(!ResourceSemanticNaming.sameValue(generated, actual.value()));
         }
-        if (!JsonUtils.isValidJson(effectivePayload)) {
-            return Optional.empty();
-        }
-        List<JsonElement> actual = ResourceValueExtractor.valuesAtPath(effectivePayload, target.path());
-        if (actual.isEmpty()) {
-            return Optional.empty();
-        }
-        return Optional.of(!actual.equals(ResourceValueExtractor.valuesAtPath(data.getPayload(), target.path())));
+        return payloads.isReplaced(target.path());
     }
 
     private Object generatedPathValue(ServiceData data, String name) {

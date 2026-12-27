@@ -434,10 +434,20 @@ public abstract class CatsModelUtils {
             if (schema.getType() != null && types.size() == 1 && !types.contains(schema.getType())) {
                 return typeToTest.equalsIgnoreCase(schema.getType());
             }
-            return types.stream().anyMatch(type -> type.equalsIgnoreCase(typeToTest));
+            return containsIgnoreCase(types, typeToTest);
         }
 
         return typeToTest.equalsIgnoreCase(schema.getType());
+    }
+
+    /** A loop, because this runs for almost every schema and value, where a stream is noticeably slower. */
+    private static boolean containsIgnoreCase(Set<String> types, String typeToTest) {
+        for (String type : types) {
+            if (type.equalsIgnoreCase(typeToTest)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

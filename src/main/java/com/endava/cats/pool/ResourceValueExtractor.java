@@ -528,16 +528,6 @@ final class ResourceValueExtractor {
         return true;
     }
 
-    static List<JsonElement> valuesAtPath(String json, String path) {
-        JsonElement root;
-        try {
-            root = JsonUtils.parseAsJsonElement(json);
-        } catch (RuntimeException _) {
-            return List.of();
-        }
-        return valuesAtPath(root, path);
-    }
-
     static List<JsonElement> valuesAtPath(JsonElement root, String path) {
         if (root == null || root.isJsonNull()) {
             return List.of();

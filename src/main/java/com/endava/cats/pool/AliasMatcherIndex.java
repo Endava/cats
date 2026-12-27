@@ -8,7 +8,6 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.stream.IntStream;
 
@@ -26,7 +25,7 @@ final class AliasMatcherIndex {
     private final List<ResourceInstance> resources;
     private final List<String> aliases = new ArrayList<>();
     private final Set<String> knownAliases = new HashSet<>();
-    private final Map<LookupKey, List<Integer>> positionsByKey = new HashMap<>();
+    private final Map<LookupKey, List<IndexedAlias>> aliasesByKey = new HashMap<>();
     private final Map<MatcherKey, Matcher> matchers = new HashMap<>();
     private int aliasLimit = MAX_ALIASES;
 
@@ -37,7 +36,30 @@ final class AliasMatcherIndex {
         NAME, NOUN_FORM, NAME_ENDS, BEFORE_NUMBER, HEAD_WORD
     }
 
+    /**
+     * @param type     the way in which names sharing this key might match
+     * @param text     the part of the name which has to be the same
+     * @param nounForm the noun form for which the key was created, which has to be compared when the key is only an approximation
+     */
+    private record NameKey(KeyType type, String text, String nounForm) {
+        private NameKey(KeyType type, String text) {
+            this(type, text, null);
+        }
+
+        private LookupKey lookupKey() {
+            return new LookupKey(type, text);
+        }
+
+        /** Sharing the first and last letters is not enough: comparing the forms avoids scoring most of the other aliases. */
+        private boolean mightMatch(IndexedAlias alias) {
+            return type != KeyType.NAME_ENDS || WordUtils.matchesWithInsertedMiddleQualifier(alias.nounForm(), nounForm);
+        }
+    }
+
     private record LookupKey(KeyType type, String text) {
+    }
+
+    private record IndexedAlias(int position, String nounForm) {
     }
 
     private record MatcherKey(String targetPath, String path, String name, RequestTarget.Location location) {
@@ -59,7 +81,7 @@ final class AliasMatcherIndex {
     void clear() {
         aliases.clear();
         knownAliases.clear();
-        positionsByKey.clear();
+        aliasesByKey.clear();
         matchers.clear();
         aliasLimit = MAX_ALIASES;
     }
@@ -81,12 +103,13 @@ final class AliasMatcherIndex {
         }
         int position = aliases.size();
         aliases.add(alias);
-        aliasKeys(alias).forEach(key -> positionsByKey.computeIfAbsent(key, _ -> new ArrayList<>(1)).add(position));
+        aliasKeys(alias).forEach(key -> aliasesByKey.computeIfAbsent(key.lookupKey(), _ -> new ArrayList<>(1))
+                .add(new IndexedAlias(position, key.nounForm())));
     }
 
-    private static Set<LookupKey> aliasKeys(String alias) {
-        Set<LookupKey> keys = new HashSet<>();
-        keys.add(new LookupKey(KeyType.NAME, alias));
+    private static Set<NameKey> aliasKeys(String alias) {
+        Set<NameKey> keys = new HashSet<>();
+        keys.add(new NameKey(KeyType.NAME, alias));
         WordUtils.nounForms(alias).forEach(form -> addNounKeys(form, keys));
         IntStream.range(0, alias.length()).filter(i -> startsNumber(alias, i))
                 .forEach(i -> keys.add(beforeNumberKey(alias, i)));
@@ -94,10 +117,10 @@ final class AliasMatcherIndex {
         return keys;
     }
 
-    private static Set<LookupKey> targetKeys(ResourceSemanticNaming.TargetMatchContext context) {
-        Set<LookupKey> keys = new HashSet<>();
-        context.targetAliases().forEach(alias -> keys.add(new LookupKey(KeyType.NAME, alias)));
-        context.primaryResourceAliases().forEach(alias -> keys.add(new LookupKey(KeyType.NAME, alias)));
+    private static Set<NameKey> targetKeys(ResourceSemanticNaming.TargetMatchContext context) {
+        Set<NameKey> keys = new HashSet<>();
+        context.targetAliases().forEach(alias -> keys.add(new NameKey(KeyType.NAME, alias)));
+        context.primaryResourceAliases().forEach(alias -> keys.add(new NameKey(KeyType.NAME, alias)));
         context.targetSingulars().forEach(form -> addNounKeys(form, keys));
         if (context.digitMatchResource() != null) {
             keys.add(beforeNumberKey(context.digitMatchResource(), lengthWithoutTrailingDigits(context.digitMatchResource())));
@@ -108,10 +131,10 @@ final class AliasMatcherIndex {
         return keys;
     }
 
-    private static void addNounKeys(String form, Set<LookupKey> keys) {
-        keys.add(new LookupKey(KeyType.NOUN_FORM, form));
+    private static void addNounKeys(String form, Set<NameKey> keys) {
+        keys.add(new NameKey(KeyType.NOUN_FORM, form));
         if (form.length() >= MIN_MIDDLE_QUALIFIER_LENGTH) {
-            keys.add(new LookupKey(KeyType.NAME_ENDS, form.substring(0, 3) + form.substring(form.length() - 4)));
+            keys.add(new NameKey(KeyType.NAME_ENDS, form.substring(0, 3) + form.substring(form.length() - 4), form));
         }
     }
 
@@ -130,14 +153,14 @@ final class AliasMatcherIndex {
     /**
      * Keeps only the leading characters and the position of the number, because names built from UUID keys contain many numbers.
      */
-    private static LookupKey beforeNumberKey(String text, int numberPosition) {
-        return new LookupKey(KeyType.BEFORE_NUMBER, text.substring(0, Math.min(3, numberPosition)) + ":" + numberPosition);
+    private static NameKey beforeNumberKey(String text, int numberPosition) {
+        return new NameKey(KeyType.BEFORE_NUMBER, text.substring(0, Math.min(3, numberPosition)) + ":" + numberPosition);
     }
 
-    private static void addHeadWordKey(String word, Set<LookupKey> keys) {
+    private static void addHeadWordKey(String word, Set<NameKey> keys) {
         String singular = ResourceSemanticNaming.singular(word);
         if (singular.length() >= MIN_HEAD_WORD_LENGTH) {
-            keys.add(new LookupKey(KeyType.HEAD_WORD, singular.substring(0, MIN_HEAD_WORD_LENGTH)));
+            keys.add(new NameKey(KeyType.HEAD_WORD, singular.substring(0, MIN_HEAD_WORD_LENGTH)));
         }
     }
 
@@ -146,7 +169,7 @@ final class AliasMatcherIndex {
      */
     static final class Matcher {
         private final ResourceSemanticNaming.TargetMatchContext context;
-        private final Set<LookupKey> keys;
+        private final Set<NameKey> keys;
         private final Map<String, ResourceSemanticNaming.NameMatch> matches = new HashMap<>();
         private int checkedAliases;
 
@@ -165,9 +188,10 @@ final class AliasMatcherIndex {
 
         ResourceSemanticNaming.NameMatch match(StoredValue value) {
             ResourceSemanticNaming.NameMatch valueMatch = ResourceSemanticNaming.NameMatch.NONE;
-            for (String alias : value.aliases()) {
+            Set<String> candidates = matches.size() < value.aliases().size() ? matches.keySet() : value.aliases();
+            for (String alias : candidates) {
                 ResourceSemanticNaming.NameMatch aliasMatch = matches.get(alias);
-                if (aliasMatch != null) {
+                if (aliasMatch != null && value.aliases().contains(alias)) {
                     valueMatch = valueMatch.combine(aliasMatch);
                 }
             }
@@ -178,8 +202,9 @@ final class AliasMatcherIndex {
             if (checkedAliases == index.aliases.size()) {
                 return;
             }
-            keys.stream().map(index.positionsByKey::get).filter(Objects::nonNull)
-                    .forEach(positions -> includeNewAliases(positions, index.aliases));
+            for (NameKey key : keys) {
+                includeNewAliases(key, index.aliasesByKey.getOrDefault(key.lookupKey(), List.of()), index.aliases);
+            }
             checkedAliases = index.aliases.size();
         }
 
@@ -188,9 +213,12 @@ final class AliasMatcherIndex {
             return match.similarity() > 0 || match.targetSingular() ? match : null;
         }
 
-        private void includeNewAliases(List<Integer> positions, List<String> aliases) {
-            for (int i = positions.size() - 1; i >= 0 && positions.get(i) >= checkedAliases; i--) {
-                matches.computeIfAbsent(aliases.get(positions.get(i)), this::matchAlias);
+        private void includeNewAliases(NameKey key, List<IndexedAlias> candidates, List<String> aliases) {
+            for (int i = candidates.size() - 1; i >= 0 && candidates.get(i).position() >= checkedAliases; i--) {
+                String alias = aliases.get(candidates.get(i).position());
+                if (!matches.containsKey(alias) && key.mightMatch(candidates.get(i))) {
+                    matches.computeIfAbsent(alias, this::matchAlias);
+                }
             }
         }
     }

@@ -11,6 +11,7 @@ import jakarta.inject.Singleton;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
 
 /**
  * Generates real world phone numbers for multiple countries.
@@ -18,6 +19,7 @@ import java.util.List;
  */
 @Singleton
 public class PhoneNumberGenerator implements ValidDataFormatGenerator, InvalidDataFormatGenerator, OpenAPIFormat {
+    private static final Pattern PHONE_NAME = Pattern.compile("phone(?:number)?\\d?$");
 
     @Override
     public boolean appliesTo(String format, String propertyName) {
@@ -25,8 +27,7 @@ public class PhoneNumberGenerator implements ValidDataFormatGenerator, InvalidDa
         return "phone".equalsIgnoreCase(sanitizedFormat) ||
                 "phonenumber".equalsIgnoreCase(sanitizedFormat) ||
                 "e164".equalsIgnoreCase(sanitizedFormat) ||
-                PropertySanitizer.sanitize(propertyName).matches(".*phone(\\d)?$") ||
-                PropertySanitizer.sanitize(propertyName).matches(".*phonenumber(\\d)?$");
+                PHONE_NAME.matcher(PropertySanitizer.sanitize(propertyName)).find();
     }
 
     @Override

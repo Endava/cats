@@ -7,17 +7,14 @@ import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.CatsUtil;
 import com.endava.cats.util.FuzzingResult;
 import com.endava.cats.util.JsonUtils;
-import com.endava.cats.util.WordUtils;
 import com.jayway.jsonpath.DocumentContext;
 import com.jayway.jsonpath.JsonPath;
 import io.swagger.v3.oas.models.media.Schema;
 import lombok.Getter;
-import net.minidev.json.JSONArray;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.Collections;
 import java.util.List;
-import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -407,49 +404,15 @@ public abstract sealed class FuzzingStrategy permits InsertFuzzingStrategy, Noop
 
     public static FuzzingResult replaceField(String payload, String jsonPropertyForReplacement, FuzzingStrategy fuzzingStrategyToApply,
                                              boolean mergeFuzzing, boolean preserveStringValue) {
-        if (StringUtils.isNotBlank(payload)) {
-            String jsonPropToGetValue = jsonPropertyForReplacement;
-            if (JsonUtils.isJsonArray(payload)) {
-                jsonPropToGetValue = CatsUtil.isRootArray(jsonPropertyForReplacement) ?
-                        jsonPropertyForReplacement : JsonUtils.FIRST_ELEMENT_FROM_ROOT_ARRAY + jsonPropertyForReplacement;
-                jsonPropertyForReplacement = CatsUtil.isRootArray(jsonPropertyForReplacement) ?
-                        jsonPropertyForReplacement : JsonUtils.ALL_ELEMENTS_ROOT_ARRAY + jsonPropertyForReplacement;
-            }
-            DocumentContext jsonDocument = JsonPath.parse(payload);
-            Object oldValue = jsonDocument.read(JsonUtils.sanitizeToJsonPath(jsonPropToGetValue));
-            if (mergeFuzzing && (CatsDSLWords.isFileReference(fuzzingStrategyToApply.getData())
-                    || shouldPreserveFuzzedStructuralValue(oldValue, fuzzingStrategyToApply.getData()))) {
-                return new FuzzingResult(payload, oldValue);
-            }
-            if (oldValue instanceof JSONArray && !jsonPropToGetValue.contains("[*]")) {
-                oldValue = jsonDocument.read(JsonUtils.sanitizeToJsonPath("$." + jsonPropToGetValue + "[0]"));
-                jsonPropertyForReplacement = "$." + jsonPropertyForReplacement + "[*]";
-            }
-            Object valueToSet = fuzzingStrategyToApply.process(oldValue);
-            if (mergeFuzzing) {
-                Object fuzzedOldValue = oldValue instanceof Number || oldValue instanceof Boolean
-                        ? oldValue
-                        : WordUtils.nullOrValueOf(oldValue);
-                valueToSet = FuzzingStrategy.mergeFuzzing(fuzzedOldValue, fuzzingStrategyToApply.getData());
-            }
-            CatsUtil.replaceOldValueWithNewOne(jsonPropertyForReplacement, jsonDocument, valueToSet, preserveStringValue);
-
-            return new FuzzingResult(jsonDocument.jsonString(), valueToSet);
+        if (StringUtils.isBlank(payload)) {
+            return FuzzingResult.empty();
         }
-        return FuzzingResult.empty();
-    }
-
-    private static boolean shouldPreserveFuzzedStructuralValue(Object oldValue, Object replacementData) {
-        if (oldValue instanceof Map<?, ?>) {
-            return true;
+        DocumentContext document = JsonPath.parse(payload);
+        FieldReplacement replacement = new FieldReplacement(jsonPropertyForReplacement, fuzzingStrategyToApply, mergeFuzzing, preserveStringValue);
+        if (replacement.keepsOldValue(document)) {
+            return new FuzzingResult(payload, replacement.readOldValue(document));
         }
-        if (oldValue instanceof List<?> list) {
-            return list.isEmpty()
-                    || replacementData instanceof List<?>
-                    || replacementData instanceof Map<?, ?>
-                    || list.stream().anyMatch(item -> item == null || item instanceof Map<?, ?> || item instanceof List<?>)
-                    || list.stream().distinct().count() > 1;
-        }
-        return false;
+        Object newValue = replacement.applyTo(document);
+        return new FuzzingResult(document.jsonString(), newValue);
     }
 }

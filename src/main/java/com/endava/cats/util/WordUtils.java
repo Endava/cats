@@ -453,14 +453,12 @@ public abstract class WordUtils {
         while (prefixLen < shorter.length() && shorter.charAt(prefixLen) == longer.charAt(prefixLen)) {
             prefixLen++;
         }
-        int suffixLen = 0;
-        while (suffixLen < shorter.length() &&
-                shorter.charAt(shorter.length() - 1 - suffixLen) == longer.charAt(longer.length() - 1 - suffixLen)) {
-            suffixLen++;
+        if (prefixLen < 3 || prefixLen == shorter.length()) {
+            return false;
         }
-        return prefixLen >= 3 && suffixLen >= 4 &&
-                prefixLen < shorter.length() && suffixLen < shorter.length() &&
-                prefixLen + suffixLen >= shorter.length();
+        int requiredSuffix = Math.max(4, shorter.length() - prefixLen);
+        return longer.regionMatches(longer.length() - requiredSuffix, shorter, shorter.length() - requiredSuffix, requiredSuffix)
+                && !longer.endsWith(shorter);
     }
 
     /**

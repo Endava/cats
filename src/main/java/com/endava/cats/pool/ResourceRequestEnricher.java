@@ -6,6 +6,7 @@ import com.endava.cats.io.ServiceData;
 import com.endava.cats.model.PayloadFormat;
 import com.endava.cats.model.RequestTarget;
 import com.endava.cats.model.ResourceCorrelation;
+import com.endava.cats.strategy.FieldReplacement;
 import com.endava.cats.strategy.FuzzingStrategy;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.OpenApiUtils;
@@ -13,7 +14,8 @@ import com.endava.cats.util.WordUtils;
 import com.google.common.base.Suppliers;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
-import com.google.gson.JsonPrimitive;
+import com.jayway.jsonpath.DocumentContext;
+import com.jayway.jsonpath.JsonPath;
 import org.apache.commons.lang3.StringUtils;
 
 import java.math.BigDecimal;
@@ -21,6 +23,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -88,13 +91,14 @@ final class ResourceRequestEnricher {
         JsonElement originalRoot = checkFuzzerDiff ? parseJsonOrNull(data.getOriginalPayload()) : null;
         JsonElement payloadRoot = checkFuzzerDiff ? parseJsonOrNull(data.getPayload()) : null;
 
-        String result = json;
         EnrichmentSession session = new EnrichmentSession(data, correlations, correlationSources,
                 requestBindings, originalRoot, payloadRoot);
+        DocumentContext document = JsonPath.parse(json);
+        boolean replaced = false;
         for (TargetField target : targets) {
-            result = enrichTargetField(result, target, session);
+            replaced |= enrichTargetField(document, target, session);
         }
-        return result;
+        return replaced ? document.jsonString() : json;
     }
 
     private static final class EnrichmentSession {
@@ -135,11 +139,16 @@ final class ResourceRequestEnricher {
         }
     }
 
-    private String enrichTargetField(String currentJson, TargetField target, EnrichmentSession session) {
+    /**
+     * Replaces the value of a field with a reusable one, when there is any.
+     *
+     * @return true if the field was replaced, even with the same value
+     */
+    private boolean enrichTargetField(DocumentContext document, TargetField target, EnrichmentSession session) {
         ServiceData data = session.data;
         if ((target.location() == RequestTarget.Location.PATH && !data.isReplaceUrlParams()) ||
                 hasExplicitValue(data, target) || shouldSkipOwnPostIdentifier(data, target)) {
-            return currentJson;
+            return false;
         }
         String bindingKey = ResourceSemanticNaming.bindingKey(data.getRelativePath(), target);
         ResourceInstance boundResource = session.requestBindings.getOrDefault(bindingKey,
@@ -148,30 +157,30 @@ final class ResourceRequestEnricher {
                 boundResource.values().containsKey(target.name());
         Optional<ResolvedValue> resolved = resolve(data.getRelativePath(), target, boundResource, boundOnly, data.getHttpMethod(), data);
         if (resolved.isEmpty()) {
-            return currentJson;
+            return false;
         }
         ResolvedValue value = resolved.get();
         boolean mergeFuzzing = isFieldModifiedOrFuzzed(data, target, session.originalRoot, session.payloadRoot);
         if (mergeFuzzing && isFullReplacementMutation(target, session.originalRoot, session.payloadRoot)) {
-            return currentJson;
+            return false;
         }
-        String updated;
+        boolean changed;
         Object replacementValue = coerceReplacementValue(target, value.value());
         boolean preserveString = target.shape().isString();
         try {
-            updated = FuzzingStrategy.replaceField(currentJson, target.path(),
-                    FuzzingStrategy.replace().withData(replacementValue), mergeFuzzing, preserveString).json();
+            changed = new FieldReplacement(target.path(), FuzzingStrategy.replace().withData(replacementValue), mergeFuzzing, preserveString)
+                    .replaceIn(document);
         } catch (RuntimeException _) {
-            return currentJson;
+            return false;
         }
         session.requestBindings.put(bindingKey, value.resource());
         if (target.location() == RequestTarget.Location.PATH && session.pathBoundResource == null) {
             session.pathBoundResource = value.resource();
         }
-        if (!currentJson.equals(updated) || data.getHttpMethod() == HttpMethod.DELETE) {
+        if (changed || data.getHttpMethod() == HttpMethod.DELETE) {
             recordEnrichmentCorrelation(target, bindingKey, value, session);
         }
-        return updated;
+        return true;
     }
 
     private static Object coerceReplacementValue(TargetField target, Object rawValue) {
@@ -282,39 +291,39 @@ final class ResourceRequestEnricher {
     }
 
     private List<TargetField> reusableTargets(JsonElement root, ServiceData data, boolean pathParametersPayload) {
-        List<TargetField> targets = new ArrayList<>();
         List<String> targetSegments = data != null && data.getHttpMethod() == HttpMethod.POST
                 ? ResourceSemanticNaming.pathSegments(data.getRelativePath())
                 : List.of();
-        collectReusableTargets(root, "", data, pathParametersPayload, targetSegments, targets);
-        return targets;
+        TargetCollection collection = new TargetCollection(data, pathParametersPayload, targetSegments, new ArrayList<>(), new HashMap<>());
+        collectReusableTargets(root, "", collection);
+        return collection.targets();
     }
 
-    private void collectReusableTargets(JsonElement element, String prefix, ServiceData data,
-                                        boolean pathParametersPayload, List<String> targetSegments,
-                                        List<TargetField> targets) {
+    /**
+     * @param nameMatches whether other resources have a value for a field name, as the same names repeat in nested objects
+     */
+    private record TargetCollection(ServiceData data, boolean pathParametersPayload, List<String> targetSegments,
+                                    List<TargetField> targets, Map<String, Boolean> nameMatches) {
+    }
+
+    private void collectReusableTargets(JsonElement element, String prefix, TargetCollection collection) {
         if (element == null || element.isJsonNull()) {
             return;
         }
         if (element.isJsonArray()) {
             JsonArray array = element.getAsJsonArray();
             if (!array.isEmpty()) {
-                collectReusableTargets(array.get(0), prefix, data, pathParametersPayload, targetSegments, targets);
+                collectReusableTargets(array.get(0), prefix, collection);
             }
             return;
         }
-        if (!element.isJsonObject()) {
-            return;
-        }
-
-        for (Map.Entry<String, JsonElement> entry : element.getAsJsonObject().entrySet()) {
-            collectEntryTarget(entry, prefix, data, pathParametersPayload, targetSegments, targets);
+        if (element.isJsonObject()) {
+            element.getAsJsonObject().entrySet().forEach(entry -> collectEntryTarget(entry, prefix, collection));
         }
     }
 
-    private void collectEntryTarget(Map.Entry<String, JsonElement> entry, String prefix, ServiceData data,
-                                    boolean pathParametersPayload, List<String> targetSegments,
-                                    List<TargetField> targets) {
+    private void collectEntryTarget(Map.Entry<String, JsonElement> entry, String prefix, TargetCollection collection) {
+        ServiceData data = collection.data();
         String path = prefix.isEmpty() ? entry.getKey() : prefix + "#" + entry.getKey();
         String semanticName = data.queryParamWireName(entry.getKey());
         JsonElement value = entry.getValue();
@@ -322,34 +331,34 @@ final class ResourceRequestEnricher {
             if (data.isDiscriminatorOrConstantField(path, semanticName)) {
                 return;
             }
-            RequestTarget.Location location = targetLocation(data, entry.getKey(), pathParametersPayload);
-            if (shouldCollectPrimitiveTarget(location, semanticName, targetSegments)) {
-                targets.add(new TargetField(path, semanticName, location,
+            RequestTarget.Location location = targetLocation(data, entry.getKey(), collection.pathParametersPayload());
+            if (shouldCollectPrimitiveTarget(location, semanticName, collection)) {
+                collection.targets().add(new TargetField(path, semanticName, location,
                         ResourceSemanticNaming.valueShape(value.getAsJsonPrimitive())));
             }
         } else if (ResourceValueExtractor.isPrimitiveArray(value)) {
-            JsonArray arr = value.getAsJsonArray();
-            RequestTarget.Location location = targetLocation(data, entry.getKey(), pathParametersPayload);
-            if (arr.size() > 1 && data.isUniqueItemsArrayField(path, location)) {
-                return;
-            }
-            JsonPrimitive firstElement = arr.get(0).getAsJsonPrimitive();
-            if (isParameterOrIdentifier(location, semanticName)) {
-                targets.add(new TargetField(path, semanticName, location,
-                        ResourceSemanticNaming.valueShape(firstElement)));
-            }
+            collectArrayTarget(value.getAsJsonArray(), path, entry.getKey(), collection);
         } else {
-            collectReusableTargets(value, path, data, pathParametersPayload, targetSegments, targets);
+            collectReusableTargets(value, path, collection);
         }
     }
 
-    private boolean shouldCollectPrimitiveTarget(RequestTarget.Location location, String key, List<String> targetSegments) {
+    private void collectArrayTarget(JsonArray array, String path, String key, TargetCollection collection) {
+        RequestTarget.Location location = targetLocation(collection.data(), key, collection.pathParametersPayload());
+        String semanticName = collection.data().queryParamWireName(key);
+        if ((array.size() <= 1 || !collection.data().isUniqueItemsArrayField(path, location))
+                && isParameterOrIdentifier(location, semanticName)) {
+            collection.targets().add(new TargetField(path, semanticName, location,
+                    ResourceSemanticNaming.valueShape(array.get(0).getAsJsonPrimitive())));
+        }
+    }
+
+    private boolean shouldCollectPrimitiveTarget(RequestTarget.Location location, String key, TargetCollection collection) {
         if (ResourceSemanticNaming.isPerRequestTraceKey(key)) {
             return false;
         }
-        return isParameterOrIdentifier(location, key) ||
-                hasSiblingPostValue(targetSegments, key) ||
-                hasMatchingResourceCollection(targetSegments, key);
+        return isParameterOrIdentifier(location, key) || collection.nameMatches().computeIfAbsent(key,
+                _ -> hasSiblingPostValue(collection.targetSegments(), key) || hasMatchingResourceCollection(collection.targetSegments(), key));
     }
 
     private static boolean isParameterOrIdentifier(RequestTarget.Location location, String key) {
@@ -427,7 +436,7 @@ final class ResourceRequestEnricher {
     private record ResolutionQuery(String targetPath, TargetField target, AliasMatcherIndex.Matcher matcher,
                                    ResourceInstance boundResource, boolean boundOnly, HttpMethod targetMethod,
                                    boolean destructivePathTarget, Set<String> protectedSelfValues,
-                                   ServiceData data, Supplier<Predicate<Object>> allowedValues) {
+                                   ServiceData data, Supplier<Predicate<StoredValue>> acceptedValues) {
         ResourceSemanticNaming.TargetMatchContext matchCtx() {
             return matcher.context();
         }
@@ -437,10 +446,17 @@ final class ResourceRequestEnricher {
         static final RankedCandidate NONE = new RankedCandidate(null, Integer.MIN_VALUE);
 
         RankedCandidate pickBetter(ResolvedValue candidate, int candidateQuality) {
-            if (candidateQuality > quality || (candidateQuality == quality && isHigherRanked(candidate, value))) {
-                return new RankedCandidate(candidate, candidateQuality);
-            }
-            return this;
+            return isBeatenBy(candidate, candidateQuality) ? new RankedCandidate(candidate, candidateQuality) : this;
+        }
+
+        /** Only checks candidates which would be picked, as comparing them is much faster than validating them. */
+        RankedCandidate pickBetter(ResolvedValue candidate, int candidateQuality, Predicate<StoredValue> accepted) {
+            return isBeatenBy(candidate, candidateQuality) && accepted.test(candidate.storedValue())
+                    ? new RankedCandidate(candidate, candidateQuality) : this;
+        }
+
+        private boolean isBeatenBy(ResolvedValue candidate, int candidateQuality) {
+            return candidateQuality > quality || (candidateQuality == quality && isHigherRanked(candidate, value));
         }
 
         private static boolean isHigherRanked(ResolvedValue candidate, ResolvedValue currentBest) {
@@ -467,7 +483,7 @@ final class ResourceRequestEnricher {
         Set<String> protectedSelfValues = destructivePathTarget ? selfIdentityValues(matcher.context().targetPathSegments()) : Set.of();
         ResolutionQuery query = new ResolutionQuery(targetPath, target, matcher,
                 boundResource, boundOnly, targetMethod, destructivePathTarget, protectedSelfValues, data,
-                Suppliers.memoize(() -> allowedValues(data, target)));
+                Suppliers.memoize(() -> acceptedValues(data, target)));
 
         RankedCandidate best = RankedCandidate.NONE;
         for (ResourceInstance resource : resources) {
@@ -482,8 +498,16 @@ final class ResourceRequestEnricher {
         return Optional.ofNullable(best.value());
     }
 
-    private static Predicate<Object> allowedValues(ServiceData data, TargetField target) {
-        return data == null ? _ -> true : data.allowedFieldValues(target.path(), target.location());
+    /**
+     * Prepares the checks which depend on the schema of the field, so that the schema is only looked up once for all stored values.
+     */
+    private static Predicate<StoredValue> acceptedValues(ServiceData data, TargetField target) {
+        if (data == null) {
+            return _ -> true;
+        }
+        Predicate<Object> allowed = data.allowedFieldValues(target.path(), target.location());
+        boolean base64 = data.isBase64Field(target.path(), target.location());
+        return value -> !(base64 && isUnpaddedRequestText(value)) && allowed.test(value.value());
     }
 
     private boolean isResourceEligibleForResolve(ResourceInstance resource, ResolutionQuery query) {
@@ -538,9 +562,7 @@ final class ResourceRequestEnricher {
         ResourceSemanticNaming.NameMatch match = query.matcher().match(value);
         int similarity = matchedSimilarity(match, value, query.target(), query.matchCtx());
         if (similarity == 0 || isIncompatiblePrimitiveType(query.target(), value)
-                || isInvalidPathValue(query.target(), value)
-                || !query.allowedValues().get().test(value.value())
-                || isUnpaddedRequestText(query, value)) {
+                || isInvalidPathValue(query.target(), value)) {
             return currentBest;
         }
         int feedback = feedbackScore(resource, value, query.targetPath(), query.target());
@@ -550,16 +572,14 @@ final class ResourceRequestEnricher {
                 srcPriority + storedValuePriority(value) + feedback;
         ResolvedValue candidate = new ResolvedValue(resource, value, score);
         int quality = candidateQuality(candidate, match, feedback, query.target(), query.matchCtx(), query.boundResource());
-        return currentBest.pickBetter(candidate, quality);
+        return currentBest.pickBetter(candidate, quality, query.acceptedValues().get());
     }
 
     /**
      * Base64 without padding is only reused when the API returned it: in an earlier request it is most likely ordinary text.
      */
-    private static boolean isUnpaddedRequestText(ResolutionQuery query, StoredValue value) {
-        return query.data() != null && value.sourceLocation().startsWith("request.")
-                && String.valueOf(value.value()).length() % 4 != 0
-                && query.data().isBase64Field(query.target().path(), query.target().location());
+    private static boolean isUnpaddedRequestText(StoredValue value) {
+        return value.sourceLocation().startsWith("request.") && String.valueOf(value.value()).length() % 4 != 0;
     }
 
     private static boolean isInvalidPathValue(TargetField target, StoredValue value) {
@@ -596,15 +616,13 @@ final class ResourceRequestEnricher {
         for (ResolvedValue candidate : childPathFallbackCandidates(
                 query.matchCtx().targetPathSegments(), targetLevel, query.boundResource())) {
             if (isIncompatiblePrimitiveType(query.target(), candidate.storedValue())
-                    || isInvalidPathValue(query.target(), candidate.storedValue())
-                    || !query.allowedValues().get().test(candidate.value())
-                    || isUnpaddedRequestText(query, candidate.storedValue())) {
+                    || isInvalidPathValue(query.target(), candidate.storedValue())) {
                 continue;
             }
             int feedback = feedbackScore(candidate.resource(), candidate.storedValue(), query.targetPath(), query.target());
             ResourceSemanticNaming.NameMatch match = query.matcher().match(candidate.storedValue());
             int quality = candidateQuality(candidate, match, feedback, query.target(), query.matchCtx(), query.boundResource());
-            best = best.pickBetter(candidate, quality);
+            best = best.pickBetter(candidate, quality, query.acceptedValues().get());
         }
         return best;
     }

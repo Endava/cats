@@ -3038,8 +3038,7 @@ class RuntimeResourcePoolTest {
         Assertions.assertThat(ResourceValueExtractor.requestObjects("[{\"a\":1}]")).hasSize(1);
         Assertions.assertThat(ResourceValueExtractor.alignedObjectPayloads("[{\"a\":1}]", "[{\"b\":2}]", 1, 1)).isTrue();
         Assertions.assertThat(ResourceValueExtractor.alignedObjectPayloads("[1]", "[2]", 1, 1)).isFalse();
-        Assertions.assertThat(ResourceValueExtractor.valuesAtPath("not-json", "a")).isEmpty();
-        Assertions.assertThat(ResourceValueExtractor.valuesAtPath((JsonElement) null, "a")).isEmpty();
+        Assertions.assertThat(ResourceValueExtractor.valuesAtPath(null, "a")).isEmpty();
 
         Assertions.assertThat(ResourceValueExtractor.extractXmlIdentifier("<root><id>   </id></root>")).isEmpty();
         Map<String, StoredValue> extractedPrim = new LinkedHashMap<>();

@@ -221,9 +221,9 @@ final class SuccessfulBaselineStore {
             return false;
         }
         if (element.isJsonPrimitive()) {
-            return (fieldName == null || ResourceSemanticNaming.isIdentifierName(fieldName)) &&
-                    values.stream().anyMatch(deleted -> ResourceSemanticNaming.sameValue(
-                            deleted, ResourceSemanticNaming.primitiveValue(element.getAsJsonPrimitive())));
+            Object value = ResourceSemanticNaming.primitiveValue(element.getAsJsonPrimitive());
+            return values.stream().anyMatch(deleted -> ResourceSemanticNaming.sameValue(deleted, value))
+                    && (fieldName == null || ResourceSemanticNaming.isIdentifierName(fieldName));
         }
         if (element.isJsonArray()) {
             return element.getAsJsonArray().asList().stream()

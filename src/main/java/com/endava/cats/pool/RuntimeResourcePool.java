@@ -859,9 +859,11 @@ public class RuntimeResourcePool {
                 .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue, (a, _) -> a, LinkedHashMap::new));
         Map<String, StoredValue> matchCriteria = unfuzzedDeletedValues.isEmpty() ? deletedValues : unfuzzedDeletedValues;
         String leafKey = pathLeafKey(data.getRelativePath(), matchCriteria);
+        List<DeletedValue> deleted = matchCriteria.entrySet().stream()
+                .map(entry -> DeletedValue.of(data.getRelativePath(), entry, leafKey)).toList();
         for (int i = 0; i < resources.size(); i++) {
             ResourceInstance resource = resources.get(i);
-            if (matchesDeletedResource(data.getRelativePath(), resource, matchCriteria, leafKey)) {
+            if (deleted.stream().allMatch(value -> value.matches(resource))) {
                 resources.set(i, resource.deleted());
                 correlationFeedback.keySet().removeIf(key -> key.resourceSequence() == resource.sequence());
             }
@@ -875,21 +877,18 @@ public class RuntimeResourcePool {
                 .orElse(null);
     }
 
-    private static boolean matchesDeletedResource(String relativePath, ResourceInstance resource,
-                                                  Map<String, StoredValue> matchCriteria, String leafKey) {
-        return matchCriteria.entrySet().stream()
-                .allMatch(deleted -> matchesDeletedValue(relativePath, resource, deleted, leafKey));
-    }
+    private record DeletedValue(Object value, Set<String> aliases, boolean optionalAncestor) {
+        private static DeletedValue of(String relativePath, Map.Entry<String, StoredValue> deleted, String leafKey) {
+            return new DeletedValue(deleted.getValue().value(),
+                    ResourceSemanticNaming.deletedAliases(relativePath, deleted.getKey(), deleted.getValue()),
+                    leafKey != null && !leafKey.equals(deleted.getKey()));
+        }
 
-    private static boolean matchesDeletedValue(String relativePath, ResourceInstance resource,
-                                               Map.Entry<String, StoredValue> deleted, String leafKey) {
-        Set<String> deletedAliases = ResourceSemanticNaming.deletedAliases(relativePath, deleted.getKey(), deleted.getValue());
-        List<StoredValue> aliasMatches = resource.values().values().stream()
-                .filter(stored -> stored.aliases().stream().anyMatch(deletedAliases::contains))
-                .toList();
-        boolean optionalAncestor = leafKey != null && !leafKey.equals(deleted.getKey());
-        return (optionalAncestor && aliasMatches.isEmpty()) || aliasMatches.stream()
-                .anyMatch(stored -> ResourceSemanticNaming.sameValue(stored.value(), deleted.getValue().value()));
+        private boolean matches(ResourceInstance resource) {
+            List<StoredValue> candidates = resource.valuesWithAnyAlias(aliases);
+            return (optionalAncestor && candidates.isEmpty())
+                    || candidates.stream().anyMatch(stored -> ResourceSemanticNaming.sameValue(stored.value(), value));
+        }
     }
 
     /**
