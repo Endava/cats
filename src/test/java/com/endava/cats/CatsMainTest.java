@@ -51,6 +51,9 @@ import java.util.logging.Handler;
 import java.util.logging.LogRecord;
 import java.util.logging.Logger;
 import java.util.logging.SimpleFormatter;
+import java.util.regex.MatchResult;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 @QuarkusTest
 class CatsMainTest {
@@ -886,6 +889,34 @@ class CatsMainTest {
             ReflectionTestUtils.setField(apiArguments, "maxRequestsPerMinute", 10_000);
             ReflectionTestUtils.setField(apiArguments, "readTimeout", 10);
             resetSharedSingletons();
+        }
+    }
+
+    @Test
+    void shouldLimitLintPagesWithoutDeadLinksAndRejectTriageOfTheReport() throws IOException {
+        Path report = tempDir.resolve("lint-report");
+        try {
+            catsMain.run("lint", "-c", "src/test/resources/openapi.yml", "-o", report.toString(), "--maxHtmlPerProblem", "1");
+
+            List<String> files = reportFiles(report);
+            JsonObject summary = JsonParser.parseString(Files.readString(report.resolve("cats-summary-report.json"))).getAsJsonObject();
+            Assertions.assertThat(files).noneMatch(file -> file.matches("Test\\d+\\.json"));
+            Assertions.assertThat(files.stream().filter(file -> file.matches("Test\\d+\\.html")).count())
+                    .isPositive().isLessThan(summary.getAsJsonArray("testCases").size());
+            Assertions.assertThat(Pattern.compile("Test\\d+\\.(?:html|json)").matcher(Files.readString(report.resolve("index.html")))
+                    .results().map(MatchResult::group)).isNotEmpty().allMatch(files::contains);
+            Assertions.assertThat(filterArguments.isLinting()).isFalse();
+
+            Assertions.assertThat(catsMain.run("triage", "-r", report.toString())).isEqualTo(CatsExitCode.USAGE);
+        } finally {
+            ReflectionTestUtils.setField(reportingArguments, "maxHtmlPerProblem", 0);
+            resetSharedSingletons();
+        }
+    }
+
+    private static List<String> reportFiles(Path report) throws IOException {
+        try (Stream<Path> files = Files.list(report)) {
+            return files.map(file -> file.getFileName().toString()).toList();
         }
     }
 

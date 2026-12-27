@@ -80,7 +80,7 @@ successful setup steps in `cats replay --stateful`. `--srw` (`--skipReportingFor
 `-b -k` filters findings too. Comparison coverage is inferred from saved tests, so filtering can make an occurrence
 `NOT_COMPARABLE` even when its fuzzer ran successfully.
 For large contracts, prefer `--maxHtmlPerProblem 10` to reduce report size: it writes at most 10 HTML pages per operation, result and
-reason, while every `Test*.json` is kept for triage, replay and comparison. Tests without a page link to their JSON file.
+reason, while every `Test*.json` is kept for triage, replay and comparison. Tests without a page link to their JSON file (`cats lint` writes no JSON files by default, so there they have no link).
 For CI summary-only runs (e.g. `cats lint --reportFormat JUNIT --summaryOnly`), `--summaryOnly` skips per-test `TestN.html` and `TestN.json` files altogether and writes only summary artifacts. `HAR` and `WFC_REPORT` are built from the `TestN.json` files, so they still write them.
 
 ### Expectation Flags (Match the API's Intended Leniency)

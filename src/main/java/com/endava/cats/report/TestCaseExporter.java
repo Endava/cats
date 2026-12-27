@@ -462,7 +462,8 @@ public abstract class TestCaseExporter {
         }
         int remaining = rankedProblems.size() - preview.size();
         if (remaining > 0) {
-            logger.noFormat("  {}", AnsiUtils.dim("… +%s more · run cats triage".formatted(ConsoleUtils.formatNumber(remaining))));
+            String hint = canBeTriaged() ? "run cats triage" : "see the report";
+            logger.noFormat("  {}", AnsiUtils.dim("… +%s more · %s".formatted(ConsoleUtils.formatNumber(remaining), hint)));
         }
     }
 
@@ -729,9 +730,19 @@ public abstract class TestCaseExporter {
     }
 
     protected boolean shouldWriteJsonTestCase() {
-        return filterArguments == null
-                || !filterArguments.isLinting()
-                || Optional.ofNullable(reportingArguments.getReportFormat()).orElse(List.of()).stream()
+        return !isLinting() || hasFormatReadingTestFiles();
+    }
+
+    private boolean canBeTriaged() {
+        return hasFormatReadingTestFiles() || (!reportingArguments.isSummaryOnly() && !isLinting());
+    }
+
+    private boolean isLinting() {
+        return filterArguments != null && filterArguments.isLinting();
+    }
+
+    private boolean hasFormatReadingTestFiles() {
+        return Optional.ofNullable(reportingArguments.getReportFormat()).orElse(List.of()).stream()
                 .anyMatch(TestReportsGenerator.FORMATS_READING_TEST_FILES::contains);
     }
 

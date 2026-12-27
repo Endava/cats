@@ -519,7 +519,14 @@ class TestCaseExporterHtmlOnlyTest {
                 .anyMatch(line -> line.contains("12,410"))
                 .anyMatch(line -> line.contains("… +2 more · run cats triage"))
                 .contains("Total tests executed: 74,862 · omitted from report: 18,801");
-        Assertions.assertThat(lines.stream().filter(line -> line.contains("Problem p")).map(line -> line.replaceAll(".*Problem (p\\d).*", "$1")).toList())
+        FilterArguments lintFilter = new FilterArguments();
+        lintFilter.setTotalCountType(FilterArguments.TotalCountType.LINTERS);
+        exporter.setFilterArguments(lintFilter);
+        List<String> fuzzingLines = List.copyOf(lines);
+        lines.clear();
+        exporter.printExecutionDetails(execSummary, problems);
+        Assertions.assertThat(lines).anyMatch(line -> line.contains("… +2 more · see the report")).noneMatch(line -> line.contains("cats triage"));
+        Assertions.assertThat(fuzzingLines.stream().filter(line -> line.contains("Problem p")).map(line -> line.replaceAll(".*Problem (p\\d).*", "$1")).toList())
                 .as("the preview keeps the catalog rank shared with the HTML report and cats triage").containsExactly("p1", "p2", "p3");
     }
 

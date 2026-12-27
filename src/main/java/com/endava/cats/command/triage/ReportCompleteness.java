@@ -8,6 +8,7 @@ import org.apache.commons.lang3.StringUtils;
 
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -29,9 +30,20 @@ final class ReportCompleteness {
         present.addAll(verifiedPassingIds);
         List<String> missing = referencedIds(summary).filter(StringUtils::isNotBlank)
                 .distinct().filter(id -> !present.contains(id)).sorted().toList();
-        if (!missing.isEmpty()) {
-            throw incompleteReport(missing);
+        if (missing.isEmpty()) {
+            return;
         }
+        throw isLintReport(summary) ? lintReportWithoutTestFiles() : incompleteReport(missing);
+    }
+
+    private static boolean isLintReport(CatsTestReport summary) {
+        return summary.getRequestsAttempted() == 0 && Optional.ofNullable(summary.getTestCases()).orElse(List.of()).stream()
+                .map(CatsTestCaseSummary::getFuzzer).filter(Objects::nonNull).anyMatch(fuzzer -> fuzzer.endsWith("Linter"));
+    }
+
+    private static UnsupportedReportException lintReportWithoutTestFiles() {
+        return new UnsupportedReportException("This report was created by cats lint, which does not write the Test*.json files needed for triage. "
+                + "Run cats lint again with --reportFormat HTML_JS,HAR to include them.");
     }
 
     static UnsupportedReportException incompleteReport(List<String> missing) {
