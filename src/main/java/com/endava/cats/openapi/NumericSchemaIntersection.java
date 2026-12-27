@@ -103,6 +103,35 @@ final class NumericSchemaIntersection {
         return value != null && integer ? value.setScale(0, RoundingMode.UNNECESSARY) : value;
     }
 
+    /**
+     * Narrows the numeric keywords of a schema so that it accepts only values also accepted by another schema.
+     *
+     * @param target the schema to narrow
+     * @param source the schema whose numeric keywords are added
+     */
+    static void tighten(Schema<?> target, Schema<?> source) {
+        if (isTighter(source.getMinimum(), target.getMinimum(), source.getExclusiveMinimum(), true)) {
+            target.minimum(source.getMinimum()).exclusiveMinimum(source.getExclusiveMinimum());
+        }
+        if (isTighter(source.getMaximum(), target.getMaximum(), source.getExclusiveMaximum(), false)) {
+            target.maximum(source.getMaximum()).exclusiveMaximum(source.getExclusiveMaximum());
+        }
+        target.setExclusiveMinimumValue(tighter(target.getExclusiveMinimumValue(), source.getExclusiveMinimumValue(), true));
+        target.setExclusiveMaximumValue(tighter(target.getExclusiveMaximumValue(), source.getExclusiveMaximumValue(), false));
+        BigDecimal step = source.getMultipleOf();
+        if (step != null && step.signum() > 0) {
+            target.setMultipleOf(target.getMultipleOf() == null ? step : commonMultiple(target.getMultipleOf(), step));
+        }
+    }
+
+    private static boolean isTighter(BigDecimal candidate, BigDecimal current, Boolean candidateExclusive, boolean lower) {
+        if (candidate == null || current == null) {
+            return candidate != null;
+        }
+        int order = lower ? candidate.compareTo(current) : current.compareTo(candidate);
+        return order > 0 || (order == 0 && Boolean.TRUE.equals(candidateExclusive));
+    }
+
     private static BigDecimal commonMultiple(BigDecimal first, BigDecimal second) {
         int scale = Math.max(first.scale(), second.scale());
         BigInteger a = first.setScale(scale).unscaledValue();

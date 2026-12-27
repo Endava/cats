@@ -30,6 +30,8 @@ import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mockito;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -51,7 +53,9 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.function.Predicate;
+import java.util.function.Consumer;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -3422,6 +3426,64 @@ class OpenAPIModelGeneratorV2Test {
         Assertions.assertThat(recorded).isNotNull();
         Assertions.assertThat(recorded.getEnum().stream().map(String::valueOf).toList())
                 .containsExactlyInAnyOrder("Free Tier", "Premium");
+    }
+
+    @ParameterizedTest
+    @MethodSource("inlineScalarAllOfVariants")
+    void shouldRecordTypeAndMergedConstraintsOfInlineScalarAllOf(Schema<?> field, Consumer<Schema<?>> expected) {
+        globalContext.putSchemaReference("InlineScalarAllOf", new ObjectSchema().addProperty("field", field));
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                globalContext, validDataFormat, new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+        generator.generate("InlineScalarAllOf");
+
+        Assertions.assertThat(generator.getRequestDataTypes().get("field")).satisfies(expected::accept);
+    }
+
+    @Test
+    void shouldKeepAccessExampleAndDefaultDeclaredNextToScalarAllOf() {
+        globalContext.putSchemaReference("Code", new Schema<>().type("string").minLength(2).example("AB"));
+        Schema<?> readOnlyCode = new Schema<>().readOnly(true).example("CD")._default("EF").allOf(List.of(new Schema<>().$ref("#/components/schemas/Code")));
+        Schema<?> writeOnlyCode = new Schema<>().allOf(List.of(new Schema<>().$ref("#/components/schemas/Code"), new Schema<>().writeOnly(true)));
+        globalContext.putSchemaReference("CodeHolder", new ObjectSchema().addProperty("first", readOnlyCode).addProperty("second", writeOnlyCode));
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                globalContext, validDataFormat, new ProcessingArguments.ExamplesFlags(false, false, false, false), 3, true, 2);
+        generator.generate("CodeHolder");
+
+        Schema<?> first = generator.getRequestDataTypes().get("first");
+        Schema<?> second = generator.getRequestDataTypes().get("second");
+        Assertions.assertThat(first.getReadOnly()).isTrue();
+        Assertions.assertThat(first.getExample()).isEqualTo("CD");
+        Assertions.assertThat(first.getDefault()).isEqualTo("EF");
+        Assertions.assertThat(second.getWriteOnly()).isTrue();
+        Assertions.assertThat(second.getReadOnly()).isNotEqualTo(true);
+        Assertions.assertThat(second.getExample()).isEqualTo("AB");
+        Assertions.assertThat(globalContext.getSchemaMap().get("Code").getReadOnly()).isNull();
+    }
+
+    private static Stream<Arguments> inlineScalarAllOfVariants() {
+        Consumer<Schema<?>> boundedInteger = recorded -> {
+            Assertions.assertThat(CatsModelUtils.isIntegerSchema(recorded)).isTrue();
+            Assertions.assertThat(recorded.getMinimum()).isEqualByComparingTo("1");
+            Assertions.assertThat(recorded.getMaximum()).isEqualByComparingTo("100");
+            Assertions.assertThat(recorded.getExclusiveMaximum()).isTrue();
+            Assertions.assertThat(recorded.getMultipleOf()).isEqualByComparingTo("5");
+        };
+        Schema<?> integer = new Schema<>().type("integer").minimum(BigDecimal.ONE);
+        Schema<?> limits = new Schema<>().maximum(BigDecimal.valueOf(100)).exclusiveMaximum(true).multipleOf(BigDecimal.valueOf(5));
+        return Stream.of(
+                Arguments.of(new Schema<>().allOf(List.of(integer, limits)), boundedInteger),
+                Arguments.of(new Schema<>().allOf(List.of(limits, integer)), boundedInteger),
+                Arguments.of(new Schema<>().type("integer").allOf(List.of(integer, limits)), boundedInteger),
+                Arguments.of(new Schema<>().allOf(List.of(
+                                new Schema<>().type("string").minLength(3).maxLength(9), new Schema<>().pattern("^[a-z]+$"))),
+                        (Consumer<Schema<?>>) recorded -> {
+                            Assertions.assertThat(CatsModelUtils.isStringSchema(recorded)).isTrue();
+                            Assertions.assertThat(recorded.getMinLength()).isEqualTo(3);
+                            Assertions.assertThat(recorded.getMaxLength()).isEqualTo(9);
+                            Assertions.assertThat(recorded.getPattern()).isEqualTo("^[a-z]+$");
+                        }));
     }
 
     @Test

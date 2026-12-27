@@ -2774,10 +2774,8 @@ public class OpenAPIModelGeneratorV2 {
         if (!constraints.isEmpty()) {
             keepOriginalSchema(propertyName, propertySchema);
             boolean string = Boolean.TRUE.equals(inferScalarAllOfIsString(propertySchema));
-            if (CatsModelUtils.getPrimaryType(propertySchema) == null) {
-                recordRequestSchema(currentProperty, effectiveScalarSchema(constraints, string));
-            }
             Object previous = existingScalarAllOfCandidate(propertyName, propertySchema, constraints, string);
+            recordRequestSchema(currentProperty, effectiveScalarSchema(constraints, string));
             return previous != null ? previous : generateScalarIntersection(propertyName, constraints, string);
         }
 
@@ -2819,7 +2817,23 @@ public class OpenAPIModelGeneratorV2 {
         for (Schema<?> part : constraints) {
             mergeScalarConstraintInto(base, part);
         }
+        applyScalarAnnotations(base, constraints);
         return base;
+    }
+
+    /**
+     * Keeps the access flags declared by any part, and the example and default closest to the property, as fuzzers read them from
+     * the recorded schema.
+     */
+    private static void applyScalarAnnotations(Schema<?> target, List<Schema<?>> parts) {
+        if (parts.stream().anyMatch(part -> Boolean.TRUE.equals(part.getReadOnly()))) {
+            target.setReadOnly(true);
+        }
+        if (parts.stream().anyMatch(part -> Boolean.TRUE.equals(part.getWriteOnly()))) {
+            target.setWriteOnly(true);
+        }
+        parts.stream().map(Schema::getExample).filter(Objects::nonNull).findFirst().ifPresent(target::setExample);
+        parts.stream().map(Schema::getDefault).filter(Objects::nonNull).findFirst().ifPresent(target::setDefault);
     }
 
     @SuppressWarnings("unchecked")
@@ -2844,14 +2858,7 @@ public class OpenAPIModelGeneratorV2 {
             target.setMaxLength(target.getMaxLength() == null
                     ? source.getMaxLength() : Math.min(target.getMaxLength(), source.getMaxLength()));
         }
-        if (source.getMinimum() != null) {
-            target.setMinimum(target.getMinimum() == null
-                    ? source.getMinimum() : target.getMinimum().max(source.getMinimum()));
-        }
-        if (source.getMaximum() != null) {
-            target.setMaximum(target.getMaximum() == null
-                    ? source.getMaximum() : target.getMaximum().min(source.getMaximum()));
-        }
+        NumericSchemaIntersection.tighten(target, source);
     }
 
     private Boolean inferScalarAllOfIsString(Schema<?> schema) {
@@ -2906,12 +2913,8 @@ public class OpenAPIModelGeneratorV2 {
         } catch (IllegalArgumentException _) {
             return null;
         }
-        Object candidate = resolveAllOfSchemaProperties(schema, propertyName).stream()
+        return resolveAllOfSchemaProperties(schema, propertyName).stream()
                 .flatMap(OpenAPIModelGeneratorV2::singleExampleValue).filter(matches).findFirst().orElse(null);
-        if (candidate == null) {
-            recordRequestSchema(currentProperty, schema);
-        }
-        return candidate;
     }
 
     private static Stream<Object> singleExampleValue(GeneratedExample generated) {

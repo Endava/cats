@@ -7,6 +7,7 @@ import io.swagger.v3.oas.models.media.Schema;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.math.BigDecimal;
@@ -155,5 +156,52 @@ class NumericSchemaIntersectionTest {
 
         Assertions.assertThat(NumericSchemaIntersection.matches(nonFinite, List.of(schema))).isFalse();
         Assertions.assertThat(NumericSchemaIntersection.generate(List.of(schema), true)).isNotNull();
+    }
+
+    @ParameterizedTest
+    @CsvSource(nullValues = "-", value = {
+            "1,false,5,true,5,true",
+            "5,true,1,false,5,true",
+            "5,false,5,true,5,true",
+            "5,true,5,false,5,true",
+            "-,-,5,true,5,true",
+            "5,true,-,-,5,true"})
+    void shouldKeepTightestMinimumWithItsExclusiveFlag(BigDecimal first, Boolean firstExclusive, BigDecimal second, Boolean secondExclusive,
+                                                       BigDecimal expected, boolean expectedExclusive) {
+        Schema<?> target = new Schema<>().minimum(first).exclusiveMinimum(firstExclusive);
+
+        NumericSchemaIntersection.tighten(target, new Schema<>().minimum(second).exclusiveMinimum(secondExclusive));
+
+        Assertions.assertThat(target.getMinimum()).isEqualByComparingTo(expected);
+        Assertions.assertThat(target.getExclusiveMinimum()).isEqualTo(expectedExclusive);
+    }
+
+    @Test
+    void shouldDropExclusiveFlagWhenTighterInclusiveBoundsWin() {
+        Schema<?> target = new Schema<>().minimum(BigDecimal.ONE).exclusiveMinimum(true).maximum(BigDecimal.TEN).exclusiveMaximum(true);
+
+        NumericSchemaIntersection.tighten(target, new Schema<>().minimum(BigDecimal.TWO).maximum(BigDecimal.valueOf(9)));
+
+        Assertions.assertThat(target.getMinimum()).isEqualByComparingTo("2");
+        Assertions.assertThat(target.getExclusiveMinimum()).isNotEqualTo(true);
+        Assertions.assertThat(target.getMaximum()).isEqualByComparingTo("9");
+        Assertions.assertThat(target.getExclusiveMaximum()).isNotEqualTo(true);
+    }
+
+    @Test
+    void shouldCombineExclusiveValuesAndMultiples() {
+        Schema<?> target = new Schema<>().multipleOf(BigDecimal.valueOf(4));
+        target.setExclusiveMinimumValue(BigDecimal.ONE);
+        target.setExclusiveMaximumValue(BigDecimal.valueOf(50));
+        Schema<?> source = new Schema<>().multipleOf(BigDecimal.valueOf(6));
+        source.setExclusiveMinimumValue(BigDecimal.TWO);
+        source.setExclusiveMaximumValue(BigDecimal.valueOf(60));
+
+        NumericSchemaIntersection.tighten(target, source);
+        NumericSchemaIntersection.tighten(target, new Schema<>().multipleOf(BigDecimal.ZERO));
+
+        Assertions.assertThat(target.getMultipleOf()).isEqualByComparingTo("12");
+        Assertions.assertThat(target.getExclusiveMinimumValue()).isEqualByComparingTo("2");
+        Assertions.assertThat(target.getExclusiveMaximumValue()).isEqualByComparingTo("50");
     }
 }
