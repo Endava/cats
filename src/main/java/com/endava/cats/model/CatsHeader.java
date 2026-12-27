@@ -5,6 +5,7 @@ import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.CatsRandom;
 import com.endava.cats.util.CatsUtil;
 import com.endava.cats.util.JsonUtils;
+import com.endava.cats.util.NumericBounds;
 import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.parameters.Parameter;
 import lombok.AllArgsConstructor;
@@ -14,7 +15,6 @@ import lombok.Getter;
 import org.apache.commons.lang3.ObjectUtils;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -26,7 +26,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.stream.Stream;
 
 /**
  * This class represents the HTTP headers from the OpenAPI contract and use them as the data model across all layers.
@@ -36,6 +35,7 @@ import java.util.stream.Stream;
 @Getter
 @EqualsAndHashCode(of = "name")
 public class CatsHeader {
+    private static final BigDecimal INTEGER_RANGE = BigDecimal.valueOf(100);
 
     private final boolean required;
     private final String name;
@@ -325,24 +325,15 @@ public class CatsHeader {
     }
 
     private static String generateIntegerHeaderValue(Schema<?> schema) {
-        long min = schema.getMinimum() != null ? schema.getMinimum().longValue() : 1L;
-        if (Boolean.TRUE.equals(schema.getExclusiveMinimum())) {
-            min++;
-        } else if (schema.getExclusiveMinimumValue() != null) {
-            min = schema.getExclusiveMinimumValue().longValue() + 1L;
-        }
-        long max = schema.getMaximum() != null ? schema.getMaximum().longValue() : Math.max(min, min + 100L);
-        if (Boolean.TRUE.equals(schema.getExclusiveMaximum())) {
-            max--;
-        } else if (schema.getExclusiveMaximumValue() != null) {
-            max = schema.getExclusiveMaximumValue().longValue() - 1L;
-        }
-        if (max < min && schema.getMinimum() == null && schema.getExclusiveMinimumValue() == null) {
-            min = max - 100L;
-        }
-        long bound = Math.max(min, max);
-        long value = bound > min ? min + CatsRandom.instance().nextLong(bound - min + 1) : min;
-        return String.valueOf(value);
+        NumericBounds declared = NumericBounds.of(schema).asIntegers();
+        BigDecimal min = ObjectUtils.firstNonNull(declared.min(), defaultMinimum(declared.max(), INTEGER_RANGE));
+        BigDecimal max = ObjectUtils.firstNonNull(declared.max(), min.add(INTEGER_RANGE)).max(min);
+        long range = max.subtract(min).longValue();
+        return min.add(BigDecimal.valueOf(range > 0 ? CatsRandom.instance().nextLong(range + 1) : 0)).toPlainString();
+    }
+
+    private static BigDecimal defaultMinimum(BigDecimal max, BigDecimal range) {
+        return max == null || max.compareTo(BigDecimal.ONE) >= 0 ? BigDecimal.ONE : max.subtract(range);
     }
 
     /**
@@ -353,25 +344,16 @@ public class CatsHeader {
         if (step == null || step.signum() <= 0) {
             return generated;
         }
-        BigDecimal below = new BigDecimal(generated).divide(step, 0, RoundingMode.FLOOR).multiply(step);
-        return Stream.of(below, below.add(step))
-                .filter(multiple -> CatsModelUtils.isWithinNumericConstraints(schema, multiple))
-                .findFirst()
+        return NumericBounds.of(schema).multipleNextTo(new BigDecimal(generated), step)
                 .map(multiple -> multiple.stripTrailingZeros().toPlainString())
                 .orElse(generated);
     }
 
     private static String generateNumberHeaderValue(Schema<?> schema) {
-        BigDecimal lower = ObjectUtils.firstNonNull(schema.getMinimum(), schema.getExclusiveMinimumValue());
-        BigDecimal upper = ObjectUtils.firstNonNull(schema.getMaximum(), schema.getExclusiveMaximumValue());
-        boolean allowsOne = upper == null || upper.compareTo(BigDecimal.ONE) > 0;
-        BigDecimal min = ObjectUtils.firstNonNull(lower, allowsOne ? BigDecimal.ONE : upper.subtract(BigDecimal.TEN));
-        BigDecimal max = upper != null ? upper : min.add(BigDecimal.TEN);
-        if (max.compareTo(min) <= 0) {
-            return min.stripTrailingZeros().toPlainString();
-        }
-        BigDecimal value = min.add(max.subtract(min).multiply(BigDecimal.valueOf(0.5)));
-        return value.stripTrailingZeros().toPlainString();
+        NumericBounds declared = NumericBounds.of(schema);
+        BigDecimal min = ObjectUtils.firstNonNull(declared.min(), defaultMinimum(declared.max(), BigDecimal.TEN));
+        BigDecimal max = ObjectUtils.firstNonNull(declared.max(), min.add(BigDecimal.TEN)).max(min);
+        return declared.closestTo(new NumericBounds(min, false, max, false).middle()).stripTrailingZeros().toPlainString();
     }
 
     @Override

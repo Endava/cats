@@ -10,6 +10,7 @@ import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.CatsUtil;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
+import com.endava.cats.util.NumericBounds;
 import io.swagger.v3.oas.models.media.Schema;
 import jakarta.inject.Singleton;
 import org.apache.commons.lang3.StringUtils;
@@ -90,10 +91,10 @@ public class ContradictorySchemaConstraintsLinter extends BaseLinter {
     }
 
     private static void checkNumericBounds(String location, Schema<?> schema, List<String> violations) {
-        if (schema.getMinimum() != null && schema.getMaximum() != null
-                && schema.getMinimum().compareTo(schema.getMaximum()) > 0) {
-            violations.add("Schema '%s' has minimum (%s) greater than maximum (%s)"
-                    .formatted(location, schema.getMinimum(), schema.getMaximum()));
+        NumericBounds bounds = NumericBounds.of(schema);
+        if (bounds.isEmpty()) {
+            violations.add("Schema '%s' has minimum (%s) %s maximum (%s)".formatted(location, bounds.min(),
+                    bounds.min().compareTo(bounds.max()) > 0 ? "greater than" : "equal to exclusive", bounds.max()));
         }
     }
 

@@ -6,6 +6,7 @@ import com.endava.cats.fuzzer.fields.base.BaseReplaceFieldsFuzzer;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.JsonUtils;
+import com.endava.cats.util.NumericBounds;
 import io.swagger.v3.oas.models.media.Schema;
 import jakarta.inject.Singleton;
 
@@ -61,17 +62,14 @@ public class NonMultipleOfNumbersInNumericFieldsFuzzer extends BaseReplaceFields
                 : step.divide(BigDecimal.valueOf(2), Math.max(step.scale() + 2, 2), RoundingMode.HALF_UP).stripTrailingZeros();
         BigDecimal base = resolveBaseMultiple(schema, step);
         BigDecimal candidate = base.add(delta);
-        if (schema.getMaximum() != null && candidate.compareTo(schema.getMaximum()) > 0) {
+        if (!NumericBounds.of(schema).contains(candidate)) {
             candidate = base.subtract(delta);
         }
         return isInteger ? candidate.longValue() : candidate;
     }
 
     private static BigDecimal resolveBaseMultiple(Schema<?> schema, BigDecimal step) {
-        if (schema.getMinimum() != null) {
-            BigDecimal quotient = schema.getMinimum().divide(step, 0, RoundingMode.CEILING);
-            return quotient.multiply(step);
-        }
-        return step;
+        BigDecimal min = NumericBounds.of(schema).min();
+        return min == null ? step : min.divide(step, 0, RoundingMode.CEILING).multiply(step);
     }
 }

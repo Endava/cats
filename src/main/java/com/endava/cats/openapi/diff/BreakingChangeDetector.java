@@ -2,6 +2,7 @@ package com.endava.cats.openapi.diff;
 
 import com.endava.cats.openapi.diff.SpecDiffModels.BreakingChange;
 import com.endava.cats.util.CatsRandom;
+import com.endava.cats.util.NumericBounds;
 import com.github.curiousoddman.rgxgen.RgxGen;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.media.Content;
@@ -214,8 +215,10 @@ final class BreakingChangeDetector {
     private static void checkNarrowedScalarConstraints(OperationPair pair, String location, Schema<?> base,
                                                        Schema<?> target, List<BreakingChange> out) {
         checkNarrowedEnum(pair, location, base, target, out);
-        checkIncreasedMin(pair, location, "minimum", base.getMinimum(), target.getMinimum(), out);
-        checkDecreasedMax(pair, location, "maximum", base.getMaximum(), target.getMaximum(), out);
+        NumericBounds baseBounds = NumericBounds.of(base);
+        NumericBounds targetBounds = NumericBounds.of(target);
+        checkIncreasedMin(pair, location, "minimum", baseBounds.min(), targetBounds.min(), out);
+        checkDecreasedMax(pair, location, "maximum", baseBounds.max(), targetBounds.max(), out);
         checkIncreasedInt(pair, location, "minLength", base.getMinLength(), target.getMinLength(), out);
         checkDecreasedInt(pair, location, "maxLength", base.getMaxLength(), target.getMaxLength(), out);
         checkIncreasedInt(pair, location, "minItems", base.getMinItems(), target.getMinItems(), out);

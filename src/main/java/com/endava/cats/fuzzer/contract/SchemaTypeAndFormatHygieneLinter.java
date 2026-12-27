@@ -13,6 +13,7 @@ import com.endava.cats.openapi.raw.RawOpenApiDocument;
 import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.CatsUtil;
+import com.endava.cats.util.NumericBounds;
 import com.endava.cats.util.OpenApiUtils;
 import com.endava.cats.util.WordUtils;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -291,10 +292,8 @@ public class SchemaTypeAndFormatHygieneLinter extends BaseLinter {
     }
 
     private static boolean allowsNegativeValues(Schema<?> schema) {
-        if (schema.getMinimum() != null && schema.getMinimum().signum() < 0) {
-            return true;
-        }
-        return schema.getExclusiveMinimumValue() != null && schema.getExclusiveMinimumValue().compareTo(BigDecimal.valueOf(-1)) < 0;
+        NumericBounds bounds = NumericBounds.of(schema);
+        return bounds.min() != null && bounds.min().compareTo(bounds.minExclusive() ? BigDecimal.ONE.negate() : BigDecimal.ZERO) < 0;
     }
 
     @SuppressWarnings("rawtypes")

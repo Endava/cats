@@ -22,6 +22,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
+import com.endava.cats.util.NumericBounds;
 import io.swagger.v3.oas.models.media.Schema;
 import jakarta.inject.Singleton;
 
@@ -140,8 +141,7 @@ public class PaginationLimitHonoredFuzzer implements Fuzzer {
         if (!CatsModelUtils.isIntegerSchema(schema) && !CatsModelUtils.isNumberSchema(schema)) {
             return false;
         }
-        BigDecimal min = schema.getMinimum();
-        return min == null || min.compareTo(BigDecimal.ONE) <= 0;
+        return NumericBounds.of(schema).contains(BigDecimal.ONE);
     }
 
     @Override

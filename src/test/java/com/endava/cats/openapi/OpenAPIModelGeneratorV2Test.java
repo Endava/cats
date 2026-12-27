@@ -3481,6 +3481,27 @@ class OpenAPIModelGeneratorV2Test {
         }
     }
 
+    @ParameterizedTest
+    @CsvSource(nullValues = "-", value = {
+            "integer,50,0,60,-,-", "integer,0,50,60,-,-", "integer,0,-,5,100,-", "integer,0,-,100,5,-", "integer,0.5,-,1.5,-,-", "integer,50,0,60,-,7",
+            "number,50,0,60,-,-", "number,0,50,60,-,-", "number,0,-,5,100,-", "number,0,-,100,5,-", "number,50,0,60,100,0.3", "number,0,0,1,1,-",
+            "string,50,0,60,-,-", "string,0,50,60,-,-", "string,0,-,5,100,-", "string,-,-,-,-5,-", "string,-,0.5,-,0.505,-"})
+    void shouldRespectInclusiveAndExclusiveBoundsDeclaredTogether(String type, BigDecimal minimum, BigDecimal exclusiveMinimum,
+                                                                   BigDecimal maximum, BigDecimal exclusiveMaximum, BigDecimal step) {
+        Schema<?> field = new Schema<>().type(type).minimum(minimum).maximum(maximum).multipleOf(step)
+                .exclusiveMinimumValue(exclusiveMinimum).exclusiveMaximumValue(exclusiveMaximum).format("string".equals(type) ? "number" : null);
+        globalContext.putSchemaReference("BothBounds", new ObjectSchema().addProperty("field", field));
+
+        for (int seed = 0; seed < 20; seed++) {
+            CatsRandom.initRandom(seed);
+            OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                    globalContext, validDataFormat, new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+            BigDecimal value = JsonParser.parseString(generator.generate("BothBounds").getFirst()).getAsJsonObject().get("field").getAsBigDecimal();
+
+            Assertions.assertThat(CatsModelUtils.isWithinNumericConstraints(field, value)).as("%s for %s", value, field).isTrue();
+        }
+    }
+
     private static Stream<Arguments> inlineScalarAllOfVariants() {
         Consumer<Schema<?>> boundedInteger = recorded -> {
             Assertions.assertThat(CatsModelUtils.isIntegerSchema(recorded)).isTrue();

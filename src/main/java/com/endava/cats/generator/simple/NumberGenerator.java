@@ -2,7 +2,9 @@ package com.endava.cats.generator.simple;
 
 import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.CatsRandom;
+import com.endava.cats.util.NumericBounds;
 import io.swagger.v3.oas.models.media.Schema;
+import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 
 import java.math.BigDecimal;
@@ -107,8 +109,9 @@ public class NumberGenerator {
     }
 
     private static Number generateRightBoundaryIntegerValue(Schema schema, int toAdd) {
-        if (schema.getMaximum() != null) {
-            return toExactIntegerNumber(schema.getMaximum().toBigInteger().add(BigInteger.valueOf(toAdd)));
+        BigDecimal max = NumericBounds.of(schema).max();
+        if (max != null) {
+            return toExactIntegerNumber(max.toBigInteger().add(BigInteger.valueOf(toAdd)));
         }
         if (CatsModelUtils.isShortIntegerSchema(schema)) {
             return (long) Integer.MAX_VALUE + toAdd;
@@ -117,8 +120,9 @@ public class NumberGenerator {
     }
 
     private static Number generateLeftBoundaryIntegerValue(Schema schema, int toAdd) {
-        if (schema.getMinimum() != null) {
-            return toExactIntegerNumber(schema.getMinimum().toBigInteger().subtract(BigInteger.valueOf(toAdd)));
+        BigDecimal min = NumericBounds.of(schema).min();
+        if (min != null) {
+            return toExactIntegerNumber(min.toBigInteger().subtract(BigInteger.valueOf(toAdd)));
         }
         if (CatsModelUtils.isShortIntegerSchema(schema)) {
             return (long) Integer.MIN_VALUE - toAdd;
@@ -127,8 +131,9 @@ public class NumberGenerator {
     }
 
     private static BigDecimal generateRightBoundaryValue(Schema schema, BigDecimal toAdd) {
-        if (schema.getMaximum() != null) {
-            return schema.getMaximum().add(toAdd);
+        BigDecimal max = NumericBounds.of(schema).max();
+        if (max != null) {
+            return max.add(toAdd);
         }
         if (CatsModelUtils.isFloatSchema(schema)) {
             return BigDecimal.valueOf(Float.MAX_VALUE).add(toAdd);
@@ -138,8 +143,9 @@ public class NumberGenerator {
     }
 
     private static BigDecimal generateLeftBoundaryValue(Schema schema, BigDecimal toSubtract) {
-        if (schema.getMinimum() != null) {
-            return schema.getMinimum().subtract(toSubtract);
+        BigDecimal min = NumericBounds.of(schema).min();
+        if (min != null) {
+            return min.subtract(toSubtract);
         }
         if (CatsModelUtils.isFloatSchema(schema)) {
             return BigDecimal.valueOf(Float.MIN_VALUE).subtract(BigDecimal.valueOf(Float.MAX_VALUE));
@@ -211,12 +217,7 @@ public class NumberGenerator {
      * @return a random decimal
      */
     public static Number generateDecimalValue(Schema schema) {
-        BigDecimal minimum = BigDecimal.ZERO;
-
-        if (schema.getMinimum() != null) {
-            minimum = schema.getMinimum();
-        }
-
+        BigDecimal minimum = ObjectUtils.firstNonNull(NumericBounds.of(schema).min(), BigDecimal.ZERO);
         BigDecimal randomBigDecimal = minimum.add(BigDecimal.valueOf(CatsRandom.instance().nextDouble()));
         return randomBigDecimal.doubleValue();
     }

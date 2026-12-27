@@ -11,6 +11,7 @@ import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.WordUtils;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
+import com.endava.cats.util.NumericBounds;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.NullNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -20,6 +21,7 @@ import io.swagger.v3.core.util.Json;
 import io.swagger.v3.oas.models.media.Discriminator;
 import io.swagger.v3.oas.models.media.Schema;
 import lombok.Getter;
+import org.apache.commons.lang3.ObjectUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.jetbrains.annotations.Nullable;
 
@@ -64,6 +66,7 @@ public class OpenAPIModelGeneratorV2 {
     public static final String SYNTH_SCHEMA_NAME = CatsModelUtils.SYNTH_SCHEMA_NAME;
     public static final String DEFAULT_STRING_WHEN_GENERATION_FAILS = "addOrChangeOrSimplifyThePattern";
     private static final DateTimeFormatter DATE_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd");
+    private static final int DEFAULT_INTEGER_RANGE = 19;
     private static final BigDecimal MAX = new BigDecimal("99999999999");
     public static final int LIMIT_OF_EXAMPLES = 500;
     private static final int MAX_PATTERN_PROPERTIES_ENTRIES = 20;
@@ -451,15 +454,12 @@ public class OpenAPIModelGeneratorV2 {
     }
 
     private BigDecimal generateBigDecimal(Schema<?> schema) {
-        BigDecimal min = schema.getMinimum() != null ? schema.getMinimum() : BigDecimal.ONE;
-        BigDecimal max = schema.getMaximum() != null ? schema.getMaximum() : MAX;
+        NumericBounds declared = NumericBounds.of(schema);
+        BigDecimal max = ObjectUtils.firstNonNull(declared.max(), MAX);
+        BigDecimal min = ObjectUtils.firstNonNull(declared.min(), max.compareTo(BigDecimal.ONE) > 0 ? BigDecimal.ONE : max.subtract(BigDecimal.TEN));
 
-        BigDecimal range = max.subtract(min);
-        BigDecimal randomBigDecimal = min.add(range.multiply(BigDecimal.valueOf(random.nextDouble())));
-
-        randomBigDecimal = randomBigDecimal.setScale(2, RoundingMode.HALF_UP);
-
-        return randomBigDecimal;
+        BigDecimal value = min.add(max.subtract(min).multiply(BigDecimal.valueOf(random.nextDouble()))).setScale(2, RoundingMode.HALF_UP);
+        return declared.closestTo(value);
     }
 
     /**
@@ -3567,21 +3567,9 @@ public class OpenAPIModelGeneratorV2 {
     }
 
     private Object getExampleFromIntegerSchema(String propertyName, Schema<?> property) {
-        Double min = effectiveIntegerMin(property);
-        Double max = effectiveIntegerMax(property);
-        if (max == null) {
-            double lower = min != null ? min : 1.0;
-            if (propertyName != null && propertyName.toLowerCase(Locale.ROOT).endsWith("offset")) {
-                lower = min != null ? min : 0.0;
-            }
-            min = lower;
-            max = isPaginationPageProperty(propertyName) ? lower : lower + 19.0;
-        } else if (min != null && min > max) {
-            min = max;
-        }
-        double value = randomNumber(min, max);
-        BigDecimal snapped = snapToMultipleOf(BigDecimal.valueOf((long) value), property, min, max);
-        long result = snapped != null ? snapped.longValue() : (long) value;
+        NumericBounds bounds = integerBounds(propertyName, NumericBounds.of(property).asIntegers());
+        BigDecimal value = BigDecimal.valueOf((long) randomNumber(toDouble(bounds.min()), toDouble(bounds.max())));
+        long result = snapToMultipleOf(value, property, bounds).longValue();
 
         if (CatsModelUtils.isShortIntegerSchema(property)) {
             return (int) result;
@@ -3589,40 +3577,14 @@ public class OpenAPIModelGeneratorV2 {
         return result;
     }
 
-    private static Double effectiveIntegerMin(Schema<?> property) {
-        Double exclusive = property.getExclusiveMinimumValue() == null ? null
-                : Double.valueOf(Math.floor(property.getExclusiveMinimumValue().doubleValue()) + 1.0);
-        Double inclusive = null;
-        if (property.getMinimum() != null) {
-            double min = property.getMinimum().doubleValue();
-            inclusive = Boolean.TRUE.equals(property.getExclusiveMinimum()) ? Math.floor(min) + 1.0 : Math.ceil(min);
+    private static NumericBounds integerBounds(String propertyName, NumericBounds declared) {
+        if (declared.max() != null) {
+            return declared.isEmpty() ? new NumericBounds(declared.max(), false, declared.max(), false) : declared;
         }
-        return tighterLowerBound(exclusive, inclusive);
-    }
-
-    private static Double effectiveIntegerMax(Schema<?> property) {
-        Double exclusive = property.getExclusiveMaximumValue() == null ? null
-                : Double.valueOf(Math.ceil(property.getExclusiveMaximumValue().doubleValue()) - 1.0);
-        Double inclusive = null;
-        if (property.getMaximum() != null) {
-            double max = property.getMaximum().doubleValue();
-            inclusive = Boolean.TRUE.equals(property.getExclusiveMaximum()) ? Math.ceil(max) - 1.0 : Math.floor(max);
-        }
-        return tighterUpperBound(exclusive, inclusive);
-    }
-
-    private static Double tighterLowerBound(Double first, Double second) {
-        if (first == null) {
-            return second;
-        }
-        return second == null ? first : Math.max(first, second);
-    }
-
-    private static Double tighterUpperBound(Double first, Double second) {
-        if (first == null) {
-            return second;
-        }
-        return second == null ? first : Math.min(first, second);
+        boolean offset = propertyName != null && propertyName.toLowerCase(Locale.ROOT).endsWith("offset");
+        BigDecimal min = ObjectUtils.firstNonNull(declared.min(), offset ? BigDecimal.ZERO : BigDecimal.ONE);
+        BigDecimal max = isPaginationPageProperty(propertyName) ? min : min.add(BigDecimal.valueOf(DEFAULT_INTEGER_RANGE));
+        return new NumericBounds(min, false, max, false);
     }
 
     private static boolean isPaginationPageProperty(String propertyName) {
@@ -3630,88 +3592,49 @@ public class OpenAPIModelGeneratorV2 {
     }
 
     private Object getExampleFromNumberSchema(String propertyName, Schema<?> property) {
-        Double min = resolveBound(property.getExclusiveMinimumValue(), property.getMinimum());
-        Double max = resolveBound(property.getExclusiveMaximumValue(), property.getMaximum());
-        boolean exclusiveMin = property.getExclusiveMinimumValue() != null || Boolean.TRUE.equals(property.getExclusiveMinimum());
-        boolean exclusiveMax = property.getExclusiveMaximumValue() != null || Boolean.TRUE.equals(property.getExclusiveMaximum());
-        if (min == null && max == null && propertyName != null) {
-            String leaf = WordUtils.normalizeLeaf(propertyName);
-            if (leaf.equals("lat") || leaf.endsWith("latitude")) {
-                min = -90.0;
-                max = 90.0;
-            } else if (leaf.equals("lon") || leaf.equals("lng") || leaf.endsWith("longitude")) {
-                min = -180.0;
-                max = 180.0;
-            }
+        NumericBounds bounds = numberBounds(propertyName, NumericBounds.of(property));
+        double raw = randomNumber(toDouble(bounds.min()), toDouble(bounds.max()));
+        BigDecimal value = BigDecimal.valueOf(raw);
+        if (!bounds.contains(value) && !bounds.isEmpty()) {
+            value = bounds.min() != null && bounds.max() != null ? bounds.middle() : bounds.closestTo(value);
         }
-
-        double raw = adjustExclusiveNumber(randomNumber(min, max), min, max, exclusiveMin, exclusiveMax);
-        BigDecimal snapped = snapToMultipleOf(BigDecimal.valueOf(raw), property, min, max);
-        if (snapped != null) {
-            return snapped;
+        if (hasPositiveStep(property)) {
+            return snapToMultipleOf(value, property, bounds);
         }
         if (CatsModelUtils.isFloatSchema(property)) {
-            return (float) raw;
+            return value.floatValue();
         }
-
-        return raw;
+        return value.doubleValue();
     }
 
-    private static Double resolveBound(BigDecimal exclusive, BigDecimal inclusive) {
-        BigDecimal bound = exclusive != null ? exclusive : inclusive;
-        return bound == null ? null : bound.doubleValue();
+    private static NumericBounds numberBounds(String propertyName, NumericBounds declared) {
+        if (declared.min() != null || declared.max() != null || propertyName == null) {
+            return declared;
+        }
+        String leaf = WordUtils.normalizeLeaf(propertyName);
+        if (leaf.equals("lat") || leaf.endsWith("latitude")) {
+            return new NumericBounds(BigDecimal.valueOf(-90), false, BigDecimal.valueOf(90), false);
+        }
+        if (leaf.equals("lon") || leaf.equals("lng") || leaf.endsWith("longitude")) {
+            return new NumericBounds(BigDecimal.valueOf(-180), false, BigDecimal.valueOf(180), false);
+        }
+        return declared;
     }
 
-    private static double adjustExclusiveNumber(double raw, Double min, Double max, boolean exclusiveMin, boolean exclusiveMax) {
-        if (exclusiveMin && min != null && raw <= min) {
-            return max != null && max > min ? min + (max - min) * 0.5 : min + 1.0;
-        }
-        if (exclusiveMax && max != null && raw >= max) {
-            return min != null && max > min ? min + (max - min) * 0.5 : max - 1.0;
-        }
-        return raw;
+    private static Double toDouble(BigDecimal value) {
+        return value == null ? null : value.doubleValue();
     }
 
-    private static BigDecimal snapToMultipleOf(BigDecimal value, Schema<?> property, Double min, Double max) {
+    private static boolean hasPositiveStep(Schema<?> property) {
+        return property.getMultipleOf() != null && property.getMultipleOf().signum() > 0;
+    }
+
+    private static BigDecimal snapToMultipleOf(BigDecimal value, Schema<?> property, NumericBounds bounds) {
+        if (!hasPositiveStep(property)) {
+            return value;
+        }
         BigDecimal step = property.getMultipleOf();
-        if (step == null || step.compareTo(BigDecimal.ZERO) <= 0) {
-            return null;
-        }
-        BigDecimal candidate = value.divide(step, 0, RoundingMode.DOWN).multiply(step);
-        BigDecimal lower = property.getExclusiveMinimumValue() != null
-                ? property.getExclusiveMinimumValue()
-                : (min != null ? BigDecimal.valueOf(min) : null);
-        boolean exclusiveMin = property.getExclusiveMinimumValue() != null || Boolean.TRUE.equals(property.getExclusiveMinimum());
-        if (isBelowMinimum(candidate, lower, exclusiveMin)) {
-            candidate = candidate.add(step);
-        }
-        BigDecimal upper = property.getExclusiveMaximumValue() != null
-                ? property.getExclusiveMaximumValue()
-                : (max != null ? BigDecimal.valueOf(max) : null);
-        boolean exclusiveMax = property.getExclusiveMaximumValue() != null || Boolean.TRUE.equals(property.getExclusiveMaximum());
-        if (isAboveMaximum(candidate, upper, exclusiveMax)) {
-            BigDecimal below = candidate.subtract(step);
-            if (!isBelowMinimum(below, lower, exclusiveMin)) {
-                candidate = below;
-            }
-        }
-        return candidate;
-    }
-
-    private static boolean isBelowMinimum(BigDecimal value, BigDecimal minimum, boolean exclusive) {
-        if (minimum == null) {
-            return false;
-        }
-        int comparison = value.compareTo(minimum);
-        return comparison < 0 || (exclusive && comparison == 0);
-    }
-
-    private static boolean isAboveMaximum(BigDecimal value, BigDecimal maximum, boolean exclusive) {
-        if (maximum == null) {
-            return false;
-        }
-        int comparison = value.compareTo(maximum);
-        return comparison > 0 || (exclusive && comparison == 0);
+        return bounds.multipleNextTo(value, step).orElseGet(() -> value.divide(step, 0, RoundingMode.DOWN).multiply(step));
     }
 
     Map<String, Object> getExampleFromAdditionalPropertiesSchema(String propertyName, Schema property) {

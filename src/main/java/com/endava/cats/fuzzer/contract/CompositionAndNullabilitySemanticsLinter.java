@@ -13,6 +13,7 @@ import com.endava.cats.openapi.raw.RawOpenApiDocument;
 import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.CatsUtil;
+import com.endava.cats.util.NumericBounds;
 import com.endava.cats.util.OpenApiUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.swagger.v3.oas.models.OpenAPI;
@@ -319,9 +320,10 @@ public class CompositionAndNullabilitySemanticsLinter extends BaseLinter {
     private record BranchConstraint(String type, Integer minLength, Integer maxLength, BigDecimal minimum, BigDecimal maximum) {
         static BranchConstraint from(Schema<?> schema) {
             String primaryType = CatsModelUtils.getPrimaryType(schema);
+            NumericBounds bounds = NumericBounds.of(schema);
             return new BranchConstraint(
                     primaryType != null ? primaryType.toLowerCase(Locale.ROOT) : null,
-                    schema.getMinLength(), schema.getMaxLength(), schema.getMinimum(), schema.getMaximum());
+                    schema.getMinLength(), schema.getMaxLength(), bounds.min(), bounds.max());
         }
 
         BranchConstraint mergeAndCheck(String location, String propName, BranchConstraint other, Set<String> errors) {

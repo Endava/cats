@@ -18,12 +18,12 @@ import com.endava.cats.util.ConsoleUtils;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
+import com.endava.cats.util.NumericBounds;
 import io.swagger.v3.oas.models.media.Schema;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import org.apache.commons.lang3.StringUtils;
 
-import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -118,18 +118,9 @@ public class AllFieldsAtMaxBoundaryFuzzer implements Fuzzer {
     }
 
     private static Optional<Object> computeMaxNumericValue(Schema<?> schema) {
-        boolean isInteger = CatsModelUtils.isIntegerSchema(schema);
-        if (schema.getExclusiveMaximumValue() != null) {
-            BigDecimal bound = schema.getExclusiveMaximumValue().subtract(BigDecimal.ONE);
-            return Optional.of(isInteger ? NumberGenerator.toExactIntegerNumber(bound.toBigInteger()) : bound);
-        }
-        if (schema.getMaximum() != null) {
-            BigDecimal max = Boolean.TRUE.equals(schema.getExclusiveMaximum())
-                    ? schema.getMaximum().subtract(BigDecimal.ONE)
-                    : schema.getMaximum();
-            return Optional.of(isInteger ? NumberGenerator.toExactIntegerNumber(max.toBigInteger()) : max);
-        }
-        return Optional.empty();
+        NumericBounds bounds = NumericBounds.of(schema);
+        return Optional.ofNullable(bounds.max()).map(bounds::closestTo)
+                .map(max -> CatsModelUtils.isIntegerSchema(schema) ? NumberGenerator.toExactIntegerNumber(max.toBigInteger()) : max);
     }
 
     private static Optional<Object> computeMaxStringValue(Schema<?> schema, String fieldName, ValidDataFormat validDataFormat) {

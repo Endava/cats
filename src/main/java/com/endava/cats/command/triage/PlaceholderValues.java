@@ -1,6 +1,7 @@
 package com.endava.cats.command.triage;
 
 import com.endava.cats.util.CatsModelUtils;
+import com.endava.cats.util.NumericBounds;
 import com.google.gson.JsonElement;
 import io.swagger.v3.oas.models.media.Schema;
 
@@ -100,12 +101,7 @@ final class PlaceholderValues {
     }
 
     private static Number boundedNumber(Schema<?> schema) {
-        BigDecimal candidate = Optional.ofNullable(schema.getMinimum())
-                .map(min -> Boolean.TRUE.equals(schema.getExclusiveMinimum()) ? min.add(BigDecimal.ONE) : min)
-                .or(() -> Optional.ofNullable(schema.getExclusiveMinimumValue()).map(min -> min.add(BigDecimal.ONE)))
-                .map(min -> min.max(BigDecimal.ONE))
-                .orElse(BigDecimal.ONE);
-        BigDecimal bounded = Optional.ofNullable(schema.getMaximum()).map(candidate::min).orElse(candidate);
+        BigDecimal bounded = NumericBounds.of(schema).closestTo(BigDecimal.ONE);
         return CatsModelUtils.isIntegerSchema(schema) ? bounded.toBigInteger() : bounded;
     }
 

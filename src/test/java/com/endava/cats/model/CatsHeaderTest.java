@@ -312,6 +312,22 @@ class CatsHeaderTest {
     }
 
     @ParameterizedTest
+    @CsvSource({
+            "integer,50,0,60,100", "integer,0,50,60,100", "integer,0,-1,100,5", "integer,0.5,0,1.5,2", "integer,0,0.5,2,1.5",
+            "number,50,0,60,100", "number,0,50,60,100", "number,0,-1,100,5", "number,0,0,1,1"})
+    void shouldRespectInclusiveAndExclusiveBoundsDeclaredTogether(String type, BigDecimal minimum, BigDecimal exclusiveMinimum,
+                                                                   BigDecimal maximum, BigDecimal exclusiveMaximum) {
+        Schema<?> schema = new Schema<>().type(type).minimum(minimum).maximum(maximum)
+                .exclusiveMinimumValue(exclusiveMinimum).exclusiveMaximumValue(exclusiveMaximum);
+
+        for (int seed = 0; seed < 10; seed++) {
+            CatsRandom.initRandom(seed);
+            String value = CatsHeader.fromHeaderParameter(new Parameter().name("X-Limit").schema(schema)).getValue();
+            Assertions.assertThat(CatsModelUtils.isWithinNumericConstraints(schema, new BigDecimal(value))).as(value).isTrue();
+        }
+    }
+
+    @ParameterizedTest
     @CsvSource(nullValues = "-", value = {
             "integer,-,-,5", "integer,3,17,5", "integer,-,-5,5", "integer,12,15,5",
             "number,1,2,0.3", "number,-,-,7", "number,-,-1,0.25"})

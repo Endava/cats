@@ -7,9 +7,11 @@ import com.endava.cats.model.FuzzingData;
 import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.CatsUtil;
 import com.endava.cats.util.JsonUtils;
+import com.endava.cats.util.NumericBounds;
 import io.swagger.v3.oas.models.media.Schema;
 import jakarta.inject.Singleton;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -85,10 +87,10 @@ public class ConstAndNotSchemaFieldsFuzzer extends BaseReplaceFieldsFuzzer {
         if (notSchema.getExample() != null) {
             return notSchema.getExample();
         }
-        if (notSchema.getMinimum() != null) {
-            return CatsModelUtils.isIntegerSchema(notSchema)
-                    ? notSchema.getMinimum().longValue()
-                    : notSchema.getMinimum();
+        NumericBounds bounds = NumericBounds.of(notSchema);
+        if (bounds.min() != null) {
+            BigDecimal accepted = bounds.closestTo(bounds.min());
+            return CatsModelUtils.isIntegerSchema(notSchema) ? accepted.longValue() : accepted;
         }
         return synthesizeFallbackByType(notSchema);
     }
