@@ -12,11 +12,18 @@ import com.endava.cats.model.FuzzingData;
 import com.endava.cats.model.RequestTargetResolver;
 import com.endava.cats.util.ConsoleUtils;
 import com.endava.cats.util.JsonUtils;
-import com.fasterxml.jackson.databind.JsonNode;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectWriter;
+import com.fasterxml.jackson.databind.cfg.JsonNodeFeature;
+import com.google.common.hash.HashCode;
+import com.google.common.hash.Hashing;
 import jakarta.inject.Singleton;
+import org.apache.commons.lang3.StringUtils;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -31,6 +38,8 @@ import java.util.stream.Collectors;
 @Singleton
 @FieldFuzzer
 public class RemoveFieldsFuzzer implements Fuzzer {
+    private static final ObjectWriter SORTED_PROPERTIES = JsonUtils.getSimpleObjectMapper().writer().with(JsonNodeFeature.WRITE_PROPERTIES_SORTED);
+
     private final PrettyLogger logger = PrettyLoggerFactory.getLogger(RemoveFieldsFuzzer.class);
     private final SimpleExecutor simpleExecutor;
     private final FilterArguments filterArguments;
@@ -67,7 +76,7 @@ public class RemoveFieldsFuzzer implements Fuzzer {
     private RemovalContext createContext(FuzzingData data) {
         String payload = data.getPayload();
         String prefix = JsonUtils.isJsonArray(payload) ? JsonUtils.ALL_ELEMENTS_ROOT_ARRAY : "";
-        return new RemovalContext(data, prefix, toComparablePayload(payload), new HashSet<>());
+        return new RemovalContext(data, prefix, fingerprint(payload), new HashSet<>());
     }
 
     private Set<String> removeIfSkipped(Set<String> subset) {
@@ -94,32 +103,37 @@ public class RemoveFieldsFuzzer implements Fuzzer {
         FuzzingData data = context.data();
         logger.debug("Payload {} and fields to remove {}", data.getPayload(), subset);
         String finalJsonPayload = this.getFuzzedJsonWithFieldsRemove(data.getPayload(), context.prefix(), subset);
-        Object comparablePayload = finalJsonPayload.equals(data.getPayload())
+        HashCode fingerprint = finalJsonPayload.equals(data.getPayload())
                 ? context.baseline()
-                : toComparablePayload(finalJsonPayload);
+                : fingerprint(finalJsonPayload);
 
-        if (comparablePayload.equals(context.baseline())) {
+        if (fingerprint.equals(context.baseline())) {
             logger.skip("Field is from a different ANY_OF or ONE_OF payload. Skipping test");
             return;
         }
-        if (!context.executedPayloads().add(comparablePayload)) {
+        if (!context.executedPayloads().add(fingerprint)) {
             logger.skip("Payload after removing fields {} is identical to an already executed payload. Skipping test", subset);
             return;
         }
         executeSubset(data, data.getAllRequiredFields(), subset, finalJsonPayload);
     }
 
-    private static Object toComparablePayload(String payload) {
-        if (payload == null) {
-            return "";
-        }
+    /**
+     * Identifies payloads with the same content regardless of the order of their properties. Keeping the payloads instead
+     * would need memory proportional to the square of the number of fields.
+     */
+    private static HashCode fingerprint(String payload) {
+        return Hashing.sha256().hashString(canonical(StringUtils.defaultString(payload)), StandardCharsets.UTF_8);
+    }
+
+    private static String canonical(String payload) {
         try {
             JsonNode node = JsonUtils.getSimpleObjectMapper().readTree(payload);
             if (node != null && !node.isMissingNode()) {
-                return node;
+                return SORTED_PROPERTIES.writeValueAsString(node);
             }
-        } catch (Exception _) {
-            // Fall through to case-insensitive string comparison for non-JSON payloads
+        } catch (JsonProcessingException _) {
+            // Payloads which are not JSON are compared as text, ignoring case
         }
         return payload.toLowerCase(Locale.ROOT);
     }
@@ -154,7 +168,7 @@ public class RemoveFieldsFuzzer implements Fuzzer {
         return payload;
     }
 
-    private record RemovalContext(FuzzingData data, String prefix, Object baseline, Set<Object> executedPayloads) {
+    private record RemovalContext(FuzzingData data, String prefix, HashCode baseline, Set<HashCode> executedPayloads) {
     }
 
     @Override
