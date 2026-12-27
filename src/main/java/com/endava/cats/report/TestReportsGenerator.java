@@ -27,7 +27,7 @@ import java.util.stream.Collectors;
  */
 @Singleton
 public class TestReportsGenerator {
-    private static final Set<ReportingArguments.ReportFormat> FORMATS_READING_TEST_FILES = Set.of(
+    static final Set<ReportingArguments.ReportFormat> FORMATS_READING_TEST_FILES = Set.of(
             ReportingArguments.ReportFormat.HAR, ReportingArguments.ReportFormat.WFC_REPORT);
     private final Map<ReportingArguments.ReportFormat, TestCaseExporter> exportersByFormat;
     private final ReportingArguments reportingArguments;

@@ -1,5 +1,6 @@
 package com.endava.cats.report;
 
+import com.endava.cats.args.FilterArguments;
 import com.endava.cats.args.ProcessingArguments;
 import com.endava.cats.args.ReportingArguments;
 import com.endava.cats.args.StopArguments;
@@ -224,6 +225,14 @@ class TestCaseExporterJunitTest {
         Files.deleteIfExists(reportDirectory.resolve("Test1.json"));
         TestCaseExporterJunit summaryOnlyExporter = createExporter(true);
         summaryOnlyExporter.writeTestCase(testCase);
+
+        Assertions.assertThat(reportDirectory.resolve("Test1.json")).doesNotExist();
+        Assertions.assertThat(reportDirectory.resolve("Test1.html")).doesNotExist();
+
+        FilterArguments lintFilter = new FilterArguments();
+        lintFilter.setTotalCountType(FilterArguments.TotalCountType.LINTERS);
+        defaultExporter.setFilterArguments(lintFilter);
+        defaultExporter.writeTestCase(testCase);
 
         Assertions.assertThat(reportDirectory.resolve("Test1.json")).doesNotExist();
         Assertions.assertThat(reportDirectory.resolve("Test1.html")).doesNotExist();

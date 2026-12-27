@@ -1,5 +1,6 @@
 package com.endava.cats.report;
 
+import com.endava.cats.args.FilterArguments;
 import com.endava.cats.args.ProcessingArguments;
 import com.endava.cats.args.ReportingArguments;
 import com.endava.cats.args.StopArguments;
@@ -622,6 +623,64 @@ class TestCaseExporterHtmlOnlyTest {
 
         CatsTestCase legacy = CatsTestCase.readTestCaseFile(Path.of("src/test/resources/Test12.json")).orElseThrow();
         Assertions.assertThat(legacy.getResponse().getResponseTimeInMs()).isEqualTo(90L);
+    }
+
+    @Test
+    void shouldSkipPerTestJsonDuringLintUnlessFormatRequiresTestFiles() throws Exception {
+        FilterArguments lintFilter = new FilterArguments();
+        lintFilter.setTotalCountType(FilterArguments.TotalCountType.LINTERS);
+
+        ReportingArguments htmlArgs = CommandLine.populateCommand(new ReportingArguments(), "--maxHtmlPerProblem", "1");
+        TestCaseExporterHtmlJs htmlExporter = new TestCaseExporterHtmlJs(
+                htmlArgs, new CatsGlobalContext(), new ProcessingArguments(), new StopArguments());
+        htmlExporter.setFilterArguments(lintFilter);
+        htmlExporter.appVersion = "test-version";
+        htmlExporter.initPath(reportDirectory.toString());
+
+        CatsTestCase first = lintCase("Test 1");
+        CatsTestCase second = lintCase("Test 2");
+        htmlExporter.writeTestCase(first);
+        htmlExporter.writeTestCase(second);
+
+        Assertions.assertThat(reportDirectory.resolve("Test1.html")).exists();
+        Assertions.assertThat(reportDirectory.resolve("Test1.json")).doesNotExist();
+        Assertions.assertThat(reportDirectory.resolve("Test2.html")).doesNotExist();
+        Assertions.assertThat(reportDirectory.resolve("Test2.json")).doesNotExist();
+
+        CatsTestCaseSummary firstSummary = CatsTestCaseSummary.fromCatsTestCase(first);
+        CatsTestCaseSummary secondSummary = CatsTestCaseSummary.fromCatsTestCase(second);
+        ExecutionStatisticsListener stats = new ExecutionStatisticsListener();
+        stats.increaseErrors("/pets");
+        stats.increaseErrors("/pets");
+        ProblemReportFixtures.writeSummary(htmlExporter, List.of(firstSummary, secondSummary), stats.snapshot(false, "fail"));
+        Assertions.assertThat(firstSummary.isFilesOmitted()).isFalse();
+        Assertions.assertThat(secondSummary.isFilesOmitted()).isTrue();
+        Assertions.assertThat(secondSummary.isHtmlOmitted()).isFalse();
+
+        ReportingArguments harArgs = CommandLine.populateCommand(new ReportingArguments(), "--reportFormat", "HTML_JS,HAR");
+        TestCaseExporterHtmlJs harExporter = new TestCaseExporterHtmlJs(
+                harArgs, new CatsGlobalContext(), new ProcessingArguments(), new StopArguments());
+        harExporter.setFilterArguments(lintFilter);
+        harExporter.appVersion = "test-version";
+        harExporter.initPath(reportDirectory.toString());
+        harExporter.writeTestCase(lintCase("Test 3"));
+
+        Assertions.assertThat(reportDirectory.resolve("Test3.html")).exists();
+        Assertions.assertThat(reportDirectory.resolve("Test3.json")).exists();
+    }
+
+    private static CatsTestCase lintCase(String testId) {
+        CatsTestCase tc = new CatsTestCase();
+        tc.setTestId(testId);
+        tc.setScenario("Check contract lint rule");
+        tc.setResult("error");
+        tc.setResultReason("Missing description");
+        tc.setResultDetails("Description is missing");
+        tc.setFuzzer("OperationDescriptionLinter");
+        tc.setContractPath("/pets");
+        tc.setRequest(CatsRequest.builder().httpMethod("GET").url("http://empty/pets").build());
+        tc.setResponse(CatsResponse.builder().responseCode(999).body("{}").build());
+        return tc;
     }
 
     private static CatsTestCaseSummary errorSummary(String reason) {

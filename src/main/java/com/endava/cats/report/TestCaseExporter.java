@@ -1,6 +1,7 @@
 package com.endava.cats.report;
 
 import com.endava.cats.annotations.DryRun;
+import com.endava.cats.args.FilterArguments;
 import com.endava.cats.args.ProcessingArguments;
 import com.endava.cats.args.ReportingArguments;
 import com.endava.cats.args.StopArguments;
@@ -108,12 +109,18 @@ public abstract class TestCaseExporter {
     String appVersion;
 
     private VolatileFieldRegistry volatileFieldRegistry;
+    private FilterArguments filterArguments;
     private List<String> addedOperations = List.of();
     private ReportDirectoryCleaner directoryCleaner = new ReportDirectoryCleaner();
 
     @Inject
     void setVolatileFieldRegistry(VolatileFieldRegistry volatileFieldRegistry) {
         this.volatileFieldRegistry = volatileFieldRegistry;
+    }
+
+    @Inject
+    void setFilterArguments(FilterArguments filterArguments) {
+        this.filterArguments = filterArguments;
     }
 
     void setDirectoryCleaner(ReportDirectoryCleaner directoryCleaner) {
@@ -716,7 +723,16 @@ public abstract class TestCaseExporter {
         if (htmlPageLimit.allows(testCase, reportingArguments.getMaxHtmlPerProblem()) || testCase.isBaselineFailure()) {
             writeHtmlTestCase(testCase);
         }
-        writeJsonTestCase(testCase);
+        if (shouldWriteJsonTestCase()) {
+            writeJsonTestCase(testCase);
+        }
+    }
+
+    protected boolean shouldWriteJsonTestCase() {
+        return filterArguments == null
+                || !filterArguments.isLinting()
+                || Optional.ofNullable(reportingArguments.getReportFormat()).orElse(List.of()).stream()
+                .anyMatch(TestReportsGenerator.FORMATS_READING_TEST_FILES::contains);
     }
 
     public void writeTopFuzzers(List<CatsTestCaseSummary> summaries) {

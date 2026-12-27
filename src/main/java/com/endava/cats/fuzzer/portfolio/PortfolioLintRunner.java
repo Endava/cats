@@ -1,5 +1,6 @@
 package com.endava.cats.fuzzer.portfolio;
 
+import com.endava.cats.args.FilterArguments;
 import com.endava.cats.args.QualityGateArguments;
 import com.endava.cats.args.ReportingArguments;
 import com.endava.cats.command.CatsExitCode;
@@ -55,6 +56,9 @@ public class PortfolioLintRunner {
 
     @Inject
     LintRuleEngine lintRuleEngine;
+
+    @Inject
+    FilterArguments filterArguments;
 
     @ConfigProperty(name = "quarkus.application.version", defaultValue = "1.0.0")
     String appVersion = "1.0.0";
@@ -132,6 +136,10 @@ public class PortfolioLintRunner {
         int exitCode = CatsExitCode.OK;
         ExecutionSummary summary = null;
         int customRuleCount = customRules == null ? 0 : customRules.activeRules().size();
+        boolean wasLinting = filterArguments != null && filterArguments.isLinting();
+        if (filterArguments != null) {
+            filterArguments.setTotalCountType(FilterArguments.TotalCountType.LINTERS);
+        }
         try {
             testCaseListener.startSession();
             PortfolioContext portfolio = loadPortfolio(specPaths);
@@ -164,11 +172,21 @@ public class PortfolioLintRunner {
             logger.fatal("Something went wrong while running portfolio linting: {}", e.toString());
             exitCode = CatsExitCode.RUNTIME_ERROR;
         } finally {
-            summary = testCaseListener.endSession();
+            try {
+                summary = testCaseListener.endSession();
+            } finally {
+                restoreTotalCountType(wasLinting);
+            }
             exitCode = computeExitCode(exitCode);
             emitJsonIfRequested(exitCode, summary);
         }
         return exitCode;
+    }
+
+    private void restoreTotalCountType(boolean wasLinting) {
+        if (filterArguments != null && !wasLinting) {
+            filterArguments.setTotalCountType(FilterArguments.TotalCountType.FUZZERS);
+        }
     }
 
     private PortfolioContext loadPortfolio(List<Path> specPaths) {

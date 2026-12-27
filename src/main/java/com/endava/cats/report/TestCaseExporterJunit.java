@@ -41,7 +41,7 @@ public class TestCaseExporterJunit extends TestCaseExporter {
     @Override
     @DryRun
     public void writeTestCase(CatsTestCase testCase) {
-        if (!reportingArguments.isSummaryOnly()) {
+        if (!reportingArguments.isSummaryOnly() && shouldWriteJsonTestCase()) {
             writeJsonTestCase(testCase);
         }
     }

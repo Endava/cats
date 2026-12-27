@@ -1,5 +1,6 @@
 package com.endava.cats.report;
 
+import com.endava.cats.args.FilterArguments;
 import com.endava.cats.args.ProcessingArguments;
 import com.endava.cats.args.ReportingArguments;
 import com.endava.cats.args.StopArguments;
@@ -141,6 +142,18 @@ class TestCaseExporterSarifTest {
         Assertions.assertThat(region.get("startLine").getAsInt()).isGreaterThan(1);
         Assertions.assertThat(sarifExporter.getSpecificHelperFiles()).isEmpty();
         Assertions.assertThat(sarifExporter.getSummaryReportTitle()).isEqualTo(TestCaseExporterSarif.SARIF_REPORT_FILE);
+
+        FilterArguments lintFilter = new FilterArguments();
+        lintFilter.setTotalCountType(FilterArguments.TotalCountType.LINTERS);
+        sarifExporter.setFilterArguments(lintFilter);
+        CatsTestCase tc3 = new CatsTestCase();
+        tc3.setTestId("Test 3");
+        tc3.setScenario("Lint check");
+        tc3.setResult("error");
+        tc3.setRequest(CatsRequest.builder().httpMethod("GET").url("http://empty/pets").build());
+        tc3.setResponse(CatsResponse.builder().responseCode(999).body("{}").build());
+        sarifExporter.writeTestCase(tc3);
+        Assertions.assertThat(tempDir.resolve("Test3.json")).doesNotExist();
     }
 
     @Test

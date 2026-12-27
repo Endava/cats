@@ -334,7 +334,9 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
         context.getLimitXxxOfCombinations().ifPresent(processingArguments::setLimitXxxOfCombinations);
         context.getFilesArguments().ifPresent(filesArguments::copyFrom);
         context.getSkippedHttpMethods().ifPresent(filterArguments::setSkippedHttpMethods);
-        context.getTotalCountType().ifPresent(filterArguments::setTotalCountType);
+        FilterArguments.TotalCountType previousCountType = filterArguments.isLinting()
+                ? FilterArguments.TotalCountType.LINTERS : FilterArguments.TotalCountType.FUZZERS;
+        filterArguments.setTotalCountType(context.getTotalCountType().orElse(FilterArguments.TotalCountType.FUZZERS));
         this.activeLintRulesFiles = context.getLintRulesFiles().orElse(List.of());
         this.activeRulesOnly = context.getRulesOnly().orElse(false);
 
@@ -344,6 +346,7 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
             this.run();
         } finally {
             this.invokedViaSubcommand = false;
+            filterArguments.setTotalCountType(previousCountType);
         }
     }
 
