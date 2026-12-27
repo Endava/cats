@@ -447,20 +447,20 @@ public class ServiceData {
     }
 
     private static boolean matchesLengthAndPattern(Schema<?> leaf, String candidateStr) {
-        if (leaf.getMinLength() != null && candidateStr.length() < leaf.getMinLength()) {
+        int length = candidateStr.codePointCount(0, candidateStr.length());
+        if ((leaf.getMinLength() != null && length < leaf.getMinLength()) || (leaf.getMaxLength() != null && length > leaf.getMaxLength())) {
             return false;
         }
-        if (leaf.getMaxLength() != null && candidateStr.length() > leaf.getMaxLength()) {
-            return false;
-        }
-        if (StringUtils.isNotBlank(leaf.getPattern())) {
-            try {
-                return candidateStr.matches(leaf.getPattern());
-            } catch (RuntimeException _) {
-                // ignore non-Java regex syntax
-            }
-        }
-        return true;
+        return StringUtils.isBlank(leaf.getPattern()) || matchesPattern(leaf.getPattern(), candidateStr);
+    }
+
+    /**
+     * Follows JSON Schema when the pattern has an anchor, so {@code ^cus_} accepts {@code cus_1}. Without anchors the whole value must
+     * match. This is stricter than JSON Schema, so that a value which only contains a match is not reused.
+     */
+    private static boolean matchesPattern(String pattern, String value) {
+        boolean anchored = pattern.startsWith("^") || (pattern.endsWith("$") && !pattern.endsWith("\\$"));
+        return CatsModelUtils.isValueMatchingPattern(anchored ? pattern : "^(?:%s)$".formatted(pattern), value);
     }
 
     private static boolean matchesNumericConstraints(Schema<?> leaf, String candidateStr) {

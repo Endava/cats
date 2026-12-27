@@ -353,4 +353,26 @@ class ServiceDataTest {
 
         Assertions.assertThat(data.isAllowedFieldValue(field, candidate)).isEqualTo(expected);
     }
+
+    @ParameterizedTest
+    @CsvSource({
+            "'^cus_', cus_123, true", "'^cus_', acct_123, false", "'^(sub_)', sub_1, true", "'_eu$', shop_eu, true", "'_eu$', shop_us, false",
+            "'^cus_[0-9]+$', cus_123, true", "'^cus_[0-9]+$', cus_123x, false", "'[A-Z]{3}', ABC, true", "'[A-Z]{3}', ABCD, false",
+            "'\\^a', ^ab, false", "'a\\$', ba$, false", "'^[a-z', anything, true"
+    })
+    void shouldMatchReusedValuesLikeTheAnchorsOfThePatternRequire(String pattern, String candidate, boolean expected) {
+        ServiceData data = ServiceData.builder().relativePath("/items").contractPath("/items").httpMethod(HttpMethod.GET)
+                .requestPropertyTypes(Map.of("id", new Schema<>().type("string").pattern(pattern))).build();
+
+        Assertions.assertThat(data.isAllowedFieldValue("id", candidate)).isEqualTo(expected);
+    }
+
+    @Test
+    void shouldCountCharactersOfReusedValuesAsCodePoints() {
+        ServiceData data = ServiceData.builder().relativePath("/items").contractPath("/items").httpMethod(HttpMethod.GET)
+                .requestPropertyTypes(Map.of("name", new Schema<>().type("string").minLength(2).maxLength(2))).build();
+
+        Assertions.assertThat(data.isAllowedFieldValue("name", "\uD83D\uDE00\uD83D\uDE00")).isTrue();
+        Assertions.assertThat(data.isAllowedFieldValue("name", "\uD83D\uDE00")).isFalse();
+    }
 }

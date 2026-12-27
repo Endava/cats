@@ -26,8 +26,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
-import java.util.regex.Pattern;
-import java.util.regex.PatternSyntaxException;
 
 /**
  * Validates JSON example/default values against OpenAPI 3.0/3.1 schemas, including composed schemas
@@ -463,7 +461,7 @@ public final class ExampleValueValidator {
                 String key = entry.getKey();
                 String propertyPath = state.path().isEmpty() ? key : state.path() + "." + key;
                 schema.getPatternProperties().forEach((pattern, patternSchema) -> {
-                    if (matchesPattern(pattern, key)) {
+                    if (CatsModelUtils.isValueMatchingPattern(pattern, key)) {
                         validateNode(entry.getValue(), patternSchema, state.child(propertyPath));
                     }
                 });
@@ -538,7 +536,7 @@ public final class ExampleValueValidator {
 
         private static boolean matchesPatternProperties(String key, Schema<?> schema) {
             return schema.getPatternProperties() != null && schema.getPatternProperties().keySet().stream()
-                    .anyMatch(pattern -> matchesPattern(pattern, key));
+                    .anyMatch(pattern -> CatsModelUtils.isValueMatchingPattern(pattern, key));
         }
 
         private void checkArray(JsonNode node, Schema<?> schema, ValidationState state) {
@@ -576,7 +574,7 @@ public final class ExampleValueValidator {
             if (schema.getMaxLength() != null && length > schema.getMaxLength()) {
                 problems.add("%slength %d is greater than maxLength %d".formatted(at(path), length, schema.getMaxLength()));
             }
-            if (StringUtils.isNotBlank(schema.getPattern()) && !matchesPattern(schema.getPattern(), value)) {
+            if (StringUtils.isNotBlank(schema.getPattern()) && !CatsModelUtils.isValueMatchingPattern(schema.getPattern(), value)) {
                 problems.add("%sdoes not match pattern '%s'".formatted(at(path), schema.getPattern()));
             }
             if (!CatsModelUtils.isValueMatchingSchemaFormat(schema, value)) {
@@ -894,14 +892,6 @@ public final class ExampleValueValidator {
             return actual.decimalValue().compareTo(expected.decimalValue()) == 0;
         }
         return actual.equals(expected);
-    }
-
-    private static boolean matchesPattern(String pattern, String value) {
-        try {
-            return Pattern.compile(pattern).matcher(value).find();
-        } catch (PatternSyntaxException _) {
-            return true;
-        }
     }
 
     private static boolean hasDirectConstraints(Schema<?> schema) {

@@ -26,8 +26,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.regex.Pattern;
-import java.util.regex.PatternSyntaxException;
 import java.util.stream.Stream;
 
 /**
@@ -291,18 +289,10 @@ public class CatsHeader {
                 || (schema.getMaxLength() != null && length > schema.getMaxLength())) {
             return false;
         }
-        if (schema.getPattern() != null && !matchesHeaderPattern(schema.getPattern(), text)) {
+        if (schema.getPattern() != null && !CatsModelUtils.isValueMatchingPattern(schema.getPattern(), text)) {
             return false;
         }
         return CatsModelUtils.isValueMatchingSchemaFormat(schema, text);
-    }
-
-    private static boolean matchesHeaderPattern(String pattern, String text) {
-        try {
-            return Pattern.compile(pattern).matcher(text).find();
-        } catch (PatternSyntaxException _) {
-            return true;
-        }
     }
 
     private static BigDecimal parseDecimalOrNull(String text) {

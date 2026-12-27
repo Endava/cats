@@ -2458,7 +2458,7 @@ public class OpenAPIModelGeneratorV2 {
         }
         Object formatted = formatExampleIfNeeded(schema, resolveDeclaredExample(schema));
         if (formatted instanceof String str && StringUtils.isNotBlank(schema.getPattern())
-                && !matchesDeclaredPattern(str, schema.getPattern())) {
+                && !CatsModelUtils.isValueMatchingPattern(schema.getPattern(), str)) {
             return null;
         }
         Object preserved = formatted == null ? null : preserveExplicitNulls(formatted);
@@ -2490,14 +2490,6 @@ public class OpenAPIModelGeneratorV2 {
         try {
             return exampleValidator.acceptsExample(Json.mapper().valueToTree(example), schema, ExampleValueValidator.Direction.REQUEST);
         } catch (IllegalArgumentException _) {
-            return true;
-        }
-    }
-
-    private static boolean matchesDeclaredPattern(String value, String regex) {
-        try {
-            return Pattern.compile(regex).matcher(value).find();
-        } catch (PatternSyntaxException _) {
             return true;
         }
     }

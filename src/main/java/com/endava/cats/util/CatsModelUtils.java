@@ -52,6 +52,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
 import java.util.stream.Stream;
 
 /**
@@ -244,6 +245,21 @@ public abstract class CatsModelUtils {
             case SchemaTypeUtil.UUID_FORMAT -> isValidUuid(value);
             default -> true;
         };
+    }
+
+    /**
+     * Checks a value against a pattern as JSON Schema does: unless it has anchors, the pattern can match any part of the value.
+     *
+     * @param pattern the declared pattern
+     * @param value   the value to check
+     * @return true if the value matches, or if Java does not support the syntax of the pattern
+     */
+    public static boolean isValueMatchingPattern(String pattern, String value) {
+        try {
+            return Pattern.compile(pattern).matcher(value).find();
+        } catch (PatternSyntaxException _) {
+            return true;
+        }
     }
 
     /**
