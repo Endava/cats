@@ -144,7 +144,7 @@ public record ProblemCard(int rank, String id, String anchor, String kind, Strin
      *
      * @param key  the test key, e.g. {@code Test12}
      * @param id   the test id, e.g. {@code Test 12}
-     * @param page the linked file, e.g. {@code Test12.html}
+     * @param page the linked file, e.g. {@code Test12.html}, or null when no file was written for the test
      */
     public record TestLink(String key, String id, String page) {
         public TestLink(String key, String id) {
@@ -153,6 +153,10 @@ public record ProblemCard(int rank, String id, String anchor, String kind, Strin
 
         static TestLink of(CatsTestCaseSummary test) {
             return new TestLink(test.getKey(), test.getId(), test.getPage());
+        }
+
+        public boolean hasPage() {
+            return page != null;
         }
     }
 

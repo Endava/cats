@@ -72,7 +72,7 @@ public class ReportingArguments {
     private int maxHtmlPerProblem;
 
     @CommandLine.Option(names = {"--summaryOnly"},
-            description = "Write only summary report files (e.g. index.html, cats-summary-report.json, junit.xml, cats-report.sarif) and skip per-test TestN.html and TestN.json files. Useful for fast CI linting or large contracts (ignored for HAR which streams from TestN.json)")
+            description = "Write only summary report files (e.g. index.html, cats-summary-report.json, junit.xml, cats-report.sarif) and skip per-test TestN.html and TestN.json files. Useful for fast CI linting or large contracts (HAR and WFC_REPORT are built from TestN.json, so they still write those files)")
     private boolean summaryOnly;
 
     @CommandLine.Option(names = {"-j", "--json"},

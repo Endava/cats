@@ -483,7 +483,7 @@ public abstract class TestCaseExporter {
      */
     public void writeSummary(List<CatsTestCaseSummary> summaries, ExecutionSummary executionSummary, List<Problem> problems) {
         Objects.requireNonNull(summaries, "summaries must not be null");
-        summaries.stream().filter(Objects::nonNull).filter(summary -> isOmitted(summary.getPage())).forEach(CatsTestCaseSummary::omitHtml);
+        linkToWrittenFiles(summaries);
         CatsTestReport report = this.createTestReport(summaries, executionSummary, problems);
         double averageResponseTime = summaries.stream().mapToDouble(CatsTestCaseSummary::getTimeToExecuteInMs).average().orElse(0);
 
@@ -760,10 +760,21 @@ public abstract class TestCaseExporter {
         }
     }
 
-    private boolean isOmitted(String htmlPage) {
-        return !reportingArguments.isSummaryOnly()
-                && reportingArguments.getMaxHtmlPerProblem() > 0
-                && Files.notExists(reportingPath.resolve(htmlPage));
+    private void linkToWrittenFiles(List<CatsTestCaseSummary> summaries) {
+        if (!reportingArguments.isSummaryOnly() && reportingArguments.getMaxHtmlPerProblem() <= 0) {
+            return;
+        }
+        summaries.stream().filter(Objects::nonNull)
+                .filter(summary -> Files.notExists(reportingPath.resolve(summary.getKey() + HTML)))
+                .forEach(this::linkToJson);
+    }
+
+    private void linkToJson(CatsTestCaseSummary summary) {
+        if (Files.exists(reportingPath.resolve(summary.getKey() + JSON))) {
+            summary.omitHtml();
+        } else {
+            summary.omitFiles();
+        }
     }
 
     private void writeHtmlTestCase(CatsTestCase testCase) {

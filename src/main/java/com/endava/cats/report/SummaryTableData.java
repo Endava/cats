@@ -20,7 +20,7 @@ public final class SummaryTableData {
 
     /**
      * Encodes rows as [id, fuzzer, method, path, scenario, result, reason, switched, problemId], followed by
-     * {@code true} for tests without an HTML page.
+     * the linked file for tests without an HTML page, which is blank when no file was written.
      * Gson's HTML escaping keeps embedded closing script tags inert until JSON.parse reads the data.
      *
      * @param page the complete tests and problem cards
@@ -46,7 +46,7 @@ public final class SummaryTableData {
     private static List<Object> row(CatsTestCaseSummary test) {
         List<Object> row = List.of(text(test.getId()), text(test.getFuzzer()), text(test.getHttpMethod()), text(test.getPath()),
                 text(test.getScenario()), text(test.getResult()), text(test.getResultReason()), test.isSwitchedResult(), text(test.getProblemId()));
-        return test.isHtmlOmitted() ? Stream.concat(row.stream(), Stream.of(true)).toList() : row;
+        return test.isHtmlOmitted() || !test.hasPage() ? Stream.concat(row.stream(), Stream.of(text(test.getPage()))).toList() : row;
     }
 
     private static String text(String value) {

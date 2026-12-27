@@ -56,14 +56,16 @@ class SummaryTableDataTest {
     }
 
     @Test
-    void shouldMarkOnlyTestsWithoutHtmlPage() {
+    void shouldAddTheLinkedFileOnlyForTestsWithoutHtmlPage() {
         var tests = ProblemReportFixtures.summaries(ProblemReportFixtures.riskApiRun());
         tests.getFirst().omitHtml();
+        tests.getLast().omitFiles();
 
         JsonArray rows = JsonUtils.parseAsJsonElement(json(ProblemPage.of(List.of(), tests, true))).getAsJsonArray().get(0).getAsJsonArray();
 
         Assertions.assertThat(rows.get(0).getAsJsonArray()).hasSize(10);
-        Assertions.assertThat(rows.get(0).getAsJsonArray().get(9).getAsBoolean()).isTrue();
+        Assertions.assertThat(rows.get(0).getAsJsonArray().get(9).getAsString()).isEqualTo(tests.getFirst().getKey() + ".json");
+        Assertions.assertThat(rows.get(rows.size() - 1).getAsJsonArray().get(9).getAsString()).isEmpty();
         Assertions.assertThat(rows.get(1).getAsJsonArray()).hasSize(9);
     }
 

@@ -78,8 +78,31 @@ class HtmlPageLimitTest {
         assertThat(IntStream.rangeClosed(1, 5).filter(id -> Files.exists(directory.resolve("Test" + id + ".html")))).containsExactly(1, 2);
         assertThat(index).contains("href=\"Test1.html\"", "href=\"Test2.html\"", "href=\"Test3.json\"")
                 .doesNotContain("Test3.html", "Test4.html", "Test5.html")
-                .contains("3 tests have no HTML page because of --maxHtmlPerProblem");
+                .contains("3 tests have no HTML page because of --maxHtmlPerProblem or --summaryOnly");
         assertThat(Files.readString(directory.resolve("cats-summary-report.json"))).doesNotContain("htmlOmitted");
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ReportingArguments.ReportFormat.class, names = {"HTML_JS", "HTML_ONLY"})
+    void shouldNotLinkToTestFilesWhichWereNotWritten(ReportingArguments.ReportFormat format) throws Exception {
+        TestCaseExporter exporter = exporter(format, 0);
+        ReflectionTestUtils.setField(exporter.reportingArguments, "summaryOnly", true);
+
+        String index = writeReport(exporter, 3);
+
+        assertThat(directory.resolve("Test1.html")).doesNotExist();
+        assertThat(directory.resolve("Test1.json")).doesNotExist();
+        assertThat(index).contains("Test 1", "Test 3").doesNotContainPattern("Test\\d\\.(?:html|json)").doesNotContain("have no HTML page");
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ReportingArguments.ReportFormat.class, names = {"HTML_JS", "HTML_ONLY"})
+    void shouldLinkToJsonWrittenForOtherFormatsWithSummaryOnly(ReportingArguments.ReportFormat format) throws Exception {
+        TestCaseExporter exporter = exporter(format, 0);
+        ReflectionTestUtils.setField(exporter.reportingArguments, "summaryOnly", true);
+        Files.writeString(directory.resolve("Test1.json"), "{}");
+
+        assertThat(writeReport(exporter, 2)).contains("href=\"Test1.json\"").doesNotContain("Test1.html", "Test2.json", "Test2.html");
     }
 
     @ParameterizedTest

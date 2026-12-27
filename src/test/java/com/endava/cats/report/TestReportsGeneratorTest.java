@@ -111,7 +111,7 @@ class TestReportsGeneratorTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void shouldSkipPerTestFilesWhenSummaryOnlyEnabledWhileStillSanitizingAndSupportingHar() {
+    void shouldSkipPerTestFilesWhenSummaryOnlyEnabledUnlessAReportIsBuiltFromThem() {
         TestCaseExporter htmlExporter = Mockito.mock(TestCaseExporter.class);
         TestCaseExporter junitExporter = Mockito.mock(TestCaseExporter.class);
         TestCaseExporter harExporter = Mockito.mock(TestCaseExporter.class);
@@ -143,6 +143,15 @@ class TestReportsGeneratorTest {
 
         Mockito.verify(htmlExporter, Mockito.never()).writeTestCase(Mockito.any());
         Mockito.verify(harExporter).writeTestCase(testCase);
+
+        TestCaseExporter wfcExporter = Mockito.mock(TestCaseExporter.class);
+        Mockito.when(wfcExporter.reportFormat()).thenReturn(ReportingArguments.ReportFormat.WFC_REPORT);
+        Mockito.when(exporters.stream()).thenReturn(Stream.of(htmlExporter, wfcExporter));
+        new TestReportsGenerator(exporters, CommandLine.populateCommand(
+                new ReportingArguments(), "--reportFormat", "HTML_JS,WFC_REPORT", "--summaryOnly")).writeTestCase(testCase);
+
+        Mockito.verify(htmlExporter, Mockito.never()).writeTestCase(Mockito.any());
+        Mockito.verify(wfcExporter).writeTestCase(testCase);
     }
 
     @Test

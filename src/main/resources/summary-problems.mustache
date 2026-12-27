@@ -36,7 +36,7 @@
             <div class="problem-meta">{{meta}}</div>
             {{#message}}
             <div class="problem-example">
-                <div class="problem-example-label">Example server message{{#sampleTest}} · <a class="problem-test-pill" href="{{page}}" target="_blank">{{id}}</a>{{/sampleTest}}</div>
+                <div class="problem-example-label">Example server message{{#sampleTest}} · <a class="problem-test-pill" {{#hasPage}}href="{{page}}" target="_blank"{{/hasPage}}>{{id}}</a>{{/sampleTest}}</div>
                 <div class="problem-example-message">{{exampleText}}</div>
             </div>
             {{/message}}
@@ -45,7 +45,7 @@
             {{/hasEvidence}}
             {{#hasBaselineNote}}
             <div class="problem-line problem-baseline">&#9873; {{baselineNote}}
-                {{#hasBaselineTests}}<span class="problem-baseline-tests">{{baselineTestsLabel}}: {{#baselineTests}}<a class="problem-test-pill" href="{{page}}" target="_blank">{{id}}</a> {{/baselineTests}}{{#hasMoreBaselineTests}}<span class="problem-count">{{baselineTestsOverflowLabel}}</span>{{/hasMoreBaselineTests}}</span>{{/hasBaselineTests}}
+                {{#hasBaselineTests}}<span class="problem-baseline-tests">{{baselineTestsLabel}}: {{#baselineTests}}<a class="problem-test-pill" {{#hasPage}}href="{{page}}" target="_blank"{{/hasPage}}>{{id}}</a> {{/baselineTests}}{{#hasMoreBaselineTests}}<span class="problem-count">{{baselineTestsOverflowLabel}}</span>{{/hasMoreBaselineTests}}</span>{{/hasBaselineTests}}
             </div>
             {{/hasBaselineNote}}
             <div class="problem-operations-scroll">
@@ -58,7 +58,7 @@
                 <tr>
                     <td><code>{{operation}}</code> <span class="problem-count">({{tests}})</span></td>
                     <td>{{#hasFields}}{{fields}}{{/hasFields}}{{^hasFields}}&mdash;{{/hasFields}}</td>
-                    <td class="problem-test-links">{{#links}}<a class="problem-test-pill" href="{{page}}" target="_blank">{{id}}</a> {{/links}}{{#hasMore}}{{#javascript}}<a href="#tests-view" class="problem-view-all" data-problem="{{problemId}}" data-operation="{{operation}}">{{viewAllLabel}}</a>{{/javascript}}{{^javascript}}<details class="problem-all-tests"><summary>{{viewAllLabel}}</summary>{{#allLinks}}<a class="problem-test-pill" href="{{page}}" target="_blank">{{id}}</a> {{/allLinks}}</details>{{/javascript}}{{/hasMore}}</td>
+                    <td class="problem-test-links">{{#links}}<a class="problem-test-pill" {{#hasPage}}href="{{page}}" target="_blank"{{/hasPage}}>{{id}}</a> {{/links}}{{#hasMore}}{{#javascript}}<a href="#tests-view" class="problem-view-all" data-problem="{{problemId}}" data-operation="{{operation}}">{{viewAllLabel}}</a>{{/javascript}}{{^javascript}}<details class="problem-all-tests"><summary>{{viewAllLabel}}</summary>{{#allLinks}}<a class="problem-test-pill" {{#hasPage}}href="{{page}}" target="_blank"{{/hasPage}}>{{id}}</a> {{/allLinks}}</details>{{/javascript}}{{/hasMore}}</td>
                 </tr>
                 {{/rows}}
                 </tbody>
@@ -84,7 +84,7 @@
             {{#hasSampleResponse}}
             <details class="problem-sample">
                 <summary>Full example response{{#message}}{{#hasSampleTest}} from {{sampleTest.id}}{{/hasSampleTest}}{{/message}}</summary>
-                {{#message}}{{#sampleTest}}<a class="problem-test-pill" href="{{page}}" target="_blank">Open {{id}}</a>{{/sampleTest}}{{/message}}
+                {{#message}}{{#sampleTest}}<a class="problem-test-pill" {{#hasPage}}href="{{page}}" target="_blank"{{/hasPage}}>Open {{id}}</a>{{/sampleTest}}{{/message}}
                 <pre>{{sampleResponse}}</pre>
             </details>
             {{/hasSampleResponse}}

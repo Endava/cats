@@ -16,6 +16,7 @@ import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -26,6 +27,8 @@ import java.util.stream.Collectors;
  */
 @Singleton
 public class TestReportsGenerator {
+    private static final Set<ReportingArguments.ReportFormat> FORMATS_READING_TEST_FILES = Set.of(
+            ReportingArguments.ReportFormat.HAR, ReportingArguments.ReportFormat.WFC_REPORT);
     private final Map<ReportingArguments.ReportFormat, TestCaseExporter> exportersByFormat;
     private final ReportingArguments reportingArguments;
     private final AtomicReference<ReportCleanupProgressObserver> cleanupProgressObserver =
@@ -122,7 +125,7 @@ public class TestReportsGenerator {
         List<TestCaseExporter> currentExporters = resolveSelectedExporters();
         if (reportingArguments.isSummaryOnly()) {
             currentExporters.stream()
-                    .filter(exp -> exp.reportFormat() == ReportingArguments.ReportFormat.HAR)
+                    .filter(exp -> FORMATS_READING_TEST_FILES.contains(exp.reportFormat()))
                     .findFirst()
                     .ifPresent(exp -> exp.writeTestCase(catsTestCase));
             return;

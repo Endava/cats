@@ -58,6 +58,9 @@ public class CatsTestCaseSummary implements Comparable<CatsTestCaseSummary> {
     // Only affects the links of the current HTML report.
     @SuppressWarnings("java:S2065")
     private transient boolean htmlOmitted;
+    // Only affects the links of the current HTML report.
+    @SuppressWarnings("java:S2065")
+    private transient boolean filesOmitted;
 
     /**
      * Creates a CatsTestCaseSummary object from a CatsTestCase.
@@ -263,12 +266,26 @@ public class CatsTestCaseSummary implements Comparable<CatsTestCaseSummary> {
     }
 
     /**
+     * Records that this test has neither an HTML page nor a JSON file, so that reports show it without a link.
+     */
+    public void omitFiles() {
+        this.filesOmitted = true;
+    }
+
+    /**
      * Returns the report file opened when following a link to this test.
      *
-     * @return the HTML page, or the JSON file when the page was omitted
+     * @return the HTML page, the JSON file when the page was omitted, or null when no file was written for this test
      */
     public String getPage() {
+        if (filesOmitted) {
+            return null;
+        }
         return getKey() + (htmlOmitted ? ".json" : ".html");
+    }
+
+    public boolean hasPage() {
+        return getPage() != null;
     }
 
     /**

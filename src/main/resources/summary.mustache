@@ -299,7 +299,7 @@
     <section id="tests-view" class="report-view active">
     {{^javascript}}<h2 class="title-section">All tests</h2>{{/javascript}}
     {{#omittedHtmlPages}}
-    <p class="tests-render-status">{{omittedHtmlPages}} no HTML page because of --maxHtmlPerProblem. Their links open the JSON file.</p>
+    <p class="tests-render-status">{{omittedHtmlPages}} no HTML page because of --maxHtmlPerProblem or --summaryOnly. Their links open the JSON file.</p>
     {{/omittedHtmlPages}}
     <div class="ran-tests-component">
         <div id="summary">
@@ -350,7 +350,7 @@
                 {{^javascript}}
                 {{#problemPage.testRows}}
                 {{#tc}}
-                <tr data-id="{{key}}" data-problem="{{problemId}}" data-operation="{{operation}}"{{^javascript}} onclick="window.open('{{page}}','_blank')"{{/javascript}}><td><a href="{{page}}" target="_blank">{{id}}</a></td><td class="fuzzer-cell">{{fuzzer}}</td><td><span class="active rounded rounded-{{httpMethod}}">{{httpMethod}}</span><span class="active rounded path">{{{pathHtml}}}</span><span class="scenario">{{scenario}}</span></td><td><label class="test-result result-{{result}}">{{result}}</label></td><td class="result-details-cell"><div class="result-reason" title="{{resultReason}}">{{#switchedResult}}<span class="result-warn"> ⚠ </span>{{/switchedResult}}{{resultReason}}</div>{{#problemAnchor}}<a href="#{{problemAnchor}}" class="problem-jump result-problem" title="{{problemLabel}}"{{^javascript}} onclick="event.stopPropagation()"{{/javascript}}>{{problemLabel}}</a>{{/problemAnchor}}</td></tr>
+                <tr data-id="{{key}}" data-problem="{{problemId}}" data-operation="{{operation}}"{{^javascript}}{{#hasPage}} onclick="window.open('{{page}}','_blank')"{{/hasPage}}{{/javascript}}><td><a {{#hasPage}}href="{{page}}" target="_blank"{{/hasPage}}>{{id}}</a></td><td class="fuzzer-cell">{{fuzzer}}</td><td><span class="active rounded rounded-{{httpMethod}}">{{httpMethod}}</span><span class="active rounded path">{{{pathHtml}}}</span><span class="scenario">{{scenario}}</span></td><td><label class="test-result result-{{result}}">{{result}}</label></td><td class="result-details-cell"><div class="result-reason" title="{{resultReason}}">{{#switchedResult}}<span class="result-warn"> ⚠ </span>{{/switchedResult}}{{resultReason}}</div>{{#problemAnchor}}<a href="#{{problemAnchor}}" class="problem-jump result-problem" title="{{problemLabel}}"{{^javascript}} onclick="event.stopPropagation()"{{/javascript}}>{{problemLabel}}</a>{{/problemAnchor}}</td></tr>
                 {{/tc}}
                 {{/problemPage.testRows}}
                 {{/javascript}}
