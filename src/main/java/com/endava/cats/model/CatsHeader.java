@@ -277,21 +277,9 @@ public class CatsHeader {
 
     private static boolean isValidNumericHeader(Schema<?> schema, String text) {
         BigDecimal number = parseDecimalOrNull(text.trim());
-        if (number == null || (CatsModelUtils.isIntegerSchema(schema) && number.stripTrailingZeros().scale() > 0)) {
-            return false;
-        }
-        BigDecimal min = schema.getMinimum();
-        if (min != null && (number.compareTo(min) < 0 || (Boolean.TRUE.equals(schema.getExclusiveMinimum()) && number.compareTo(min) == 0))) {
-            return false;
-        }
-        if (schema.getExclusiveMinimumValue() != null && number.compareTo(schema.getExclusiveMinimumValue()) <= 0) {
-            return false;
-        }
-        BigDecimal max = schema.getMaximum();
-        if (max != null && (number.compareTo(max) > 0 || (Boolean.TRUE.equals(schema.getExclusiveMaximum()) && number.compareTo(max) == 0))) {
-            return false;
-        }
-        return schema.getExclusiveMaximumValue() == null || number.compareTo(schema.getExclusiveMaximumValue()) < 0;
+        return number != null
+                && (!CatsModelUtils.isIntegerSchema(schema) || number.stripTrailingZeros().scale() <= 0)
+                && CatsModelUtils.isWithinNumericConstraints(schema, number);
     }
 
     private static boolean isValidStringHeader(Schema<?> schema, String text) {

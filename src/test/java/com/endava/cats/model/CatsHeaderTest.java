@@ -287,4 +287,12 @@ class CatsHeaderTest {
                 .schema(new Schema<>().type("string").pattern("^[A-Z]{4}$").example("12345")));
         Assertions.assertThat(badPatternExample.getValue()).matches("^[A-Z]{4}$");
     }
+
+    @Test
+    void shouldNotUseNumericExampleWhichIsNotAMultiple() {
+        Schema<?> schema = new Schema<>().type("number").minimum(BigDecimal.TEN).maximum(BigDecimal.valueOf(20)).multipleOf(BigDecimal.valueOf(5));
+
+        Assertions.assertThat(CatsHeader.fromHeaderParameter(new Parameter().name("X-Size").schema(schema.example(12))).getValue()).isEqualTo("15");
+        Assertions.assertThat(CatsHeader.fromHeaderParameter(new Parameter().name("X-Size").schema(schema.example(20))).getValue()).isEqualTo("20");
+    }
 }

@@ -166,33 +166,13 @@ final class NumericSchemaIntersection {
 
     private static boolean matches(BigDecimal value, Schema<?> schema) {
         return !Boolean.FALSE.equals(schema.getBooleanSchemaValue())
-                && matchesMultipleOf(value, schema.getMultipleOf())
-                && matchesBounds(value, schema)
+                && CatsModelUtils.isWithinNumericConstraints(schema, value)
                 && matchesAllowedValues(value, schema);
-    }
-
-    private static boolean matchesMultipleOf(BigDecimal value, BigDecimal step) {
-        return step == null || (step.signum() > 0 && value.remainder(step).signum() == 0);
-    }
-
-    private static boolean matchesBounds(BigDecimal value, Schema<?> schema) {
-        return withinBound(value, schema.getMinimum(), schema.getExclusiveMinimum())
-                && withinBound(value, schema.getExclusiveMinimumValue(), true)
-                && withinBound(value.negate(), negate(schema.getMaximum()), schema.getExclusiveMaximum())
-                && withinBound(value.negate(), negate(schema.getExclusiveMaximumValue()), true);
     }
 
     private static boolean matchesAllowedValues(BigDecimal value, Schema<?> schema) {
         return (schema.getConst() == null || equalNumber(value, schema.getConst()))
                 && (schema.getEnum() == null || schema.getEnum().stream().anyMatch(candidate -> equalNumber(value, candidate)));
-    }
-
-    private static boolean withinBound(BigDecimal value, BigDecimal bound, Boolean exclusive) {
-        return bound == null || value.compareTo(bound) >= (Boolean.TRUE.equals(exclusive) ? 1 : 0);
-    }
-
-    private static BigDecimal negate(BigDecimal value) {
-        return value == null ? null : value.negate();
     }
 
     private static boolean equalNumber(BigDecimal value, Object candidate) {

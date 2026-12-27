@@ -335,7 +335,8 @@ class ServiceDataTest {
             "bounded, 25, true", "bounded, 500, true", "bounded, 100.0, true", "bounded, 24, false", "bounded, 501, false", "bounded, ' 20 ', false",
             "exclusive30, 1, false", "exclusive30, 1.01, true", "exclusive30, 9.99, true", "exclusive30, 10, false",
             "exclusive31, 1, false", "exclusive31, 2, true", "exclusive31, 10, false",
-            "text, 5, true"
+            "text, 5, true",
+            "step, 15, true", "step, 15.0, true", "step, 7, false", "decimalStep, 0.3, true", "decimalStep, 0.35, false"
     })
     void shouldOnlyAllowReusedNumbersWithinTheDeclaredBounds(String field, String candidate, boolean expected) {
         Schema<Object> bounded = new Schema<>().type("integer").minimum(BigDecimal.valueOf(25)).maximum(BigDecimal.valueOf(500));
@@ -345,6 +346,8 @@ class ServiceDataTest {
         exclusive31.setExclusiveMaximumValue(BigDecimal.TEN);
         ServiceData data = ServiceData.builder().relativePath("/items").contractPath("/items").httpMethod(HttpMethod.GET)
                 .requestPropertyTypes(Map.of("bounded", bounded, "exclusive30", exclusive30, "exclusive31", exclusive31,
+                        "step", new Schema<>().type("integer").multipleOf(BigDecimal.valueOf(5)),
+                        "decimalStep", new Schema<>().type("number").multipleOf(new BigDecimal("0.1")),
                         "text", new Schema<>().type("string").minimum(BigDecimal.TEN)))
                 .build();
 

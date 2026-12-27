@@ -444,7 +444,7 @@ public class ServiceData {
         }
         return matchesSchemaPrimitiveType(leaf, candidateValue, candidateStr)
                 && matchesLengthAndPattern(leaf, candidateStr)
-                && matchesNumericBounds(leaf, candidateStr)
+                && matchesNumericConstraints(leaf, candidateStr)
                 && CatsModelUtils.isValueMatchingSchemaFormat(leaf, candidateStr)
                 && matchesExtendedRuntimeFormat(leaf.getFormat(), candidateStr);
     }
@@ -466,27 +466,15 @@ public class ServiceData {
         return true;
     }
 
-    private static boolean matchesNumericBounds(Schema<?> leaf, String candidateStr) {
+    private static boolean matchesNumericConstraints(Schema<?> leaf, String candidateStr) {
         if (!CatsModelUtils.isIntegerSchema(leaf) && !CatsModelUtils.isNumberSchema(leaf)) {
             return true;
         }
         try {
-            BigDecimal candidate = new BigDecimal(candidateStr.trim());
-            return isOrdered(leaf.getMinimum(), candidate, leaf.getExclusiveMinimum())
-                    && isOrdered(leaf.getExclusiveMinimumValue(), candidate, true)
-                    && isOrdered(candidate, leaf.getMaximum(), leaf.getExclusiveMaximum())
-                    && isOrdered(candidate, leaf.getExclusiveMaximumValue(), true);
+            return CatsModelUtils.isWithinNumericConstraints(leaf, new BigDecimal(candidateStr.trim()));
         } catch (NumberFormatException _) {
             return true;
         }
-    }
-
-    private static boolean isOrdered(BigDecimal lower, BigDecimal upper, Boolean exclusive) {
-        if (lower == null || upper == null) {
-            return true;
-        }
-        int order = lower.compareTo(upper);
-        return order < 0 || (order == 0 && !Boolean.TRUE.equals(exclusive));
     }
 
     private static boolean matchesSchemaPrimitiveType(Schema<?> leaf, Object candidateValue, String candidateStr) {

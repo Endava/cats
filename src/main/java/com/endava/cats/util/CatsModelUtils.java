@@ -29,6 +29,7 @@ import io.swagger.v3.oas.models.security.SecurityRequirement;
 import io.swagger.v3.parser.util.SchemaTypeUtil;
 import org.apache.commons.lang3.StringUtils;
 
+import java.math.BigDecimal;
 import java.net.URI;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -242,6 +243,26 @@ public abstract class CatsModelUtils {
             case SchemaTypeUtil.UUID_FORMAT -> isValidUuid(value);
             default -> true;
         };
+    }
+
+    /**
+     * Checks a number against the bounds and {@code multipleOf} of a schema, using the OpenAPI 3.0 and 3.1 exclusive keywords.
+     *
+     * @param schema the schema declaring the constraints
+     * @param value  the number to check
+     * @return true if the number satisfies all declared numeric constraints
+     */
+    public static boolean isWithinNumericConstraints(Schema<?> schema, BigDecimal value) {
+        BigDecimal step = schema.getMultipleOf();
+        return isOrdered(schema.getMinimum(), value, schema.getExclusiveMinimum())
+                && isOrdered(schema.getExclusiveMinimumValue(), value, true)
+                && isOrdered(value, schema.getMaximum(), schema.getExclusiveMaximum())
+                && isOrdered(value, schema.getExclusiveMaximumValue(), true)
+                && (step == null || (step.signum() > 0 && value.remainder(step).signum() == 0));
+    }
+
+    private static boolean isOrdered(BigDecimal lower, BigDecimal upper, Boolean exclusive) {
+        return lower == null || upper == null || lower.compareTo(upper) < (Boolean.TRUE.equals(exclusive) ? 0 : 1);
     }
 
     public static boolean isValueMatchingSchemaFormat(Schema<?> schema, String value) {
