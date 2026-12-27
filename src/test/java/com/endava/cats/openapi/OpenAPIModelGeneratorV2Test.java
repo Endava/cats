@@ -3487,6 +3487,24 @@ class OpenAPIModelGeneratorV2Test {
     }
 
     @Test
+    void shouldKeepOptionalPropertiesAfterManyReferencesToTheEnclosingUnion() {
+        Schema<?> node = new ObjectSchema().addProperty("kind", new StringSchema()).addProperty("note", new StringSchema());
+        node.setDiscriminator(new Discriminator().propertyName("kind"));
+        node.setOneOf(List.of(new Schema<>().$ref("#/components/schemas/Branch")));
+        Schema<?> branch = new ObjectSchema();
+        IntStream.range(0, OpenAPIModelGeneratorV2.REQUEST_TOTAL_DEPTH + 10)
+                .forEach(index -> branch.addProperty("child" + index, new Schema<>().$ref("#/components/schemas/Node")));
+        branch.addProperty("tail", new StringSchema());
+        globalContext.putSchemaReference("Node", node);
+        globalContext.putSchemaReference("Branch", branch);
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                globalContext, validDataFormat, new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+
+        Assertions.assertThat(JsonUtils.isFieldInJson(generator.generate("Node").getFirst(), "tail")).isTrue();
+    }
+
+    @Test
     void shouldFormatDateSchemaDefaultAsIsoDateNotDateTime() {
         DateSchema dateWithDateDefault = new DateSchema();
         dateWithDateDefault.setDefault(Date.from(Instant.parse("2020-06-20T00:00:00Z")));

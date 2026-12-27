@@ -1081,21 +1081,11 @@ public class OpenAPIModelGeneratorV2 {
             if (currentPropertiesDepth >= REQUEST_TOTAL_DEPTH && (!isRequired || currentPropertiesDepth >= REQUEST_TOTAL_DEPTH * 4)) {
                 continue;
             }
-            if (omitsOptionalPropertyOfRepeatedSchema(schema, propertyName, isRequired)) {
+            if (omitsOptionalPropertyOfRepeatedSchema(schema, propertyName, isRequired)
+                    || leavesDiscriminatorToVariants(schema, propertyName, skipDiscriminator)) {
                 continue;
             }
             currentPropertiesDepth++;
-
-            // Skip discriminator property if requested (when parent has oneOf/anyOf)
-            if (skipDiscriminator && schema.getDiscriminator() != null &&
-                    schema.getDiscriminator().getPropertyName().equalsIgnoreCase(propertyName)) {
-                currentPropertiesDepth--;
-                continue;
-            }
-
-            if (isUnionParentDiscriminatorProperty(schema, propertyName)) {
-                continue;
-            }
 
             List<GeneratedExample> propertyExamples;
             if (schema.getDiscriminator() != null && schema.getDiscriminator().getPropertyName().equalsIgnoreCase(propertyName)) {
@@ -1139,10 +1129,12 @@ public class OpenAPIModelGeneratorV2 {
         return schema.getDiscriminator() != null && propertyName.equalsIgnoreCase(schema.getDiscriminator().getPropertyName());
     }
 
-    private static boolean isUnionParentDiscriminatorProperty(Schema<?> schema, String propertyName) {
-        return isDiscriminatorProperty(schema, propertyName)
-                && (CatsModelUtils.hasOneOf(schema) || CatsModelUtils.hasAnyOf(schema))
-                && !CatsModelUtils.hasOnlyRequiredOptions(schema);
+    /**
+     * The value of a union discriminator depends on the selected variant, so the parent does not generate it.
+     */
+    private static boolean leavesDiscriminatorToVariants(Schema<?> schema, String propertyName, boolean skipDiscriminator) {
+        return isDiscriminatorProperty(schema, propertyName) && (skipDiscriminator
+                || ((CatsModelUtils.hasOneOf(schema) || CatsModelUtils.hasAnyOf(schema)) && !CatsModelUtils.hasOnlyRequiredOptions(schema)));
     }
 
     private void normalizeNumericPairRelationships(Map<String, Object> map, Map<String, Schema> properties) {
