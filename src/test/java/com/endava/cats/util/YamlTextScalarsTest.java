@@ -686,6 +686,54 @@ class YamlTextScalarsTest {
         Assertions.assertThat(enumOf(properties.get("start"))).containsExactly("12:30");
     }
 
+    @Test
+    void shouldKeepTimesInsideStructuredExamplesAsText() throws IOException {
+        String spec = """
+                openapi: 3.0.3
+                info: {title: times, version: '1.0'}
+                paths:
+                  /schedules:
+                    post:
+                      requestBody:
+                        content:
+                          application/json:
+                            schema: {$ref: '#/components/schemas/Schedule'}
+                            examples:
+                              daily:
+                                value: {start: 12:00, days: [{end: 13:30}], count: 3, ratio: 1.5, active: yes}
+                      responses: {'200': {description: ok}}
+                components:
+                  schemas:
+                    Schedule:
+                      type: object
+                      example: {start: 09:15, count: 2}
+                      properties:
+                        start: {type: string}
+                        count: {type: integer}
+                """;
+
+        OpenAPI openAPI = OpenApiUtils.readOpenApi(Files.writeString(directory.resolve("times.yaml"), spec).toString());
+
+        String mediaExample = String.valueOf(openAPI.getPaths().get("/schedules").getPost().getRequestBody().getContent()
+                .get("application/json").getExamples().get("daily").getValue());
+        Assertions.assertThat(mediaExample).contains("\"12:00\"", "\"13:30\"", "\"count\":3", "1.5", "true");
+        Assertions.assertThat(String.valueOf(openAPI.getComponents().getSchemas().get("Schedule").getExample())).contains("09:15");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"properties", "headers", "schemas", "definitions", "examples", "encoding"})
+    void shouldKeepNamesAsText(String map) {
+        Assertions.assertThat(YamlTextScalars.quote(map + ":\n  no: {required: yes}\n  other: {}\n"))
+                .isEqualTo(map + ":\n  \"no\": {required: yes}\n  other: {}\n");
+    }
+
+    @Test
+    void shouldSupportRecursiveAnchorsInsideExamples() {
+        String contents = "example: &loop\n  start: 12:00\n  next: *loop\n";
+
+        Assertions.assertThat(YamlTextScalars.quote(contents)).isEqualTo("example: &loop\n  start: \"12:00\"\n  next: *loop\n");
+    }
+
     private static List<Object> enumOf(Schema<?> schema) {
         return List.copyOf(schema.getEnum());
     }
