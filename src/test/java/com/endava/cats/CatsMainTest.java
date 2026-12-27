@@ -46,6 +46,10 @@ import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
+import java.util.logging.SimpleFormatter;
 
 @QuarkusTest
 class CatsMainTest {
@@ -305,6 +309,53 @@ class CatsMainTest {
             Assertions.assertThat(exitCode).isEqualTo(CatsExitCode.RUNTIME_ERROR);
         } finally {
             resetSharedSingletons();
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"--no-color, missing.yml, 3, NoSuchFileException", "-q, missing.yml, 3, NoSuchFileException", "-j, missing.yml, 3, NoSuchFileException",
+            "--no-color, valid.yml, 2, missing-overlay.yml"})
+    void shouldLogWhyADryRunFailed(String option, String contract, int expectedExitCode, String expectedError) throws IOException {
+        Files.copy(Path.of("src/test/resources/openapi.yml"), tempDir.resolve("valid.yml"));
+        List<String> args = new ArrayList<>(List.of("-c", tempDir.resolve(contract).toString(), "-s", "http://127.0.0.1:1", "--dryRun", option));
+        if (contract.startsWith("valid")) {
+            args.addAll(List.of("--overlay", tempDir.resolve("missing-overlay.yml").toString()));
+        }
+        PrintStream originalOut = System.out;
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        RecordingHandler logs = new RecordingHandler();
+        Logger logger = Logger.getLogger("com.endava.cats");
+        logger.addHandler(logs);
+        try {
+            System.setOut(new PrintStream(out, true, StandardCharsets.UTF_8));
+
+            Assertions.assertThat(catsMain.run(args.toArray(String[]::new))).isEqualTo(expectedExitCode);
+
+            Assertions.assertThat(logs.messages).anyMatch(message -> message.contains(expectedError));
+            Assertions.assertThat(out.toString(StandardCharsets.UTF_8)).doesNotContain("planned");
+        } finally {
+            System.setOut(originalOut);
+            logger.removeHandler(logs);
+            resetSharedSingletons();
+        }
+    }
+
+    private static final class RecordingHandler extends Handler {
+        private final List<String> messages = new ArrayList<>();
+
+        @Override
+        public void publish(LogRecord logRecord) {
+            messages.add(new SimpleFormatter().formatMessage(logRecord));
+        }
+
+        @Override
+        public void flush() {
+            // nothing is buffered
+        }
+
+        @Override
+        public void close() {
+            // no resources to release
         }
     }
 
@@ -1154,6 +1205,7 @@ class CatsMainTest {
         processingArguments.setResponseStatusField(null);
         apiArguments.setContract(null);
         apiArguments.setServer(null);
+        ReflectionTestUtils.setField(apiArguments, "overlays", null);
         filterArguments.setSkipFuzzers(Collections.emptyList());
         filterArguments.setSuppliedFuzzers(Collections.emptyList());
         filterArguments.setAddFuzzers(Collections.emptyList());

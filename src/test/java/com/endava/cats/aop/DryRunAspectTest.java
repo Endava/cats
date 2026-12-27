@@ -68,6 +68,22 @@ class DryRunAspectTest {
     }
 
     @Test
+    void shouldNotPrintPlannedTestsForAFailedRun() {
+        ExecutionSummaryProvider summaryProvider = Mockito.mock(ExecutionSummaryProvider.class);
+        PrettyLogger mockLogger = Mockito.mock(PrettyLogger.class);
+        ExecutionSummary summary = new ExecutionSummary(0, 0, 0, 0, 0, 0, 0, 0,
+                Map.of(), Map.of(), true, "", RunOutcome.failed("contract cannot be read"));
+        DryRunAspect aspect = new DryRunAspect();
+        ReflectionTestUtils.setField(aspect, "reportingArguments", Mockito.mock(ReportingArguments.class));
+        ReflectionTestUtils.setField(aspect, "executionSummaryProvider", summaryProvider);
+        ReflectionTestUtils.setField(aspect, "logger", mockLogger);
+        Mockito.when(summaryProvider.snapshot()).thenReturn(summary);
+
+        Assertions.assertThat(aspect.endSession()).isSameAs(summary);
+        Mockito.verifyNoInteractions(mockLogger);
+    }
+
+    @Test
     void shouldSuppressHumanDryRunSummaryWhenQuietIsEnabled() {
         ReportingArguments reportingArguments = Mockito.mock(ReportingArguments.class);
         ExecutionSummaryProvider summaryProvider = Mockito.mock(ExecutionSummaryProvider.class);

@@ -8,6 +8,7 @@ import com.endava.cats.execution.ExecutionSummaryProvider;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.ExecutionSummary;
 import com.endava.cats.model.FuzzingData;
+import com.endava.cats.model.RunOutcome;
 import com.endava.cats.util.AnsiUtils;
 import com.endava.cats.util.ConsoleStyleUtils;
 import com.endava.cats.util.CatsUtil;
@@ -93,6 +94,7 @@ public class DryRunAspect {
      * @return the final execution summary, without writing report files
      */
     public ExecutionSummary endSession() {
+        ExecutionSummary summary = executionSummaryProvider.snapshot();
         if (reportingArguments.isJsonOutput()) {
             List<DryRunEntry> pathTests = paths.entrySet().stream()
                     .map(entry -> {
@@ -104,11 +106,11 @@ public class DryRunAspect {
                     })
                     .toList();
             logger.noFormat(JsonUtils.GSON.toJson(pathTests));
-        } else if (!reportingArguments.isQuiet()) {
+        } else if (!reportingArguments.isQuiet() && summary.outcome().status() != RunOutcome.Status.FAILED) {
             CatsUtil.setCatsLogLevel("INFO");
             renderHumanDryRunSummary();
         }
-        return executionSummaryProvider.snapshot();
+        return summary;
     }
 
     private void renderHumanDryRunSummary() {

@@ -425,25 +425,33 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
             exitCodeDueToErrors = CatsExitCode.USAGE;
             throw e;
         } catch (CatsUsageException e) {
-            executionStatisticsListener.markFailed(e.getMessage());
+            markFailed(e.getMessage());
             logger.fatal("{}", e.getMessage());
             exitCodeDueToErrors = CatsExitCode.USAGE;
         } catch (CatsException | IOException | ExecutionException | IllegalArgumentException e) {
             if (!ExecutionCancellation.isRequested()) {
-                executionStatisticsListener.markFailed(e.toString());
+                markFailed(e.toString());
                 logger.fatal("Something went wrong while running CATS: {}", e.toString());
                 logger.debug("Stacktrace: {}", e);
                 exitCodeDueToErrors = CatsExitCode.RUNTIME_ERROR;
             }
         } catch (RuntimeException e) {
             if (!ExecutionCancellation.isRequested()) {
-                executionStatisticsListener.markFailed(e.toString());
+                markFailed(e.toString());
                 exitCodeDueToErrors = CatsExitCode.RUNTIME_ERROR;
                 throw e;
             }
         } finally {
             boolean cancelled = finishExecution(newVersion);
             finishSession(fuzzingCompleted && !cancelled, parameterError);
+        }
+    }
+
+    private void markFailed(String details) {
+        executionStatisticsListener.markFailed(details);
+        if (filterArguments != null && filterArguments.isDryRun()) {
+            // a dry run turns the logs off, which would also hide the error
+            reportingArguments.restoreLogDataAfterSuppression();
         }
     }
 
