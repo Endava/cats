@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.node.TextNode;
+import io.swagger.models.Model;
+import io.swagger.models.ModelImpl;
 import io.swagger.models.Path;
 import io.swagger.models.Swagger;
 import io.swagger.models.parameters.Parameter;
@@ -46,6 +48,8 @@ import java.util.stream.Stream;
 
 final class FormAwareSwaggerConverter extends SwaggerConverter {
     private static final String FORM_URLENCODED = "application/x-www-form-urlencoded";
+
+    private final Swagger2EnumValues enumValues = new Swagger2EnumValues();
 
     static {
         DeserializationUtils.getOptions().setMaxYamlCodePoints(OpenApiUtils.MAX_YAML_CODE_POINTS);
@@ -170,7 +174,11 @@ final class FormAwareSwaggerConverter extends SwaggerConverter {
 
     private static SwaggerParseResult merge(SwaggerParseResult converted, SwaggerParseResult flattened) {
         converted.setOpenAPI(flattened.getOpenAPI());
-        return converted.messages(Stream.of(converted.getMessages(), flattened.getMessages())
+        return withMessages(converted, flattened.getMessages());
+    }
+
+    private static SwaggerParseResult withMessages(SwaggerParseResult result, List<String> added) {
+        return result.messages(Stream.of(result.getMessages(), added)
                 .filter(Objects::nonNull)
                 .flatMap(List::stream)
                 .distinct()
@@ -182,7 +190,46 @@ final class FormAwareSwaggerConverter extends SwaggerConverter {
         if (parseResult != null && parseResult.getSwagger() != null) {
             defaultPlainFormDataConsumes(parseResult.getSwagger());
         }
-        return super.convert(parseResult);
+        SwaggerParseResult converted = super.convert(parseResult);
+        return enumValues.messages().isEmpty() ? converted : withMessages(converted, enumValues.messages());
+    }
+
+    @Override
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    public Schema convert(Model model) {
+        if (!(model instanceof ModelImpl declared) || !Swagger2EnumValues.needsConversion(declared.getType(), declared.getEnum())) {
+            return super.convert(model);
+        }
+        List<String> values = declared.getEnum();
+        declared.setEnum(null);
+        try {
+            Schema converted = super.convert(model);
+            converted.setEnum(enumValues.convert(declared.getType(), values));
+            return converted;
+        } finally {
+            declared.setEnum(values);
+        }
+    }
+
+    /** The fully qualified type is needed because the parameters of both versions have the same name. */
+    @Override
+    @SuppressWarnings("unchecked")
+    public io.swagger.v3.oas.models.parameters.Parameter convert(Parameter parameter) {
+        if (!(parameter instanceof SerializableParameter declared) || !Swagger2EnumValues.needsConversion(declared.getType(), declared.getEnum())) {
+            return super.convert(parameter);
+        }
+        List<String> values = declared.getEnum();
+        declared.setEnum(null);
+        try {
+            var converted = super.convert(parameter);
+            List<Object> typedValues = enumValues.convert(declared.getType(), values);
+            if (converted.getSchema() != null && typedValues != null) {
+                converted.getSchema().setEnum(typedValues.stream().filter(Objects::nonNull).collect(Collectors.toCollection(ArrayList::new)));
+            }
+            return converted;
+        } finally {
+            declared.setEnum(values);
+        }
     }
 
     private static void restoreAllOfRequired(JsonNode root, SwaggerParseResult result) {

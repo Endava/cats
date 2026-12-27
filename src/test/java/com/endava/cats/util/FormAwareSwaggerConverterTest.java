@@ -7,6 +7,7 @@ import io.quarkus.test.junit.QuarkusTest;
 import io.swagger.models.Swagger;
 import io.swagger.parser.util.SwaggerDeserializationResult;
 import io.swagger.v3.oas.models.OpenAPI;
+import io.swagger.v3.oas.models.Operation;
 import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.parser.core.models.ParseOptions;
 import io.swagger.v3.parser.core.models.SwaggerParseResult;
@@ -14,13 +15,18 @@ import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Objects;
+import java.util.stream.Stream;
 
 @QuarkusTest
 class FormAwareSwaggerConverterTest {
@@ -116,12 +122,110 @@ class FormAwareSwaggerConverterTest {
             "swagger: '2.0'\npaths: {/a: {get: {parameters: [{in: body, name: b, schema: [1]}]}}}",
             "swagger: '2.0'\npaths: {/a: null}\ndefinitions: {A: null, B: {properties: {c: null, d: {items: null}}}}",
             "swagger: '2.0'\ndefinitions: {A: {allOf: [null, 1]}}",
-            "swagger: '2.0'\ndefinitions: {A: {type: string, enum: [null]}}",
+            "swagger: '2.0'\ndefinitions: {A: {type: string, enum: [null]}, B: {type: integer, enum: [abc]}, C: {type: integer, enum: [{a: 1}]}}",
             "swagger: '2.0'\nsecurityDefinitions: {a: null}\ntags: [null, 1]",
             "swagger: '2.0'\npaths: {/a: {get: {responses: [1], security: [null]}}}",
             "- a", "a: [", "just text"})
     void shouldReportMalformedContractsInsteadOfFailing(String content) {
         Assertions.assertThatCode(() -> new FormAwareSwaggerConverter().readContents(content, null, new ParseOptions())).doesNotThrowAnyException();
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', nullValues = "-", value = {
+            "integer | [abc]           | -              | abc",
+            "integer | [1, abc, 2]     | [1, 2]         | abc",
+            "integer | [1.5, 2]        | [2]            | 1.5",
+            "integer | [1, 2.0]        | [1, 2]         | -",
+            "integer | ['1', '2']      | [1, 2]         | -",
+            "integer | [1, 3000000000] | [1, 3000000000] | -",
+            "integer | [1, 99999999999999999999] | [1]  | 99999999999999999999",
+            "integer | [9223372036854775807, -9223372036854775808] | [9223372036854775807, -9223372036854775808] | -",
+            "integer | ['1e999999999'] | -             | 1e999999999",
+            "integer | ['1e-999999999'] | -            | 1e-999999999",
+            "number  | [abc, 1.5, 2]   | [1.5, 2]       | abc",
+            "boolean | [abc, true]     | [true]         | abc",
+            "boolean | [false, true]   | [false, true]  | -",
+            "string  | [abc, 'true']   | [abc, true]    | -"})
+    void shouldIgnoreAndReportEnumValuesOfOtherTypes(String type, String values, String expected, String reported) {
+        String schema = "type: %s, enum: %s".formatted(type, values);
+        SwaggerParseResult result = readContents("""
+                swagger: '2.0'
+                info: {title: enums, version: '1'}
+                parameters:
+                  Shared: {name: shared, in: query, %1$s}
+                paths:
+                  /items:
+                    parameters: [{name: path, in: query, %1$s}]
+                    post:
+                      parameters:
+                        - {name: operation, in: query, %1$s}
+                        - {name: body, in: body, schema: {%1$s}}
+                      responses: {'200': {description: ok}}
+                definitions:
+                  Code: {%1$s}
+                  Composed: {allOf: [{%1$s}]}
+                """.formatted(schema));
+
+        OpenAPI openAPI = result.getOpenAPI();
+        Operation post = openAPI.getPaths().get("/items").getPost();
+        Stream<Schema<?>> schemas = Stream.of(
+                openAPI.getComponents().getSchemas().get("Code"),
+                (Schema<?>) openAPI.getComponents().getSchemas().get("Composed").getAllOf().getFirst(),
+                openAPI.getComponents().getParameters().get("Shared").getSchema(),
+                openAPI.getPaths().get("/items").getParameters().getFirst().getSchema(),
+                post.getParameters().getFirst().getSchema(),
+                post.getRequestBody().getContent().values().iterator().next().getSchema());
+        Assertions.assertThat(schemas).allSatisfy(converted -> {
+            Assertions.assertThat(converted.getType()).isEqualTo(type);
+            Assertions.assertThat(converted.getEnum() == null ? null : String.valueOf(converted.getEnum())).isEqualTo(expected);
+        });
+        List<String> messages = Objects.requireNonNullElse(result.getMessages(), List.of());
+        if (reported == null) {
+            Assertions.assertThat(messages).isEmpty();
+        } else {
+            Assertions.assertThat(messages).contains("enum value `%s` cannot be read as `%s`".formatted(reported, type));
+        }
+    }
+
+    @Test
+    void shouldKeepNullEnumValuesOnlyInSchemas() {
+        OpenAPI openAPI = readContents("""
+                swagger: '2.0'
+                info: {title: enums, version: '1'}
+                paths:
+                  /items:
+                    get:
+                      parameters: [{name: size, in: query, type: integer, enum: [1, null]}]
+                      responses: {'200': {description: ok}}
+                definitions:
+                  Size: {type: integer, enum: [1, null]}
+                  Invalid: {type: integer, enum: [abc, null]}
+                """).getOpenAPI();
+
+        Assertions.assertThat(openAPI.getComponents().getSchemas().get("Size").getEnum()).containsExactly(1, null);
+        Assertions.assertThat(openAPI.getComponents().getSchemas().get("Invalid").getEnum()).isNull();
+        Schema<?> parameter = openAPI.getPaths().get("/items").getGet().getParameters().getFirst().getSchema();
+        Assertions.assertThat(String.valueOf(parameter.getEnum())).isEqualTo("[1]");
+    }
+
+    @Test
+    void shouldReadExternalSchemasWithEnumValuesOfOtherTypes(@TempDir Path tempDir) throws IOException {
+        Files.writeString(tempDir.resolve("codes.yaml"), "Code: {type: integer, enum: [abc, 7]}\n");
+        Path contract = Files.writeString(tempDir.resolve("contract.yaml"), """
+                swagger: '2.0'
+                info: {title: enums, version: '1'}
+                paths:
+                  /items:
+                    post:
+                      parameters: [{name: body, in: body, schema: {$ref: 'codes.yaml#/Code'}}]
+                      responses: {'200': {description: ok}}
+                """);
+
+        Schema<?> code = OpenApiUtils.readOpenApi(contract.toString()).getComponents().getSchemas().get("Code");
+
+        Assertions.assertThat(String.valueOf(code.getEnum())).isEqualTo("[7]");
+        Assertions.assertThat(OpenApiUtils.readForValidation(contract.toString(), List.of(), false).getSwaggerParseResult().getMessages())
+                .contains("enum value `abc` cannot be read as `integer`");
     }
 
     @ParameterizedTest
