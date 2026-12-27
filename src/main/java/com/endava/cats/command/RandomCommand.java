@@ -5,6 +5,7 @@ import com.endava.cats.args.AuthArguments;
 import com.endava.cats.args.FilesArguments;
 import com.endava.cats.args.IgnoreArguments;
 import com.endava.cats.args.MatchArguments;
+import com.endava.cats.args.ProcessingArguments;
 import com.endava.cats.args.ReportingArguments;
 import com.endava.cats.args.StopArguments;
 import com.endava.cats.command.model.CommandContext;
@@ -95,6 +96,13 @@ public class RandomCommand implements Runnable, CommandLine.IExitCodeGenerator {
             description = "The seed to be used for random number generation. Default: @|bold,underline ${DEFAULT-VALUE}|@")
     private long seed;
 
+    @CommandLine.Option(names = {"--responseStatusField"},
+            description = "Dot-separated JSON response field (e.g. @|bold result.providerCode|@) containing the effective HTTP status code (100-599) when an API wraps errors inside HTTP 200 envelopes.")
+    private String responseStatusField;
+
+    @Inject
+    ProcessingArguments processingArguments;
+
     @CommandLine.ParentCommand
     CatsCommand catsCommand;
 
@@ -119,7 +127,19 @@ public class RandomCommand implements Runnable, CommandLine.IExitCodeGenerator {
             context.setHttpMethods(List.of(httpMethod));
         }
 
-        catsCommand.runWithContext(context);
+        runWithStatusField(context);
+    }
+
+    private void runWithStatusField(CommandContext context) {
+        String previousStatusField = processingArguments.getResponseStatusField();
+        try {
+            if (responseStatusField != null) {
+                processingArguments.setResponseStatusField(responseStatusField);
+            }
+            catsCommand.runWithContext(context);
+        } finally {
+            processingArguments.setResponseStatusField(previousStatusField);
+        }
     }
 
     @Override

@@ -4,6 +4,7 @@ import com.endava.cats.args.ApiArguments;
 import com.endava.cats.args.AuthArguments;
 import com.endava.cats.args.FilesArguments;
 import com.endava.cats.args.FilterArguments;
+import com.endava.cats.args.MatchArguments;
 import com.endava.cats.args.NamingArguments;
 import com.endava.cats.args.ProcessingArguments;
 import com.endava.cats.args.ReportingArguments;
@@ -71,6 +72,9 @@ class CatsMainTest {
 
     @Inject
     StopArguments stopArguments;
+
+    @Inject
+    MatchArguments matchArguments;
 
     @Inject
     FilesArguments filesArguments;
@@ -824,6 +828,31 @@ class CatsMainTest {
             Assertions.assertThat(exit).isEqualTo(CatsExitCode.FINDINGS);
         } finally {
             server.stop(0);
+            resetSharedSingletons();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void shouldUseTheStatusFieldOfRandomBeforeOrAfterTheCommandName(boolean rootOption) throws IOException {
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = smokeServer(requests);
+        Path report = tempDir.resolve("report");
+        try {
+            List<String> args = liveCommandArgs("random", "after", localUrl(server), localUrl(server));
+            args.addAll(rootOption ? 0 : args.size(), List.of("--responseStatusField", "error"));
+            args.addAll(List.of("--mc", "500"));
+
+            Assertions.assertThat(catsMain.run(args.toArray(String[]::new))).isEqualTo(CatsExitCode.FINDINGS);
+
+            Assertions.assertThat(requests.get()).isPositive();
+            Assertions.assertThat(Files.readString(report.resolve("Test1.json"))).contains("\"responseCode\": 500", "\"statusMappedFrom\": \"error\"");
+        } finally {
+            server.stop(0);
+            filesArguments.setHeadersMap(null);
+            processingArguments.setSeed(0L);
+            ReflectionTestUtils.setField(stopArguments, "stopAfterMutations", 0L);
+            ReflectionTestUtils.setField(matchArguments, "matchResponseCodes", null);
             resetSharedSingletons();
         }
     }
