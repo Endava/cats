@@ -282,6 +282,20 @@ public abstract class CatsModelUtils {
     }
 
     /**
+     * Writes a pattern so that other libraries read it like {@link #compilePattern(String)}.
+     *
+     * @param pattern the pattern declared by the schema
+     * @return the pattern without the delimiters of a JavaScript literal, and with its case-insensitive flag inlined
+     */
+    public static String portablePattern(String pattern) {
+        Matcher literal = JAVASCRIPT_LITERAL.matcher(pattern);
+        if (!literal.matches()) {
+            return pattern;
+        }
+        return (literal.group("flags").contains("i") ? "(?i)" : "") + literal.group("pattern");
+    }
+
+    /**
      * Removes the delimiters and flags of a pattern written as a JavaScript literal.
      *
      * @param pattern the pattern declared by the schema

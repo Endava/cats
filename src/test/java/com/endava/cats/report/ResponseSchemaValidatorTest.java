@@ -11,6 +11,8 @@ import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.parser.OpenAPIV3Parser;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.util.HashMap;
 import java.util.List;
@@ -514,6 +516,18 @@ class ResponseSchemaValidatorTest {
 
         Assertions.assertThat(validator.validate(validText, data).isValid()).isTrue();
         Assertions.assertThat(validator.validate(tooShortText, data).isValid()).isFalse();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"/^[a-z]+$/i,ABC,true", "/^[a-z]+$/,ABC,false", "/^[a-z]+$/g,abc,true", "^[a-z]+$,ABC,false"})
+    void shouldReadPatternsOfResponsesLikeTheOnesOfRequests(String pattern, String code, boolean valid) {
+        Schema<?> schema = new Schema<>().type("object").addProperty("code", new Schema<>().type("string").pattern(pattern));
+        FuzzingData data = FuzzingData.builder().openApi(new OpenAPI()).schemaMap(Map.of())
+                .responseSchemaDefinitions(Map.of("200", Map.of("application/json", schema))).build();
+        CatsResponse response = CatsResponse.builder().responseCode(200).responseContentType("application/json")
+                .body("{\"code\":\"%s\"}".formatted(code)).build();
+
+        Assertions.assertThat(new ResponseSchemaValidator().validate(response, data).isValid()).isEqualTo(valid);
     }
 
     @Test

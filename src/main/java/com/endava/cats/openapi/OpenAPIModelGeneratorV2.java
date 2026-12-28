@@ -141,7 +141,7 @@ public class OpenAPIModelGeneratorV2 {
     }
 
     @Getter
-    private final Map<String, Schema> requestDataTypes = new HashMap<>();
+    private final Map<String, Schema> requestDataTypes = new LinkedHashMap<>();
 
     private String currentProperty = "";
     private int currentPropertiesDepth;
@@ -342,7 +342,7 @@ public class OpenAPIModelGeneratorV2 {
     }
 
     private Optional<List<GeneratedPayload>> generateCompletePayloads(String modelName, Schema<?> schema) {
-        GenerationCheckpoint checkpoint = new GenerationCheckpoint(currentPropertiesDepth, new HashMap<>(requestDataTypes), new HashMap<>(callStackCounter));
+        GenerationCheckpoint checkpoint = new GenerationCheckpoint(currentPropertiesDepth, new LinkedHashMap<>(requestDataTypes), new HashMap<>(callStackCounter));
         List<GeneratedExample> generated = generateCountingNodes(modelName, schema);
         Optional<List<GeneratedPayload>> payloads = completeGenerationAbandoned
                 ? Optional.empty() : serializeWithinLimit(modelName, schema, generated);

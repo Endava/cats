@@ -585,7 +585,7 @@ public class FuzzingDataFactory {
     }
 
     private Map<String, Schema> buildRequestPropertyTypes(SelectedMediaType selectedMediaType, GenerationResult generationResult) {
-        Map<String, Schema> requestPropertyTypes = new HashMap<>(generationResult.requestDataTypes());
+        Map<String, Schema> requestPropertyTypes = new LinkedHashMap<>(generationResult.requestDataTypes());
         MediaType mediaType = selectedMediaType.mediaType();
         if (PayloadFormat.from(selectedMediaType.contentType()) == PayloadFormat.TEXT && CatsModelUtils.isStringSchema(mediaType.getSchema())) {
             requestPropertyTypes.put("$", mediaType.getSchema());
@@ -1343,7 +1343,7 @@ public class FuzzingDataFactory {
             examples = List.copyOf(examples.subList(0, processingArguments.getLimitXxxOfCombinations()));
         }
 
-        GenerationResult result = new GenerationResult(examples, Map.copyOf(generator.getRequestDataTypes()));
+        GenerationResult result = new GenerationResult(examples, Collections.unmodifiableMap(new LinkedHashMap<>(generator.getRequestDataTypes())));
         if (processingArguments.isCachePayloads()) {
             generatedRequestExamplesCache.put(requestSchema, result);
         }

@@ -911,7 +911,7 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
         }
         ReplayStats stats = errors || warnings ? new ReplayStats() : null;
         List<String> testCases = parseTestCases(stats);
-        if (testCases.isEmpty() || lacksOmittedTestFiles(testCases) || exportSelectedTestsIfRequested(testCases) || !this.initReportingPath()) {
+        if (testCases.isEmpty() || cannotBeReplayed(testCases) || exportSelectedTestsIfRequested(testCases) || !this.initReportingPath()) {
             return;
         }
         try {
@@ -923,11 +923,10 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
         }
     }
 
-    private boolean lacksOmittedTestFiles(List<String> testCases) {
-        if (testCases.stream().map(Path::of).filter(file -> file.startsWith(reportFolder)).allMatch(Files::exists)) {
-            return false;
-        }
-        Optional<String> reason = ReportCompleteness.omittedTestFilesReason(Path.of(reportFolder));
+    private boolean cannotBeReplayed(List<String> testCases) {
+        List<Path> reportFiles = testCases.stream().map(Path::of).filter(file -> file.startsWith(reportFolder)).toList();
+        Optional<String> reason = reportFiles.isEmpty() ? Optional.empty()
+                : ReportCompleteness.replayObstacle(Path.of(reportFolder), !reportFiles.stream().allMatch(Files::exists));
         reason.ifPresent(message -> {
             logger.error("Cannot replay tests from {}: {}", reportFolder, message);
             exitCode = CatsExitCode.USAGE;

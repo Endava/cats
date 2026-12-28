@@ -391,7 +391,8 @@ public class ServiceData {
      * match. This is stricter than JSON Schema, so that a value which only contains a match is not reused.
      */
     private static boolean matchesPattern(String pattern, String value) {
-        boolean anchored = pattern.startsWith("^") || (pattern.endsWith("$") && !pattern.endsWith("\\$"));
+        String expression = CatsModelUtils.withoutLiteralDelimiters(pattern);
+        boolean anchored = expression.startsWith("^") || (expression.endsWith("$") && !expression.endsWith("\\$"));
         return CatsModelUtils.isValueMatchingPattern(anchored ? pattern : "^(?:%s)$".formatted(pattern), value);
     }
 

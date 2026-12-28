@@ -358,6 +358,7 @@ class ServiceDataTest {
     @CsvSource({
             "'^cus_', cus_123, true", "'^cus_', acct_123, false", "'^(sub_)', sub_1, true", "'_eu$', shop_eu, true", "'_eu$', shop_us, false",
             "'^cus_[0-9]+$', cus_123, true", "'^cus_[0-9]+$', cus_123x, false", "'[A-Z]{3}', ABC, true", "'[A-Z]{3}', ABCD, false",
+            "'/^ord_[0-9]+$/i', ORD_1, true", "'/^ord_[0-9]+$/', ORD_1, false", "'/^ord_/g', ord_1, true",
             "'\\^a', ^ab, false", "'a\\$', ba$, false", "'^[a-z', anything, true"
     })
     void shouldMatchReusedValuesLikeTheAnchorsOfThePatternRequire(String pattern, String candidate, boolean expected) {

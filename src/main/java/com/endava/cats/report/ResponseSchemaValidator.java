@@ -262,6 +262,9 @@ final class ResponseSchemaValidator {
                 objectNode.put("$ref", targetPrefix + reference.textValue().substring(sourcePrefix.length()));
             }
             rewriteDiscriminatorMapping(objectNode, sourcePrefix, targetPrefix);
+            if (objectNode.path("pattern").isTextual()) {
+                objectNode.put("pattern", CatsModelUtils.portablePattern(objectNode.get("pattern").textValue()));
+            }
             objectNode.elements().forEachRemaining(child ->
                     rewriteSchemaReferences(child, sourcePrefix, targetPrefix, discCtx, mapper));
         } else if (node instanceof ArrayNode arrayNode) {

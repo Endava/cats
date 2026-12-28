@@ -37,6 +37,8 @@ import java.util.regex.Pattern;
 
 @Singleton
 public class LintRuleEngine {
+    /** Starts the name of the fuzzer in the results of each custom rule. */
+    public static final String CUSTOM_RULE_PREFIX = "CustomRule:";
     private static final String N_A = "N/A";
     private static final Pattern PLACEHOLDER = Pattern.compile("\\$\\{([^}]+)}");
     private static final Pattern AND_SPLITTER = Pattern.compile("&&");
@@ -69,7 +71,7 @@ public class LintRuleEngine {
     private void executeRules(List<LoadedContract> contracts, LintRuleDocument document, boolean multiContractMode) {
         EvaluationContext ctx = new EvaluationContext(contracts, document.variables(), multiContractMode);
         for (LintRule rule : document.activeRules()) {
-            testCaseListener.beforeFuzz("CustomRule:" + rule.name(), N_A, N_A);
+            testCaseListener.beforeFuzz(CUSTOM_RULE_PREFIX + rule.name(), N_A, N_A);
             try {
                 FuzzingData data = FuzzingData.builder().path(N_A).contractPath(N_A).build();
                 testCaseListener.createAndExecuteTest(log, ruleFuzzerAdapter(rule),
@@ -330,7 +332,7 @@ public class LintRuleEngine {
 
             @Override
             public String toString() {
-                return "CustomRule:" + rule.name();
+                return CUSTOM_RULE_PREFIX + rule.name();
             }
         };
     }
