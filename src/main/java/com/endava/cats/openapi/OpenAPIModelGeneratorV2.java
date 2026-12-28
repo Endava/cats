@@ -657,6 +657,13 @@ public class OpenAPIModelGeneratorV2 {
         }
     }
 
+    private boolean isObject(Schema<?> schema) {
+        Schema<?> resolved = resolveSchemaReference(schema);
+        return resolved != null && (CatsModelUtils.isObjectSchema(resolved) || hasImplicitObjectProperties(resolved)
+                || (CatsModelUtils.isAllOf(resolved) && resolved.getAllOf().stream().map(this::resolveSchemaReference)
+                .anyMatch(branch -> branch != null && (CatsModelUtils.isObjectSchema(branch) || hasImplicitObjectProperties(branch)))));
+    }
+
     private List<GeneratedExample> emptyObjectWhenNothingRequired(List<GeneratedExample> examples, Schema<?> schema) {
         if (examples.isEmpty() && requiredPropertiesOnly
                 && (CatsModelUtils.isObjectSchema(schema) || hasImplicitObjectProperties(schema))) {
@@ -1103,6 +1110,10 @@ public class OpenAPIModelGeneratorV2 {
                 recordRequestSchema(currentProperty + "#" + propertyName, withMappingValues(property, schema.getDiscriminator()));
             } else {
                 propertyExamples = resolvePropertyToExamples(propertyName, property);
+            }
+            if (isRequired && propertyExamples.isEmpty() && isObject(property)) {
+                // The depth limits left nothing to send, but an empty object is closer to the contract than a missing one.
+                propertyExamples = List.of(GeneratedExample.of(new LinkedHashMap<>()));
             }
 
             if (!propertyExamples.isEmpty()) {

@@ -2794,6 +2794,24 @@ class OpenAPIModelGeneratorV2Test {
         Assertions.assertThat(root.getAsJsonArray("rootMids1")).allSatisfy(mid -> Assertions.assertThat(mid.getAsJsonObject().keySet()).isEmpty());
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void shouldEndRequiredRecursionWithAnEmptyObject(boolean wrapped) {
+        Schema<?> node = new Schema<>().$ref("#/components/schemas/Node");
+        globalContext.putSchemaReference("Node", new Schema<>().type("object").required(List.of("child")).addProperty("id", new Schema<>().type("string"))
+                .addProperty("child", wrapped ? new Schema<>().allOf(List.of(node, new Schema<>().description("The next node"))) : node));
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+
+        JsonObject current = JsonParser.parseString(generator.generate("Node").getFirst()).getAsJsonObject();
+        while (current.has("id")) {
+            Assertions.assertThat(current.has("child")).isTrue();
+            current = current.getAsJsonObject("child");
+        }
+
+        Assertions.assertThat(current.keySet()).isEmpty();
+    }
+
     @Test
     void shouldKeepTheCompleteSampleWhenItFitsTheSerializationLimit() throws Exception {
         globalContext.getRecordedErrors().clear();
