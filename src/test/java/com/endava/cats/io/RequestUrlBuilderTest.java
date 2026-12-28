@@ -9,10 +9,12 @@ import com.endava.cats.http.HttpMethod;
 import com.endava.cats.model.QueryParameterSerialization;
 import com.endava.cats.model.RequestTarget;
 import io.quarkus.test.junit.QuarkusTest;
+import io.swagger.v3.oas.models.media.Schema;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -330,5 +332,23 @@ class RequestUrlBuilderTest {
 
         String empty = urlBuilder.constructUrl(getData, "{}", null, UnaryOperator.identity());
         Assertions.assertThat(empty).isEqualTo("http://localhost:8080/api/sellers?fixed=yes");
+    }
+
+    @ParameterizedTest
+    @CsvSource(nullValues = "-", value = {
+            "mode,-,?mode=pinned", "query.mode,-,?mode=pinned", "query#mode,-,?mode=pinned", "mode,generated,?mode=pinned", "mode2,-,''", "name,-,''", "both,-,''", "query.both,-,?both=pinned"})
+    void shouldSendPinnedQueryParametersOfRequestsWithABody(String key, String generated, String expected) {
+        ReflectionTestUtils.setField(filesArguments, "refData", Map.of("/configs/{id}", Map.of(key, "pinned")));
+        Schema<?> text = new Schema<>().type("string");
+        ServiceData data = ServiceData.builder().relativePath("/configs/{id}").contractPath("/configs/{id}").httpMethod(HttpMethod.PUT)
+                .requestPropertyTypes(Map.of("name", text, "both", text))
+                .queryParams(generated == null ? Set.of() : Set.of("mode"))
+                .queryParameterSerializations(Map.of("mode", new QueryParameterSerialization("form", true), "both", new QueryParameterSerialization("form", true)))
+                .build();
+        String pathParams = generated == null ? "{\"id\":\"7\"}" : "{\"id\":\"7\",\"mode\":\"generated\"}";
+
+        String url = urlBuilder.constructUrl(data, "{\"name\":\"a\"}", pathParams, UnaryOperator.identity());
+
+        Assertions.assertThat(url).isEqualTo("http://localhost:8080/api/configs/7" + expected);
     }
 }

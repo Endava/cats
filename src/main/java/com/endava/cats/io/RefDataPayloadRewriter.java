@@ -123,7 +123,7 @@ final class RefDataPayloadRewriter {
     /**
      * Open bodies accept any field, but values pinned for path and query parameters are only meant for the URL.
      */
-    private static boolean namesOnlyUrlParameter(ServiceData data, String field) {
+    static boolean namesOnlyUrlParameter(ServiceData data, String field) {
         String path = FieldCorrelationEvaluator.normalizeFieldPath(field);
         String root = StringUtils.substringBefore(path, "#");
         if (!data.hasRequestBody() || (data.getRequestPropertyTypes() != null && data.getRequestPropertyTypes().containsKey(root))) {
@@ -142,7 +142,7 @@ final class RefDataPayloadRewriter {
     }
 
     private static boolean isQueryParameter(ServiceData data, String name) {
-        return data.getQueryParams() != null && data.getQueryParams().contains(name);
+        return data.declaresQueryParam(name);
     }
 
     private String mirrorCompatibleCollidingQuery(RewriteContext context, String rawKey,

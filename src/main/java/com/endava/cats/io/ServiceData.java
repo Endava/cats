@@ -604,6 +604,19 @@ public class ServiceData {
         return QueryParamAliases.isQueryParamKey(this.queryParams, this.queryParamAliases, key);
     }
 
+    /**
+     * Returns the names of all query parameters of the operation, including the optional ones which are not generated for requests with a body.
+     *
+     * @return the declared names
+     */
+    Set<String> declaredQueryParams() {
+        return queryParameterSerializations == null ? Set.of() : queryParameterSerializations.keySet();
+    }
+
+    boolean declaresQueryParam(String name) {
+        return declaredQueryParams().contains(name) || (queryParams != null && queryParams.contains(name));
+    }
+
     public boolean isAliasedQueryParam(String field) {
         return QueryParamAliases.isAliasedKey(this.queryParamAliases, field);
     }

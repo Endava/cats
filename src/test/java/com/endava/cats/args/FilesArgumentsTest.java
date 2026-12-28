@@ -502,12 +502,12 @@ class FilesArgumentsTest {
     @ParameterizedTest
     @CsvSource(nullValues = "-", value = {
             "GET,path.id,id,true", "GET,query.id,id,false", "GET,query.id,__cats_query_id,true", "GET,path.id,__cats_query_id,false",
-            "GET,query.id,id2,false", "POST,path.id,id,false", "POST,query.id,__cats_query_id,true", "POST,id,id,true"})
+            "GET,query.id,id2,false", "GET,query.level,level,true", "GET,level,level,true", "GET,path.level,level,false", "GET,query.level,level#deep,false", "POST,query.level,level,false", "POST,path.id,id,false", "POST,query.id,__cats_query_id,true", "POST,id,id,true"})
     void shouldFindParametersPinnedByLocation(HttpMethod method, String pinned, String field, boolean expected) {
         FilesArguments target = new FilesArguments();
         ReflectionTestUtils.setField(target, "refData", Map.of("/orders/{id}", Map.of(pinned, "7")));
         FuzzingData data = FuzzingData.builder().path("/orders/{id}").method(method).hasRequestBody(method == HttpMethod.POST)
-                .queryParams(Set.of("id")).queryParamAliases(Map.of("__cats_query_id", "id")).build();
+                .queryParams(Set.of("id", "level")).queryParamAliases(Map.of("__cats_query_id", "id")).build();
 
         Assertions.assertThat(FilesArguments.isRefDataField(target, data, field)).isEqualTo(expected);
         Assertions.assertThat(FilesArguments.resolveRefDataValue(target, data, field).isPresent()).isEqualTo(expected);

@@ -15,6 +15,7 @@ import com.endava.cats.model.QueryParamAliases;
 import com.endava.cats.util.AnsiUtils;
 import com.endava.cats.util.CatsDSLWords;
 import com.endava.cats.util.CatsUtil;
+import com.endava.cats.util.OpenApiUtils;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
@@ -24,6 +25,7 @@ import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import lombok.Getter;
 import lombok.Setter;
+import org.apache.commons.lang3.StringUtils;
 import picocli.CommandLine;
 
 import java.io.File;
@@ -552,8 +554,12 @@ public class FilesArguments {
         if (QueryParamAliases.isAliasedKey(aliases, field)) {
             return Stream.of("query." + QueryParamAliases.toWireName(aliases, field), field);
         }
-        return !data.sendsRequestBody() && QueryParamAliases.hasCollidingWireName(aliases, field)
-                ? Stream.of("path." + field, field) : Stream.of(field);
+        if (data.sendsRequestBody()) {
+            return Stream.of(field);
+        }
+        boolean pathParameter = OpenApiUtils.getPathVariables(data.getPath()).contains(field);
+        return pathParameter || QueryParamAliases.isQueryParamKey(data.getQueryParams(), aliases, StringUtils.substringBefore(field, "#"))
+                ? Stream.of((pathParameter ? "path." : "query.") + field, field) : Stream.of(field);
     }
 
     private static String normalizeRefDataKey(String key) {

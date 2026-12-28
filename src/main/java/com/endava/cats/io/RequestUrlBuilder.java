@@ -32,6 +32,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -121,22 +122,20 @@ final class RequestUrlBuilder {
     }
 
     String addQueryParamsFromPathParamsPayload(String url, ServiceData data, String pathParamsPayload) {
-        Set<String> queryParams = data.getQueryParams();
-        if (queryParams == null || queryParams.isEmpty()) {
+        Map<String, Object> refData = data.isReplaceRefData()
+                ? FilesArguments.resolveRefData(filesArguments, data.getRelativePath(), data.getHttpMethod())
+                : Map.of();
+        Set<String> queryParams = sentQueryParams(data, refData);
+        if (queryParams.isEmpty()) {
             return url;
         }
         HttpUrl existingUrl = HttpUrl.get(url);
         HttpUrl.Builder httpUrl = existingUrl.newBuilder();
         stripBareDeclaredQueryPlaceholders(httpUrl, existingUrl, queryParams);
-        if (StringUtils.isEmpty(pathParamsPayload)) {
-            return httpUrl.build().toString();
-        }
+        String urlParamsPayload = StringUtils.defaultIfEmpty(pathParamsPayload, "{}");
         logger.debug("Adding query params {} from pathParamsPayload {} for body method", queryParams,
-                SensitiveDataPolicy.maskPayloadForDisplay(pathParamsPayload, reportingArguments));
-        JsonObject topLevel = readUrlParameters(pathParamsPayload, true).values();
-        Map<String, Object> refData = data.isReplaceRefData()
-                ? FilesArguments.resolveRefData(filesArguments, data.getRelativePath(), data.getHttpMethod())
-                : Map.of();
+                SensitiveDataPolicy.maskPayloadForDisplay(urlParamsPayload, reportingArguments));
+        JsonObject topLevel = readUrlParameters(urlParamsPayload, true).values();
         for (String queryParam : queryParams) {
             if (appendExplicitQueryRefData(httpUrl, queryParam, refData, data)) {
                 continue;
@@ -145,16 +144,32 @@ final class RequestUrlBuilder {
             if (topLevel.has(payloadKey)) {
                 appendDirectQueryElement(httpUrl, queryParam, topLevel.get(payloadKey), data);
             } else {
-                queryElementFromJson(pathParamsPayload, payloadKey)
+                queryElementFromJson(urlParamsPayload, payloadKey)
                         .ifPresent(element -> appendDirectQueryElement(httpUrl, queryParam, element, data));
             }
         }
         return httpUrl.build().toString();
     }
 
+    /**
+     * Optional query parameters are not generated for requests with a body, but they are still sent when they are pinned.
+     */
+    private static Set<String> sentQueryParams(ServiceData data, Map<String, Object> refData) {
+        Set<String> names = new LinkedHashSet<>(Optional.ofNullable(data.getQueryParams()).orElse(Set.of()));
+        data.declaredQueryParams().stream().filter(name -> findQueryRefDataKey(refData, name, data) != null).sorted().forEach(names::add);
+        return names;
+    }
+
+    private static String findQueryRefDataKey(Map<String, Object> refData, String name, ServiceData data) {
+        String explicitKey = findExplicitLocationKey(refData, "query", name);
+        boolean pinnedByName = explicitKey == null && data.hasRequestBody() && refData.containsKey(name)
+                && !OpenApiUtils.getPathVariables(data.getRelativePath()).contains(name) && RefDataPayloadRewriter.namesOnlyUrlParameter(data, name);
+        return pinnedByName ? name : explicitKey;
+    }
+
     private boolean appendExplicitQueryRefData(HttpUrl.Builder httpUrl, String queryParam,
                                                Map<String, Object> refData, ServiceData data) {
-        String explicitKey = findExplicitLocationKey(refData, "query", queryParam);
+        String explicitKey = findQueryRefDataKey(refData, queryParam, data);
         if (explicitKey == null || data.isFuzzedField(queryParam, RequestTarget.Location.QUERY)) {
             return false;
         }
