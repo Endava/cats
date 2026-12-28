@@ -70,7 +70,7 @@ class ReportCompletenessTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"PathTagsLinter,true,cats lint again with --reportFormat", "HappyPath,true,without --summaryOnly", "HappyPath,false,Incomplete report"})
+    @CsvSource({"PathTagsLinter,true,cats lint again with --reportFormat", "PathTagsLinter,false,cats lint again with --reportFormat", "HappyPath,true,without --summaryOnly", "HappyPath,false,Incomplete report"})
     void shouldExplainHowToTriageReportsWithoutTestFiles(String fuzzer, boolean omitted, String explanation, @TempDir Path folder) throws IOException {
         var test = TriageFixtures.rejected(fuzzer, "2XX", "/items", "{}", 500, "Failure");
         Files.writeString(folder.resolve("Test1.json"), JsonUtils.GSON.toJson(test.testCase()));
@@ -84,7 +84,7 @@ class ReportCompletenessTest {
 
         assertThatThrownBy(() -> engine.triage(folder, null)).isInstanceOf(UnsupportedReportException.class)
                 .hasMessageContaining(explanation);
-        assertThat(ReportCompleteness.omittedTestFilesReason(folder).isPresent()).isEqualTo(omitted);
+        assertThat(ReportCompleteness.omittedTestFilesReason(folder).isPresent()).isEqualTo(!explanation.startsWith("Incomplete"));
     }
 
     private static TriageEngine engine() {

@@ -97,11 +97,11 @@ record ReplaySubstitution(RequestTarget target, String oldValue, String contract
     }
 
     /** A path ID may also be mirrored in the body under its parameter name. */
-    private java.util.Optional<ReplayBodySubstitution> body() {
+    private Optional<ReplayBodySubstitution> body() {
         return switch (target.location()) {
-            case BODY, PATH -> java.util.Optional.of(new ReplayBodySubstitution(target.name(), oldValue));
-            case REQUEST_BODY -> java.util.Optional.of(new ReplayBodySubstitution("", oldValue));
-            default -> java.util.Optional.empty();
+            case BODY, PATH -> Optional.of(new ReplayBodySubstitution(target.name(), oldValue));
+            case REQUEST_BODY -> Optional.of(new ReplayBodySubstitution("", oldValue));
+            default -> Optional.empty();
         };
     }
 }

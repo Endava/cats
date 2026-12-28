@@ -531,20 +531,11 @@ public class StringGenerator {
             RgxGen rgxGen = RgxGen.parse(pattern);
             do {
                 generatedValue = rgxGen.generate(CatsRandom.instance());
-                if (!containsIsoControlChars(generatedValue)
-                        && matchesLength(pattern, min, max, generatedValue)
-                        && matchesPattern(generatedValue, originalPattern)) {
-                    return generatedValue;
-                }
                 String sanitized = stripIsoControlChars(generatedValue);
-                if (!sanitized.isEmpty()
-                        && matchesLength(pattern, min, max, sanitized)
-                        && matchesPattern(sanitized, originalPattern)) {
+                if (sanitized.isEmpty() == generatedValue.isEmpty() && isAccepted(sanitized, generatorParams)) {
                     return sanitized;
                 }
-                if (LINE_BREAKS_ONLY.matcher(generatedValue).matches()
-                        && matchesLength(pattern, min, max, generatedValue)
-                        && matchesPattern(generatedValue, originalPattern)) {
+                if (LINE_BREAKS_ONLY.matcher(generatedValue).matches() && isAccepted(generatedValue, generatorParams)) {
                     return generatedValue;
                 }
                 generatedValue = composeString(sanitized, min, max);
@@ -556,6 +547,10 @@ public class StringGenerator {
         }
         LOGGER.debug("Generated using RGX {}", generatedValue);
         return generatedValue;
+    }
+
+    private static boolean isAccepted(String value, GeneratorParams params) {
+        return matchesLength(params.cleanedPattern(), params.min(), params.max(), value) && matchesPattern(value, params.originalPattern());
     }
 
     /**

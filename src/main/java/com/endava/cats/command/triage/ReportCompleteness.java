@@ -54,14 +54,13 @@ public final class ReportCompleteness {
     }
 
     private static Optional<String> omittedTestFilesReason(CatsTestReport summary) {
-        if (!summary.isTestFilesOmitted()) {
-            return Optional.empty();
+        if (isLintReport(summary)) {
+            return Optional.of("This report was created by cats lint, which does not write the Test*.json files needed for triage and replay. "
+                    + "Run cats lint again with --reportFormat HTML_JS,HAR to include them.");
         }
-        return Optional.of(isLintReport(summary)
-                ? "This report was created by cats lint, which does not write the Test*.json files needed for triage and replay. "
-                + "Run cats lint again with --reportFormat HTML_JS,HAR to include them."
-                : "This report was created with --summaryOnly, which does not write the Test*.json files needed for triage and replay. "
-                + "Run CATS again without --summaryOnly to include them.");
+        return summary.isTestFilesOmitted()
+                ? Optional.of("This report was created with --summaryOnly, which does not write the Test*.json files needed for triage and replay. "
+                + "Run CATS again without --summaryOnly to include them.") : Optional.empty();
     }
 
     private static boolean isLintReport(CatsTestReport summary) {
