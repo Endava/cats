@@ -205,6 +205,31 @@ class BreakingChangeDetectorTest {
         Assertions.assertThat(breaks).extracting(BreakingChange::description).contains("Tightened maximum on requestBody.size (null -> 10)");
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"required", "enum", "maxLength"})
+    void shouldCompareEveryUseOfASharedSchemaWithItsOwnConstraints(String keyword) {
+        OpenAPI api = new OpenAPI().components(new Components().addSchemas("Shared", new Schema<>().addProperty("zip", new Schema<>().type("string"))));
+        OperationPair pair = new OperationPair(api, api, "POST", "/orders");
+        List<BreakingChange> breaks = new ArrayList<>();
+
+        BreakingChangeDetector.detectRequestBodyBreaks(pair, new RequestBody().content(content("application/json", twoUses(null))),
+                new RequestBody().content(content("application/json", twoUses(keyword))), breaks);
+
+        Assertions.assertThat(breaks).singleElement().satisfies(change -> Assertions.assertThat(change.description()).contains("billing"));
+    }
+
+    private static Schema<?> twoUses(String keyword) {
+        Schema<Object> billing = new Schema<>();
+        billing.allOf(List.of(new Schema<>().$ref("#/components/schemas/Shared")));
+        switch (keyword) {
+            case "required" -> billing.required(List.of("zip"));
+            case "enum" -> billing._enum(List.of("A"));
+            case "maxLength" -> billing.maxLength(5);
+            case null, default -> Assertions.assertThat(keyword).isNull();
+        }
+        return new ObjectSchema().addProperty("shipping", new Schema<>().allOf(List.of(new Schema<>().$ref("#/components/schemas/Shared")))).addProperty("billing", billing);
+    }
+
     private static OpenAPI recursive(String form, BigDecimal maximum) {
         Schema<?> main = new Schema<>().$ref("#/components/schemas/Main");
         Schema<?> wrapper = new Schema<>().allOf(List.of(main, new Schema<>().description("The parent")));

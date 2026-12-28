@@ -395,7 +395,8 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
         return p != null && Files.isDirectory(p) ? p : Paths.get(reportFolder);
     }
 
-    private List<ProducerLink> findUpstreamProducerLinks(CatsTestCase targetTest, List<CatsTestCase> successfulPosts) {
+    private List<ProducerLink> findUpstreamProducerLinks(CatsTestCase targetTest, List<CatsTestCase> allPosts) {
+        List<CatsTestCase> successfulPosts = allPosts.stream().filter(post -> !Objects.equals(post.getTestId(), targetTest.getTestId())).toList();
         if (successfulPosts.isEmpty()) {
             return List.of();
         }
@@ -464,7 +465,7 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
         return posts.stream()
                 .filter(post -> value.length() >= MIN_DISTINCTIVE_VALUE_LENGTH || createsResourceOf(post, correlation))
                 .sorted(creatorsFirst(value, correlation))
-                .flatMap(post -> savedSelector(post, value).map(selector -> new SavedValue(post, selector)).stream())
+                .flatMap(post -> createdSelector(post, value, correlation).map(selector -> new SavedValue(post, selector)).stream())
                 .findFirst();
     }
 
@@ -519,12 +520,20 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
         return StringUtils.defaultIfBlank(post.getContractPath(), Objects.toString(post.getPath(), ""));
     }
 
-    private static Optional<String> savedSelector(CatsTestCase post, String value) {
+    /**
+     * Finds the field in which a response returned a new value. Responses can also return values sent by the request or, for short
+     * values, unrelated ones which happen to be the same.
+     */
+    private static Optional<String> createdSelector(CatsTestCase post, String value, ResourceCorrelation correlation) {
         CatsResponse response = post.getResponse();
         if (!response.rawBody().contains(value) || !JsonUtils.isValidJson(response.rawBody())) {
             return Optional.empty();
         }
+        List<String> reusedNames = List.of(referencedName(correlation.getSourceLocation()), referencedName(correlation.getTarget().name()));
+        boolean sent = sendsValue(post, value);
         return JsonUtils.getAllFieldsOf(response.rawBody()).stream()
+                .filter(field -> isOwnIdentifier(field) || namesResource(field, post)
+                        || (!sent && (value.length() >= MIN_DISTINCTIVE_VALUE_LENGTH || reusedNames.contains(referencedName(field)))))
                 .filter(field -> matchesSavedValue(response, field, value))
                 .min(Comparator.<String, Boolean>comparing(field -> !isOwnIdentifier(field) && !namesResource(field, post))
                         .thenComparing(field -> !Strings.CI.endsWith(field, "id")));
@@ -691,6 +700,7 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
     private static final class FlowExport {
         private final List<Consumer<StringBuilder>> steps = new ArrayList<>();
         private final Map<ProducerKey, Map<String, String>> saves = new HashMap<>();
+        private final Set<ProducerKey> unfinished = new HashSet<>();
         private final Set<String> names = new HashSet<>();
 
         void add(CatsTestCase target, Path report, Function<CatsTestCase, List<ProducerLink>> linksOf) {
@@ -704,9 +714,15 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
             Map<ProducerLink, String> bindings = new LinkedHashMap<>();
             for (ProducerLink link : linksOf.apply(test)) {
                 ProducerKey key = new ProducerKey(report, link.producerTest().getTestId());
+                if (unfinished.contains(key)) {
+                    // its values are not saved yet, so the recorded ones are kept
+                    continue;
+                }
                 if (!saves.containsKey(key)) {
                     saves.put(key, new LinkedHashMap<>());
+                    unfinished.add(key);
                     addProducer(link.producerTest(), bind(link.producerTest(), report, linksOf), saves.get(key));
+                    unfinished.remove(key);
                 }
                 bindings.put(link, saves.get(key).computeIfAbsent(link.sourceSelector(), _ -> uniqueName(link.variableName())));
             }

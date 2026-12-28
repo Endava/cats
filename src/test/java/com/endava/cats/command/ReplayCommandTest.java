@@ -714,6 +714,20 @@ class ReplayCommandTest {
         Assertions.assertThat(replayCommand.buildFunctionalFlowYaml(List.of(target))).contains("Prerequisite producer from Test 1").doesNotContain("Prerequisite producer from Test 2");
     }
 
+    @ParameterizedTest
+    @CsvSource({"ord_existing_1", "1"})
+    void shouldKeepRecordedValuesWhichNoRequestCreated(String existing) throws Exception {
+        String links = chainLink("/orders", "orders[].id", "orderId", existing).replace("\"sourceMethod\":\"POST\"", "\"sourceMethod\":\"GET\"");
+        writeChainStep(1, "/order-notes", "{\"orderId\":\"%s\"}".formatted(existing), "{\"id\":77,\"orderId\":\"%s\"}".formatted(existing), links);
+        writeChainStep(2, "/orders", "{}", "{\"id\":55,\"customerId\":\"%s\"}".formatted("1".equals(existing) ? existing : "other"), "");
+        String note = tempDir.resolve("Test1.json").toString();
+        String target = writeChainStep(3, "/checks", "{\"orderId\":\"%s\"}".formatted(existing), "{}", links);
+
+        String flow = replayCommand.buildFunctionalFlowYaml(List.of(note, target));
+
+        Assertions.assertThat(flow).doesNotContain("${", "Prerequisite").contains("\\\"orderId\\\":\\\"%s\\\"".formatted(existing));
+    }
+
     private static String chainLink(String source, String field, String target, String value) {
         return """
                 {"sourceMethod":"POST","sourcePath":"%s","sourceLocation":"response.body.$.%s","target":{"location":"BODY","name":"%s"},"value":"%s"}""".formatted(source, field, target, value);

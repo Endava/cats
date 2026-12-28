@@ -261,6 +261,18 @@ class RuntimeResourcePoolTest {
         Assertions.assertThat(result.correlations()).extracting(ResourceCorrelation::getTarget).containsExactly(RequestTarget.query("filter#orderId"));
     }
 
+    @ParameterizedTest
+    @CsvSource({"true,CLOSED", "false,NEW"})
+    void shouldKeepQueryValuesSetByFlowSteps(boolean setByStep, String expected) {
+        enableResourceReuse();
+        resourcePool.observe(postData("/orders", "{}"), request("POST", "/orders", "{}"), response(201, "{\"id\":\"ord_1\",\"status\":\"NEW\"}"));
+        ServiceData update = ServiceData.builder().relativePath("/orders/{id}").contractPath("/orders/{id}").httpMethod(HttpMethod.PUT).payload("{}")
+                .pathParamsPayload("{\"id\":\"ord_1\",\"status\":\"CLOSED\"}").queryParams(Set.of("status")).headers(Set.of()).replaceRefData(false)
+                .urlParamsResolved(true).mutationTargets(setByStep ? List.of(RequestTarget.query("status")) : List.of()).build();
+
+        Assertions.assertThat(resourcePool.enrich(update, "{}").pathParamsPayload()).contains("\"status\":\"%s\"".formatted(expected));
+    }
+
     @Test
     void shouldEnrichPrimitiveIdentifierArraysInTopLevelAndNestedRequestBodies() {
         enableResourceReuse();

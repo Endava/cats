@@ -26,6 +26,9 @@ import java.util.stream.Stream;
 final class AllOfMerger {
     private static final String INLINE = "inline:";
 
+    /** Names properties declared by more parts. They are created again for each comparison, so they cannot identify a schema. */
+    private static final String COMBINED = "cats-combined-property";
+
     private AllOfMerger() {
     }
 
@@ -64,7 +67,7 @@ final class AllOfMerger {
             parts.add(schema.get$ref());
             return;
         }
-        if (CatsUtil.isEmpty(schema.getAllOf()) || !CatsUtil.isEmpty(schema.getProperties())) {
+        if (!COMBINED.equals(schema.getName())) {
             parts.add(INLINE + System.identityHashCode(schema));
         }
         Optional.ofNullable(schema.getAllOf()).orElse(List.of()).forEach(branch -> collectParts(branch, parts));
@@ -94,7 +97,7 @@ final class AllOfMerger {
         if (part.getProperties() != null) {
             Map<String, Schema> properties = new LinkedHashMap<>(Optional.ofNullable(merged.getProperties()).orElse(Map.of()));
             part.getProperties().forEach((name, property) -> properties.merge(name, property,
-                    (previous, next) -> previous == next ? previous : new Schema<>().allOf(List.of(previous, next))));
+                    (previous, next) -> previous == next ? previous : new Schema<>().name(COMBINED).allOf(List.of(previous, next))));
             merged.setProperties(properties);
         }
         if (part.getRequired() != null) {
