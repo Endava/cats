@@ -737,7 +737,7 @@ class ReplayCommandTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"customerId,true", "invoiceId,false"})
+    @CsvSource({"customerId,true", "newCustomerId,true", "invoiceId,false", "customerGroupId,false"})
     void shouldTakeShortIdsFromTheResourceNamedByTheTarget(String target, boolean created) throws Exception {
         checkProducer("/customers/{customerId}/status", "id", target, "7", created);
     }

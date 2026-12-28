@@ -471,7 +471,7 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
 
     private static boolean createsShortIdOf(CatsTestCase post, ResourceCorrelation correlation) {
         return holdsSource(post, correlation) || namesResource(correlation.getSourceLocation(), post)
-                || (createsResourceOf(post, correlation) && namesResource(correlation.getTarget().name(), post));
+                || (createsResourceOf(post, correlation) && resourceNames(post).anyMatch(referencedName(correlation.getTarget().name())::endsWith));
     }
 
     private static boolean createsResourceOf(CatsTestCase post, ResourceCorrelation correlation) {
