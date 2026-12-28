@@ -80,6 +80,7 @@ public class FunctionalFlowFuzzer implements Fuzzer {
     private static final String RESPONSE_HEADER_PREFIX = "header#";
     private static final Object OMIT_OPTIONAL_FIELD = new Object();
     private static final Pattern STEP_TOKEN_PATTERN = Pattern.compile("\\$\\{((?:steps|prev)\\.[^}]+)}|\\$((?:steps|prev)\\.[A-Za-z0-9_.#\\[\\]-]+)");
+    private static final Pattern SINGLE_SEGMENT_PATTERN = Pattern.compile("[^/?(){}]+");
     private final PrettyLogger logger = PrettyLoggerFactory.getLogger(FunctionalFlowFuzzer.class);
     private final FilesArguments filesArguments;
     private final ServiceCaller serviceCaller;
@@ -408,9 +409,16 @@ public class FunctionalFlowFuzzer implements Fuzzer {
     private boolean isUndeclared(FunctionalFlowStep step) {
         FlowOperationsValidator validator = new FlowOperationsValidator(
                 registeredOperations.stream().map(FuzzingData::getOpenApi).filter(Objects::nonNull).findFirst().orElse(null), Map.of());
-        return FlowOperationsValidator.targetPaths(step).stream()
-                .map(path -> resolveStringExpression(StringUtils.substringBefore(path, "?"), "{}"))
-                .noneMatch(path -> validator.isDeclared(step, path));
+        return FlowOperationsValidator.targetPaths(step).stream().map(FlowPath::of).noneMatch(path -> {
+            List<String> values = path.segments().stream().map(segment -> resolveStringExpression(segment, "{}")).toList();
+            return validator.isDeclared(step, path.withSegments(values)) || validator.isDeclared(step, path.withSegments(asSingleSegments(path.segments(), values)));
+        });
+    }
+
+    /** Values returned by the API, such as {@code a/b} or an empty text, do not change the operation of a step. */
+    private static List<String> asSingleSegments(List<String> segments, List<String> values) {
+        return IntStream.range(0, segments.size()).mapToObj(i -> FlowPath.hasExpression(segments.get(i)) && !FlowPath.hasExpression(values.get(i))
+                && !SINGLE_SEGMENT_PATTERN.matcher(values.get(i)).matches() ? "value" : values.get(i)).toList();
     }
 
     private void executeSingleStepOnOperation(FunctionalFlowDocument document, FunctionalFlowStep step,
@@ -841,47 +849,50 @@ public class FunctionalFlowFuzzer implements Fuzzer {
     }
 
     private ResolvedStepTarget resolveStepTarget(FunctionalFlowStep step, String rawTarget, Collection<String> contractPaths) {
-        String raw = StringUtils.defaultString(rawTarget);
-        int qIdx = raw.indexOf('?');
-        String rawPath = qIdx >= 0 ? raw.substring(0, qIdx) : raw;
-        String rawQuery = qIdx >= 0 ? raw.substring(qIdx + 1) : "";
-
-        Map<String, Object> queryParams = new LinkedHashMap<>(parseInlineQueryParams(rawQuery));
-        queryParams.putAll(step.query());
-
+        FlowPath target = FlowPath.of(rawTarget);
         Map<String, Object> pathParams = new LinkedHashMap<>(step.path());
-        String matchedContractPath = matchContractPathAndExtractParams(contractPaths, rawPath, pathParams);
+        String matchedContractPath = matchContractPathAndExtractParams(contractPaths, target, pathParams);
+        List<String> contractQuery = FlowPath.of(matchedContractPath).queryValues();
+        Map<String, Object> queryParams = new LinkedHashMap<>(parseInlineQueryParams(target.queryValues().stream().filter(Predicate.not(contractQuery::contains)).toList()));
+        queryParams.putAll(step.query());
         return new ResolvedStepTarget(matchedContractPath, pathParams, queryParams);
     }
 
-    private String matchContractPathAndExtractParams(Collection<String> candidatePaths, String rawPath, Map<String, Object> pathParams) {
-        for (String candidate : candidatePaths) {
-            if (candidate.equalsIgnoreCase(rawPath)) {
-                return candidate;
-            }
+    private String matchContractPathAndExtractParams(Collection<String> candidatePaths, FlowPath target, Map<String, Object> pathParams) {
+        List<String> candidates = candidatePaths.stream().filter(candidate -> target.hasFixedQueryValuesOf(FlowPath.of(candidate))).toList();
+        Comparator<String> closestQuery = Comparator.comparingInt(candidate -> target.queryNamesInCommonWith(FlowPath.of(candidate)));
+        Optional<String> samePath = candidates.stream().filter(candidate -> FlowPath.of(candidate).path().equalsIgnoreCase(target.path())).max(closestQuery);
+        if (samePath.isPresent()) {
+            return samePath.get();
         }
-        String resolvedRawPath = resolveStringExpression(rawPath, "{}");
-        String[] actualSegs = stripLeadingTrailingSlashes(resolvedRawPath).split("/", -1);
-        String[] rawSegs = stripLeadingTrailingSlashes(rawPath).split("/", -1);
-        Optional<String> matched = candidatePaths.stream()
-                .filter(candidate -> matchesTemplateSegments(templateSegments(candidate), actualSegs))
-                .max(Comparator.comparingInt(candidate -> templateSegments(candidate).stream().mapToInt(PathSegment::literalLength).sum()));
-        matched.ifPresent(candidate -> extractTemplateParams(templateSegments(candidate), rawSegs, pathParams));
-        return matched.orElse(rawPath);
+        Optional<String> matched = matchTemplate(candidates, target, closestQuery);
+        matched.ifPresent(candidate -> extractTemplateParams(FlowPath.of(candidate).templateSegments(), target.segments(), pathParams));
+        return matched.orElse(target.path());
     }
 
-    private static List<PathSegment> templateSegments(String contractPath) {
-        return Stream.of(stripLeadingTrailingSlashes(contractPath).split("/", -1)).map(PathSegment::new).toList();
+    /** The value of an expression is usually part of one segment, such as an ID, but can also be a longer path. */
+    private Optional<String> matchTemplate(List<String> candidates, FlowPath target, Comparator<String> closestQuery) {
+        List<String> values = target.segments().stream().map(segment -> resolveStringExpression(segment, "{}")).toList();
+        List<String> splitValues = List.of(String.join("/", values).split("/", -1));
+        Comparator<String> mostSpecific = Comparator.comparingInt(FunctionalFlowFuzzer::literalLength);
+        return Stream.of(values, splitValues)
+                .flatMap(segments -> candidates.stream().filter(candidate -> matchesTemplateSegments(FlowPath.of(candidate).templateSegments(), segments))
+                        .max(mostSpecific.thenComparing(closestQuery)).stream())
+                .findFirst();
     }
 
-    private static boolean matchesTemplateSegments(List<PathSegment> template, String[] segments) {
-        return template.size() == segments.length
-                && IntStream.range(0, segments.length).allMatch(i -> template.get(i).match(segments[i]).isPresent());
+    private static int literalLength(String contractPath) {
+        return FlowPath.of(contractPath).templateSegments().stream().mapToInt(PathSegment::literalLength).sum();
     }
 
-    private static void extractTemplateParams(List<PathSegment> template, String[] rawSegs, Map<String, Object> pathParams) {
-        IntStream.range(0, Math.min(template.size(), rawSegs.length))
-                .mapToObj(i -> template.get(i).match(rawSegs[i]).orElse(Map.of()))
+    private static boolean matchesTemplateSegments(List<PathSegment> template, List<String> segments) {
+        return template.size() == segments.size()
+                && IntStream.range(0, segments.size()).allMatch(i -> template.get(i).match(segments.get(i)).isPresent());
+    }
+
+    private static void extractTemplateParams(List<PathSegment> template, List<String> rawSegments, Map<String, Object> pathParams) {
+        IntStream.range(0, Math.min(template.size(), rawSegments.size()))
+                .mapToObj(i -> template.get(i).match(rawSegments.get(i)).orElse(Map.of()))
                 .flatMap(values -> values.entrySet().stream())
                 .filter(value -> !isTemplateVar(value.getValue()))
                 .forEach(value -> pathParams.putIfAbsent(value.getKey(), value.getValue()));
@@ -891,16 +902,9 @@ public class FunctionalFlowFuzzer implements Fuzzer {
         return segment.startsWith("{") && segment.endsWith("}");
     }
 
-    private static String stripLeadingTrailingSlashes(String path) {
-        return StringUtils.strip(path, "/");
-    }
-
-    private Map<String, Object> parseInlineQueryParams(String rawQuery) {
-        if (StringUtils.isBlank(rawQuery)) {
-            return Map.of();
-        }
+    private static Map<String, Object> parseInlineQueryParams(List<String> pairs) {
         Map<String, Object> map = new LinkedHashMap<>();
-        for (String pair : rawQuery.split("&", -1)) {
+        for (String pair : pairs) {
             if (StringUtils.isNotBlank(pair)) {
                 String[] kv = pair.split("=", 2);
                 String key = URLDecoder.decode(kv[0].trim(), StandardCharsets.UTF_8);

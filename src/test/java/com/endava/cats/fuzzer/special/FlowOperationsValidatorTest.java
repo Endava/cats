@@ -19,12 +19,15 @@ class FlowOperationsValidatorTest {
             .addPathItem("/pets", new PathItem().get(new Operation()).post(new Operation()))
             .addPathItem("/pets/{petId}", new PathItem().get(new Operation()))
             .addPathItem("/orders/{orderId}:cancel", new PathItem().post(new Operation()))
+            .addPathItem("/sessions?key={key}&active={active}", new PathItem().get(new Operation()))
+            .addPathItem("/files/{path}?op=LIST", new PathItem().get(new Operation()))
             .addPathItem("/shared", new PathItem().$ref("other.yml#/shared")));
 
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
             "GET: /pets", "GET: /pets/", "GET: /PETS/7?expand=items", "GET: /pets/{id}", "GET: /pets/${saved}", "GET: /${kind}/7", "GET: /${kind}s/7", "GET: /${steps.1.link}",
-            "GET: /${resource}/7", "GET: /${stage}/7", "POST: /orders/7:cancel", "ALL: all", "ALL: /pets/{petId}", "DELETE: /shared", "GET: '/#(regex \"pets\")/7'"})
+            "GET: /${resource}/7", "GET: /${stage}/7", "POST: /orders/7:cancel", "ALL: all", "ALL: /pets/{petId}", "DELETE: /shared", "GET: '/#(regex \"pets\")/7'",
+            "GET: /sessions?key={key}&active={active}", "GET: /sessions", "GET: /sessions?key=1", "GET: /files/a?op=LIST&x=1", "GET: /files/a?op=${op}", "GET: /pets/${id?}", "GET: /pets/#(replace('a/7','a/',''))"})
     void shouldAcceptStepsWithADeclaredOperation(String target) {
         FunctionalFlowDocument document = flow(target);
 
@@ -33,7 +36,7 @@ class FlowOperationsValidatorTest {
 
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
-            "GET: /petz", "GET: /petz/${saved}", "GET: /pets/7/toys", "DELETE: /pets/7", "POST: /orders/7:cnacel", "ALL: /petz", "GET: /${typo}/7", "GET: /${env}/7", "GET: /pets/${saved}/toys/${steps.1.id}/x/y/z/w"})
+            "GET: /petz", "GET: /petz/${saved}", "GET: /pets/7/toys", "DELETE: /pets/7", "POST: /orders/7:cnacel", "ALL: /petz", "GET: /${typo}/7", "GET: /${env}/7", "GET: /files/a?op=LSIT", "GET: /files/a"})
     void shouldRejectStepsWithAnUnknownOperation(String target) {
         FunctionalFlowDocument document = flow(target);
 
@@ -56,6 +59,13 @@ class FlowOperationsValidatorTest {
 
         Assertions.assertThatThrownBy(() -> FlowOperationsValidator.validate(document, document.steps(), null, OPEN_API))
                 .hasMessageContaining("[GET /petz]").hasMessageContaining("[GET /ordres/{orderId}]").hasMessageNotContaining("[GET /pets]");
+    }
+
+    @Test
+    void shouldReportStepsWithoutAMethod() {
+        FunctionalFlowDocument document = FunctionalFlowParser.parseContent("steps: [{name: a, path: /oders, status: 200, fuzz: {fields: [id], payloads: [x]}}]");
+
+        Assertions.assertThatThrownBy(() -> FlowOperationsValidator.validate(document, document.steps(), null, OPEN_API)).hasMessageContaining("a [ALL /oders]");
     }
 
     @Test

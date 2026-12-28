@@ -11,9 +11,9 @@ import org.apache.commons.lang3.StringUtils;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /**
@@ -23,8 +23,6 @@ import java.util.stream.Stream;
  * @param constants the variables with the same value during the entire flow
  */
 record FlowOperationsValidator(OpenAPI openAPI, Map<String, String> constants) {
-    private static final Pattern EXPRESSION = Pattern.compile("\\$|#\\(|T\\(");
-
     static void validate(FunctionalFlowDocument document, List<FunctionalFlowStep> steps, Map<String, String> environmentVariables, OpenAPI openAPI) {
         FlowOperationsValidator validator = new FlowOperationsValidator(openAPI, constantsOf(document, environmentVariables));
         List<String> unknown = steps.stream().flatMap(validator::unknownOperations).toList();
@@ -45,9 +43,9 @@ record FlowOperationsValidator(OpenAPI openAPI, Map<String, String> constants) {
 
     private static Map<String, String> constantsOf(FunctionalFlowDocument document, Map<String, String> environmentVariables) {
         Map<String, String> constants = new HashMap<>(Optional.ofNullable(environmentVariables).orElse(Map.of()));
-        Optional.ofNullable(document.variables()).orElse(Map.of()).forEach((name, value) -> constants.put(name, String.valueOf(value)));
+        Optional.ofNullable(document.variables()).orElse(Map.of()).forEach((name, value) -> constants.put(name, Objects.toString(value, "")));
         document.steps().stream().flatMap(FlowOperationsValidator::changedVariables).forEach(constants::remove);
-        constants.values().removeIf(value -> value == null || EXPRESSION.matcher(value).find());
+        constants.values().removeIf(value -> value == null || value.isEmpty() || FlowPath.hasExpression(value));
         return constants;
     }
 
@@ -59,7 +57,7 @@ record FlowOperationsValidator(OpenAPI openAPI, Map<String, String> constants) {
     private Stream<String> unknownOperations(FunctionalFlowStep step) {
         return targetPaths(step).stream()
                 .filter(path -> !CatsDSLWords.ALL.equalsIgnoreCase(path) && !isDeclared(step, path))
-                .map(path -> "%s [%s %s]".formatted(step.name(), step.allMethods() ? "ALL" : step.method(), path));
+                .map(path -> "%s [%s %s]".formatted(step.name(), step.allMethods() || step.method() == null ? "ALL" : step.method(), path));
     }
 
     /**
@@ -73,10 +71,11 @@ record FlowOperationsValidator(OpenAPI openAPI, Map<String, String> constants) {
         if (openAPI == null || openAPI.getPaths() == null) {
             return true;
         }
-        List<String> segments = segments(replaceConstants(StringUtils.substringBefore(path, "?")));
+        FlowPath target = FlowPath.of(replaceConstants(path));
         return openAPI.getPaths().entrySet().stream()
                 .filter(contractPath -> hasMethod(contractPath.getValue(), step))
-                .anyMatch(contractPath -> matches(segments, segments(contractPath.getKey())));
+                .map(contractPath -> FlowPath.of(contractPath.getKey()))
+                .anyMatch(contractPath -> target.hasFixedQueryValuesOf(contractPath) && matches(target.segments(), contractPath.templateSegments()));
     }
 
     private String replaceConstants(String path) {
@@ -84,20 +83,16 @@ record FlowOperationsValidator(OpenAPI openAPI, Map<String, String> constants) {
                 .replaceAll(variable -> Matcher.quoteReplacement(constants.getOrDefault(variable.group(1), variable.group())));
     }
 
-    private static List<String> segments(String path) {
-        return List.of(StringUtils.strip(path, "/").split("/", -1));
-    }
-
     /** The value of an expression is only known when the step runs and can have several segments. */
-    private static boolean matches(List<String> segments, List<String> template) {
+    private static boolean matches(List<String> segments, List<PathSegment> template) {
         if (segments.isEmpty() || template.isEmpty()) {
             return segments.isEmpty() && template.isEmpty();
         }
         List<String> nextSegments = segments.subList(1, segments.size());
-        List<String> nextTemplate = template.subList(1, template.size());
-        if (EXPRESSION.matcher(segments.getFirst()).find()) {
+        List<PathSegment> nextTemplate = template.subList(1, template.size());
+        if (FlowPath.hasExpression(segments.getFirst())) {
             return matches(nextSegments, nextTemplate) || matches(segments, nextTemplate);
         }
-        return new PathSegment(template.getFirst()).match(segments.getFirst()).isPresent() && matches(nextSegments, nextTemplate);
+        return template.getFirst().match(segments.getFirst()).isPresent() && matches(nextSegments, nextTemplate);
     }
 }
