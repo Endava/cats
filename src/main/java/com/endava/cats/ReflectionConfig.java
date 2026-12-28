@@ -106,6 +106,7 @@ import com.webfuzzing.commons.report.TestCase;
 import com.webfuzzing.commons.report.Warning;
 import io.quarkus.runtime.annotations.RegisterForReflection;
 import io.swagger.jackson.mixin.IgnoreOriginalRefMixin;
+import io.swagger.jackson.mixin.OperationResponseMixin;
 import io.swagger.jackson.mixin.OriginalRefMixin;
 import io.swagger.jackson.mixin.ResponseSchemaMixin;
 import io.swagger.models.AbstractModel;
@@ -176,12 +177,19 @@ import io.swagger.v3.core.jackson.mixin.Components31Mixin;
 import io.swagger.v3.core.jackson.mixin.ComponentsMixin;
 import io.swagger.v3.core.jackson.mixin.DateSchemaMixin;
 import io.swagger.v3.core.jackson.mixin.Discriminator31Mixin;
+import io.swagger.v3.core.jackson.mixin.DiscriminatorMixin;
+import io.swagger.v3.core.jackson.mixin.ExampleMixin;
 import io.swagger.v3.core.jackson.mixin.ExtensionsMixin;
 import io.swagger.v3.core.jackson.mixin.Info31Mixin;
+import io.swagger.v3.core.jackson.mixin.InfoMixin;
+import io.swagger.v3.core.jackson.mixin.LicenseMixin;
+import io.swagger.v3.core.jackson.mixin.MediaTypeMixin;
 import io.swagger.v3.core.jackson.mixin.OpenAPI31Mixin;
 import io.swagger.v3.core.jackson.mixin.OpenAPIMixin;
 import io.swagger.v3.core.jackson.mixin.OperationMixin;
 import io.swagger.v3.core.jackson.mixin.Schema31Mixin;
+import io.swagger.v3.core.jackson.mixin.SchemaConverterMixin;
+import io.swagger.v3.core.jackson.mixin.SchemaMixin;
 import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.ExternalDocumentation;
 import io.swagger.v3.oas.models.OpenAPI;
@@ -329,11 +337,12 @@ import java.util.UUID;
         String.class, UUID.class, ConvertDate.class, DefaultConverter.class,
         SwaggerParserExtension.class, OpenAPIV3Parser.class, AuthorizationValue.class, SwaggerParseResult.class, ParseOptions.class,
         ApiResponsesSerializer.class, ExampleSerializer.class, MediaTypeSerializer.class, PathsSerializer.class, SchemaSerializer.class, Schema31Serializer.class,
-        ComponentsMixin.class, DateSchemaMixin.class, ExtensionsMixin.class, OpenAPIMixin.class, OperationMixin.class,
+        ComponentsMixin.class, DateSchemaMixin.class, DiscriminatorMixin.class, ExampleMixin.class, ExtensionsMixin.class, InfoMixin.class,
+        LicenseMixin.class, MediaTypeMixin.class, OpenAPIMixin.class, OperationMixin.class, SchemaConverterMixin.class, SchemaMixin.class,
         Components31Mixin.class, Discriminator31Mixin.class, Info31Mixin.class, OpenAPI31Mixin.class, Schema31Mixin.class,
         OpenAPI30.class, OpenAPI31.class, OpenAPI31Traverser.class, OpenAPIDereferencer.class,
         Swagger20Parser.class, SwaggerParser.class, SwaggerConverter.class, io.swagger.parser.SwaggerParserExtension.class,
-        IgnoreOriginalRefMixin.class, OriginalRefMixin.class, ResponseSchemaMixin.class,
+        IgnoreOriginalRefMixin.class, OperationResponseMixin.class, OriginalRefMixin.class, ResponseSchemaMixin.class,
         AbstractModel.class, ArrayModel.class, ComposedModel.class,
         io.swagger.models.Contact.class, ExternalDocs.class, HttpMethod.class,
         io.swagger.models.Info.class, io.swagger.models.License.class, Model.class, ModelImpl.class,

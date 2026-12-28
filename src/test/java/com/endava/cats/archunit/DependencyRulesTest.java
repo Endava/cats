@@ -16,6 +16,7 @@ import com.endava.cats.util.ConsoleUtils;
 import com.tngtech.archunit.base.DescribedPredicate;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaModifier;
+import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.junit.AnalyzeClasses;
 import com.tngtech.archunit.junit.ArchTest;
 import com.tngtech.archunit.lang.ArchRule;
@@ -24,6 +25,7 @@ import io.quarkus.test.junit.QuarkusTest;
 import io.swagger.v3.oas.models.media.Schema;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Singleton;
+import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 import picocli.CommandLine;
 
@@ -440,4 +442,11 @@ class DependencyRulesTest {
             .that().haveSimpleNameEndingWith("Test")
             .and().haveSimpleNameNotContaining("DependencyRulesTest")
             .should().beAnnotatedWith(QuarkusTest.class);
+
+    /** Without them, the native image silently loses keywords of the contract, such as the extensions of Swagger 2.0 schemas. */
+    @Test
+    void swaggerMixinsMustBeRegisteredInReflectionConfig() {
+        classes().that().haveSimpleNameEndingWith("Mixin").should(beListedInReflectionConfig())
+                .check(new ClassFileImporter().importPackages("io.swagger.v3.core.jackson.mixin", "io.swagger.jackson.mixin"));
+    }
 }
