@@ -463,10 +463,15 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
      */
     private static Optional<SavedValue> creatorOf(String value, ResourceCorrelation correlation, List<CatsTestCase> posts) {
         return posts.stream()
-                .filter(post -> value.length() >= MIN_DISTINCTIVE_VALUE_LENGTH || namesResource(correlation.getSourceLocation(), post) || holdsSource(post, correlation))
+                .filter(post -> value.length() >= MIN_DISTINCTIVE_VALUE_LENGTH || createsShortIdOf(post, correlation))
                 .sorted(creatorsFirst(value, correlation))
                 .flatMap(post -> createdSelector(post, value, correlation).map(selector -> new SavedValue(post, selector)).stream())
                 .findFirst();
+    }
+
+    private static boolean createsShortIdOf(CatsTestCase post, ResourceCorrelation correlation) {
+        return holdsSource(post, correlation) || namesResource(correlation.getSourceLocation(), post)
+                || (createsResourceOf(post, correlation) && namesResource(correlation.getTarget().name(), post));
     }
 
     private static boolean createsResourceOf(CatsTestCase post, ResourceCorrelation correlation) {
