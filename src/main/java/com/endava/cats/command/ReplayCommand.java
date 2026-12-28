@@ -459,11 +459,11 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
 
     /**
      * Values can be recorded from a request which already reused them, so the request which created them has to be found.
-     * Short values, such as {@code 1}, can belong to several resources and are only accepted from a related one.
+     * Short values, such as {@code 1}, can belong to several resources and are only accepted from the one named by the field or holding it.
      */
     private static Optional<SavedValue> creatorOf(String value, ResourceCorrelation correlation, List<CatsTestCase> posts) {
         return posts.stream()
-                .filter(post -> value.length() >= MIN_DISTINCTIVE_VALUE_LENGTH || createsResourceOf(post, correlation))
+                .filter(post -> value.length() >= MIN_DISTINCTIVE_VALUE_LENGTH || namesResource(correlation.getSourceLocation(), post) || holdsSource(post, correlation))
                 .sorted(creatorsFirst(value, correlation))
                 .flatMap(post -> createdSelector(post, value, correlation).map(selector -> new SavedValue(post, selector)).stream())
                 .findFirst();

@@ -729,6 +729,18 @@ class ReplayCommandTest {
     }
 
     @ParameterizedTest
+    @CsvSource({"/customers/{customerId}/invoices,$[].id,1,false", "/customers/{customerId}/invoices,data.id,1,false", "/customers/{customerId}/invoices/{invoiceId},id,1,false",
+            "/customers/{customerId}/invoices,$[].ownerId,1,false", "/customers/{customerId}/invoices,$[].customerId,1,true", "/customers/{customerId}/invoices,$[].customer.id,1,true",
+            "/customers/{customerId},id,1,true", "/customers,$[].id,1,true", "/customers/{customerId}/invoices,$[].ownerId,cus_00001,true"})
+    void shouldTakeShortIdsOnlyFromTheResourceTheyBelongTo(String source, String field, String value, boolean created) throws Exception {
+        writeChainStep(1, "/customers", "{\"name\":\"a\"}", "{\"id\":\"%s\"}".formatted(value), "");
+        String link = chainLink(source, field, "invoiceRef", value).replace("$.$", "$").replace("\"sourceMethod\":\"POST\"", "\"sourceMethod\":\"GET\"");
+        String target = writeChainStep(2, "/checks", "{\"invoiceRef\":\"%s\"}".formatted(value), "{}", link);
+
+        Assertions.assertThat(replayCommand.buildFunctionalFlowYaml(List.of(target)).contains("Prerequisite producer from Test 1")).isEqualTo(created);
+    }
+
+    @ParameterizedTest
     @CsvSource({"/coupons/{code},request.path.code,true", "/coupons,response.body.$[].code,true", "/coupons/{code}/uses,response.body.$.code,false", "/orders/{code},request.path.code,false"})
     void shouldRecreateResourcesWithAKeyChosenByTheRequest(String source, String location, boolean created) throws Exception {
         writeChainStep(1, "/coupons", "{\"code\":\"WRYGGOTPRSHR\"}", "{\"code\":\"WRYGGOTPRSHR\",\"label\":\"a\"}", "");
