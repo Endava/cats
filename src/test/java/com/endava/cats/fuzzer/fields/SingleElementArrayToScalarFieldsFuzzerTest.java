@@ -7,6 +7,7 @@ import com.endava.cats.http.ResponseCodeFamilyPredefined;
 import com.endava.cats.io.ServiceCaller;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.FuzzingData;
+import com.endava.cats.io.ServiceData;
 import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.report.TestReportsGenerator;
 import io.quarkus.test.junit.QuarkusTest;
@@ -20,6 +21,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -239,5 +241,20 @@ class SingleElementArrayToScalarFieldsFuzzerTest {
         // 1 array value for 1 primitive field = 1 call, expecting 2XX
         Mockito.verify(testCaseListener, Mockito.times(1)).reportResult(
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.eq(ResponseCodeFamilyPredefined.FOURXX_TWOXX), Mockito.anyBoolean(), Mockito.anyBoolean());
+    }
+
+    @Test
+    void shouldSkipFieldsWithoutAValue() {
+        FuzzingData data = FuzzingData.builder().method(HttpMethod.POST).path("/test").reqSchema(new StringSchema())
+                .requestPropertyTypes(Map.of("nothing", new StringSchema(), "name", new StringSchema())).requestContentTypes(List.of("application/json"))
+                .responseCodes(Set.of("200")).headers(Set.of()).build();
+        ReflectionTestUtils.setField(data, "processedPayload", "{\"nothing\":null,\"name\":\"cats\"}");
+        Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(CatsResponse.builder().body("{}").responseCode(400).build());
+
+        fuzzer.fuzz(data);
+
+        ArgumentCaptor<ServiceData> call = ArgumentCaptor.forClass(ServiceData.class);
+        Mockito.verify(serviceCaller).call(call.capture());
+        Assertions.assertThat(call.getValue().getPayload()).isEqualTo("{\"nothing\":null,\"name\":[\"cats\"]}");
     }
 }

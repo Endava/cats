@@ -85,7 +85,7 @@ public abstract class BaseTypeCoercionFuzzer implements Fuzzer {
     private void fuzzField(FuzzingData data, String field) {
         Object currentValue = JsonUtils.getVariableFromJson(data.getPayload(), field);
 
-        if (JsonUtils.isNotSet(String.valueOf(currentValue))) {
+        if (currentValue == null || JsonUtils.isNotSet(String.valueOf(currentValue))) {
             logger.debug("Field {} has no value set, skipping", field);
             return;
         }
