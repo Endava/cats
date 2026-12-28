@@ -77,7 +77,7 @@ public record PathSegment(String template) {
             regex.append(literal(template.substring(copied, parameter.start()))).append(parameterExpression.apply(parameter.group(1)));
             copied = parameter.end();
         }
-        return Pattern.compile(regex.append(literal(template.substring(copied))).toString(), Pattern.CASE_INSENSITIVE);
+        return Pattern.compile(regex.append(literal(template.substring(copied))).toString(), Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
     }
 
     private static String literal(String text) {

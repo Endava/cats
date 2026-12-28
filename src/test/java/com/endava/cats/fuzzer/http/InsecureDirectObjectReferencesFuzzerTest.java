@@ -250,6 +250,21 @@ class InsecureDirectObjectReferencesFuzzerTest {
     }
 
     @Test
+    void shouldFuzzIdsWhichShareAPathSegmentWithOtherParameters() {
+        FuzzingData data = FuzzingData.builder().path("/files/{fileId}.{format}").contractPath("/files/{fileId}.{format}").method(HttpMethod.PUT).hasRequestBody(true)
+                .pathParamsPayload("{\"fileId\":\"100\",\"format\":\"json\"}").reqSchema(new StringSchema()).requestPropertyTypes(Map.of())
+                .requestContentTypes(List.of("application/json")).responseCodes(Set.of("200", "404")).build();
+        ReflectionTestUtils.setField(data, "processedPayload", "{}");
+        Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(CatsResponse.builder().body("{}").responseCode(404).build());
+
+        idorFuzzer.fuzz(data);
+
+        ArgumentCaptor<ServiceData> captor = ArgumentCaptor.forClass(ServiceData.class);
+        Mockito.verify(serviceCaller, Mockito.atLeastOnce()).call(captor.capture());
+        Assertions.assertThat(captor.getAllValues()).extracting(ServiceData::getAllMutationTargets).containsOnly(List.of(RequestTarget.path("fileId")));
+    }
+
+    @Test
     void shouldFuzzUrlAndBodyIdsOfDeleteOperationsWhichDeclareABody() {
         FuzzingData data = FuzzingData.builder().path("/pets/{petId}").contractPath("/pets/{petId}").method(HttpMethod.DELETE).hasRequestBody(true)
                 .pathParamsPayload("{\"petId\":\"pet-100\"}").reqSchema(new StringSchema()).requestPropertyTypes(Map.of("ownerId", new StringSchema()))

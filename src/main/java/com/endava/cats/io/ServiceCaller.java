@@ -33,6 +33,7 @@ import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.util.HttpHeaders;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.KeyValuePair;
+import com.endava.cats.util.PathSegment;
 import com.endava.cats.util.RateLimiter;
 import com.endava.cats.util.SensitiveDataPolicy;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -575,12 +576,11 @@ public class ServiceCaller {
         }
         Map<String, String> values = new LinkedHashMap<>();
         for (int i = 0; i < templateSegments.length; i++) {
-            String seg = templateSegments[i];
-            if (seg.startsWith("{") && seg.endsWith("}") && seg.length() > 2) {
-                values.put(seg.substring(1, seg.length() - 1), actualSegments[i]);
-            } else if (!seg.equals(actualSegments[i])) {
+            Map<String, String> parameters = new PathSegment(templateSegments[i]).match(actualSegments[i]).orElse(null);
+            if (parameters == null) {
                 return Map.of();
             }
+            values.putAll(parameters);
         }
         return values.isEmpty() ? Map.of() : Map.copyOf(values);
     }

@@ -36,8 +36,6 @@ import org.apache.commons.lang3.StringUtils;
 
 import java.math.BigInteger;
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -130,7 +128,7 @@ public class InsecureDirectObjectReferencesFuzzer implements Fuzzer {
     }
 
     private void fuzzBodyMethodUrlIdParameters(FuzzingData data) {
-        Set<String> pathVariables = extractPathVariables(data.getPath());
+        Set<String> pathVariables = OpenApiUtils.getPathVariables(data.getPath());
         List<UrlIdTarget> targets = new ArrayList<>();
         findIdFields(pathVariables).forEach(param -> targets.add(new UrlIdTarget(param, param, true)));
         if (data.getQueryParams() != null) {
@@ -214,18 +212,6 @@ public class InsecureDirectObjectReferencesFuzzer implements Fuzzer {
         } catch (RuntimeException _) {
             return data.getPathParamsPayload();
         }
-    }
-
-    private static Set<String> extractPathVariables(String path) {
-        if (StringUtils.isBlank(path)) {
-            return Set.of();
-        }
-        Set<String> variables = new LinkedHashSet<>();
-        Arrays.stream(OpenApiUtils.getPathElements(path))
-                .filter(segment -> segment.startsWith("{") && segment.endsWith("}") && segment.length() > 2)
-                .map(segment -> segment.substring(1, segment.length() - 1))
-                .forEach(variables::add);
-        return variables;
     }
 
     private static Schema<?> findParameterSchema(FuzzingData data, String paramName, boolean pathParameter) {

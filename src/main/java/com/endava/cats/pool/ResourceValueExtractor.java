@@ -6,6 +6,7 @@ import com.endava.cats.model.RequestTarget;
 import com.endava.cats.strategy.FuzzingStrategy;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.KeyValuePair;
+import com.endava.cats.util.PathSegment;
 import com.endava.cats.util.WordUtils;
 import com.google.common.base.Splitter;
 import com.google.gson.JsonArray;
@@ -62,20 +63,27 @@ final class ResourceValueExtractor {
         for (int i = 0; i < templateSegments.size(); i++) {
             String segment = templateSegments.get(i);
             if (ResourceSemanticNaming.isTemplateSegment(segment)) {
-                String name = segment.substring(1, segment.length() - 1);
-                String value = FuzzingStrategy.stripSpecialAndInvisibleChars(actualSegments.get(offset + i));
-                if (isStructuredJsonText(value)) {
-                    continue;
-                }
-                Set<String> aliases = new LinkedHashSet<>(Set.of(ResourceSemanticNaming.normalize(name)));
-                if (i > 0 && !ResourceSemanticNaming.isTemplateSegment(templateSegments.get(i - 1))) {
-                    String parentSeg = ResourceSemanticNaming.normalize(templateSegments.get(i - 1));
-                    aliases.addAll(WordUtils.nounForms(parentSeg));
-                }
-                values.put(name, new StoredValue(value, "request.path." + name, Set.copyOf(aliases)));
+                Set<String> parentNames = i > 0 && !ResourceSemanticNaming.isTemplateSegment(templateSegments.get(i - 1))
+                        ? WordUtils.nounForms(ResourceSemanticNaming.normalize(templateSegments.get(i - 1))) : Set.of();
+                collectSegmentValues(new PathSegment(segment), actualSegments.get(offset + i), parentNames, values);
             }
         }
         return values;
+    }
+
+    /** Only the first parameter of a segment, such as {@code {orderId}.{format}}, identifies the resource named by the previous segment. */
+    private static void collectSegmentValues(PathSegment template, String actual, Set<String> parentNames, Map<String, StoredValue> values) {
+        Set<String> resourceNames = parentNames;
+        Map<String, String> parameters = template.match(FuzzingStrategy.stripSpecialAndInvisibleChars(actual)).orElse(Map.of());
+        for (Map.Entry<String, String> parameter : parameters.entrySet()) {
+            if (!isStructuredJsonText(parameter.getValue())) {
+                String name = parameter.getKey();
+                Set<String> aliases = new LinkedHashSet<>(Set.of(ResourceSemanticNaming.normalize(name)));
+                aliases.addAll(resourceNames);
+                values.put(name, new StoredValue(parameter.getValue(), "request.path." + name, Set.copyOf(aliases)));
+            }
+            resourceNames = Set.of();
+        }
     }
 
     private static boolean isStructuredJsonText(String value) {

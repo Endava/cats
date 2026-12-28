@@ -3740,4 +3740,19 @@ class RuntimeResourcePoolTest {
     private CatsResponse response(int code, String body) {
         return CatsResponse.from(code, body, "", 0);
     }
+
+    @ParameterizedTest
+    @CsvSource({"/division/{divisionId}.{format},4.json,divisionId,4", "/division/{divisionId}.{format},4.json,format,json", "/range/{from}-{to},a-b,to,b", "/pets/{petId},7.json,petId,7.json", "/pets/{petId},7%0A,petId,7"})
+    void shouldReadEachParameterOfAPathSegment(String template, String segment, String parameter, String expected) {
+        String url = "http://localhost/v1" + template.substring(0, template.lastIndexOf('/') + 1) + segment;
+
+        Map<String, StoredValue> values = ResourceValueExtractor.extractPathValues(template, url);
+
+        Assertions.assertThat(values.keySet()).allSatisfy(name -> Assertions.assertThat(name).doesNotContain("{", "}"));
+        Assertions.assertThat(values.get(parameter)).satisfies(value -> {
+            Assertions.assertThat(String.valueOf(value.value()).strip()).isEqualTo(expected);
+            Assertions.assertThat(value.sourceLocation()).isEqualTo("request.path." + parameter);
+        });
+        Assertions.assertThat(values).allSatisfy((name, value) -> Assertions.assertThat(value.aliases().contains("division")).isEqualTo("divisionId".equals(name)));
+    }
 }
