@@ -65,6 +65,7 @@ import java.util.Set;
 import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
@@ -696,7 +697,7 @@ public class FunctionalFlowFuzzer implements Fuzzer {
         CatsResponse response = serviceCaller.call(ServiceData.from(data)
                 .contentType(undeclaredBody ? "application/json" : data.getFirstRequestContentType())
                 .replaceRefData(false)
-                .urlParamsResolved(true)
+                .stepUrlParams(stepUrlParams(target, data))
                 .queryParams(queryParams)
                 .sendsRequestBody(data.sendsRequestBody() || undeclaredBody)
                 .protectedHeaders(Set.copyOf(protectedHeaders))
@@ -704,7 +705,7 @@ public class FunctionalFlowFuzzer implements Fuzzer {
                 .payload(payloads.bodyPayload())
                 .pathParamsPayload(payloads.pathParamsPayload())
                 .dynamicVariables(Map.copyOf(variables))
-                .mutationTargets(Stream.concat(mutationTargets.stream(), urlTargets(target, data)).distinct().toList())
+                .mutationTargets(mutationTargets)
                 .expectsRateLimit(expectsRateLimit)
                 .build());
         return new ExchangeExecutionResult(payloads.bodyPayload(), payloads.pathParamsPayload(), headers, response);
@@ -1455,9 +1456,9 @@ public class FunctionalFlowFuzzer implements Fuzzer {
         }
     }
 
-    private static Stream<RequestTarget> urlTargets(ResolvedStepTarget target, FuzzingData data) {
-        return Stream.concat(target.extractedPathParams().keySet().stream().map(RequestTarget::path),
-                target.extractedQueryParams().keySet().stream().map(name -> RequestTarget.query(queryPayloadKey(data, name))));
+    private static Set<String> stepUrlParams(ResolvedStepTarget target, FuzzingData data) {
+        return Stream.concat(target.extractedPathParams().keySet().stream(),
+                target.extractedQueryParams().keySet().stream().map(name -> queryPayloadKey(data, name))).collect(Collectors.toUnmodifiableSet());
     }
 
     private List<RequestTarget> computeMutationTargets(FuzzingData data, String mutatedPayload,

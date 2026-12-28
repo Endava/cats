@@ -516,13 +516,20 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
         return name.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
     }
 
+    /** Checks if a value was recorded from the resources of a collection, such as {@code /coupons/{code}} for {@code /coupons}. */
+    private static boolean holdsSource(CatsTestCase post, ResourceCorrelation correlation) {
+        String collection = StringUtils.stripEnd(collectionOf(post), "/");
+        String source = StringUtils.stripEnd(StringUtils.defaultString(correlation.getSourcePath()), "/");
+        return source.equalsIgnoreCase(collection) || (Strings.CI.startsWith(source, collection + "/{") && source.indexOf('/', collection.length() + 1) < 0);
+    }
+
     private static String collectionOf(CatsTestCase post) {
         return StringUtils.defaultIfBlank(post.getContractPath(), Objects.toString(post.getPath(), ""));
     }
 
     /**
      * Finds the field in which a response returned a new value. Responses can also return values sent by the request or, for short
-     * values, unrelated ones which happen to be the same.
+     * values, unrelated ones which happen to be the same. Values sent by the request are new only when they are the key of its resource.
      */
     private static Optional<String> createdSelector(CatsTestCase post, String value, ResourceCorrelation correlation) {
         CatsResponse response = post.getResponse();
@@ -533,6 +540,7 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
         boolean sent = sendsValue(post, value);
         return JsonUtils.getAllFieldsOf(response.rawBody()).stream()
                 .filter(field -> isOwnIdentifier(field) || namesResource(field, post)
+                        || (holdsSource(post, correlation) && reusedNames.contains(referencedName(field)))
                         || (!sent && (value.length() >= MIN_DISTINCTIVE_VALUE_LENGTH || reusedNames.contains(referencedName(field)))))
                 .filter(field -> matchesSavedValue(response, field, value))
                 .min(Comparator.<String, Boolean>comparing(field -> !isOwnIdentifier(field) && !namesResource(field, post))

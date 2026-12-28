@@ -324,7 +324,7 @@ final class RequestUrlBuilder {
         Map<String, Object> currentPathRefData = FilesArguments.resolveRefData(filesArguments, data.getRelativePath(), data.getHttpMethod());
         logger.debug("Path reference data replacement: path {} has the following reference data: {}",
                 data.getRelativePath(), SensitiveDataPolicy.maskFieldsForDisplay(currentPathRefData, reportingArguments));
-        if (data.isUrlParamsResolved() || currentUrl == null || currentPathRefData == null || currentPathRefData.isEmpty()) {
+        if (data.hasResolvedUrlParams() || currentUrl == null || currentPathRefData == null || currentPathRefData.isEmpty()) {
             return currentUrl;
         }
         String updatedUrl = currentUrl;

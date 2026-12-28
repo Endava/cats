@@ -358,7 +358,7 @@ class RequestUrlBuilderTest {
     void shouldKeepResolvedPathValuesAndSendQueryParametersWithTheSameName() {
         ReflectionTestUtils.setField(filesArguments, "refData", Map.of("/configs/{id}", Map.of("id", "pinned")));
         ServiceData data = ServiceData.builder().relativePath("/configs/{id}").contractPath("/configs/{id}").httpMethod(HttpMethod.PATCH)
-                .replaceRefData(false).urlParamsResolved(true).queryParamAliases(Map.of("__cats_query_id", "id"))
+                .replaceRefData(false).stepUrlParams(Set.of("id")).queryParamAliases(Map.of("__cats_query_id", "id"))
                 .queryParameterSerializations(Map.of("id", new QueryParameterSerialization("form", true))).build();
 
         String url = urlBuilder.constructUrl(data, "{}", "{\"id\":\"step\",\"__cats_query_id\":\"q\"}", UnaryOperator.identity());

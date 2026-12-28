@@ -147,7 +147,7 @@ final class ResourceRequestEnricher {
     private boolean enrichTargetField(DocumentContext document, TargetField target, EnrichmentSession session) {
         ServiceData data = session.data;
         if ((target.location() == RequestTarget.Location.PATH && !data.isReplaceUrlParams()) ||
-                hasExplicitValue(data, target) || isSetByFlowStep(data, target) || shouldSkipOwnPostIdentifier(data, target)) {
+                hasExplicitValue(data, target) || (target.location() != RequestTarget.Location.BODY && data.isSetByFlowStep(target.path())) || shouldSkipOwnPostIdentifier(data, target)) {
             return false;
         }
         String bindingKey = ResourceSemanticNaming.bindingKey(data.getRelativePath(), target);
@@ -381,11 +381,6 @@ final class ResourceRequestEnricher {
             }
         }
         return RequestTarget.Location.BODY;
-    }
-
-    /** Steps of functional flows can set or fuzz the parameters of the URL, unlike the generated ones, which can be reused. */
-    private static boolean isSetByFlowStep(ServiceData data, TargetField target) {
-        return data.isUrlParamsResolved() && target.location() != RequestTarget.Location.BODY && data.isFuzzedField(target.path(), target.location());
     }
 
     boolean hasExplicitValue(ServiceData data, TargetField target) {

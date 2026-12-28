@@ -126,11 +126,24 @@ public class ServiceData {
     private final boolean redirectOnlyOperation = false;
     /** Explicit override for whether the operation sends a request body (supports body-carrying GET/DELETE and body-less POST/PUT/PATCH). */
     private final Boolean sendsRequestBody;
-    /** Whether the URL parameters already include their refData values, so that values set by functional flow steps are not replaced. */
-    @Builder.Default
-    private final boolean urlParamsResolved = false;
+    /** The URL parameters set by a functional flow step, or null for other calls. RefData values are already applied to the others. */
+    private final Set<String> stepUrlParams;
     /** Optional WFC auth identity name to use for this call instead of the primary identity. */
     private final String identity;
+
+    boolean hasResolvedUrlParams() {
+        return stepUrlParams != null;
+    }
+
+    /**
+     * Checks if a functional flow step sets the value of a URL parameter, or of the query object containing it.
+     *
+     * @param field the field path, using {@code #} as the nesting separator
+     * @return true if the value must be sent as it is
+     */
+    public boolean isSetByFlowStep(String field) {
+        return stepUrlParams != null && stepUrlParams.stream().anyMatch(name -> field.equals(name) || field.startsWith(name + "#"));
+    }
 
     public boolean isSendsRequestBody() {
         return Boolean.TRUE.equals(sendsRequestBody);

@@ -728,6 +728,16 @@ class ReplayCommandTest {
         Assertions.assertThat(flow).doesNotContain("${", "Prerequisite").contains("\\\"orderId\\\":\\\"%s\\\"".formatted(existing));
     }
 
+    @ParameterizedTest
+    @CsvSource({"/coupons/{code},request.path.code,true", "/coupons,response.body.$[].code,true", "/coupons/{code}/uses,response.body.$.code,false", "/orders/{code},request.path.code,false"})
+    void shouldRecreateResourcesWithAKeyChosenByTheRequest(String source, String location, boolean created) throws Exception {
+        writeChainStep(1, "/coupons", "{\"code\":\"WRYGGOTPRSHR\"}", "{\"code\":\"WRYGGOTPRSHR\",\"label\":\"a\"}", "");
+        String link = chainLink(source, "code", "code", "WRYGGOTPRSHR").replace("response.body.$.code", location).replace("\"sourceMethod\":\"POST\"", "\"sourceMethod\":\"GET\"");
+        String target = writeChainStep(2, "/checks", "{\"code\":\"WRYGGOTPRSHR\"}", "{}", link);
+
+        Assertions.assertThat(replayCommand.buildFunctionalFlowYaml(List.of(target)).contains("Prerequisite producer from Test 1")).isEqualTo(created);
+    }
+
     private static String chainLink(String source, String field, String target, String value) {
         return """
                 {"sourceMethod":"POST","sourcePath":"%s","sourceLocation":"response.body.$.%s","target":{"location":"BODY","name":"%s"},"value":"%s"}""".formatted(source, field, target, value);

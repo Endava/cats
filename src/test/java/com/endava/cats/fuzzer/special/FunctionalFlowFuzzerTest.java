@@ -9,7 +9,6 @@ import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.model.RedirectStopReason;
 import com.endava.cats.model.QueryParameterSerialization;
-import com.endava.cats.model.RequestTarget;
 import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.report.TestReportsGenerator;
 import com.endava.cats.util.KeyValuePair;
@@ -1583,8 +1582,7 @@ class FunctionalFlowFuzzerTest {
             Assertions.assertThat(JsonParser.parseString(call.getPathParamsPayload())).isEqualTo(JsonParser.parseString(expectedUrlValues));
             Assertions.assertThat(JsonParser.parseString(call.getPayload())).isEqualTo(JsonParser.parseString(expectedBody));
             String name = field.replaceFirst("^(path|query)\\.", "");
-            RequestTarget.Location location = "name".equals(name) ? RequestTarget.Location.BODY : "id".equals(name) ? RequestTarget.Location.PATH : RequestTarget.Location.QUERY;
-            Assertions.assertThat(call.isFuzzedField(name, location)).as(name).isTrue();
+            Assertions.assertThat(call.isSetByFlowStep(name)).as(name).isEqualTo(!"name".equals(name));
         });
     }
 
