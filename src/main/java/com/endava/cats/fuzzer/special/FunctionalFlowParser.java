@@ -28,11 +28,13 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.regex.Pattern;
 
 /**
  * Detects and parses sequential functional and security flow YAML documents (`steps:` or top-level step list).
  */
 public final class FunctionalFlowParser {
+    private static final Pattern PATH_SEPARATOR = Pattern.compile(",\\s*(?=/)");
     private static final ObjectMapper YAML_MAPPER = new ObjectMapper(new YAMLFactory());
     private static final Set<String> RESERVED_EXPECT_KEYS = Set.of(
             "status", "fields", "headers",
@@ -471,7 +473,7 @@ public final class FunctionalFlowParser {
         for (Map.Entry<String, JsonNode> entry : node.properties()) {
             String key = entry.getKey();
             if (("ALL".equalsIgnoreCase(key) || HttpMethod.fromString(key).isPresent()) && isPathValueNode(entry.getValue())) {
-                List<String> paths = parseStringList(entry.getValue());
+                List<String> paths = parsePaths(entry.getValue());
                 return buildMethodAndTarget(key, paths, index);
             }
         }
@@ -488,10 +490,10 @@ public final class FunctionalFlowParser {
     private static List<String> extractExplicitTargetPaths(JsonNode node) {
         List<String> paths = new ArrayList<>();
         if (node.has("path") && isPathValueNode(node.get("path"))) {
-            paths.addAll(parseStringList(node.get("path")));
+            paths.addAll(parsePaths(node.get("path")));
         }
         if (node.has("paths") && isPathValueNode(node.get("paths"))) {
-            paths.addAll(parseStringList(node.get("paths")));
+            paths.addAll(parsePaths(node.get("paths")));
         }
         return paths;
     }
@@ -638,6 +640,16 @@ public final class FunctionalFlowParser {
             }
         }
         return Collections.unmodifiableList(codes);
+    }
+
+    /** Query strings can have commas and brackets, so a text only has more paths when each of them starts with a slash. */
+    private static List<String> parsePaths(JsonNode node) {
+        if (!node.isTextual()) {
+            return parseStringList(node);
+        }
+        String text = node.asText().trim();
+        String paths = text.startsWith("[") && text.endsWith("]") ? text.substring(1, text.length() - 1) : text;
+        return PATH_SEPARATOR.splitAsStream(paths).map(String::trim).filter(StringUtils::isNotBlank).toList();
     }
 
     private static List<String> parseStringList(JsonNode node) {

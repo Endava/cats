@@ -646,6 +646,42 @@ class ReplayCommandTest {
     }
 
     @Test
+    void shouldRecreateEveryResourceOfAChainAndExportItInOrder() throws Exception {
+        writeChainStep(1, "/customers", "{\"name\":\"a\"}", "{\"id\":\"cus_100\"}", "");
+        writeChainStep(2, "/orders", "{\"customerId\":\"cus_100\"}", "{\"id\":\"ord_100\",\"customerId\":\"cus_100\"}", chainLink("/customers", "id", "customerId", "cus_100"));
+        String target = writeChainStep(3, "/shipments", "{\"customerId\":\"cus_100\",\"orderId\":\"ord_100\"}", "{}",
+                chainLink("/orders", "customerId", "customerId", "cus_100") + "," + chainLink("/orders", "id", "orderId", "ord_100"));
+        replayCommand.stateful = true;
+        List<String> bodies = new ArrayList<>();
+        Mockito.when(serviceCaller.callService(Mockito.any(), Mockito.anySet())).thenAnswer(call -> {
+            CatsRequest request = call.getArgument(0);
+            bodies.add(request.getPayload());
+            String prefix = request.getUrl().endsWith("/customers") ? "cus_900" : "ord_900";
+            return CatsResponse.builder().responseCode(201).body("{\"id\":\"%s\"}".formatted(prefix)).build();
+        });
+
+        ReflectionTestUtils.invokeMethod(replayCommand, "executeTestCase", target, null);
+        String flow = replayCommand.buildFunctionalFlowYaml(List.of(target));
+
+        Assertions.assertThat(bodies).containsExactly("{\"name\":\"a\"}", "{\"customerId\":\"cus_900\"}", "{\"customerId\":\"cus_900\",\"orderId\":\"ord_900\"}");
+        Assertions.assertThat(flow).containsSubsequence("POST: \"/v1/customers\"", "customerId: \"id\"", "POST: \"/v1/orders\"", "{\\\"customerId\\\":\\\"${customerId}\\\"}",
+                "orderId: \"id\"", "POST: \"/v1/shipments\"", "${customerId}", "${orderId}").doesNotContain("cus_100", "ord_100");
+    }
+
+    private static String chainLink(String source, String field, String target, String value) {
+        return """
+                {"sourceMethod":"POST","sourcePath":"%s","sourceLocation":"response.body.$.%s","target":{"location":"BODY","name":"%s"},"value":"%s"}""".formatted(source, field, target, value);
+    }
+
+    private String writeChainStep(int number, String path, String payload, String response, String correlations) throws IOException {
+        return Files.writeString(tempDir.resolve("Test%d.json".formatted(number)), """
+                {"testId":"Test %1$d","result":"success","contractPath":"%2$s","path":"%2$s",
+                 "request":{"httpMethod":"POST","url":"http://127.0.0.1:8101/v1%2$s","headers":[],"payload":%3$s},
+                 "response":{"responseCode":201,"jsonBody":%4$s},"requestProvenance":{"runtimeCorrelations":[%5$s]}}
+                """.formatted(number, path, JsonUtils.GSON.toJson(payload), response, correlations)).toString();
+    }
+
+    @Test
     void shouldNotInferAProducerFromAnUnrelatedPostToTheSameCollection() throws IOException {
         writeOrderProducer(1, "11");
         String target = Files.writeString(tempDir.resolve("Test2.json"), """

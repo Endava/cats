@@ -5,6 +5,7 @@ import com.endava.cats.args.AuthArguments;
 import com.endava.cats.args.FilesArguments;
 import com.endava.cats.args.ReportingArguments;
 import com.endava.cats.dsl.DynamicValueResolver;
+import com.endava.cats.fuzzer.special.FieldCorrelationEvaluator;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
 import com.endava.cats.model.PayloadFormat;
@@ -24,6 +25,7 @@ import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import okhttp3.HttpUrl;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 
 import java.net.URI;
 import java.net.URLDecoder;
@@ -38,6 +40,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
 
@@ -125,17 +128,17 @@ final class RequestUrlBuilder {
         Map<String, Object> refData = data.isReplaceRefData()
                 ? FilesArguments.resolveRefData(filesArguments, data.getRelativePath(), data.getHttpMethod())
                 : Map.of();
-        Set<String> queryParams = sentQueryParams(data, refData);
+        String urlParamsPayload = withPinnedFields(StringUtils.defaultIfEmpty(pathParamsPayload, "{}"), data, refData);
+        JsonObject topLevel = readUrlParameters(urlParamsPayload, true).values();
+        Set<String> queryParams = sentQueryParams(data, refData, topLevel);
         if (queryParams.isEmpty()) {
             return url;
         }
         HttpUrl existingUrl = HttpUrl.get(url);
         HttpUrl.Builder httpUrl = existingUrl.newBuilder();
         stripBareDeclaredQueryPlaceholders(httpUrl, existingUrl, queryParams);
-        String urlParamsPayload = StringUtils.defaultIfEmpty(pathParamsPayload, "{}");
         logger.debug("Adding query params {} from pathParamsPayload {} for body method", queryParams,
                 SensitiveDataPolicy.maskPayloadForDisplay(urlParamsPayload, reportingArguments));
-        JsonObject topLevel = readUrlParameters(urlParamsPayload, true).values();
         for (String queryParam : queryParams) {
             if (appendExplicitQueryRefData(httpUrl, queryParam, refData, data)) {
                 continue;
@@ -152,11 +155,34 @@ final class RequestUrlBuilder {
     }
 
     /**
-     * Optional query parameters are not generated for requests with a body, but they are still sent when they are pinned.
+     * Pins can also be for a field of a query object, such as {@code query.filter.status}.
      */
-    private static Set<String> sentQueryParams(ServiceData data, Map<String, Object> refData) {
+    private String withPinnedFields(String urlParamsPayload, ServiceData data, Map<String, Object> refData) {
+        String updated = urlParamsPayload;
+        for (Map.Entry<String, Object> pin : refData.entrySet()) {
+            String path = FieldCorrelationEvaluator.normalizeFieldPath(StringUtils.defaultString(pin.getKey()));
+            String field = Strings.CS.removeStart(path, "query#");
+            if (!field.contains("#") || !data.declaresQueryParam(StringUtils.substringBefore(field, "#")) || !RefDataPayloadRewriter.namesOnlyUrlParameter(data, path)
+                    || data.isFuzzedField(field, RequestTarget.Location.QUERY)) {
+                continue;
+            }
+            Object value = pin.getValue() instanceof String text ? DynamicValueResolver.resolveAsTypedValue(text, buildDynamicContext(data)) : pin.getValue();
+            updated = ServiceCaller.CATS_REMOVE_FIELD.equalsIgnoreCase(String.valueOf(value)) ? JsonUtils.deleteNode(updated, field)
+                    : FieldCorrelationEvaluator.setOrInsertField(updated, field, value, true);
+        }
+        return updated;
+    }
+
+    /**
+     * Optional query parameters are not generated for requests with a body, but they are still sent when they have a value or are pinned.
+     */
+    private Set<String> sentQueryParams(ServiceData data, Map<String, Object> refData, JsonObject urlParams) {
         Set<String> names = new LinkedHashSet<>(Optional.ofNullable(data.getQueryParams()).orElse(Set.of()));
-        data.declaredQueryParams().stream().filter(name -> findQueryRefDataKey(refData, name, data) != null).sorted().forEach(names::add);
+        Set<String> pathVariables = OpenApiUtils.getPathVariables(StringUtils.defaultIfBlank(data.getContractPath(), data.getRelativePath()));
+        Set<String> configured = filesArguments.getAdditionalQueryParamsForPath(data.getRelativePath()).keySet();
+        data.declaredQueryParams().stream().filter(Predicate.not(configured::contains))
+                .filter(name -> (urlParams != null && urlParams.has(name) && !pathVariables.contains(name)) || findQueryRefDataKey(refData, name, data) != null)
+                .sorted().forEach(names::add);
         return names;
     }
 

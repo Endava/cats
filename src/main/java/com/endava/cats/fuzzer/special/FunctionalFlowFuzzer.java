@@ -39,6 +39,8 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
+import com.endava.cats.model.QueryParamAliases;
+import com.endava.cats.util.OpenApiUtils;
 import jakarta.inject.Singleton;
 import lombok.Getter;
 import org.apache.commons.lang3.StringUtils;
@@ -626,8 +628,11 @@ public class FunctionalFlowFuzzer implements Fuzzer {
         boolean expectsRateLimit = step.expect() != null
                 && step.expect().status() != null
                 && step.expect().status().contains(String.valueOf(ResponseCodeFamily.STATUS_TOO_MANY_REQUESTS));
+        boolean undeclaredBody = step.body() != null && !data.sendsRequestBody();
         CatsResponse response = serviceCaller.call(ServiceData.from(data)
+                .contentType(undeclaredBody ? "application/json" : data.getFirstRequestContentType())
                 .replaceRefData(false)
+                .sendsRequestBody(data.sendsRequestBody() || undeclaredBody)
                 .protectedHeaders(Set.copyOf(protectedHeaders))
                 .headers(headers)
                 .payload(payloads.bodyPayload())
@@ -790,10 +795,14 @@ public class FunctionalFlowFuzzer implements Fuzzer {
                 String[] kv = pair.split("=", 2);
                 String key = URLDecoder.decode(kv[0].trim(), StandardCharsets.UTF_8);
                 String val = kv.length > 1 ? URLDecoder.decode(kv[1].trim(), StandardCharsets.UTF_8) : "";
-                map.put(key, val);
+                map.merge(key, val, FunctionalFlowFuzzer::combineRepeatedValues);
             }
         }
         return map;
+    }
+
+    private static Object combineRepeatedValues(Object previous, Object next) {
+        return Stream.concat(previous instanceof List<?> values ? values.stream() : Stream.of(previous), Stream.of(next)).toList();
     }
 
     private Optional<FuzzingData> selectFuzzingData(FunctionalFlowStep step, String contractPath, HttpMethod method) {
@@ -859,62 +868,113 @@ public class FunctionalFlowFuzzer implements Fuzzer {
         return Objects.equals(String.valueOf(value), field.getValue());
     }
 
+    private record StepInputs(FunctionalFlowStep step, ResolvedStepTarget target, FuzzingData data, Set<String> changedFields) {
+
+        /** Steps can also send a body which the contract does not declare. */
+        private boolean sendsBody() {
+            return data.sendsRequestBody() || step.body() != null;
+        }
+    }
+
     private PreparedStepPayloads preparePayloads(FunctionalFlowDocument document, FunctionalFlowStep step,
                                                  ResolvedStepTarget target, FuzzingData data) {
-        boolean bodyMethod = data.sendsRequestBody();
-        String basePayload = resolveBasePayload(step.base(), data, bodyMethod);
-        String pathParamsPayload = StringUtils.defaultIfBlank(data.getPathParamsPayload(), "{}");
-        Set<String> changedFields = new LinkedHashSet<>();
-
-        RefDataPayloads refDataApplied = applyConfiguredRefData(data, basePayload, pathParamsPayload, bodyMethod);
-        basePayload = refDataApplied.bodyPayload();
-        pathParamsPayload = refDataApplied.pathParamsPayload();
-
-        String bodyPayload = applyBodyOverrides(basePayload, step.body(), data.getContractPath(), changedFields);
+        StepInputs inputs = new StepInputs(step, target, data, new LinkedHashSet<>());
+        RefDataPayloads configured = applyConfiguredRefData(data, basePayloads(inputs), inputs.sendsBody());
+        String bodyPayload = applyBodyOverrides(configured.bodyPayload(), step.body(), data.getContractPath(), inputs.changedFields());
         for (String omitField : resolveOmitEntries(step.omit(), bodyPayload)) {
             String normalized = FieldCorrelationEvaluator.normalizeFieldPath(omitField);
             bodyPayload = JsonUtils.deleteNode(bodyPayload, normalized);
-            changedFields.add(normalized);
+            inputs.changedFields().add(normalized);
         }
-
-        Map<String, Object> combinedUrlParams = new LinkedHashMap<>(target.extractedPathParams());
-        combinedUrlParams.putAll(target.extractedQueryParams());
-        for (Map.Entry<String, Object> paramEntry : combinedUrlParams.entrySet()) {
-            Object resolved = resolveValueAndRecordRefData(data.getContractPath(), paramEntry.getKey(), paramEntry.getValue(), bodyPayload);
-            changedFields.add(paramEntry.getKey());
-            if (isRemoveFieldSentinel(resolved)) {
-                if (bodyMethod) {
-                    pathParamsPayload = JsonUtils.deleteNode(pathParamsPayload, paramEntry.getKey());
-                } else {
-                    bodyPayload = JsonUtils.deleteNode(bodyPayload, paramEntry.getKey());
-                }
-                continue;
-            }
-            if (bodyMethod) {
-                pathParamsPayload = FieldCorrelationEvaluator.setOrInsertField(pathParamsPayload, paramEntry.getKey(), resolved, true);
-            } else {
-                bodyPayload = FieldCorrelationEvaluator.setOrInsertField(bodyPayload, paramEntry.getKey(), resolved, true);
-            }
-        }
-
+        RefDataPayloads complete = applyUrlParameters(inputs, new RefDataPayloads(bodyPayload, configured.pathParamsPayload()));
         List<FieldCorrelationRule> allRules = loadExternalAndFlowCorrelationRules(document, step);
-        bodyPayload = FieldCorrelationEvaluator.applyRequestCorrelations(
-                data.getContractPath(), data.getMethod(), bodyPayload, allRules, variables, changedFields);
+        String correlated = FieldCorrelationEvaluator.applyRequestCorrelations(
+                data.getContractPath(), data.getMethod(), complete.bodyPayload(), allRules, variables, inputs.changedFields());
 
-        return new PreparedStepPayloads(bodyPayload, pathParamsPayload, changedFields);
+        return new PreparedStepPayloads(correlated, complete.pathParamsPayload(), inputs.changedFields());
+    }
+
+    private static RefDataPayloads basePayloads(StepInputs inputs) {
+        FuzzingData data = inputs.data();
+        String declared = resolveBasePayload(inputs.step().base(), data, data.sendsRequestBody());
+        // the payload of operations without a declared body only holds the values of the URL
+        return inputs.sendsBody() && !data.sendsRequestBody() ? new RefDataPayloads("{}", declared)
+                : new RefDataPayloads(declared, StringUtils.defaultIfBlank(data.getPathParamsPayload(), "{}"));
+    }
+
+    private RefDataPayloads applyUrlParameters(StepInputs inputs, RefDataPayloads payloads) {
+        FuzzingData data = inputs.data();
+        Map<String, Object> urlParameters = new LinkedHashMap<>(inputs.target().extractedPathParams());
+        inputs.target().extractedQueryParams().forEach((name, value) -> urlParameters.put(queryPayloadKey(data, name), value));
+        RefDataPayloads current = payloads;
+        for (Map.Entry<String, Object> parameter : urlParameters.entrySet()) {
+            Object resolved = resolveValueAndRecordRefData(data.getContractPath(), parameter.getKey(), parameter.getValue(), current.bodyPayload());
+            inputs.changedFields().add(parameter.getKey());
+            current = current.withUrlValue(parameter.getKey(), resolved, inputs.sendsBody());
+        }
+        return current;
+    }
+
+    /** Fields of query objects are written as {@code filter[status]} in the URL. */
+    private static String queryPayloadKey(FuzzingData data, String name) {
+        String root = StringUtils.substringBefore(name, "[");
+        String field = !root.equals(name) && !declaresQueryParameter(data, name) && declaresQueryParameter(data, root)
+                ? name.replace("[", "#").replace("]", "") : name;
+        return QueryParamAliases.toPayloadPath(data.getQueryParamAliases(), field);
+    }
+
+    private static boolean declaresQueryParameter(FuzzingData data, String name) {
+        return Optional.ofNullable(data.getQueryParams()).orElse(Set.of()).contains(name)
+                || Optional.ofNullable(data.getQueryParameterSerializations()).orElse(Map.of()).containsKey(name);
     }
 
     private record RefDataPayloads(String bodyPayload, String pathParamsPayload) {
+
+        /** The values of the URL are in the main payload when the request has no body. */
+        private RefDataPayloads withUrlValue(String field, Object value, boolean sendsBody) {
+            String current = sendsBody ? pathParamsPayload : bodyPayload;
+            String updated = isRemoveFieldSentinel(value) ? JsonUtils.deleteNode(current, field)
+                    : FieldCorrelationEvaluator.setOrInsertField(current, field, value, true);
+            return sendsBody ? new RefDataPayloads(bodyPayload, updated) : new RefDataPayloads(updated, pathParamsPayload);
+        }
     }
 
-    private RefDataPayloads applyConfiguredRefData(FuzzingData data, String basePayload,
-                                                   String pathParamsPayload, boolean bodyMethod) {
-        Map<String, Object> refData = FilesArguments.resolveRefData(filesArguments, data.getContractPath(), data.getMethod());
-        RefDataPayloads current = new RefDataPayloads(basePayload, pathParamsPayload);
-        for (Map.Entry<String, Object> entry : refData.entrySet()) {
-            current = applySingleRefDataEntry(data.getContractPath(), current, entry, bodyMethod);
+    private RefDataPayloads applyConfiguredRefData(FuzzingData data, RefDataPayloads payloads, boolean sendsBody) {
+        RefDataPayloads current = payloads;
+        for (Map.Entry<String, Object> entry : FilesArguments.resolveRefData(filesArguments, data.getContractPath(), data.getMethod()).entrySet()) {
+            Optional<String> urlField = urlOnlyField(data, entry.getKey(), sendsBody);
+            current = urlField.isPresent() ? applyUrlRefData(data, current, Map.entry(urlField.get(), entry.getValue()), sendsBody)
+                    : applySingleRefDataEntry(data.getContractPath(), current, entry, sendsBody);
         }
         return current;
+    }
+
+    private RefDataPayloads applyUrlRefData(FuzzingData data, RefDataPayloads payloads, Map.Entry<String, Object> entry, boolean sendsBody) {
+        Object resolved = resolveValueAndRecordRefData(data.getContractPath(), entry.getKey(), entry.getValue(), payloads.bodyPayload());
+        return isUnresolvedVariable(resolved) ? payloads : payloads.withUrlValue(entry.getKey(), resolved, sendsBody);
+    }
+
+    /**
+     * Finds the parameter pinned by {@code path.id} or {@code query.status}. Query parameters of requests with a body can also be pinned
+     * by their name, when the body does not have the same field.
+     */
+    private static Optional<String> urlOnlyField(FuzzingData data, String key, boolean sendsBody) {
+        String path = FieldCorrelationEvaluator.normalizeFieldPath(StringUtils.defaultString(key));
+        String unprefixed = StringUtils.substringAfter(path, "#");
+        Set<String> pathVariables = OpenApiUtils.getPathVariables(data.getContractPath());
+        if (path.startsWith("path#") && pathVariables.contains(unprefixed)) {
+            return Optional.of(unprefixed);
+        }
+        String root = StringUtils.substringBefore(path, "#");
+        boolean namesQueryParameter = sendsBody && declaresQueryParameter(data, root) && !pathVariables.contains(root)
+                && !Optional.ofNullable(data.getRequestPropertyTypes()).orElse(Map.of()).containsKey(root);
+        boolean prefixed = path.startsWith("query#") && declaresQueryParameter(data, StringUtils.substringBefore(unprefixed, "#"));
+        return prefixed || namesQueryParameter
+                ? Optional.of(QueryParamAliases.toPayloadPath(data.getQueryParamAliases(), prefixed ? unprefixed : path)) : Optional.empty();
+    }
+
+    private static boolean isUnresolvedVariable(Object value) {
+        return value instanceof String text && text.startsWith("${") && text.endsWith("}");
     }
 
     private RefDataPayloads applySingleRefDataEntry(String contractPath, RefDataPayloads current,
@@ -930,7 +990,7 @@ public class FunctionalFlowFuzzer implements Fuzzer {
             return new RefDataPayloads(updatedBody, current.pathParamsPayload());
         }
         Object resolved = resolveValueAndRecordRefData(contractPath, key, entry.getValue(), current.bodyPayload());
-        if (resolved instanceof String str && str.startsWith("${") && str.endsWith("}")) {
+        if (isUnresolvedVariable(resolved)) {
             return current;
         }
         if (bodyMethod && JsonUtils.isFieldInJson(current.pathParamsPayload(), key)) {

@@ -8,6 +8,7 @@ import com.endava.cats.model.CatsHeader;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.model.RedirectStopReason;
+import com.endava.cats.model.QueryParameterSerialization;
 import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.report.TestReportsGenerator;
 import com.endava.cats.util.KeyValuePair;
@@ -31,6 +32,7 @@ import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -1497,6 +1499,45 @@ class FunctionalFlowFuzzerTest {
         Assertions.assertThat(calls).singleElement().satisfies(call -> {
             Assertions.assertThat(call.getContractPath()).isEqualTo(contractPath);
             Assertions.assertThat(JsonParser.parseString(call.getPayload()).getAsJsonObject().get("orderId").getAsString()).isEqualTo("ord_7");
+        });
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', nullValues = "-", value = {
+            "PUT|/c/7?tags=a&tags=b&mode=fast&filter[status]=S|-|{\"id\":\"7\",\"tags\":[\"a\",\"b\"],\"mode\":\"fast\",\"filter\":{\"kind\":\"K\",\"status\":\"S\"}}|{\"name\":\"N\"}",
+            "PUT|/c/7|query.mode: pinned|{\"id\":\"7\",\"filter\":{\"kind\":\"K\"},\"mode\":\"pinned\"}|{\"name\":\"N\"}",
+            "PUT|/c/7|query.filter.kind: pinned|{\"id\":\"7\",\"filter\":{\"kind\":\"pinned\"}}|{\"name\":\"N\"}",
+            "PUT|/c/7?mode=step|mode: pinned|{\"id\":\"7\",\"filter\":{\"kind\":\"K\"},\"mode\":\"step\"}|{\"name\":\"N\"}",
+            "POST|/act/7?q=5|-|{\"id\":\"7\",\"q\":\"5\"}|{\"reason\":\"x\"}"})
+    void shouldKeepUrlValuesApartFromTheBody(String method, String target, String refData, String expectedUrlValues, String expectedBody, @TempDir Path tempDir) throws Exception {
+        boolean declaredBody = "PUT".equals(method);
+        filesArguments.setFunctionalFlowFile(Files.writeString(tempDir.resolve("flow.yml"), """
+                steps:
+                  - {name: step, %s: "%s", %s expect: {status: 200}}
+                """.formatted(method, target, declaredBody ? "" : "body: {reason: x}, base: empty,")).toFile());
+        ReflectionTestUtils.setField(filesArguments, "refData", refData == null ? Map.of()
+                : Map.of("/c/{id}", Map.of(refData.split(": ")[0], refData.split(": ")[1])));
+        String path = declaredBody ? "/c/{id}" : "/act/{id}";
+        fuzzer.fuzz(FuzzingData.builder().method(HttpMethod.valueOf(method)).path(path).contractPath(path).hasRequestBody(declaredBody)
+                .payload(declaredBody ? "{\"name\":\"N\"}" : "{\"id\":\"generated\",\"q\":\"generated\"}").pathParamsPayload(declaredBody ? "{\"id\":\"generated\",\"filter\":{\"kind\":\"K\"}}" : null)
+                .queryParams(declaredBody ? Set.of("filter") : Set.of("q"))
+                .queryParameterSerializations(Map.of("filter", new QueryParameterSerialization("deepObject", true), "mode", new QueryParameterSerialization("form", true),
+                        "tags", new QueryParameterSerialization("form", true)))
+                .allRequiredFields(List.of()).reqSchema(new ObjectSchema()).schemaMap(Map.of()).headers(Set.of())
+                .responseCodes(Set.of("200")).requestContentTypes(List.of("application/json")).build());
+        List<ServiceData> calls = new ArrayList<>();
+        Mockito.when(serviceCaller.call(Mockito.any())).thenAnswer(call -> {
+            calls.add(call.getArgument(0));
+            return CatsResponse.builder().responseCode(200).body("{}").jsonBody(JsonParser.parseString("{}")).headers(List.of()).build();
+        });
+
+        fuzzer.executeFlows();
+
+        ReflectionTestUtils.setField(filesArguments, "refData", new HashMap<>());
+        Assertions.assertThat(calls).singleElement().satisfies(call -> {
+            Assertions.assertThat(JsonParser.parseString(call.getPathParamsPayload())).isEqualTo(JsonParser.parseString(expectedUrlValues));
+            Assertions.assertThat(JsonParser.parseString(call.getPayload())).isEqualTo(JsonParser.parseString(expectedBody));
+            Assertions.assertThat(call.hasRequestBody()).isTrue();
         });
     }
 }

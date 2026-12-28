@@ -336,19 +336,31 @@ class RequestUrlBuilderTest {
 
     @ParameterizedTest
     @CsvSource(nullValues = "-", value = {
-            "mode,-,?mode=pinned", "query.mode,-,?mode=pinned", "query#mode,-,?mode=pinned", "mode,generated,?mode=pinned", "mode2,-,''", "name,-,''", "both,-,''", "query.both,-,?both=pinned"})
+            "mode,-,?mode=pinned", "query.mode,-,?mode=pinned", "query#mode,-,?mode=pinned", "mode,generated,?mode=pinned", "mode2,-,''", "name,-,''", "both,-,''", "query.both,-,?both=pinned",
+            "query.filter.status,-,?filter%5Bstatus%5D=pinned", "filter#status,-,?filter%5Bstatus%5D=pinned"})
     void shouldSendPinnedQueryParametersOfRequestsWithABody(String key, String generated, String expected) {
         ReflectionTestUtils.setField(filesArguments, "refData", Map.of("/configs/{id}", Map.of(key, "pinned")));
         Schema<?> text = new Schema<>().type("string");
         ServiceData data = ServiceData.builder().relativePath("/configs/{id}").contractPath("/configs/{id}").httpMethod(HttpMethod.PUT)
                 .requestPropertyTypes(Map.of("name", text, "both", text))
                 .queryParams(generated == null ? Set.of() : Set.of("mode"))
-                .queryParameterSerializations(Map.of("mode", new QueryParameterSerialization("form", true), "both", new QueryParameterSerialization("form", true)))
+                .queryParameterSerializations(Map.of("mode", new QueryParameterSerialization("form", true), "both", new QueryParameterSerialization("form", true),
+                        "filter", new QueryParameterSerialization("deepObject", true)))
                 .build();
         String pathParams = generated == null ? "{\"id\":\"7\"}" : "{\"id\":\"7\",\"mode\":\"generated\"}";
 
         String url = urlBuilder.constructUrl(data, "{\"name\":\"a\"}", pathParams, UnaryOperator.identity());
 
         Assertions.assertThat(url).isEqualTo("http://localhost:8080/api/configs/7" + expected);
+    }
+
+    @Test
+    void shouldSendParametersSetInBothFilesOnce() {
+        ReflectionTestUtils.setField(filesArguments, "refData", Map.of("/configs", Map.of("query.mode", "pinned")));
+        ReflectionTestUtils.setField(filesArguments, "queryParams", Map.of("/configs", Map.of("mode", "added")));
+        ServiceData data = ServiceData.builder().relativePath("/configs").contractPath("/configs").httpMethod(HttpMethod.PUT)
+                .queryParameterSerializations(Map.of("mode", new QueryParameterSerialization("form", true))).build();
+
+        Assertions.assertThat(urlBuilder.constructUrl(data, "{}", "{}", UnaryOperator.identity())).isEqualTo("http://localhost:8080/api/configs?mode=added");
     }
 }

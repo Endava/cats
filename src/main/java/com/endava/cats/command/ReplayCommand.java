@@ -67,6 +67,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -319,8 +320,7 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
         this.resolveRequestPayload(testCase.getRequest());
         if (stateful) {
             Path reportDir = resolveReportDirForTest(testCaseFileName);
-            List<ProducerLink> producers = findUpstreamProducerLinks(testCase, reportDir);
-            executeStatefulProducersAndSubstitute(testCase, producers);
+            refreshReusedValues(testCase, loadSuccessfulPostTests(reportDir), new HashMap<>());
         }
         logger.start("{}  {} {}", AnsiUtils.bold(testCaseFileName),
                 ConsoleStyleUtils.httpMethod(StringUtils.defaultIfBlank(testCase.getRequest().getHttpMethod(), "")),
@@ -393,8 +393,7 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
         return p != null && Files.isDirectory(p) ? p : Paths.get(reportFolder);
     }
 
-    List<ProducerLink> findUpstreamProducerLinks(CatsTestCase targetTest, Path reportDir) {
-        List<CatsTestCase> successfulPosts = loadSuccessfulPostTests(reportDir);
+    private List<ProducerLink> findUpstreamProducerLinks(CatsTestCase targetTest, List<CatsTestCase> successfulPosts) {
         if (successfulPosts.isEmpty()) {
             return List.of();
         }
@@ -440,8 +439,17 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
             return Optional.empty();
         }
         String selector = toFlowSelector(correlation.getSourceLocation());
-        return findMatchingProducer(correlation.getSourcePath(), value, selector, posts)
-                .map(producer -> new ProducerLink(producer, selector, substitution));
+        Optional<CatsTestCase> producer = findMatchingProducer(correlation.getSourcePath(), value, selector, posts);
+        return producer.filter(post -> sendsValue(post, value)).flatMap(_ -> creatorOf(value, correlation, posts))
+                .filter(creator -> !sendsValue(creator.test(), value))
+                .map(creator -> new ProducerLink(creator.test(), creator.selector(), substitution))
+                .or(() -> producer.map(post -> new ProducerLink(post, selector, substitution)));
+    }
+
+    /** Responses often return the values sent by the request, which were created by another one. */
+    private static boolean sendsValue(CatsTestCase post, String value) {
+        String request = extractPathFromUrl(post.getRequest().getUrl()) + "\n" + Objects.toString(post.getRequest().getPayload(), "");
+        return Pattern.compile("(?<![\\w-])" + Pattern.quote(value) + "(?![\\w-])").matcher(request).find();
     }
 
     private record SavedValue(CatsTestCase test, String selector) {
@@ -454,7 +462,7 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
     private static Optional<SavedValue> creatorOf(String value, ResourceCorrelation correlation, List<CatsTestCase> posts) {
         return posts.stream()
                 .filter(post -> value.length() >= MIN_DISTINCTIVE_VALUE_LENGTH || createsResourceOf(post, correlation))
-                .sorted(Comparator.comparing(post -> !createsResourceOf(post, correlation)))
+                .sorted(Comparator.<CatsTestCase, Boolean>comparing(post -> sendsValue(post, value)).thenComparing(post -> !createsResourceOf(post, correlation)))
                 .flatMap(post -> savedSelector(post.getResponse(), value).map(selector -> new SavedValue(post, selector)).stream())
                 .findFirst();
     }
@@ -576,27 +584,38 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
                 && ResponseCodeFamily.is2xxCode(CatsResponse.resourceReuseCode(tc.getResponse()));
     }
 
-    private void executeStatefulProducersAndSubstitute(CatsTestCase targetTest, List<ProducerLink> links) {
-        Map<CatsTestCase, Optional<CatsResponse>> producers = new HashMap<>();
-        for (ProducerLink link : links) {
-            producers.computeIfAbsent(link.producerTest(), producer -> replayProducer(producer, targetTest))
+    /**
+     * Requests which create resources can also reuse values from others, so these are created again first.
+     *
+     * @param replayed the responses of the requests already sent, by test ID
+     */
+    private void refreshReusedValues(CatsTestCase targetTest, List<CatsTestCase> posts, Map<String, Optional<CatsResponse>> replayed) {
+        for (ProducerLink link : findUpstreamProducerLinks(targetTest, posts)) {
+            CatsTestCase producer = link.producerTest();
+            if (!replayed.containsKey(producer.getTestId())) {
+                // also stops requests which reuse values from each other
+                replayed.put(producer.getTestId(), Optional.empty());
+                CatsTestCase copy = copyTestCaseRequest(producer);
+                refreshReusedValues(copy, posts, replayed);
+                replayed.put(producer.getTestId(), replayProducer(copy, targetTest));
+            }
+            replayed.get(producer.getTestId())
                     .map(response -> producerValue(response, link.sourceSelector()))
                     .filter(value -> StringUtils.isNotBlank(value) && !JsonUtils.isNotSet(value))
                     .ifPresent(value -> link.substitution().apply(targetTest.getRequest(), value));
         }
     }
 
-    private Optional<CatsResponse> replayProducer(CatsTestCase producer, CatsTestCase target) {
-        CatsTestCase copy = copyTestCaseRequest(producer);
+    private Optional<CatsResponse> replayProducer(CatsTestCase copy, CatsTestCase target) {
         copy.updateServer(server);
         loadHeadersIfSupplied(copy);
         loadRefDataOverridesIfSupplied(copy);
         copy.getRequest().setUrl(resolveReplayUrl(copy.getRequest().getUrl()));
         resolveRequestPayload(copy.getRequest());
-        logger.info("Replaying upstream producer [{}] {}", producer.getTestId(), copy.getRequest().getHttpMethod());
+        logger.info("Replaying upstream producer [{}] {}", copy.getTestId(), copy.getRequest().getHttpMethod());
         CatsResponse rawLiveResp = invokeWithRecordedRedirectPolicy(copy);
         ResponseStatusMapper.ReplayResolution resolution = ResponseStatusMapper.resolveProducerForReplay(
-                rawLiveResp, producer.getResponse(), target.getResponse(), effectiveResponseStatusMapping());
+                rawLiveResp, copy.getResponse(), target.getResponse(), effectiveResponseStatusMapping());
         return resolution.inconclusive() ? Optional.empty() : Optional.ofNullable(resolution.response())
                 .filter(response -> ResponseCodeFamily.is2xxCode(CatsResponse.resourceReuseCode(response)))
                 .filter(response -> !response.isBodyTruncated());
@@ -612,7 +631,8 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
         for (String fileName : testCaseFiles) {
             CatsTestCase target = loadTestCaseFile(fileName);
             Path reportDir = resolveReportDirForTest(fileName);
-            flow.add(target, reportDir.normalize(), findUpstreamProducerLinks(target, reportDir));
+            List<CatsTestCase> posts = loadSuccessfulPostTests(reportDir);
+            flow.add(target, reportDir.normalize(), test -> findUpstreamProducerLinks(test, posts));
         }
         return flow.yaml();
     }
@@ -626,25 +646,30 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
         private final Map<ProducerKey, Map<String, String>> saves = new HashMap<>();
         private final Set<String> names = new HashSet<>();
 
-        void add(CatsTestCase target, Path report, List<ProducerLink> links) {
-            Map<ProducerLink, String> bindings = new LinkedHashMap<>();
-            for (ProducerLink link : links) {
-                CatsTestCase producer = link.producerTest();
-                ProducerKey key = new ProducerKey(report, producer.getTestId());
-                Map<String, String> selectors = saves.computeIfAbsent(key, _ -> addProducer(producer));
-                bindings.put(link, selectors.computeIfAbsent(link.sourceSelector(), _ -> uniqueName(link.variableName())));
-            }
+        void add(CatsTestCase target, Path report, Function<CatsTestCase, List<ProducerLink>> linksOf) {
+            Map<ProducerLink, String> bindings = bind(target, report, linksOf);
             StringBuilder step = new StringBuilder();
             appendTargetFlowStep(step, target, bindings);
             steps.add(sb -> sb.append(step));
         }
 
-        private Map<String, String> addProducer(CatsTestCase producer) {
-            Map<String, String> selectors = new LinkedHashMap<>();
+        private Map<ProducerLink, String> bind(CatsTestCase test, Path report, Function<CatsTestCase, List<ProducerLink>> linksOf) {
+            Map<ProducerLink, String> bindings = new LinkedHashMap<>();
+            for (ProducerLink link : linksOf.apply(test)) {
+                ProducerKey key = new ProducerKey(report, link.producerTest().getTestId());
+                if (!saves.containsKey(key)) {
+                    saves.put(key, new LinkedHashMap<>());
+                    addProducer(link.producerTest(), bind(link.producerTest(), report, linksOf), saves.get(key));
+                }
+                bindings.put(link, saves.get(key).computeIfAbsent(link.sourceSelector(), _ -> uniqueName(link.variableName())));
+            }
+            return bindings;
+        }
+
+        private void addProducer(CatsTestCase producer, Map<ProducerLink, String> bindings, Map<String, String> selectors) {
             StringBuilder step = new StringBuilder();
-            appendProducerRequest(step, producer);
+            appendProducerRequest(step, producer, bindings);
             steps.add(sb -> appendSavedFields(sb.append(step), selectors));
-            return selectors;
         }
 
         private String uniqueName(String base) {
@@ -663,15 +688,29 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
         }
     }
 
-    private static void appendProducerRequest(StringBuilder sb, CatsTestCase prod) {
+    /** The path and payload of a step, using the variables saved by previous steps. */
+    private record FlowRequest(String path, String payload) {
+        private static FlowRequest of(CatsRequest request, String path, Map<ProducerLink, String> bindings) {
+            FlowRequest current = new FlowRequest(path, Optional.ofNullable(request.getPayload()).orElse(""));
+            for (var binding : bindings.entrySet()) {
+                ReplaySubstitution substitution = binding.getKey().substitution();
+                String placeholder = "${" + binding.getValue() + "}";
+                current = new FlowRequest(substitution.url(current.path(), placeholder), substitution.payload(current.payload(), placeholder));
+            }
+            return current;
+        }
+    }
+
+    private static void appendProducerRequest(StringBuilder sb, CatsTestCase prod, Map<ProducerLink, String> bindings) {
         String method = StringUtils.defaultIfBlank(prod.getRequest().getHttpMethod(), "POST").toUpperCase(Locale.ROOT);
-        String path = extractPathFromUrl(prod.getRequest().getUrl());
+        FlowRequest request = FlowRequest.of(prod.getRequest(), extractPathFromUrl(prod.getRequest().getUrl()), bindings);
         String stepId = sanitizeVarName(StringUtils.defaultIfBlank(prod.getTestId(), "seedResource"));
         sb.append("  - name: \"").append(escapeYaml(stepId)).append("\"\n");
         sb.append("    description: \"Prerequisite producer from ").append(escapeYaml(StringUtils.defaultIfBlank(prod.getTestId(), "report"))).append("\"\n");
-        sb.append("    ").append(method).append(": \"").append(escapeYaml(path)).append("\"\n");
+        sb.append("    ").append(method).append(": \"").append(escapeYaml(request.path())).append("\"\n");
         sb.append("    base: empty\n");
-        appendStepBodyIfPresent(sb, prod.getRequest(), prod.getRequest().getPayload());
+        appendCorrelatedHeaders(sb, bindings);
+        appendStepBodyIfPresent(sb, prod.getRequest(), request.payload());
     }
 
     private static void appendSavedFields(StringBuilder sb, Map<String, String> selectors) {
@@ -687,21 +726,15 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
         String urlPath = StringUtils.isNotBlank(target.getRequest().getRawRequestTarget())
                 ? target.getRequest().getRawRequestTarget()
                 : extractPathFromUrl(target.getRequest().getUrl());
-        String payload = Optional.ofNullable(target.getRequest().getPayload()).orElse("");
-        for (var binding : bindings.entrySet()) {
-            ProducerLink link = binding.getKey();
-            String placeholder = "${" + binding.getValue() + "}";
-            urlPath = link.substitution().url(urlPath, placeholder);
-            payload = link.substitution().payload(payload, placeholder);
-        }
+        FlowRequest request = FlowRequest.of(target.getRequest(), urlPath, bindings);
         String testId = StringUtils.defaultIfBlank(target.getTestId(), "reproducer");
         String desc = StringUtils.defaultIfBlank(target.getScenario(), "Reproduce " + testId);
         sb.append("  - name: \"").append(escapeYaml(sanitizeVarName(testId))).append("\"\n");
         sb.append("    description: \"").append(escapeYaml(desc)).append("\"\n");
-        sb.append("    ").append(method).append(": \"").append(escapeYaml(urlPath)).append("\"\n");
+        sb.append("    ").append(method).append(": \"").append(escapeYaml(request.path())).append("\"\n");
         sb.append("    base: empty\n");
         appendCorrelatedHeaders(sb, bindings);
-        appendStepBodyIfPresent(sb, target.getRequest(), payload);
+        appendStepBodyIfPresent(sb, target.getRequest(), request.payload());
         sb.append("    expect:\n");
         appendTargetExpectation(sb, target);
     }
@@ -987,14 +1020,17 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
     }
 
     private boolean cannotBeReplayed(List<String> testCases) {
-        List<Path> reportFiles = testCases.stream().map(Path::of).filter(file -> file.startsWith(reportFolder)).toList();
-        Optional<String> reason = reportFiles.isEmpty() ? Optional.empty()
-                : ReportCompleteness.replayObstacle(Path.of(reportFolder), !reportFiles.stream().allMatch(Files::exists));
-        reason.ifPresent(message -> {
-            logger.error("Cannot replay tests from {}: {}", reportFolder, message);
-            exitCode = CatsExitCode.USAGE;
-        });
-        return reason.isPresent();
+        Map<Path, List<Path>> filesByFolder = testCases.stream().map(Path::of).filter(file -> file.getParent() != null)
+                .collect(Collectors.groupingBy(Path::getParent, LinkedHashMap::new, Collectors.toList()));
+        for (Map.Entry<Path, List<Path>> folder : filesByFolder.entrySet()) {
+            Optional<String> reason = ReportCompleteness.replayObstacle(folder.getKey(), !folder.getValue().stream().allMatch(Files::exists));
+            if (reason.isPresent()) {
+                logger.error("Cannot replay tests from {}: {}", folder.getKey(), reason.get());
+                exitCode = CatsExitCode.USAGE;
+                return true;
+            }
+        }
+        return false;
     }
 
     private void configureRuntimeEnvironment() {
