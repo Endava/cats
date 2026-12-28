@@ -1,5 +1,6 @@
 package com.endava.cats.generator.simple;
 
+import com.endava.cats.util.CatsModelUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
 
@@ -22,6 +23,7 @@ public abstract class RegexCleaner {
         if (WILD_CARDS.contains(pattern)) {
             return ALPHANUMERIC_PLUS;
         }
+        pattern = CatsModelUtils.withoutLiteralDelimiters(pattern);
         if (pattern.startsWith("/") && pattern.endsWith("/i")) {
             pattern = pattern.substring(1, pattern.length() - 2);
         }

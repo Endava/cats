@@ -16,6 +16,8 @@ import io.swagger.v3.oas.models.responses.ApiResponses;
 import io.quarkus.test.junit.QuarkusTest;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -144,5 +146,24 @@ class BreakingChangeDetectorTest {
 
     private static Content content(String name, Schema<?> schema) {
         return new Content().addMediaType(name, new MediaType().schema(schema));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void shouldReportLimitsWhichBecomeExclusive(boolean openApi31) {
+        Schema<?> before = new Schema<>().type("number").minimum(BigDecimal.ZERO).maximum(BigDecimal.TEN);
+        Schema<?> after = openApi31 ? new Schema<>().type("number").exclusiveMinimumValue(BigDecimal.ZERO).exclusiveMaximumValue(BigDecimal.TEN)
+                : new Schema<>().type("number").minimum(BigDecimal.ZERO).maximum(BigDecimal.TEN).exclusiveMinimum(true).exclusiveMaximum(true);
+
+        Assertions.assertThat(numericChanges(before, after)).containsExactlyInAnyOrder(
+                "Tightened minimum on requestBody.count (0 -> exclusive 0)", "Tightened maximum on requestBody.count (10 -> exclusive 10)");
+        Assertions.assertThat(numericChanges(after, before)).isEmpty();
+    }
+
+    private static List<String> numericChanges(Schema<?> before, Schema<?> after) {
+        List<BreakingChange> breaks = new ArrayList<>();
+        BreakingChangeDetector.detectRequestBodyBreaks(ORDERS, new RequestBody().content(content("application/json", new ObjectSchema().addProperty("count", before))),
+                new RequestBody().content(content("application/json", new ObjectSchema().addProperty("count", after))), breaks);
+        return breaks.stream().map(BreakingChange::description).toList();
     }
 }

@@ -185,7 +185,7 @@ class StringGeneratorTest {
 
     @ParameterizedTest
     @CsvSource(value = {"(^$)|^(((\\+|00)(9[976]\\d|8[987530]\\d|6[987]\\d|5[90]\\d|42\\d|3[875]\\d|2[98654321]\\d|9[8543210]|8[6421]|6[6543210]|5[87654321]|4[987654310]|3[9643210]|2[70]|7|1)([[:space:]]?))?([\\d]{4}\\d{1,9})$);^(((\\+|00)(9[976]\\d|8[987530]\\d|6[987]\\d|5[90]\\d|42\\d|3[875]\\d|2[98654321]\\d|9[8543210]|8[6421]|6[6543210]|5[87654321]|4[987654310]|3[9643210]|2[70]|7|1)([[:space:]]?))?([\\d]{4}\\d{1,9})$)",
-            "/^[^<>]*$/;^[^<>]*", "^[A-Z-a-z0-9]{4}[A-Z-a-z]{2}[A-Z-a-z0-9]{2}([A-Z-a-z0-9]{3})?$;[A-Z-a-z0-9]{4}[A-Z-a-z]{2}[A-Z-a-z0-9]{2}([A-Z-a-z0-9]{3})?", "/^.*[a-z]+.*$/i;.*[a-z]+.*", ";[a-zA-Z0-9]+", "/^[a-z];^[a-z]", "^([0-1]\\d|2[0-3]):[0-5]\\d$:[0-5]\\d$;([0-1]\\d|2[0-3]):[0-5]\\d:[0-5]\\d"}, delimiter = ';')
+            "/^[^<>]*$/;[^<>]*", "^[A-Z-a-z0-9]{4}[A-Z-a-z]{2}[A-Z-a-z0-9]{2}([A-Z-a-z0-9]{3})?$;[A-Z-a-z0-9]{4}[A-Z-a-z]{2}[A-Z-a-z0-9]{2}([A-Z-a-z0-9]{3})?", "/^.*[a-z]+.*$/i;.*[a-z]+.*", ";[a-zA-Z0-9]+", "/^[a-z];^[a-z]", "^([0-1]\\d|2[0-3]):[0-5]\\d$:[0-5]\\d$;([0-1]\\d|2[0-3]):[0-5]\\d:[0-5]\\d"}, delimiter = ';')
     void shouldCleanPattern(String pattern, String expected) {
         String cleaned = RegexCleaner.cleanPattern(pattern);
         Assertions.assertThat(cleaned).isEqualTo(expected);
@@ -506,5 +506,14 @@ class StringGeneratorTest {
 
         Assertions.assertThat(certificate).matches(pattern).hasSizeLessThanOrEqualTo(8192);
         Assertions.assertThat(StringGenerator.generate("[a-z\\s]{5,9}", 5, 9)).doesNotContainPattern("\\p{Cntrl}");
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = ';', value = {
+            "/^[a-z]{5}$/gi", "/^[a-z]{5}$/g", "/^[A-Z]{5}/", "/^[a-z]{5}/im", "^[a-z]+\\n[a-z]+$", "^[a-z]+\\r\\n[a-z]+$", "^a\\tb$", "^a[\\n]b$", "^[a-z]+\\u000A[a-z]+$", "^a\\\\nb$"})
+    void shouldGenerateValuesForLiteralsAndEscapedLineBreaks(String pattern) {
+        String generated = StringGenerator.generate(pattern, 1, 30);
+
+        Assertions.assertThat(CatsModelUtils.compilePattern(pattern).matcher(generated).matches()).as(generated).isTrue();
     }
 }

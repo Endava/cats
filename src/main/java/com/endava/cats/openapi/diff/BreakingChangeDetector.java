@@ -1,6 +1,7 @@
 package com.endava.cats.openapi.diff;
 
 import com.endava.cats.openapi.diff.SpecDiffModels.BreakingChange;
+import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.CatsRandom;
 import com.endava.cats.util.NumericBounds;
 import com.github.curiousoddman.rgxgen.RgxGen;
@@ -13,7 +14,6 @@ import io.swagger.v3.oas.models.parameters.RequestBody;
 import io.swagger.v3.oas.models.responses.ApiResponse;
 import io.swagger.v3.oas.models.responses.ApiResponses;
 
-import java.math.BigDecimal;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -217,8 +217,14 @@ final class BreakingChangeDetector {
         checkNarrowedEnum(pair, location, base, target, out);
         NumericBounds baseBounds = NumericBounds.of(base);
         NumericBounds targetBounds = NumericBounds.of(target);
-        checkIncreasedMin(pair, location, "minimum", baseBounds.min(), targetBounds.min(), out);
-        checkDecreasedMax(pair, location, "maximum", baseBounds.max(), targetBounds.max(), out);
+        if (targetBounds.isMinStricterThan(baseBounds)) {
+            addTightened(pair, "minimum on " + location, NumericBounds.describe(baseBounds.min(), baseBounds.minExclusive()),
+                    NumericBounds.describe(targetBounds.min(), targetBounds.minExclusive()), out);
+        }
+        if (targetBounds.isMaxStricterThan(baseBounds)) {
+            addTightened(pair, "maximum on " + location, NumericBounds.describe(baseBounds.max(), baseBounds.maxExclusive()),
+                    NumericBounds.describe(targetBounds.max(), targetBounds.maxExclusive()), out);
+        }
         checkIncreasedInt(pair, location, "minLength", base.getMinLength(), target.getMinLength(), out);
         checkDecreasedInt(pair, location, "maxLength", base.getMaxLength(), target.getMaxLength(), out);
         checkIncreasedInt(pair, location, "minItems", base.getMinItems(), target.getMinItems(), out);
@@ -239,13 +245,13 @@ final class BreakingChangeDetector {
             return false;
         }
         try {
-            Pattern targetRegex = Pattern.compile(targetPattern);
+            Pattern targetRegex = CatsModelUtils.compilePattern(targetPattern);
             if (basePattern == null) {
                 return rejectsAnyUnconstrainedString(targetRegex);
             }
-            Pattern baseRegex = Pattern.compile(basePattern);
+            Pattern baseRegex = CatsModelUtils.compilePattern(basePattern);
             Random isolatedRng = CatsRandom.isolated(PATTERN_WITNESS_SEED);
-            RgxGen generator = RgxGen.parse(basePattern);
+            RgxGen generator = RgxGen.parse(CatsModelUtils.withoutLiteralDelimiters(basePattern));
             for (int i = 0; i < PATTERN_WITNESS_SAMPLES; i++) {
                 String sample = generator.generate(isolatedRng);
                 if (baseRegex.matcher(sample).find() && !targetRegex.matcher(sample).find()) {
@@ -282,20 +288,8 @@ final class BreakingChangeDetector {
         }
     }
 
-    private static void checkIncreasedMin(OperationPair pair, String location, String name,
-                                          BigDecimal baseVal, BigDecimal targetVal, List<BreakingChange> out) {
-        if (targetVal != null && (baseVal == null || targetVal.compareTo(baseVal) > 0)) {
-            pair.addBreaking(out, "NARROWED_REQUEST_CONSTRAINT",
-                    "Tightened %s on %s (%s -> %s)".formatted(name, location, baseVal, targetVal));
-        }
-    }
-
-    private static void checkDecreasedMax(OperationPair pair, String location, String name,
-                                          BigDecimal baseVal, BigDecimal targetVal, List<BreakingChange> out) {
-        if (targetVal != null && (baseVal == null || targetVal.compareTo(baseVal) < 0)) {
-            pair.addBreaking(out, "NARROWED_REQUEST_CONSTRAINT",
-                    "Tightened %s on %s (%s -> %s)".formatted(name, location, baseVal, targetVal));
-        }
+    private static void addTightened(OperationPair pair, String constraint, String base, String target, List<BreakingChange> out) {
+        pair.addBreaking(out, "NARROWED_REQUEST_CONSTRAINT", "Tightened %s (%s -> %s)".formatted(constraint, base, target));
     }
 
     private static void checkIncreasedInt(OperationPair pair, String location, String name,

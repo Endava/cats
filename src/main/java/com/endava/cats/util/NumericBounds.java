@@ -55,6 +55,35 @@ public record NumericBounds(BigDecimal min, boolean minExclusive, BigDecimal max
         return maxExclusive ? max.setScale(0, RoundingMode.CEILING).subtract(BigDecimal.ONE) : max.setScale(0, RoundingMode.FLOOR);
     }
 
+    /**
+     * Returns the smallest accepted number, or one close to it for exclusive bounds.
+     *
+     * @return the number, or empty when there is no lower bound or no number is accepted
+     */
+    public Optional<BigDecimal> smallest() {
+        return isEmpty() ? Optional.empty() : Optional.ofNullable(min).map(this::closestTo);
+    }
+
+    /**
+     * Returns the largest accepted number, or one close to it for exclusive bounds.
+     *
+     * @return the number, or empty when there is no upper bound or no number is accepted
+     */
+    public Optional<BigDecimal> largest() {
+        return isEmpty() ? Optional.empty() : Optional.ofNullable(max).map(this::closestTo);
+    }
+
+    /**
+     * Describes a lower or upper bound in messages.
+     *
+     * @param bound     the bound, possibly null
+     * @param exclusive whether the bound itself is not accepted
+     * @return the text of the bound
+     */
+    public static String describe(BigDecimal bound, boolean exclusive) {
+        return bound != null && exclusive ? "exclusive " + bound : String.valueOf(bound);
+    }
+
     public boolean contains(BigDecimal value) {
         return !isBelow(value) && !isAbove(value);
     }
@@ -104,6 +133,26 @@ public record NumericBounds(BigDecimal min, boolean minExclusive, BigDecimal max
      */
     public BigDecimal middle() {
         return min.add(max).multiply(new BigDecimal("0.5"));
+    }
+
+    /**
+     * Checks if values accepted by the lower bound of other bounds are not accepted anymore.
+     *
+     * @param other the bounds to compare with
+     * @return true if this lower bound is higher, or exclusive while the other one is not
+     */
+    public boolean isMinStricterThan(NumericBounds other) {
+        return min != null && (other.min == null || min.compareTo(other.min) > 0 || (min.compareTo(other.min) == 0 && minExclusive && !other.minExclusive));
+    }
+
+    /**
+     * Checks if values accepted by the upper bound of other bounds are not accepted anymore.
+     *
+     * @param other the bounds to compare with
+     * @return true if this upper bound is lower, or exclusive while the other one is not
+     */
+    public boolean isMaxStricterThan(NumericBounds other) {
+        return max != null && (other.max == null || max.compareTo(other.max) < 0 || (max.compareTo(other.max) == 0 && maxExclusive && !other.maxExclusive));
     }
 
     private boolean isBelow(BigDecimal value) {

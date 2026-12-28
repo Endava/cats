@@ -115,4 +115,19 @@ class MinimumExactNumbersInNumericFieldsFuzzerTest {
 
         Assertions.assertThat(generated).isEqualTo(new BigDecimal("100")).hasToString("100");
     }
+
+    @ParameterizedTest
+    @CsvSource({"true", "false"})
+    void shouldSendTheClosestAcceptedNumberForExclusiveLimits(boolean openApi31) {
+        IntegerSchema schema = new IntegerSchema();
+        if (openApi31) {
+            schema.exclusiveMinimumValue(BigDecimal.ONE).exclusiveMaximumValue(BigDecimal.TEN);
+        } else {
+            schema.minimum(BigDecimal.ONE).maximum(BigDecimal.TEN).exclusiveMinimum(true).exclusiveMaximum(true);
+        }
+        FuzzingData data = FuzzingData.builder().requestPropertyTypes(Collections.singletonMap("test", schema)).build();
+
+        Assertions.assertThat(minimumExactNumbersInNumericFieldsFuzzer.hasBoundaryDefined("test", data)).isTrue();
+        Assertions.assertThat(minimumExactNumbersInNumericFieldsFuzzer.getBoundaryValue(schema)).hasToString("2");
+    }
 }

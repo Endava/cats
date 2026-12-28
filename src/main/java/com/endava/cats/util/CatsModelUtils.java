@@ -282,6 +282,17 @@ public abstract class CatsModelUtils {
     }
 
     /**
+     * Removes the delimiters and flags of a pattern written as a JavaScript literal.
+     *
+     * @param pattern the pattern declared by the schema
+     * @return the text of the regular expression
+     */
+    public static String withoutLiteralDelimiters(String pattern) {
+        Matcher literal = JAVASCRIPT_LITERAL.matcher(pattern);
+        return literal.matches() ? literal.group("pattern") : pattern;
+    }
+
+    /**
      * Checks a number against the bounds and {@code multipleOf} of a schema, using the OpenAPI 3.0 and 3.1 exclusive keywords.
      *
      * @param schema the schema declaring the constraints

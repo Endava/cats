@@ -229,6 +229,6 @@ public class ValidDataFormat extends DataFormat<ValidDataFormatGenerator> {
         if (patternCache.size() >= MAX_CACHED_PATTERNS) {
             patternCache.clear();
         }
-        return patternCache.computeIfAbsent(regex, Pattern::compile);
+        return patternCache.computeIfAbsent(regex, CatsModelUtils::compilePattern);
     }
 }

@@ -68,6 +68,8 @@ public class StringGenerator {
     private static final int MAX_CACHED_PATTERNS = 1024;
     /** Text whose only control characters are the ones used by formats with several lines, such as certificates. */
     private static final Pattern LINE_BREAKS_ONLY = Pattern.compile("(?:[^\\p{Cntrl}]|[\\r\\n\\t])++");
+    private static final Pattern CONTROL_CHARACTER_ESCAPE = Pattern.compile("(?<!\\\\)((?:\\\\\\\\)*)\\\\([nrtf])");
+    private static final Map<String, Character> CONTROL_CHARACTERS = Map.of("n", '\n', "r", '\r', "t", '\t', "f", '\f');
     private static final Map<String, Pattern> PATTERN_CACHE = new ConcurrentHashMap<>();
     private static final Map<String, SimplifiedPattern> SIMPLIFIED_PATTERN_CACHE = new ConcurrentHashMap<>();
 
@@ -528,7 +530,7 @@ public class StringGenerator {
         int max = generatorParams.max;
 
         try {
-            RgxGen rgxGen = RgxGen.parse(pattern);
+            RgxGen rgxGen = RgxGen.parse(withUnicodeControlCharacters(pattern));
             do {
                 generatedValue = rgxGen.generate(CatsRandom.instance());
                 String sanitized = stripIsoControlChars(generatedValue);
@@ -547,6 +549,12 @@ public class StringGenerator {
         }
         LOGGER.debug("Generated using RGX {}", generatedValue);
         return generatedValue;
+    }
+
+    /** The library reads escapes such as {@code \\n} as plain letters. */
+    private static String withUnicodeControlCharacters(String pattern) {
+        return CONTROL_CHARACTER_ESCAPE.matcher(pattern).replaceAll(escape -> Matcher.quoteReplacement(escape.group(1)
+                + "\\u%04X".formatted((int) CONTROL_CHARACTERS.get(escape.group(2)))));
     }
 
     private static boolean isAccepted(String value, GeneratorParams params) {

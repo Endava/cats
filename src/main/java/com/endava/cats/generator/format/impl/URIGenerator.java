@@ -4,6 +4,7 @@ import com.endava.cats.generator.format.api.InvalidDataFormatGenerator;
 import com.endava.cats.generator.format.api.OpenAPIFormat;
 import com.endava.cats.generator.format.api.PropertySanitizer;
 import com.endava.cats.generator.format.api.ValidDataFormatGenerator;
+import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.CatsUtil;
 import io.swagger.v3.oas.models.media.Schema;
 import jakarta.inject.Singleton;
@@ -37,7 +38,7 @@ public class URIGenerator implements ValidDataFormatGenerator, InvalidDataFormat
     private static String firstMatchingUri(String base, Schema<?> schema) {
         Pattern compiled;
         try {
-            compiled = Pattern.compile(schema.getPattern());
+            compiled = CatsModelUtils.compilePattern(schema.getPattern());
         } catch (PatternSyntaxException _) {
             return base;
         }

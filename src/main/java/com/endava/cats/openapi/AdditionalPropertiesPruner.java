@@ -1,5 +1,6 @@
 package com.endava.cats.openapi;
 
+import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.CatsUtil;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.NullNode;
@@ -15,7 +16,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
-import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
 /**
@@ -42,7 +42,7 @@ final class AdditionalPropertiesPruner {
 
         private static boolean matchesPattern(String pattern, String key) {
             try {
-                return Pattern.compile(pattern).matcher(key).find();
+                return CatsModelUtils.compilePattern(pattern).matcher(key).find();
             } catch (PatternSyntaxException _) {
                 return true;
             }

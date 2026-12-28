@@ -2626,7 +2626,7 @@ public class OpenAPIModelGeneratorV2 {
 
     private static boolean matchesSchemaPattern(String pattern, String value) {
         try {
-            return StringGenerator.containsPattern(value, Pattern.compile(pattern));
+            return StringGenerator.containsPattern(value, CatsModelUtils.compilePattern(pattern));
         } catch (PatternSyntaxException _) {
             return true;
         }

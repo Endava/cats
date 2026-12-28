@@ -347,4 +347,14 @@ class CatsHeaderTest {
 
         Assertions.assertThat(Long.parseLong(CatsHeader.fromHeaderParameter(new Parameter().name("X-Step").schema(schema)).getValue())).isBetween(11L, 14L);
     }
+
+    @ParameterizedTest
+    @CsvSource(nullValues = "-", value = {"0,9223372036854775807", "-9223372036854775808,9223372036854775807", "-,9223372036854775807", "0,99999999999999999999999"})
+    void shouldGenerateIntegersFromVeryLargeRanges(BigDecimal minimum, BigDecimal maximum) {
+        Schema<?> schema = new Schema<>().type("integer").format("int64").minimum(minimum).maximum(maximum);
+
+        String value = CatsHeader.fromHeaderParameter(new Parameter().name("X-Since").schema(schema)).getValue();
+
+        Assertions.assertThat(CatsModelUtils.isWithinNumericConstraints(schema, new BigDecimal(value))).as(value).isTrue();
+    }
 }

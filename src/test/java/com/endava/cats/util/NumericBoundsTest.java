@@ -50,4 +50,15 @@ class NumericBoundsTest {
         Assertions.assertThat(new NumericBounds(BigDecimal.ONE, false, BigDecimal.ONE, false).isEmpty()).isFalse();
         Assertions.assertThat(new NumericBounds(null, false, BigDecimal.ONE, true).isEmpty()).isFalse();
     }
+
+    @ParameterizedTest
+    @CsvSource(nullValues = "-", value = {
+            "integer,1,10,true,2,9", "number,1,10,true,2,9", "number,0,1,true,0.5,0.5", "integer,1.5,3.5,false,2,3", "number,1.5,3.5,false,1.5,3.5",
+            "integer,5,1,false,-,-", "integer,-,-,false,-,-"})
+    void shouldFindTheSmallestAndLargestAcceptedNumbers(String type, BigDecimal min, BigDecimal max, boolean exclusive, BigDecimal smallest, BigDecimal largest) {
+        NumericBounds bounds = NumericBounds.of(new Schema<>().type(type).minimum(min).maximum(max).exclusiveMinimum(exclusive).exclusiveMaximum(exclusive));
+
+        Assertions.assertThat(bounds.smallest().map(BigDecimal::stripTrailingZeros).orElse(null)).isEqualTo(smallest);
+        Assertions.assertThat(bounds.largest().map(BigDecimal::stripTrailingZeros).orElse(null)).isEqualTo(largest);
+    }
 }

@@ -1,5 +1,6 @@
 package com.endava.cats.generator.format.api;
 
+import com.endava.cats.util.CatsModelUtils;
 import io.swagger.v3.oas.models.media.Schema;
 import jakarta.enterprise.inject.Instance;
 
@@ -103,7 +104,7 @@ public abstract class DataFormat<T extends DataFormatGenerator> {
             return true;
         }
         try {
-            return value.matches(pattern);
+            return CatsModelUtils.compilePattern(pattern).matcher(value).matches();
         } catch (PatternSyntaxException _) {
             return true;
         }

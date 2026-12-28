@@ -138,4 +138,19 @@ class MaximumExactNumbersInNumericFieldsFuzzerTest {
         Assertions.assertThat(com.endava.cats.util.CatsUtil.justReplaceField("{\"priority\":50}", "priority", fromScientific).json())
                 .isEqualTo("{\"priority\":1000}");
     }
+
+    @ParameterizedTest
+    @CsvSource({"true", "false"})
+    void shouldSendTheClosestAcceptedNumberForExclusiveLimits(boolean openApi31) {
+        IntegerSchema schema = new IntegerSchema();
+        if (openApi31) {
+            schema.exclusiveMinimumValue(BigDecimal.ONE).exclusiveMaximumValue(BigDecimal.TEN);
+        } else {
+            schema.minimum(BigDecimal.ONE).maximum(BigDecimal.TEN).exclusiveMinimum(true).exclusiveMaximum(true);
+        }
+        FuzzingData data = FuzzingData.builder().requestPropertyTypes(Collections.singletonMap("test", schema)).build();
+
+        Assertions.assertThat(maximumExactNumbersInNumericFieldsFuzzer.hasBoundaryDefined("test", data)).isTrue();
+        Assertions.assertThat(maximumExactNumbersInNumericFieldsFuzzer.getBoundaryValue(schema)).hasToString("9");
+    }
 }

@@ -26,7 +26,6 @@ import io.swagger.v3.oas.models.media.Schema;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.regex.Pattern;
 
 /**
  * This class performs the actual fuzzing. It can be extended to provide expected result codes based on different fuzzing scenarios.
@@ -284,7 +283,7 @@ public abstract class BaseFieldsFuzzer implements Fuzzer {
             return false;
         }
         if (fieldSchema.getPattern() != null) {
-            return Pattern.compile(fieldSchema.getPattern()).matcher(sanitized).matches();
+            return CatsModelUtils.compilePattern(fieldSchema.getPattern()).matcher(sanitized).matches();
         }
         return CatsModelUtils.isValueMatchingFormat(fieldSchema, sanitized);
     }

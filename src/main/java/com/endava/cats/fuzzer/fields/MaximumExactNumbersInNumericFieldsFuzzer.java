@@ -6,6 +6,7 @@ import com.endava.cats.fuzzer.fields.base.ExactValuesInFieldsFuzzer;
 import com.endava.cats.io.ServiceCaller;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.report.TestCaseListener;
+import com.endava.cats.util.NumericBounds;
 import io.swagger.v3.oas.models.media.Schema;
 import jakarta.inject.Singleton;
 
@@ -37,7 +38,7 @@ public class MaximumExactNumbersInNumericFieldsFuzzer extends ExactValuesInField
 
     @Override
     protected Function<Schema, Number> getExactMethod() {
-        return Schema::getMaximum;
+        return schema -> NumericBounds.of(schema).largest().orElse(null);
     }
 
     @Override

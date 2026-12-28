@@ -36,6 +36,7 @@ import java.util.Objects;
 @EqualsAndHashCode(of = "name")
 public class CatsHeader {
     private static final BigDecimal INTEGER_RANGE = BigDecimal.valueOf(100);
+    private static final BigDecimal LARGEST_RANDOM_RANGE = BigDecimal.valueOf(Long.MAX_VALUE - 1);
 
     private final boolean required;
     private final String name;
@@ -328,8 +329,8 @@ public class CatsHeader {
         NumericBounds declared = NumericBounds.of(schema).asIntegers();
         BigDecimal min = ObjectUtils.firstNonNull(declared.min(), defaultMinimum(declared.max(), INTEGER_RANGE));
         BigDecimal max = ObjectUtils.firstNonNull(declared.max(), min.add(INTEGER_RANGE)).max(min);
-        long range = max.subtract(min).longValue();
-        return min.add(BigDecimal.valueOf(range > 0 ? CatsRandom.instance().nextLong(range + 1) : 0)).toPlainString();
+        long range = max.subtract(min).min(LARGEST_RANDOM_RANGE).longValue();
+        return min.add(BigDecimal.valueOf(CatsRandom.instance().nextLong(range + 1))).toPlainString();
     }
 
     private static BigDecimal defaultMinimum(BigDecimal max, BigDecimal range) {
