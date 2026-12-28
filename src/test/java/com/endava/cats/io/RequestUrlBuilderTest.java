@@ -19,6 +19,8 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -359,12 +361,41 @@ class RequestUrlBuilderTest {
                 .isEqualTo("http://localhost:8080/api/sessions?op=LIST&key=secret&zone=eu");
     }
 
-    @Test
-    void shouldReplaceQueryPlaceholdersOfExplicitPaths() {
-        ServiceData data = ServiceData.builder().relativePath("/sessions/{id}?key={API_KEY}&other={other}").httpMethod(HttpMethod.GET).replaceUrlParams(false).build();
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "GET|{\"id\":7,\"API_KEY\":\"k\",\"active\":true}|/sessions/7?key=k&active=true", "GET|{\"id\":7,\"API_KEY\":\"k\"}|/sessions/7?key=k",
+            "DELETE|{\"id\":7,\"API_KEY\":\"k\",\"active\":true}|/sessions/7?key=k&active=true"})
+    void shouldReplaceQueryPlaceholdersOfExplicitPaths(HttpMethod method, String parameters, String expected) {
+        boolean body = method == HttpMethod.DELETE;
+        ServiceData data = ServiceData.builder().relativePath("/sessions/{id}?key={API_KEY}&active={active}&other={other}").httpMethod(method).sendsRequestBody(body)
+                .queryParams(Set.of("active")).replaceUrlParams(false).build();
 
-        Assertions.assertThat(urlBuilder.constructUrl(data, "{\"id\":7,\"API_KEY\":\"k\"}", null, UnaryOperator.identity()))
-                .isEqualTo("http://localhost:8080/api/sessions/7?key=k");
+        Assertions.assertThat(urlBuilder.constructUrl(data, body ? "{\"reason\":\"x\"}" : parameters, parameters, UnaryOperator.identity()))
+                .isEqualTo("http://localhost:8080/api" + expected);
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', quoteCharacter = '`', value = {
+            "/search|/search?filter=%7B%22status%22%3A%22open%22%7D", "/search|/search?filter={abc}", "/search?key={key}|/search?key=%7Babc%7D", "/search?a=1&a=1|/search?a=1&a=1", "/search?filter|/search?filter=%7B%22a%22:1%7D"})
+    void shouldKeepQueryValuesWhichLookLikePlaceholders(String contractPath, String actualPath) {
+        ServiceData data = ServiceData.builder().contractPath(contractPath).relativePath(actualPath).httpMethod(HttpMethod.GET).queryParams(Set.of("filter"))
+                .replaceUrlParams(false).build();
+
+        String url = urlBuilder.constructUrl(data, "{\"filter\":\"other\"}", null, UnaryOperator.identity());
+
+        Assertions.assertThat(URLDecoder.decode(url, StandardCharsets.UTF_8)).isEqualTo("http://localhost:8080/api" + URLDecoder.decode(actualPath, StandardCharsets.UTF_8));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"GET", "POST"})
+    void shouldUseReferenceDataForQueryPlaceholdersOnce(HttpMethod method) {
+        String path = "/sessions?sig={sig}&active={active}";
+        ReflectionTestUtils.setField(filesArguments, "refData", Map.of(path, Map.of("sig", "s&g", "active", "false")));
+        ServiceData data = ServiceData.builder().contractPath(path).relativePath(path).httpMethod(method).sendsRequestBody(method == HttpMethod.POST)
+                .queryParams(Set.of("active")).pathParamsPayload("{\"active\":\"false\"}").build();
+
+        Assertions.assertThat(urlBuilder.constructUrl(data, "{\"active\":\"false\"}", "{\"active\":\"false\"}", UnaryOperator.identity()))
+                .isEqualTo("http://localhost:8080/api/sessions?sig=s%26g&active=false");
     }
 
     @ParameterizedTest

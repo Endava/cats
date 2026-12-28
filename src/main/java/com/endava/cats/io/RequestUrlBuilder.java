@@ -92,36 +92,51 @@ final class RequestUrlBuilder {
     private String resolveExplicitPath(String url, String payload, String pathParamsPayload, ServiceData data) {
         boolean bodyMutation = data.getAllMutationTargets().contains(RequestTarget.requestBody());
         UrlParameters parameters = readProcessedParameters(payload, data, bodyMutation);
-        String path = resolveQueryPlaceholders(replacePathParams(url, parameters.values(), data), parameters.values(), data);
-        return resolveMissingPathParams(path, pathParamsPayload, data, parameters.malformed());
+        String path = replacePathParams(url, parameters.values(), data);
+        JsonObject urlParameters = data.hasRequestBody() ? readUrlParameters(pathParamsPayload, true).values() : parameters.values();
+        return resolveQueryPlaceholders(resolveMissingPathParams(path, pathParamsPayload, data, parameters.malformed()), urlParameters, data);
     }
 
     /**
-     * Some contracts declare the query as part of the path, such as {@code /sessions?key={key}&active={active}}. Declared query parameters are
-     * added to the URL on their own. The other placeholders are replaced when they have a value, and left out otherwise.
+     * Some contracts declare the query as part of the path, such as {@code /sessions?key={key}&active={active}}. Placeholders are replaced when
+     * they have a value, and left out otherwise. Declared query parameters are already added to the URL on their own, except for explicit paths.
      */
-    private static String resolveQueryPlaceholders(String url, JsonObject parameters, ServiceData data) {
-        String withoutFragment = StringUtils.substringBefore(url, "#");
-        String query = StringUtils.substringAfter(withoutFragment, "?");
-        if (!query.contains("{")) {
+    private String resolveQueryPlaceholders(String url, JsonObject parameters, ServiceData data) {
+        Set<String> declared = Set.copyOf(List.of(queryOf(StringUtils.defaultIfBlank(data.getContractPath(), data.getRelativePath())).split("&")));
+        String query = queryOf(url);
+        if (declared.stream().noneMatch(pair -> QUERY_PLACEHOLDER.matcher(pair).matches())) {
             return url;
         }
-        String resolved = Arrays.stream(query.split("&")).map(pair -> resolveQueryPlaceholder(pair, parameters, data))
+        String resolved = Arrays.stream(query.split("&")).map(pair -> declared.contains(pair) ? resolveQueryPlaceholder(pair, parameters, data) : pair)
                 .filter(Predicate.not(String::isEmpty)).collect(Collectors.joining("&"));
+        String withoutFragment = StringUtils.substringBefore(url, "#");
         return StringUtils.substringBefore(withoutFragment, "?") + (resolved.isEmpty() ? "" : "?" + resolved) + url.substring(withoutFragment.length());
     }
 
-    private static String resolveQueryPlaceholder(String pair, JsonObject parameters, ServiceData data) {
+    private static String queryOf(String url) {
+        return StringUtils.substringAfter(StringUtils.substringBefore(url, "#"), "?");
+    }
+
+    private String resolveQueryPlaceholder(String pair, JsonObject parameters, ServiceData data) {
         Matcher placeholder = QUERY_PLACEHOLDER.matcher(pair);
         if (!placeholder.matches()) {
             return pair;
         }
         String name = placeholder.group(2);
-        if (parameters == null || !parameters.has(name) || data.declaresQueryParam(name)) {
-            return "";
+        boolean addedOnItsOwn = data.isReplaceUrlParams() && data.declaresQueryParam(name);
+        Optional<String> value = addedOnItsOwn ? Optional.empty() : queryPlaceholderValue(name, parameters, data);
+        value.ifPresent(_ -> data.getPathParams().add(name));
+        return value.map(text -> placeholder.group(1) + CatsUtil.urlEncodePathSegment(text)).orElse("");
+    }
+
+    private Optional<String> queryPlaceholderValue(String name, JsonObject parameters, ServiceData data) {
+        if (parameters != null && parameters.has(name)) {
+            return Optional.of(formatJsonElementPathValue(parameters.get(name)));
         }
-        data.getPathParams().add(name);
-        return placeholder.group(1) + CatsUtil.urlEncodePathSegment(formatJsonElementPathValue(parameters.get(name)));
+        Map<String, Object> refData = data.isReplaceRefData()
+                ? FilesArguments.resolveRefData(filesArguments, data.getRelativePath(), data.getHttpMethod()) : Map.of();
+        return Optional.ofNullable(refData).map(values -> values.get(name))
+                .map(value -> DynamicValueResolver.resolve(String.valueOf(value), authArguments.getDynamicVariablesContext()));
     }
 
     String resolveRawRequestTarget(ServiceData data, String processedPayload,
@@ -281,7 +296,8 @@ final class RequestUrlBuilder {
     private String resolveEntityOrNonEntityUrl(ServiceData data, String processedPayload,
                                                String pathParamsPayload, String baseUrl) {
         if (data.hasRequestBody()) {
-            return resolveQueryPlaceholders(getPathWithRefDataReplacedForHttpEntityRequests(data, baseUrl), readUrlParameters(pathParamsPayload, true).values(), data);
+            String withUrlParams = filesArguments.replacePathWithUrlParams(baseUrl);
+            return replacePathWithRefData(data, resolveQueryPlaceholders(withUrlParams, readUrlParameters(pathParamsPayload, true).values(), data));
         }
         boolean mutatedBodyOnNonBodyMethod = data.getAllMutationTargets().contains(RequestTarget.requestBody());
         UrlParameters primaryParams = readPrimaryParameters(processedPayload, pathParamsPayload, data, mutatedBodyOnNonBodyMethod);
@@ -345,11 +361,6 @@ final class RequestUrlBuilder {
                 }
             }
         }
-    }
-
-    private String getPathWithRefDataReplacedForHttpEntityRequests(ServiceData data, String startingUrl) {
-        String actualUrl = filesArguments.replacePathWithUrlParams(startingUrl);
-        return replacePathWithRefData(data, actualUrl);
     }
 
     private String replacePathWithRefData(ServiceData data, String currentUrl) {
