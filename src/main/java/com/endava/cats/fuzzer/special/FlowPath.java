@@ -38,6 +38,16 @@ record FlowPath(String path, String query) {
         return EXPRESSION.matcher(text).find();
     }
 
+    /** Names such as {@code $filter} are plain text, although {@code $prev} is an expression in other places. */
+    static boolean hasNameExpression(String queryValue) {
+        return EXPRESSION_STARTS.stream().anyMatch(nameOf(queryValue)::contains);
+    }
+
+    /** Text such as {@code ${basePath}} can have an empty value, while {@code v-${version}} always has some text. */
+    static boolean canBeEmpty(String segment) {
+        return hasExpression(segment) && replaceExpressions(segment, _ -> "").isEmpty();
+    }
+
     List<String> segments() {
         return splitOutsideExpressions(StringUtils.strip(path, "/"), '/', Integer.MAX_VALUE);
     }
@@ -66,7 +76,7 @@ record FlowPath(String path, String query) {
 
     boolean hasFixedQueryValuesOf(FlowPath contractPath) {
         return contractPath.fixedQueryValues().stream().allMatch(pair -> queryValues().stream()
-                .anyMatch(own -> own.equals(pair) || hasExpression(nameOf(own)) || (hasExpression(own) && nameOf(own).equals(nameOf(pair)))));
+                .anyMatch(own -> own.equals(pair) || hasNameExpression(own) || (hasExpression(own) && nameOf(own).equals(nameOf(pair)))));
     }
 
     int queryNamesInCommonWith(FlowPath contractPath) {

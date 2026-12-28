@@ -92,7 +92,7 @@ public class FunctionalFlowFuzzer implements Fuzzer {
     private final Map<String, Map<String, Object>> recordedRefDataByPath = new LinkedHashMap<>();
     private final List<String> undeclaredOperations = new ArrayList<>();
     private final FlowPathMatcher pathMatcher = new FlowPathMatcher(this::resolvePathExpression);
-    private final Map<FunctionalFlowStep, Map<String, ResolvedStepTarget>> securityTargets = new IdentityHashMap<>();
+    private final Map<FunctionalFlowStep, SecurityStepTargets> securityTargets = new IdentityHashMap<>();
     private OpenAPI securityContract;
     private FunctionalFlowDocument initializedExternalDocument;
 
@@ -686,7 +686,14 @@ public class FunctionalFlowFuzzer implements Fuzzer {
                 .findFirst().map(target -> withTarget(step, target));
     }
 
-    /** Security steps are checked for each operation, but their paths are only compared with the contract once. */
+    /**
+     * @param contractPaths the paths which have the method of the step
+     * @param byPath        the targets of the paths which are the same during the entire flow
+     */
+    private record SecurityStepTargets(List<String> contractPaths, Map<String, ResolvedStepTarget> byPath) {
+    }
+
+    /** Security steps are checked for each operation, but paths without expressions are only compared with the contract once. */
     private ResolvedStepTarget resolveSecurityTarget(FunctionalFlowStep step, String path, FuzzingData data) {
         if (data.getOpenApi() == null || data.getOpenApi().getPaths() == null) {
             return resolveStepTarget(step, path, List.of(data.getContractPath()));
@@ -695,8 +702,15 @@ public class FunctionalFlowFuzzer implements Fuzzer {
             securityTargets.clear();
             securityContract = data.getOpenApi();
         }
-        return securityTargets.computeIfAbsent(step, _ -> new HashMap<>()).computeIfAbsent(path, _ -> resolveStepTarget(step, path,
-                securityContract.getPaths().entrySet().stream().filter(declared -> FlowOperationsValidator.hasMethod(declared.getValue(), step)).map(Map.Entry::getKey).toList()));
+        SecurityStepTargets targets = securityTargets.computeIfAbsent(step, _ -> new SecurityStepTargets(contractPathsOf(step), new HashMap<>()));
+        boolean changes = FlowPath.hasExpression(path) || FlowPath.hasExpression(String.valueOf(step.query()));
+        return changes ? resolveStepTarget(step, path, targets.contractPaths())
+                : targets.byPath().computeIfAbsent(path, _ -> resolveStepTarget(step, path, targets.contractPaths()));
+    }
+
+    private List<String> contractPathsOf(FunctionalFlowStep step) {
+        return securityContract.getPaths().entrySet().stream()
+                .filter(declared -> FlowOperationsValidator.hasMethod(declared.getValue(), step)).map(Map.Entry::getKey).toList();
     }
 
     private static boolean usesMethod(FunctionalFlowStep step, FuzzingData data) {
@@ -884,17 +898,23 @@ public class FunctionalFlowFuzzer implements Fuzzer {
             }
         });
         String contractPath = match.map(FlowPathMatcher.Match::contractPath).orElse(target.path());
-        return new ResolvedStepTarget(contractPath, pathParams, resolveQueryParams(step, target, FlowPath.of(contractPath).queryValues()));
+        return new ResolvedStepTarget(contractPath, pathParams, resolveQueryParams(step, target, FlowPath.of(contractPath)));
     }
 
     /** The query declared by the contract path is part of the URL, so its values are not sent again. */
-    private Map<String, Object> resolveQueryParams(FunctionalFlowStep step, FlowPath target, List<String> contractQuery) {
-        Map<String, Object> queryParams = new LinkedHashMap<>(parseInlineQueryParams(target.queryValues().stream().flatMap(pathMatcher::expandQuery).toList()));
+    private Map<String, Object> resolveQueryParams(FunctionalFlowStep step, FlowPath target, FlowPath contractPath) {
+        List<String> pairs = target.queryValues().stream().flatMap(pathMatcher::expandQueryNames).toList();
+        Map<String, Object> queryParams = new LinkedHashMap<>(parseInlineQueryParams(pairs.stream().filter(Predicate.not(contractPath.queryValues()::contains)).toList()));
         queryParams.putAll(step.query());
-        if (!contractQuery.isEmpty()) {
-            queryParams.entrySet().removeIf(parameter -> contractQuery.contains(parameter.getKey() + "=" + resolvePathExpression(String.valueOf(parameter.getValue()))));
-        }
+        List<String> valuesFromExpressions = contractPath.fixedQueryValues().stream().filter(Predicate.not(pairs::contains)).toList();
+        queryParams.entrySet().removeIf(parameter -> valuesFromExpressions.stream().anyMatch(pair -> isSameParameter(parameter, pair)));
         return queryParams;
+    }
+
+    /** The contract path was selected using the value of the expression, which is not evaluated again because it can be random. */
+    private static boolean isSameParameter(Map.Entry<String, Object> parameter, String pair) {
+        String value = String.valueOf(parameter.getValue());
+        return pair.equals(parameter.getKey() + "=" + value) || (FlowPath.nameOf(pair).equals(parameter.getKey()) && FlowPath.hasExpression(value));
     }
 
     private static boolean isTemplateVar(String segment) {
@@ -906,12 +926,21 @@ public class FunctionalFlowFuzzer implements Fuzzer {
         for (String pair : pairs) {
             if (StringUtils.isNotBlank(pair)) {
                 String[] kv = pair.split("=", 2);
-                String key = URLDecoder.decode(kv[0].trim(), StandardCharsets.UTF_8);
-                String val = kv.length > 1 ? URLDecoder.decode(kv[1].trim(), StandardCharsets.UTF_8) : "";
+                String key = decodeQueryText(kv[0].trim());
+                String val = kv.length > 1 ? decodeQueryText(kv[1].trim()) : "";
                 map.merge(key, val, FunctionalFlowFuzzer::combineRepeatedValues);
             }
         }
         return map;
+    }
+
+    /** Text such as {@code 100%} is not encoded. */
+    private static String decodeQueryText(String text) {
+        try {
+            return URLDecoder.decode(text, StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException _) {
+            return text;
+        }
     }
 
     private static Object combineRepeatedValues(Object previous, Object next) {

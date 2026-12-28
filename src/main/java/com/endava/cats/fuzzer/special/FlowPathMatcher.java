@@ -8,6 +8,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.UnaryOperator;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -15,9 +16,13 @@ import java.util.stream.Stream;
 /**
  * Finds the contract path which a flow step is for.
  *
- * @param resolver replaces the expressions from a text with their current values
+ * @param resolver   replaces the expressions from a text with their current values
+ * @param candidates the parsed contract paths, because security flows look for them for each operation
  */
-record FlowPathMatcher(UnaryOperator<String> resolver) {
+record FlowPathMatcher(UnaryOperator<String> resolver, Map<String, Candidate> candidates) {
+    FlowPathMatcher(UnaryOperator<String> resolver) {
+        this(resolver, new ConcurrentHashMap<>());
+    }
 
     /**
      * A contract path with the values which the step has for its parameters.
@@ -28,7 +33,7 @@ record FlowPathMatcher(UnaryOperator<String> resolver) {
     record Match(String contractPath, Map<String, String> pathValues) {
     }
 
-    private record Candidate(String contractPath, FlowPath parsed, List<PathSegment> template) {
+    record Candidate(String contractPath, FlowPath parsed, List<PathSegment> template) {
         private static Candidate of(String contractPath) {
             FlowPath parsed = FlowPath.of(contractPath);
             return new Candidate(contractPath, parsed, parsed.templateSegments());
@@ -61,20 +66,20 @@ record FlowPathMatcher(UnaryOperator<String> resolver) {
      * @return the path with the most text in common, or empty when the contract does not have one
      */
     Optional<Match> find(FlowPath target, Collection<String> contractPaths) {
-        List<Candidate> candidates = contractPaths.stream().map(Candidate::of).filter(candidate -> target.hasFixedQueryValuesOf(candidate.parsed())).toList();
+        List<Candidate> possible = contractPaths.stream().map(path -> candidates.computeIfAbsent(path, Candidate::of)).filter(candidate -> target.hasFixedQueryValuesOf(candidate.parsed())).toList();
         Comparator<Candidate> closestQuery = Comparator.comparingInt((Candidate candidate) -> target.queryNamesInCommonWith(candidate.parsed()))
                 .thenComparing(candidate -> candidate.parsed().queryValues().size(), Comparator.reverseOrder());
-        return candidates.stream().filter(candidate -> candidate.parsed().path().equalsIgnoreCase(target.path())).max(closestQuery)
+        return possible.stream().filter(candidate -> candidate.parsed().path().equalsIgnoreCase(target.path())).max(closestQuery)
                 .map(candidate -> new Match(candidate.contractPath(), Map.of()))
-                .or(() -> findTemplate(target, candidates, Comparator.comparingInt(Candidate::literalLength).thenComparing(closestQuery)));
+                .or(() -> findTemplate(target, possible, Comparator.comparingInt(Candidate::literalLength).thenComparing(closestQuery)));
     }
 
     /** The value of an expression is usually part of one segment, such as an ID, but can also be a longer path. */
-    private Optional<Match> findTemplate(FlowPath target, List<Candidate> candidates, Comparator<Candidate> closest) {
+    private Optional<Match> findTemplate(FlowPath target, List<Candidate> possible, Comparator<Candidate> closest) {
         List<String> segments = target.segments();
         List<String> values = segments.stream().map(resolver).toList();
         List<String> splitValues = FlowPath.splitValues(values);
-        return candidates.stream().filter(candidate -> candidate.matches(values) || candidate.matches(splitValues)).max(closest)
+        return possible.stream().filter(candidate -> candidate.matches(values) || candidate.matches(splitValues)).max(closest)
                 .map(candidate -> candidate.matches(values) ? candidate.read(segments, values) : candidate.read(splitValues, splitValues));
     }
 
@@ -88,8 +93,15 @@ record FlowPathMatcher(UnaryOperator<String> resolver) {
         return target.query().isEmpty() ? target : new FlowPath(target.path(), resolver.apply(target.query()));
     }
 
-    /** Expressions can also have several query parameters, such as {@code ?${filters}}. */
-    Stream<String> expandQuery(String pair) {
-        return FlowPath.hasExpression(FlowPath.nameOf(pair)) ? Stream.of(resolver.apply(pair).split("&")) : Stream.of(pair);
+    /**
+     * Replaces the expressions from the names of query parameters, such as {@code ?${filters}}, which can have several parameters. The expressions
+     * from their values are kept, because they can have a different value for each request.
+     */
+    Stream<String> expandQueryNames(String pair) {
+        if (!FlowPath.hasNameExpression(pair)) {
+            return Stream.of(pair);
+        }
+        String name = resolver.apply(FlowPath.nameOf(pair));
+        return pair.contains("=") ? Stream.of(name + pair.substring(pair.indexOf('='))) : Stream.of(name.split("&"));
     }
 }

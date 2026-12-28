@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.regex.Matcher;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 /**
@@ -86,13 +87,13 @@ record FlowOperationsValidator(OpenAPI openAPI, Map<String, String> constants) {
                 .anyMatch(template -> alternatives.stream().anyMatch(segments -> matches(segments, template)));
     }
 
-    /** The first and the last segment can be missing, when the path starts with a base path or ends with an optional value which is empty. */
+    /** The first and the last segments can be missing, when the path starts with a base path or ends with optional values which are empty. */
     private static Stream<List<String>> withEmptyExpressions(List<String> segments) {
         int size = segments.size();
-        List<String> withoutFirst = FlowPath.hasExpression(segments.getFirst()) ? segments.subList(1, size) : segments;
-        Stream<List<String>> withoutLast = Stream.of(segments, withoutFirst).filter(own -> own.size() > 1 && FlowPath.hasExpression(own.getLast()))
-                .map(own -> own.subList(0, own.size() - 1));
-        return Stream.concat(Stream.of(segments, withoutFirst), withoutLast);
+        int leading = (int) segments.stream().takeWhile(FlowPath::canBeEmpty).count();
+        int trailing = (int) segments.reversed().stream().takeWhile(FlowPath::canBeEmpty).count();
+        return IntStream.rangeClosed(0, leading).boxed()
+                .flatMap(from -> IntStream.rangeClosed(0, Math.min(trailing, size - from)).mapToObj(missing -> segments.subList(from, size - missing)));
     }
 
     private String replaceConstants(String path) {

@@ -30,7 +30,7 @@ class FlowOperationsValidatorTest {
             "GET: /pets", "GET: /pets/", "GET: /PETS/7?expand=items", "GET: /pets/{id}", "GET: /pets/${saved}", "GET: /${kind}/7", "GET: /${kind}s/7", "GET: /${steps.1.link}",
             "GET: /${resource}/7", "GET: /${stage}/7", "POST: /orders/7:cancel", "ALL: all", "ALL: /pets/{petId}", "DELETE: /shared", "GET: '/#(regex \"pets\")/7'",
             "GET: /sessions?key={key}&active={active}", "GET: /sessions", "GET: /sessions?key=1", "GET: /files/a?op=LIST&x=1", "GET: /files/a?op=${op}", "GET: /pets/${id?}", "GET: /pets/${file}", "GET: '${slash}/7'", "GET: /pets/a(b", "GET: /pets/a(b?x=1", "GET: '/pets/${bracket}'",
-            "POST: '${empty}/plans'", "POST: '${nothing}/plans'", "POST: '/plans/${empty}'", "POST: '${saved}/plans'", "POST: '/plans/${saved}'", "POST: '${any?}/plans'", "POST: '${any?}/${empty}/plans'",
+            "POST: '${empty}/plans'", "POST: '${nothing}/plans'", "POST: '/plans/${empty}'", "POST: '${saved}/plans'", "POST: '/plans/${saved}'", "POST: '${any?}/plans'", "POST: '${any?}/${empty}/plans'", "POST: '${any?}/${other?}/plans'", "POST: '/plans/${any?}/${other?}'", "GET: '/files/a?op=LIST&$top=5'",
             "GET: '/queues/${saved}.json'", "GET: '/files/a?${qs}'", "GET: '/files/a?${saved}'", "GET: '/files/a?${name}=LIST'", "GET: /pets/#(replace('a/7','a/',''))"})
     void shouldAcceptStepsWithADeclaredOperation(String target) {
         FunctionalFlowDocument document = flow(target);
@@ -41,7 +41,7 @@ class FlowOperationsValidatorTest {
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
             "GET: /petz", "GET: /petz/${saved}", "GET: /pets/7/toys", "DELETE: /pets/7", "POST: /orders/7:cnacel", "ALL: /petz", "GET: /${typo}/7", "GET: /${env}/7", "GET: /files/a?op=LSIT", "GET: /files/a", "GET: '/files/a?${name}=LSIT'",
-            "GET: '/pets/${saved}/toys'", "POST: '/plans/${saved}/x'"})
+            "GET: '/pets/${saved}/toys'", "POST: '/plans/${saved}/x'", "POST: '/plans/x-${saved}'", "POST: '/api${saved}/plans'", "GET: '/files/a?op=LSIT&$top=5'"})
     void shouldRejectStepsWithAnUnknownOperation(String target) {
         FunctionalFlowDocument document = flow(target);
 

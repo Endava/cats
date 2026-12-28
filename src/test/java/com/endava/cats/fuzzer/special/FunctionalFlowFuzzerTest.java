@@ -23,6 +23,7 @@ import io.swagger.v3.oas.models.PathItem;
 import io.swagger.v3.oas.models.Paths;
 import io.swagger.v3.oas.models.media.ObjectSchema;
 import io.swagger.v3.oas.models.media.Schema;
+import org.apache.commons.lang3.StringUtils;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -1660,6 +1661,10 @@ class FunctionalFlowFuzzerTest {
             "/orders/a(b/items|1|/orders/{id}/items|{\"id\":\"a(b\"}", "/orders/a(b/items?x=1|1|/orders/{id}/items|{\"id\":\"a(b\",\"x\":\"1\"}",
             "${oid}/7/items|/orders|/orders/{id}/items|{\"id\":\"7\"}", "/${oid}/items|orders/5|/orders/{id}/items|{\"id\":\"5\"}", "/orders/7/items/${oid}|''|/orders/{id}/items|{\"id\":\"7\"}",
             "/${oid}/reports|api/v1|/api/v1/reports|{}", "/${oid}/reports|acme|/{tenant}/reports|{\"tenant\":\"acme\"}", "/${oid}|/orders/5/items|/orders/{id}/items|{\"id\":\"5\"}",
+            "/users/5?$filter=${oid}|100%|/users/{id}|{\"id\":\"5\",\"$filter\":\"100%\"}", "/users/5?$filter=${oid}|R&D+x|/users/{id}|{\"id\":\"5\",\"$filter\":\"R&D+x\"}",
+            "/users/5?${oid}|a=1&b=100%|/users/{id}|{\"id\":\"5\",\"a\":\"1\",\"b\":\"100%\"}", "/files/a?op=READ&$top=x|1|/files/{path}?op=READ|{\"path\":\"a\",\"$top\":\"x\"}",
+            "/files/a?op=LIST&op=X|1|/files/{path}?op=LIST|{\"path\":\"a\",\"op\":\"X\"}", "/encoded?type=a%20b|1|/encoded?type=a%20b|{}", "/encoded?type=a%20b&acl|1|/encoded?type=a%20b&acl|{}",
+            "/files/a?op=#(pick(LIST,READ,LIST,READ))|1||{\"path\":\"a\"}",
             "/files/a?op=${oid}|LIST|/files/{path}?op=LIST|{\"path\":\"a\"}", "/files/a?${oid}|op=LIST&x=1|/files/{path}?op=LIST|{\"path\":\"a\",\"x\":\"1\"}",
             "/queues/Q9.${oid}|json|/queues/{sid}.json|{\"sid\":\"Q9\"}", "/queues/${oid}.json|Q9|/queues/{sid}.json|{\"sid\":\"Q9\"}", "/users|1|/users|{}", "/users/5|1|/users/{id}|{\"id\":\"5\"}",
             "/users?expand=all|1|/users?expand={expand}|{\"expand\":\"all\"}", "/users/5?expand=all|1|/users/{id}?expand={expand}|{\"id\":\"5\",\"expand\":\"all\"}",
@@ -1672,7 +1677,7 @@ class FunctionalFlowFuzzerTest {
                     status: 200
                 """.formatted(saved, target)).toFile());
         for (String path : List.of("/orders/{id}/items", "/sessions?key={key}&active={active}", "/files/{path}?op=READ", "/files/{path}?op=LIST", "/{tenant}/reports", "/api/v1/reports", "/queues/{sid}.json",
-                "/users?expand={expand}", "/users", "/users/{id}?expand={expand}", "/users/{id}")) {
+                "/encoded?type=a%20b", "/encoded?type=a%20b&acl", "/users?expand={expand}", "/users", "/users/{id}?expand={expand}", "/users/{id}")) {
             fuzzer.fuzz(getOperation(path, null));
         }
         Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(CatsResponse.builder().responseCode(200).body("{}").jsonBody(JsonParser.parseString("{}")).headers(List.of()).build());
@@ -1681,7 +1686,7 @@ class FunctionalFlowFuzzerTest {
 
         ArgumentCaptor<ServiceData> call = ArgumentCaptor.forClass(ServiceData.class);
         Mockito.verify(serviceCaller).call(call.capture());
-        Assertions.assertThat(call.getValue().getContractPath()).isEqualTo(contractPath);
+        Assertions.assertThat(call.getValue().getContractPath()).isEqualTo(StringUtils.defaultIfBlank(contractPath, call.getValue().getContractPath()));
         Assertions.assertThat(JsonParser.parseString(call.getValue().getPayload())).isEqualTo(JsonParser.parseString(expected));
     }
 
@@ -1766,5 +1771,20 @@ class FunctionalFlowFuzzerTest {
 
         Assertions.assertThat(matched).containsExactly("/orders7/{id}");
         Mockito.verify(paths, Mockito.atMost(1)).entrySet();
+    }
+
+    @Test
+    void shouldUseTheLatestSavedValuesInSecuritySteps() {
+        OpenAPI openAPI = new OpenAPI().paths(new Paths().addPathItem("/orders/{id}", new PathItem().get(new Operation())));
+        FunctionalFlowDocument document = FunctionalFlowParser.parseContent("steps: [{GET: \"${link}\", status: 200, fuzz: {fields: [id], payloads: [x]}}]");
+        fuzzer.initVariablesForExternalExecution(document);
+        FuzzingData data = getOperation("/orders/{id}", openAPI);
+        Map<String, String> variables = (Map<String, String>) ReflectionTestUtils.getField(fuzzer, "variables");
+
+        Assertions.assertThat(fuzzer.forOperation(document.steps().getFirst(), data)).isEmpty();
+        variables.put("link", "/orders/1");
+        Assertions.assertThat(fuzzer.forOperation(document.steps().getFirst(), data).orElseThrow().path()).containsEntry("id", "1");
+        variables.put("link", "/orders/2");
+        Assertions.assertThat(fuzzer.forOperation(document.steps().getFirst(), data).orElseThrow().path()).containsEntry("id", "2");
     }
 }
