@@ -129,6 +129,26 @@ class RandomResourcesFuzzerTest {
         Mockito.verify(testCaseListener, Mockito.never()).recordError(Mockito.any());
     }
 
+    @ParameterizedTest
+    @CsvSource({"first", "second"})
+    void shouldKeepTheRandomValuesOfTheOtherVariablesWhenOneIsAnUrlParam(String urlParam) {
+        String other = "first".equals(urlParam) ? "second" : "first";
+        FuzzingData data = FuzzingData.builder().method(HttpMethod.GET).path("/test/{first}/another/{second}").
+                reqSchema(new StringSchema()).requestContentTypes(List.of("application/json")).responseCodes(Set.of("400")).build();
+        ReflectionTestUtils.setField(data, "processedPayload", "{\"%s\":\"d46df8b7-7d69-4bb4-b63b-88c3ebe0e1b8\"}".formatted(other));
+        Mockito.when(filesArguments.getUrlParam(Mockito.anyString())).thenReturn("");
+        Mockito.when(filesArguments.getUrlParam(urlParam)).thenReturn("urlParamValue");
+        Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(CatsResponse.builder().body("{}").responseCode(404).build());
+        Mockito.doNothing().when(testCaseListener).reportResult(Mockito.any(), Mockito.eq(data), Mockito.any(), Mockito.any(), Mockito.anyBoolean());
+
+        randomResourcesFuzzer.fuzz(data);
+
+        ArgumentCaptor<ServiceData> captor = ArgumentCaptor.forClass(ServiceData.class);
+        Mockito.verify(serviceCaller, Mockito.times(10)).call(captor.capture());
+        Assertions.assertThat(captor.getAllValues()).extracting(ServiceData::getPayload)
+                .allSatisfy(payload -> Assertions.assertThat(payload).contains("first", "second").doesNotContain("urlParamValue", "d46df8b7"));
+    }
+
     @Test
     void shouldRecordErrorWhenPathParamNotDeclared() {
         FuzzingData data = FuzzingData.builder().method(HttpMethod.GET).path("/test/{id}").
