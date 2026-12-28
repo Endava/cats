@@ -1,6 +1,7 @@
 package com.endava.cats.command;
 
 import com.endava.cats.args.ApiArguments;
+import com.endava.cats.args.FilesArguments;
 import com.endava.cats.args.FilterArguments;
 import com.endava.cats.report.ExecutionStatisticsListener;
 import com.endava.cats.report.TestCaseListener;
@@ -28,6 +29,8 @@ class RunCommandTest {
     @Inject
     ApiArguments apiArguments;
     @Inject
+    FilesArguments filesArguments;
+    @Inject
     RunCommand runCommand;
     @Inject
     CatsCommand catsCommand;
@@ -40,6 +43,8 @@ class RunCommandTest {
         filterArguments = Mockito.mock(FilterArguments.class);
         testCaseListener = Mockito.mock(TestCaseListener.class);
         ReflectionTestUtils.setField(testCaseListener, "testReportsGenerator", Mockito.mock(TestReportsGenerator.class));
+        filesArguments.setFunctionalFlowFile(null);
+        filesArguments.setSecurityFuzzerFile(null);
         ReflectionTestUtils.setField(apiArguments, "contract", "contract");
         ReflectionTestUtils.setField(apiArguments, "server", "http://server");
         ReflectionTestUtils.setField(catsCommand, "filterArguments", filterArguments);
@@ -108,6 +113,24 @@ class RunCommandTest {
         } finally {
             deleteFile(invalidFlow);
             deleteFile(tempDir.toFile());
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"functional,GET: /petz,2", "security,GET: /petz,2", "functional,DELETE: /pets,2", "functional,GET: /pets,0", "security,GET: /pets,0"})
+    void shouldFailWithoutSendingRequestsWhenTheContractDoesNotDeclareTheOperationOfAStep(String type, String target, int exitCode) throws IOException {
+        File flowFile = File.createTempFile("typo", ".yml");
+        String fuzz = "security".equals(type) ? "    fuzz: {fields: [limit], payloads: [x]}\n" : "";
+        Files.writeString(flowFile.toPath(), "steps:\n  - name: typo\n    " + target + "\n    status: 200\n" + fuzz, UTF_8);
+        ReflectionTestUtils.setField(apiArguments, "contract", "src/test/resources/petstore.yml");
+        ReflectionTestUtils.setField(apiArguments, "server", "http://localhost:1");
+        try {
+            ReflectionTestUtils.setField(runCommand, "file", flowFile);
+            runCommand.run();
+            Assertions.assertThat(runCommand.getExitCode()).isEqualTo(exitCode);
+            Mockito.verify(testCaseListener, Mockito.times(exitCode == 0 ? 1 : 0)).initReportingPath();
+        } finally {
+            deleteFile(flowFile);
         }
     }
 

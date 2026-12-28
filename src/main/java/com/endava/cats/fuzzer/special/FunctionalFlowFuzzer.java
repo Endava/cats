@@ -7,6 +7,7 @@ import com.endava.cats.dsl.DynamicValueResolver;
 import com.endava.cats.dsl.api.Parser;
 import com.endava.cats.exception.CatsException;
 import com.endava.cats.exception.CatsExecutionCancelledException;
+import com.endava.cats.exception.CatsUsageException;
 import com.endava.cats.fuzzer.api.Fuzzer;
 import com.endava.cats.fuzzer.fields.RequiredOnlyPayloadGenerator;
 import com.endava.cats.fuzzer.special.FunctionalFlowDocument.BasePayloadMode;
@@ -41,6 +42,7 @@ import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
 import com.endava.cats.model.QueryParamAliases;
 import com.endava.cats.util.OpenApiUtils;
+import io.swagger.v3.oas.models.OpenAPI;
 import jakarta.inject.Singleton;
 import lombok.Getter;
 import org.apache.commons.lang3.StringUtils;
@@ -88,6 +90,7 @@ public class FunctionalFlowFuzzer implements Fuzzer {
     private final Map<String, Object> typedVariables = new LinkedHashMap<>();
     private final Set<String> savedOutputVariableNames = new LinkedHashSet<>();
     private final Map<String, Map<String, Object>> recordedRefDataByPath = new LinkedHashMap<>();
+    private final List<String> undeclaredOperations = new ArrayList<>();
     private FunctionalFlowDocument initializedExternalDocument;
 
     public FunctionalFlowFuzzer(FilesArguments filesArguments, ServiceCaller serviceCaller, TestCaseListener testCaseListener) {
@@ -115,6 +118,26 @@ public class FunctionalFlowFuzzer implements Fuzzer {
         }
     }
 
+    /**
+     * Rejects the functional and security flows with steps for operations missing from the contract, before any request is sent.
+     *
+     * @param openAPI the entire contract, including the operations excluded by filters
+     * @throws IOException if the flow file cannot be read
+     */
+    public void validateOperations(OpenAPI openAPI) throws IOException {
+        File flowFile = filesArguments.getFunctionalFlowFile();
+        if (flowFile != null && flowFile.exists()) {
+            validateOperations(FunctionalFlowParser.parse(flowFile), openAPI);
+        }
+        validateOperations(filesArguments.getSecurityFlowDocument(), openAPI);
+    }
+
+    private void validateOperations(FunctionalFlowDocument document, OpenAPI openAPI) {
+        if (document != null) {
+            FlowOperationsValidator.validate(document, filterStepsByTags(document), serviceCaller.getEnvironmentVariables(), openAPI);
+        }
+    }
+
     public void executeFlows() throws IOException {
         File flowFile = filesArguments.getFunctionalFlowFile();
         if (flowFile == null || !flowFile.exists()) {
@@ -123,6 +146,9 @@ public class FunctionalFlowFuzzer implements Fuzzer {
         executeDocument(FunctionalFlowParser.parse(flowFile), flowFile.getName(), this);
         writeRefDataOutputIfRequested();
         registeredOperations.clear();
+        if (!undeclaredOperations.isEmpty()) {
+            throw new CatsUsageException(String.join(". ", undeclaredOperations));
+        }
     }
 
     public void executeDocument(FunctionalFlowDocument document, String sourceName, Fuzzer activeFuzzer) {
@@ -131,6 +157,7 @@ public class FunctionalFlowFuzzer implements Fuzzer {
         typedVariables.clear();
         savedOutputVariableNames.clear();
         recordedRefDataByPath.clear();
+        undeclaredOperations.clear();
         List<String> includeTags = resolveEffectiveStepTags(document);
         List<String> skipTags = resolveEffectiveSkipStepTags(document);
         List<FunctionalFlowStep> selectedSteps = filterStepsByTags(document.steps(), includeTags, skipTags);
@@ -372,6 +399,18 @@ public class FunctionalFlowFuzzer implements Fuzzer {
         String message = "No OpenAPI operation found matching [%s %s] for step [%s]".formatted(step.allMethods() ? "ALL" : step.method(), step.rawTarget(), step.name());
         logger.error(message);
         testCaseListener.recordError(message);
+        if (isUndeclared(step)) {
+            undeclaredOperations.add(message);
+        }
+    }
+
+    /** Declared operations can also be missing when the run is limited to some paths or HTTP methods, or when a previous step did not save a value. */
+    private boolean isUndeclared(FunctionalFlowStep step) {
+        FlowOperationsValidator validator = new FlowOperationsValidator(
+                registeredOperations.stream().map(FuzzingData::getOpenApi).filter(Objects::nonNull).findFirst().orElse(null), Map.of());
+        return FlowOperationsValidator.targetPaths(step).stream()
+                .map(path -> resolveStringExpression(StringUtils.substringBefore(path, "?"), "{}"))
+                .noneMatch(path -> validator.isDeclared(step, path));
     }
 
     private void executeSingleStepOnOperation(FunctionalFlowDocument document, FunctionalFlowStep step,
@@ -590,7 +629,7 @@ public class FunctionalFlowFuzzer implements Fuzzer {
     }
 
     private List<FuzzTarget> resolveFuzzTargets(FunctionalFlowStep step) {
-        List<String> targetPaths = step.targetPaths().isEmpty() ? List.of(step.rawTarget()) : step.targetPaths();
+        List<String> targetPaths = FlowOperationsValidator.targetPaths(step);
         if (targetPaths.stream().anyMatch(CatsDSLWords.ALL::equalsIgnoreCase)) {
             return registeredOperations.stream().filter(data -> usesMethod(step, data)).map(data -> new FuzzTarget(data, step)).toList();
         }
@@ -616,7 +655,7 @@ public class FunctionalFlowFuzzer implements Fuzzer {
      * @return the step with the values of its path, or empty when it is for another operation
      */
     Optional<FunctionalFlowStep> forOperation(FunctionalFlowStep step, FuzzingData data) {
-        List<String> targetPaths = step.targetPaths().isEmpty() ? List.of(step.rawTarget()) : step.targetPaths();
+        List<String> targetPaths = FlowOperationsValidator.targetPaths(step);
         if (targetPaths.stream().anyMatch(CatsDSLWords.ALL::equalsIgnoreCase)) {
             return Optional.of(step);
         }

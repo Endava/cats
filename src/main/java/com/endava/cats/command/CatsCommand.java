@@ -541,6 +541,9 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
         }
         apiArguments.validateValidServer(spec, openAPI);
         filterArguments.validateValidPaths(openAPI);
+        if (functionalFlowFuzzer != null) {
+            functionalFlowFuzzer.validateOperations(openAPI);
+        }
         this.printStartupSummary(openAPI);
         //reporting path is initialized only if OpenAPI spec is successfully parsed
         testCaseListener.initReportingPath();

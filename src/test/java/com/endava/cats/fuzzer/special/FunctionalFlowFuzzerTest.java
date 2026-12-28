@@ -1,6 +1,7 @@
 package com.endava.cats.fuzzer.special;
 
 import com.endava.cats.args.FilesArguments;
+import com.endava.cats.exception.CatsUsageException;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.io.ServiceCaller;
 import com.endava.cats.io.ServiceData;
@@ -16,6 +17,10 @@ import com.google.gson.JsonParser;
 import com.endava.cats.logging.PrettyLoggerFactory;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.mockito.InjectSpy;
+import io.swagger.v3.oas.models.OpenAPI;
+import io.swagger.v3.oas.models.Operation;
+import io.swagger.v3.oas.models.PathItem;
+import io.swagger.v3.oas.models.Paths;
 import io.swagger.v3.oas.models.media.ObjectSchema;
 import io.swagger.v3.oas.models.media.Schema;
 import org.assertj.core.api.Assertions;
@@ -1616,5 +1621,34 @@ class FunctionalFlowFuzzerTest {
             ReflectionTestUtils.setField(filesArguments, "refData", new HashMap<>());
         }
         return calls;
+    }
+
+    @ParameterizedTest
+    @CsvSource({"{\"kind\":\"petz\"},true", "{\"kind\":\"orders\"},false", "{},false"})
+    void shouldFailWhenTheOperationOfAStepIsOnlyKnownToBeMissingWhileRunning(String response, boolean fails, @TempDir Path tempDir) throws Exception {
+        File flowFile = Files.writeString(tempDir.resolve("flow.yml"), """
+                steps:
+                  - GET: /pets
+                    status: 200
+                    save: {kind: kind}
+                  - GET: /${kind}/7
+                    status: 200
+                """).toFile();
+        filesArguments.setFunctionalFlowFile(flowFile);
+        OpenAPI openAPI = new OpenAPI().paths(new Paths().addPathItem("/pets", new PathItem().get(new Operation()))
+                .addPathItem("/orders/{id}", new PathItem().get(new Operation())));
+        fuzzer.fuzz(FuzzingData.builder().method(HttpMethod.GET).path("/pets").contractPath("/pets").payload("{}").openApi(openAPI).hasRequestBody(false)
+                .allRequiredFields(List.of()).schemaMap(Map.of()).requestPropertyTypes(Map.of()).requestContentTypes(List.of("application/json"))
+                .queryParams(Set.of()).headers(Set.of()).responseCodes(Set.of("200")).reqSchema(new ObjectSchema()).build());
+        Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(CatsResponse.builder().responseCode(200).body(response)
+                .jsonBody(JsonParser.parseString(response)).headers(List.of()).build());
+        fuzzer.validateOperations(openAPI);
+
+        if (fails) {
+            Assertions.assertThatThrownBy(() -> fuzzer.executeFlows()).isInstanceOf(CatsUsageException.class).hasMessageContaining("/${kind}/7");
+        } else {
+            Assertions.assertThatCode(() -> fuzzer.executeFlows()).doesNotThrowAnyException();
+        }
+        Mockito.verify(testCaseListener).recordError(Mockito.contains("/${kind}/7"));
     }
 }
