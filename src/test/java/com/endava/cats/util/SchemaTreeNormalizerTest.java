@@ -248,6 +248,38 @@ class SchemaTreeNormalizerTest {
         Optional.ofNullable(resolved.getAllOf()).orElse(List.of()).forEach(branch -> collect(branch, openAPI, properties, required));
     }
 
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "{type: string, format: uuid, enum: [user, platform]}|[user, platform]", "{type: string, format: byte, enum: [a-, b_]}|[a-, b_]",
+            "{type: string, format: date, enum: [a, b]}|[a, b]", "{type: string, format: email, enum: [a, b]}|[a, b]"})
+    void shouldKeepEnumsWhichDoNotMatchTheFormat(String declared, String expected) throws IOException {
+        for (String version : List.of("openapi: 3.0.3", "openapi: 3.1.0")) {
+            OpenAPI openAPI = read("enums.yaml", version + "\ninfo: {title: t, version: '1'}\npaths: {}\ncomponents: {schemas: {Holder: {type: object, properties: {field: %s}}}}".formatted(declared));
+
+            Schema<?> field = (Schema<?>) openAPI.getComponents().getSchemas().get("Holder").getProperties().get("field");
+
+            Assertions.assertThat(String.valueOf(field.getEnum())).as(version).isEqualTo(expected);
+        }
+        OpenAPI swagger = read("enums2.yaml", "swagger: '2.0'\ninfo: {title: t, version: '1'}\npaths: {}\ndefinitions: {Holder: {type: object, properties: {field: %s}}}".formatted(declared));
+        Schema<?> field = (Schema<?>) swagger.getComponents().getSchemas().get("Holder").getProperties().get("field");
+        Assertions.assertThat(String.valueOf(field.getEnum())).as("swagger 2.0").isEqualTo(expected);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"string", "integer", "number", "boolean"})
+    void shouldKeepScalarTypesNextToEmptyPropertiesInSwagger2(String type) throws IOException {
+        OpenAPI openAPI = read("scalars.yaml", """
+                swagger: '2.0'
+                info: {title: t, version: '1'}
+                paths: {}
+                definitions: {Holder: {type: object, properties: {field: {type: %1$s, properties: {}}, list: {type: array, items: {type: %1$s, properties: {}}}}}}
+                """.formatted(type));
+        Schema<?> holder = openAPI.getComponents().getSchemas().get("Holder");
+
+        Assertions.assertThat(((Schema<?>) holder.getProperties().get("field")).getType()).isEqualTo(type);
+        Assertions.assertThat(((Schema<?>) holder.getProperties().get("list")).getItems().getType()).isEqualTo(type);
+    }
+
     private OpenAPI read(String file, String contents) throws IOException {
         return OpenApiUtils.readOpenApi(write(file, contents).toString());
     }

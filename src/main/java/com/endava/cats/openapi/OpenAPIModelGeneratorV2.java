@@ -1200,7 +1200,11 @@ public class OpenAPIModelGeneratorV2 {
 
     private boolean withinDeclaredNumericSchema(Map<String, Schema> properties, String key, Number candidate) {
         Schema<?> propSchema = resolvePropertySchema(properties, key);
-        return propSchema == null || NumericSchemaIntersection.matches(candidate, List.of(propSchema));
+        if (propSchema == null) {
+            return true;
+        }
+        List<Schema<?>> composed = scalarAllOfConstraints(propSchema);
+        return NumericSchemaIntersection.matches(candidate, composed.isEmpty() ? List.of(propSchema) : composed);
     }
 
     private Schema<?> resolvePropertySchema(Map<String, Schema> properties, String key) {

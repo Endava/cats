@@ -19,10 +19,12 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
+import java.util.Base64;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -40,6 +42,8 @@ final class SchemaTreeNormalizer {
     private static final String NULL_CONST_SENTINEL = "__cats_const_null__";
     private static final Pattern NON_SCHEMA_COMPONENT_REF = Pattern.compile(
             "^#/components/(?:parameters|responses|requestBodies|headers|examples|links|callbacks|securitySchemes)/");
+    /** Formats whose enum values are converted by Swagger Parser, which loses the ones it cannot convert. */
+    private static final Set<String> CONVERTED_FORMATS = Set.of("date", "date-time", "uuid", "byte");
     private static final List<String> OBJECT_KEYWORDS = List.of("properties", "required", "additionalProperties", "minProperties", "maxProperties");
     private static final Set<String> JSON_SCHEMA_TYPES = Set.of("string", "integer", "number", "boolean", "array", "object", "null");
     private static final Set<Class<?>> TYPES_WITHOUT_SCHEMAS = Set.of(Example.class, Link.class, SecurityScheme.class);
@@ -148,7 +152,7 @@ final class SchemaTreeNormalizer {
             replaceTypeList(object);
             moveConstrainedRefIntoAllOf(object);
             removeKeywordsOfOtherTypes(object);
-            removeMismatchedTemporalFormat(object);
+            removeMismatchedFormat(object);
         }
     }
 
@@ -161,7 +165,7 @@ final class SchemaTreeNormalizer {
             nestedSchemas(object).forEach(SchemaTreeNormalizer::moveObjectKeywordsIntoAllOf);
             Swagger2Keywords.keep(object);
         }
-        removeMismatchedTemporalFormat(object);
+        removeMismatchedFormat(object);
     }
 
     private static Stream<JsonNode> nestedSchemas(ObjectNode schema) {
@@ -267,6 +271,9 @@ final class SchemaTreeNormalizer {
             removeObject(schema, "properties");
         } else if (JSON_SCHEMA_TYPES.contains(type) && !"null".equals(type)) {
             removeObject(schema, "items");
+            if (!"object".equals(type) && schema.path("properties").isEmpty()) {
+                removeObject(schema, "properties");
+            }
         }
     }
 
@@ -276,27 +283,28 @@ final class SchemaTreeNormalizer {
         }
     }
 
-    private static void removeMismatchedTemporalFormat(ObjectNode schema) {
+    private static void removeMismatchedFormat(ObjectNode schema) {
         String format = schema.path("format").asText();
-        if (("date".equals(format) || "date-time".equals(format)) && schema.get("enum") instanceof ArrayNode values
-                && StreamSupport.stream(values.spliterator(), false).anyMatch(value -> !isNullOrTemporal(value, format))) {
+        if (CONVERTED_FORMATS.contains(format) && schema.get("enum") instanceof ArrayNode values
+                && StreamSupport.stream(values.spliterator(), false).anyMatch(value -> !isNullOrFormatted(value, format))) {
             schema.remove("format");
         }
     }
 
-    private static boolean isNullOrTemporal(JsonNode value, String format) {
-        return value.isNull() || (value.isTextual() && isTemporal(value.asText(), format));
+    private static boolean isNullOrFormatted(JsonNode value, String format) {
+        return value.isNull() || (value.isTextual() && isFormatted(value.asText(), format));
     }
 
-    private static boolean isTemporal(String value, String format) {
+    private static boolean isFormatted(String value, String format) {
         try {
-            if ("date".equals(format)) {
-                LocalDate.parse(value);
-            } else {
-                OffsetDateTime.parse(value);
+            switch (format) {
+                case "date" -> LocalDate.parse(value);
+                case "date-time" -> OffsetDateTime.parse(value);
+                case "uuid" -> UUID.fromString(value);
+                default -> Base64.getDecoder().decode(value);
             }
             return true;
-        } catch (DateTimeParseException _) {
+        } catch (DateTimeParseException | IllegalArgumentException _) {
             return false;
         }
     }

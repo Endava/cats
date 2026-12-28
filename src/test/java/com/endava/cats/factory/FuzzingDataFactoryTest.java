@@ -1363,7 +1363,6 @@ class FuzzingDataFactoryTest {
 
     @Test
     void shouldGenerateOpenApi31Specs() throws Exception {
-        System.getProperties().setProperty("bind-type", "true");
         List<FuzzingData> dataList = setupFuzzingData("/pet", "src/test/resources/petstore31.yaml");
         Assertions.assertThat(dataList).hasSize(2);
         FuzzingData data = dataList.getFirst();
@@ -1383,7 +1382,6 @@ class FuzzingDataFactoryTest {
 
     @Test
     void shouldGenerateUniqueValuesWhenUniqueItemsTrue() throws Exception {
-        System.getProperties().setProperty("bind-type", "true");
         List<FuzzingData> dataList = setupFuzzingData("/pet/findByStatus", "src/test/resources/petstore31.yaml");
         Assertions.assertThat(dataList).hasSize(1);
         FuzzingData data = dataList.getFirst();

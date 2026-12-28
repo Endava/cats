@@ -3565,6 +3565,21 @@ class OpenAPIModelGeneratorV2Test {
         Assertions.assertThat(JsonParser.parseString(generator.generate("count").getFirst())).isEqualTo(JsonParser.parseString(example));
     }
 
+    @Test
+    void shouldNotSwapRelatedNumbersOfDifferentTypesDeclaredThroughAllOf() {
+        globalContext.putSchemaReference("Whole", new Schema<>().type("integer").minimum(BigDecimal.ZERO));
+        globalContext.putSchemaReference("Fraction", new Schema<>().type("number"));
+        globalContext.putSchemaReference("Settings", new ObjectSchema()
+                .addProperty("Bitrate", new Schema<>().allOf(List.of(new Schema<>().$ref("#/components/schemas/Whole"), new Schema<>().description("total"))))
+                .addProperty("NullPacketBitrate", new Schema<>().allOf(List.of(new Schema<>().$ref("#/components/schemas/Fraction"), new Schema<>().description("extra")))));
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                globalContext, validDataFormat, new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+        JsonObject settings = JsonParser.parseString(generator.generate("Settings").getFirst()).getAsJsonObject();
+
+        Assertions.assertThat(settings.get("Bitrate").getAsBigDecimal().stripTrailingZeros().scale()).isLessThanOrEqualTo(0);
+    }
+
     private static Stream<Arguments> inlineScalarAllOfVariants() {
         Consumer<Schema<?>> boundedInteger = recorded -> {
             Assertions.assertThat(CatsModelUtils.isIntegerSchema(recorded)).isTrue();
