@@ -250,6 +250,24 @@ class InsecureDirectObjectReferencesFuzzerTest {
     }
 
     @Test
+    void shouldFuzzUrlAndBodyIdsOfDeleteOperationsWhichDeclareABody() {
+        FuzzingData data = FuzzingData.builder().path("/pets/{petId}").contractPath("/pets/{petId}").method(HttpMethod.DELETE).hasRequestBody(true)
+                .pathParamsPayload("{\"petId\":\"pet-100\"}").reqSchema(new StringSchema()).requestPropertyTypes(Map.of("ownerId", new StringSchema()))
+                .requestContentTypes(List.of("application/json")).responseCodes(Set.of("200", "404")).build();
+        ReflectionTestUtils.setField(data, "processedPayload", "{\"ownerId\":\"owner-1\"}");
+        Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(CatsResponse.builder().body("{}").responseCode(404).build());
+
+        idorFuzzer.fuzz(data);
+
+        ArgumentCaptor<ServiceData> captor = ArgumentCaptor.forClass(ServiceData.class);
+        Mockito.verify(serviceCaller, Mockito.atLeastOnce()).call(captor.capture());
+        Assertions.assertThat(captor.getAllValues()).extracting(ServiceData::getAllMutationTargets)
+                .contains(List.of(RequestTarget.path("petId")), List.of(RequestTarget.body("ownerId")));
+        Assertions.assertThat(captor.getAllValues()).filteredOn(call -> call.getAllMutationTargets().contains(RequestTarget.path("petId")))
+                .allSatisfy(call -> Assertions.assertThat(call.getPathParamsPayload()).isNotEqualTo("{\"petId\":\"pet-100\"}"));
+    }
+
+    @Test
     void shouldFuzzPathIdParameterOnPutAndPreserveRequestBody() {
         FilesArguments filesArguments = Mockito.mock(FilesArguments.class);
         Mockito.when(filesArguments.getRefData("/route-owners/{routeOwnerId}/routing-rules/{ruleId}"))

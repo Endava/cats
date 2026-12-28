@@ -106,6 +106,9 @@ public class InsecureDirectObjectReferencesFuzzer implements Fuzzer {
             fuzzBodyMethodUrlIdParameters(data);
             return;
         }
+        if (data.sendsRequestBody()) {
+            fuzzBodyMethodUrlIdParameters(data);
+        }
         Set<String> allFields = data.getRequestPropertyTypes().keySet();
         List<String> idFields = findIdFields(allFields, data);
 
