@@ -3534,6 +3534,16 @@ class OpenAPIModelGeneratorV2Test {
         Assertions.assertThat(value).matches("[a-z0-9._]{1,50}").matches(text -> expected == null || expected.equals(text));
     }
 
+    @Test
+    void shouldKeepAnExampleWhosePropertyIsNamedLikeItsSchema() {
+        globalContext.putSchemaReference("count", new Schema<>().type("object").example(Map.of("count", 1)));
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                globalContext, validDataFormat, new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+
+        Assertions.assertThat(JsonParser.parseString(generator.generate("count").getFirst())).isEqualTo(JsonParser.parseString("{\"count\":1}"));
+    }
+
     private static Stream<Arguments> inlineScalarAllOfVariants() {
         Consumer<Schema<?>> boundedInteger = recorded -> {
             Assertions.assertThat(CatsModelUtils.isIntegerSchema(recorded)).isTrue();

@@ -421,7 +421,8 @@ public class OpenAPIModelGeneratorV2 {
             // If the generated example is a map of size 1, and it contains the model name as a key, we return the value of that key
             // If it has a bigger size, we merge the properties of the model with the additional properties. This happens when model uses allOf with one of the schemes
             // having additionalProperties i.e. MapSchema
-            if (map.size() == 1) {
+            boolean declaredProperty = !(map instanceof SyntheticWrapper) && CatsModelUtils.isObjectSchema(schema) && !(map.get(modelName) instanceof Map);
+            if (map.size() == 1 && !declaredProperty) {
                 generatedExample = map.get(modelName);
             } else if (map.get(modelName) instanceof Map additionalProperties) {
                 map.remove(modelName);
