@@ -218,12 +218,12 @@ final class BreakingChangeDetector {
         NumericBounds baseBounds = NumericBounds.of(base);
         NumericBounds targetBounds = NumericBounds.of(target);
         if (targetBounds.isMinStricterThan(baseBounds)) {
-            addTightened(pair, "minimum on " + location, NumericBounds.describe(baseBounds.min(), baseBounds.minExclusive()),
-                    NumericBounds.describe(targetBounds.min(), targetBounds.minExclusive()), out);
+            addNarrowedConstraint(pair, "Tightened minimum on %s (%s -> %s)".formatted(location, NumericBounds.describe(baseBounds.min(), baseBounds.minExclusive()),
+                    NumericBounds.describe(targetBounds.min(), targetBounds.minExclusive())), out);
         }
         if (targetBounds.isMaxStricterThan(baseBounds)) {
-            addTightened(pair, "maximum on " + location, NumericBounds.describe(baseBounds.max(), baseBounds.maxExclusive()),
-                    NumericBounds.describe(targetBounds.max(), targetBounds.maxExclusive()), out);
+            addNarrowedConstraint(pair, "Tightened maximum on %s (%s -> %s)".formatted(location, NumericBounds.describe(baseBounds.max(), baseBounds.maxExclusive()),
+                    NumericBounds.describe(targetBounds.max(), targetBounds.maxExclusive())), out);
         }
         checkIncreasedInt(pair, location, "minLength", base.getMinLength(), target.getMinLength(), out);
         checkDecreasedInt(pair, location, "maxLength", base.getMaxLength(), target.getMaxLength(), out);
@@ -288,8 +288,8 @@ final class BreakingChangeDetector {
         }
     }
 
-    private static void addTightened(OperationPair pair, String constraint, String base, String target, List<BreakingChange> out) {
-        pair.addBreaking(out, "NARROWED_REQUEST_CONSTRAINT", "Tightened %s (%s -> %s)".formatted(constraint, base, target));
+    private static void addNarrowedConstraint(OperationPair pair, String description, List<BreakingChange> out) {
+        pair.addBreaking(out, "NARROWED_REQUEST_CONSTRAINT", description);
     }
 
     private static void checkIncreasedInt(OperationPair pair, String location, String name,
