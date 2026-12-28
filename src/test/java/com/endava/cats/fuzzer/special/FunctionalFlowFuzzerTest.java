@@ -24,6 +24,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.AdditionalMatchers;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
@@ -34,6 +35,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -1566,5 +1568,51 @@ class FunctionalFlowFuzzerTest {
 
         Assertions.assertThat(calls).isNotEmpty().allSatisfy(call -> Assertions.assertThat(call.hasRequestBody()).isEqualTo(sendsBody));
         Assertions.assertThat(calls).anySatisfy(call -> Assertions.assertThat(JsonParser.parseString(call.getPayload())).isEqualTo(JsonParser.parseString(expected)));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "/plans/{id}|force|{\"id\":\"generated\",\"force\":\"PAY\"}|{\"name\":\"N\"}", "/plans/{id}|query.force|{\"id\":\"generated\",\"force\":\"PAY\"}|{\"name\":\"N\"}",
+            "/plans/{id}|path.id|{\"id\":\"PAY\"}|{\"name\":\"N\"}", "/plans/{id}|id|{\"id\":\"PAY\"}|{\"name\":\"N\"}", "/plans/{id}|name|{\"id\":\"generated\"}|{\"name\":\"PAY\"}",
+            "/plans/7?force=yes|name|{\"id\":\"7\",\"force\":\"yes\"}|{\"name\":\"PAY\"}", "/plans/7|force|{\"id\":\"7\",\"force\":\"PAY\"}|{\"name\":\"N\"}"})
+    void shouldFuzzUrlParametersOfOperationsWithABodyAndConcretePaths(String target, String field, String expectedUrlValues, String expectedBody, @TempDir Path tempDir) throws Exception {
+        List<ServiceData> calls = runStepOnPlans("PUT: \"%s\", fuzz: {fields: [%s], payloads: [PAY]}".formatted(target, field), Map.of(), tempDir);
+
+        Assertions.assertThat(calls).singleElement().satisfies(call -> {
+            Assertions.assertThat(JsonParser.parseString(call.getPathParamsPayload())).isEqualTo(JsonParser.parseString(expectedUrlValues));
+            Assertions.assertThat(JsonParser.parseString(call.getPayload())).isEqualTo(JsonParser.parseString(expectedBody));
+        });
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void shouldPreferPrefixedRefDataWhateverTheOrder(boolean prefixedFirst, @TempDir Path tempDir) throws Exception {
+        Map<String, Object> pins = new LinkedHashMap<>();
+        pins.put(prefixedFirst ? "path.id" : "id", prefixedFirst ? "PATH" : "PLAIN");
+        pins.put(prefixedFirst ? "id" : "path.id", prefixedFirst ? "PLAIN" : "PATH");
+
+        Assertions.assertThat(runStepOnPlans("PUT: \"/plans/{id}\"", pins, tempDir)).singleElement()
+                .satisfies(call -> Assertions.assertThat(call.getPathParamsPayload()).isEqualTo("{\"id\":\"PATH\"}"));
+    }
+
+    private List<ServiceData> runStepOnPlans(String step, Map<String, Object> refData, Path tempDir) throws Exception {
+        filesArguments.setFunctionalFlowFile(Files.writeString(tempDir.resolve("flow.yml"), "steps:\n  - {name: step, %s, expect: {status: 200}}\n".formatted(step)).toFile());
+        ReflectionTestUtils.setField(filesArguments, "refData", Map.of("/plans/{id}", refData));
+        fuzzer.fuzz(FuzzingData.builder().method(HttpMethod.PUT).path("/plans/{id}").contractPath("/plans/{id}").hasRequestBody(true)
+                .payload("{\"name\":\"N\"}").pathParamsPayload("{\"id\":\"generated\"}").queryParams(Set.of())
+                .queryParameterSerializations(Map.of("force", new QueryParameterSerialization("form", true)))
+                .requestPropertyTypes(Map.of("name", new Schema<>().type("string"))).allRequiredFields(List.of()).reqSchema(new ObjectSchema()).schemaMap(Map.of())
+                .headers(Set.of()).responseCodes(Set.of("200")).requestContentTypes(List.of("application/json")).build());
+        List<ServiceData> calls = new ArrayList<>();
+        Mockito.when(serviceCaller.call(Mockito.any())).thenAnswer(call -> {
+            calls.add(call.getArgument(0));
+            return CatsResponse.builder().responseCode(200).body("{}").jsonBody(JsonParser.parseString("{}")).headers(List.of()).build();
+        });
+        try {
+            fuzzer.executeFlows();
+        } finally {
+            ReflectionTestUtils.setField(filesArguments, "refData", new HashMap<>());
+        }
+        return calls;
     }
 }

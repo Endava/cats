@@ -52,6 +52,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -359,14 +360,17 @@ public class FunctionalFlowFuzzer implements Fuzzer {
         ResolvedStepTarget target = resolveStepTarget(step, step.rawTarget());
         Optional<FuzzingData> matchingData = selectFuzzingData(step, target.contractPath(), step.method());
         if (matchingData.isEmpty()) {
-            logger.error("No OpenAPI operation found matching [{} {}] for step [{}]",
-                    step.method(), step.rawTarget(), step.name());
-            testCaseListener.recordError("No OpenAPI operation found matching [%s %s] for step [%s]"
-                    .formatted(step.method(), step.rawTarget(), step.name()));
+            reportUnknownOperation(step);
             return;
         }
         executeSingleStepOnOperation(document, step, stepIndex, target, matchingData.get(),
                 scenarioText, activeFuzzer);
+    }
+
+    private void reportUnknownOperation(FunctionalFlowStep step) {
+        String message = "No OpenAPI operation found matching [%s %s] for step [%s]".formatted(step.allMethods() ? "ALL" : step.method(), step.rawTarget(), step.name());
+        logger.error(message);
+        testCaseListener.recordError(message);
     }
 
     private void executeSingleStepOnOperation(FunctionalFlowDocument document, FunctionalFlowStep step,
@@ -385,9 +389,9 @@ public class FunctionalFlowFuzzer implements Fuzzer {
     private void executeFuzzedStep(FunctionalFlowDocument document, FunctionalFlowStep step,
                                    int stepIndex, Fuzzer activeFuzzer) {
         StepFuzzConfig fuzzConfig = step.fuzz();
-        List<FuzzingData> targetOps = resolveMatchingOperationsForFuzzStep(step);
-        if (targetOps.isEmpty()) {
-            logger.skip("Skipping step [{}] as no matching contract path/method was registered", step.name());
+        List<FuzzTarget> targets = resolveFuzzTargets(step);
+        if (targets.isEmpty()) {
+            reportUnknownOperation(step);
             return;
         }
         if (!validateFuzzStepConfig(fuzzConfig)) {
@@ -397,9 +401,9 @@ public class FunctionalFlowFuzzer implements Fuzzer {
         if (payloads.isEmpty()) {
             return;
         }
-        for (FuzzingData data : targetOps) {
-            List<String> targetFields = resolveTargetFieldsForOperation(fuzzConfig, data);
-            runPayloadsAgainstTargetFields(document, step, stepIndex, data, targetFields, payloads, activeFuzzer);
+        for (FuzzTarget target : targets) {
+            List<String> targetFields = resolveTargetFieldsForOperation(fuzzConfig, target.data());
+            runPayloadsAgainstTargetFields(document, target.step(), stepIndex, target.data(), targetFields, payloads, activeFuzzer);
         }
     }
 
@@ -551,17 +555,24 @@ public class FunctionalFlowFuzzer implements Fuzzer {
     private record StepRequest(Map<String, Object> path, Map<String, Object> query, Map<String, Object> headers, Object body) {
     }
 
-    /** The fields of operations without a body are their path and query parameters. */
+    /** Operations without a body only have path and query parameters. The others can have both, so fields of the body come first. */
     private static FunctionalFlowStep withFieldValue(FunctionalFlowStep step, FuzzingData data, String field, String value) {
-        boolean inUrl = !data.sendsRequestBody() && !CatsDSLWords.CATS_BODY_FUZZ.equalsIgnoreCase(field)
-                && !(step.body() instanceof Map<?, ?> body && body.containsKey(field));
-        if (!inUrl) {
+        Optional<String> parameter = CatsDSLWords.CATS_BODY_FUZZ.equalsIgnoreCase(field) || (step.body() instanceof Map<?, ?> body && body.containsKey(field))
+                ? Optional.empty() : fuzzedUrlParameter(data, field);
+        if (parameter.isEmpty()) {
             return withRequest(step, new StepRequest(step.path(), step.query(), step.headers(), buildMutatedBodyForField(step.body(), field, value)));
         }
-        boolean pathParameter = OpenApiUtils.getPathVariables(data.getContractPath()).contains(field);
+        boolean pathParameter = OpenApiUtils.getPathVariables(data.getContractPath()).contains(parameter.get());
         Map<String, Object> parameters = new LinkedHashMap<>(pathParameter ? step.path() : step.query());
-        parameters.put(pathParameter ? field : QueryParamAliases.toWireName(data.getQueryParamAliases(), field), value);
+        parameters.put(pathParameter ? parameter.get() : QueryParamAliases.toWireName(data.getQueryParamAliases(), parameter.get()), value);
         return withRequest(step, new StepRequest(pathParameter ? parameters : step.path(), pathParameter ? step.query() : parameters, step.headers(), step.body()));
+    }
+
+    private static Optional<String> fuzzedUrlParameter(FuzzingData data, String field) {
+        Optional<String> declared = urlOnlyField(data, field, true);
+        boolean ownPathParameter = OpenApiUtils.getPathVariables(data.getContractPath()).contains(field)
+                && !Optional.ofNullable(data.getRequestPropertyTypes()).orElse(Map.of()).containsKey(field);
+        return declared.isPresent() || (data.sendsRequestBody() && !ownPathParameter) ? declared : Optional.of(field);
     }
 
     private static FunctionalFlowStep withRequest(FunctionalFlowStep step, StepRequest request) {
@@ -573,13 +584,50 @@ public class FunctionalFlowFuzzer implements Fuzzer {
                 step.delayMs(), step.repeat(), step.poll(), step.forEach(), step.tags(), step.headersRef());
     }
 
-    private List<FuzzingData> resolveMatchingOperationsForFuzzStep(FunctionalFlowStep step) {
+    /** An operation to fuzz, and the step with the path and query values which are part of its target. */
+    private record FuzzTarget(FuzzingData data, FunctionalFlowStep step) {
+    }
+
+    private List<FuzzTarget> resolveFuzzTargets(FunctionalFlowStep step) {
         List<String> targetPaths = step.targetPaths().isEmpty() ? List.of(step.rawTarget()) : step.targetPaths();
-        boolean matchAllPaths = targetPaths.stream().anyMatch(CatsDSLWords.ALL::equalsIgnoreCase);
+        if (targetPaths.stream().anyMatch(CatsDSLWords.ALL::equalsIgnoreCase)) {
+            return registeredOperations.stream().filter(data -> usesMethod(step, data)).map(data -> new FuzzTarget(data, step)).toList();
+        }
+        return targetPaths.stream().flatMap(path -> resolveFuzzTargets(step, path)).toList();
+    }
+
+    private Stream<FuzzTarget> resolveFuzzTargets(FunctionalFlowStep step, String targetPath) {
+        ResolvedStepTarget target = resolveStepTarget(step, targetPath);
         return registeredOperations.stream()
-                .filter(d -> matchAllPaths || targetPaths.stream().anyMatch(p -> p.equalsIgnoreCase(d.getContractPath())))
-                .filter(d -> step.allMethods() || step.method() == d.getMethod())
-                .toList();
+                .filter(data -> usesMethod(step, data) && data.getContractPath().equalsIgnoreCase(target.contractPath()))
+                .map(data -> new FuzzTarget(data, withTarget(step, target)));
+    }
+
+    private static FunctionalFlowStep withTarget(FunctionalFlowStep step, ResolvedStepTarget target) {
+        return withRequest(step, new StepRequest(target.extractedPathParams(), target.extractedQueryParams(), step.headers(), step.body()));
+    }
+
+    /**
+     * Finds the values which the path of a step has for an operation, such as {@code /orders/7?expand=items}.
+     *
+     * @param step the step to execute
+     * @param data the operation being fuzzed
+     * @return the step with the values of its path, or empty when it is for another operation
+     */
+    Optional<FunctionalFlowStep> forOperation(FunctionalFlowStep step, FuzzingData data) {
+        List<String> targetPaths = step.targetPaths().isEmpty() ? List.of(step.rawTarget()) : step.targetPaths();
+        if (targetPaths.stream().anyMatch(CatsDSLWords.ALL::equalsIgnoreCase)) {
+            return Optional.of(step);
+        }
+        Collection<String> contractPaths = data.getOpenApi() == null || data.getOpenApi().getPaths() == null
+                ? List.of(data.getContractPath()) : data.getOpenApi().getPaths().keySet();
+        return targetPaths.stream().map(path -> resolveStepTarget(step, path, contractPaths))
+                .filter(target -> data.getContractPath().equalsIgnoreCase(target.contractPath()))
+                .findFirst().map(target -> withTarget(step, target));
+    }
+
+    private static boolean usesMethod(FunctionalFlowStep step, FuzzingData data) {
+        return step.allMethods() || step.method() == data.getMethod();
     }
 
     private void runStepExchange(FunctionalFlowDocument document, FunctionalFlowStep step, int stepIndex,
@@ -744,6 +792,15 @@ public class FunctionalFlowFuzzer implements Fuzzer {
     }
 
     private ResolvedStepTarget resolveStepTarget(FunctionalFlowStep step, String rawTarget) {
+        List<String> contractPaths = registeredOperations.stream()
+                .filter(d -> step.method() == null || d.getMethod() == step.method())
+                .map(FuzzingData::getContractPath)
+                .distinct()
+                .toList();
+        return resolveStepTarget(step, rawTarget, contractPaths);
+    }
+
+    private ResolvedStepTarget resolveStepTarget(FunctionalFlowStep step, String rawTarget, Collection<String> contractPaths) {
         String raw = StringUtils.defaultString(rawTarget);
         int qIdx = raw.indexOf('?');
         String rawPath = qIdx >= 0 ? raw.substring(0, qIdx) : raw;
@@ -753,16 +810,11 @@ public class FunctionalFlowFuzzer implements Fuzzer {
         queryParams.putAll(step.query());
 
         Map<String, Object> pathParams = new LinkedHashMap<>(step.path());
-        String matchedContractPath = matchContractPathAndExtractParams(step.method(), rawPath, pathParams);
+        String matchedContractPath = matchContractPathAndExtractParams(contractPaths, rawPath, pathParams);
         return new ResolvedStepTarget(matchedContractPath, pathParams, queryParams);
     }
 
-    private String matchContractPathAndExtractParams(HttpMethod method, String rawPath, Map<String, Object> pathParams) {
-        List<String> candidatePaths = registeredOperations.stream()
-                .filter(d -> method == null || d.getMethod() == method)
-                .map(FuzzingData::getContractPath)
-                .distinct()
-                .toList();
+    private String matchContractPathAndExtractParams(Collection<String> candidatePaths, String rawPath, Map<String, Object> pathParams) {
         for (String candidate : candidatePaths) {
             if (candidate.equalsIgnoreCase(rawPath)) {
                 return candidate;
@@ -960,7 +1012,7 @@ public class FunctionalFlowFuzzer implements Fuzzer {
 
     private RefDataPayloads applyConfiguredRefData(FuzzingData data, RefDataPayloads payloads, boolean sendsBody) {
         RefDataPayloads current = payloads;
-        for (Map.Entry<String, Object> entry : FilesArguments.resolveRefData(filesArguments, data.getContractPath(), data.getMethod()).entrySet()) {
+        for (Map.Entry<String, Object> entry : FilesArguments.prefixedLast(FilesArguments.resolveRefData(filesArguments, data.getContractPath(), data.getMethod()))) {
             Optional<String> urlField = urlOnlyField(data, entry.getKey(), sendsBody);
             current = urlField.isPresent() ? applyUrlRefData(data, current, Map.entry(urlField.get(), entry.getValue()), sendsBody)
                     : applySingleRefDataEntry(data.getContractPath(), current, entry, sendsBody);

@@ -38,6 +38,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -48,6 +49,7 @@ import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
 import java.util.function.Predicate;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /**
@@ -57,6 +59,7 @@ import java.util.stream.Stream;
 public class FilesArguments {
     private static final String ALL = "all";
     private static final ObjectMapper LEGACY_SCAN_YAML_MAPPER = new ObjectMapper(new YAMLFactory());
+    private static final Pattern LOCATION_PREFIX = Pattern.compile("(?:path|query)[.#]");
     private final PrettyLogger log = PrettyLoggerFactory.getLogger(this.getClass());
     private Map<String, Map<String, Object>> headers;
     private Map<String, Map<String, Object>> queryParams;
@@ -560,6 +563,16 @@ public class FilesArguments {
         boolean pathParameter = OpenApiUtils.getPathVariables(data.getPath()).contains(field);
         return pathParameter || QueryParamAliases.isQueryParamKey(data.getQueryParams(), aliases, StringUtils.substringBefore(field, "#"))
                 ? Stream.of((pathParameter ? "path." : "query.") + field, field) : Stream.of(field);
+    }
+
+    /**
+     * Orders pins so that {@code path.id} and {@code query.id} are applied after {@code id}, because they are more specific.
+     *
+     * @param refData the values pinned for an operation
+     * @return the pins, otherwise in the declared order
+     */
+    public static List<Map.Entry<String, Object>> prefixedLast(Map<String, Object> refData) {
+        return refData.entrySet().stream().sorted(Comparator.comparing(pin -> LOCATION_PREFIX.matcher(Objects.toString(pin.getKey(), "")).lookingAt())).toList();
     }
 
     private static String normalizeRefDataKey(String key) {

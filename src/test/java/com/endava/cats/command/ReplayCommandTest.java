@@ -685,6 +685,35 @@ class ReplayCommandTest {
                 "accountId: \"accountId\"", "POST: \"/v1/customers/${customerId}/accounts/${accountId}/cards\"");
     }
 
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "/sub-accounts|{\"subAccountId\":1,\"billingGroupId\":1}|POST|subAccountId|subAccountId", "/sub-accounts|{\"id\":1,\"billingGroupId\":1}|POST|id|id",
+            "/sub-accounts|{\"data\":{\"id\":1}}|POST|data.id|data.id", "/sub-accounts|{\"data\":{\"id\":1}}|PUT|data.id|data.id",
+            "/sub-accounts|{\"id\":1}|GET|id|id"})
+    void shouldRecreateTheNestedResourceAndNotItsParent(String resource, String response, String sourceMethod, String sourceField, String selector) throws Exception {
+        writeChainStep(1, "/billing-groups", "{}", "{\"id\":1,\"data\":{\"id\":1}}", "");
+        writeChainStep(2, "/billing-groups/1" + resource, "{}", response, "");
+        Path parent = tempDir.resolve("Test2.json");
+        String collection = "/billing-groups/{billingGroupId}" + resource;
+        Files.writeString(parent, Files.readString(parent).replace("\"contractPath\":\"/billing-groups/1" + resource, "\"contractPath\":\"" + collection));
+        String source = "POST".equals(sourceMethod) ? collection : collection + "/{subAccountId}";
+        Path target = Path.of(writeChainStep(3, "/billing-groups/1/sub-accounts/1/gift-cards", "{\"ref\":1}", "{}",
+                chainLink(source, sourceField, "ref", "1").replace("\"sourceMethod\":\"POST\"", "\"sourceMethod\":\"%s\"".formatted(sourceMethod))));
+
+        String flow = replayCommand.buildFunctionalFlowYaml(List.of(target.toString()));
+
+        Assertions.assertThat(flow).contains("Prerequisite producer from Test 2", "ref: \"" + selector + "\"").doesNotContain("Prerequisite producer from Test 1");
+    }
+
+    @Test
+    void shouldCreateTheParentNamedByTheObjectHoldingTheId() throws Exception {
+        writeChainStep(1, "/accounts", "{}", "{\"id\":1}", "");
+        writeChainStep(2, "/cards", "{\"accountId\":1}", "{\"id\":1,\"account\":{\"id\":1}}", "");
+        String target = writeChainStep(3, "/notes", "{\"accountId\":1}", "{}", chainLink("/cards", "account.id", "accountId", "1"));
+
+        Assertions.assertThat(replayCommand.buildFunctionalFlowYaml(List.of(target))).contains("Prerequisite producer from Test 1").doesNotContain("Prerequisite producer from Test 2");
+    }
+
     private static String chainLink(String source, String field, String target, String value) {
         return """
                 {"sourceMethod":"POST","sourcePath":"%s","sourceLocation":"response.body.$.%s","target":{"location":"BODY","name":"%s"},"value":"%s"}""".formatted(source, field, target, value);

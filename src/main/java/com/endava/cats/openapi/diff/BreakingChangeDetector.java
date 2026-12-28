@@ -314,11 +314,8 @@ final class BreakingChangeDetector {
     }
 
     private static String schemaVisitKey(Schema<?> rawBase, Schema<?> rawTarget, String location) {
-        String baseRef = rawBase != null ? rawBase.get$ref() : null;
-        String targetRef = rawTarget != null ? rawTarget.get$ref() : null;
-        if (baseRef != null || targetRef != null) {
-            return "ref:" + baseRef + "->" + targetRef;
-        }
-        return "loc:" + location;
+        Set<String> baseParts = AllOfMerger.identify(rawBase);
+        Set<String> targetParts = AllOfMerger.identify(rawTarget);
+        return baseParts.isEmpty() && targetParts.isEmpty() ? "loc:" + location : "ref:" + baseParts + "->" + targetParts;
     }
 }

@@ -102,6 +102,7 @@ import java.util.stream.Stream;
 public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
     private static final Pattern ENV_PLACEHOLDER = SensitiveDataPolicy.ENV_VAR_PATTERN;
     private static final int MIN_DISTINCTIVE_VALUE_LENGTH = 6;
+    private static final Set<String> RESPONSE_WRAPPERS = Set.of("$", "body", "data", "result", "response", "payload", "item", "record", "content");
     private static final Pattern TEST_FILE_PATTERN = Pattern.compile("^Test(\\d+)\\.json$");
     private final PrettyLogger logger = PrettyLoggerFactory.getLogger(ReplayCommand.class);
     private final ServiceCaller serviceCaller;
@@ -433,15 +434,13 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
             return Optional.empty();
         }
         ReplaySubstitution substitution = new ReplaySubstitution(correlation.getTarget(), value, path);
-        if (Strings.CS.startsWith(correlation.getSourceLocation(), "request.")) {
+        boolean created = StringUtils.isBlank(correlation.getSourceMethod()) || "POST".equalsIgnoreCase(correlation.getSourceMethod());
+        if (!created || Strings.CS.startsWith(correlation.getSourceLocation(), "request.")) {
             return creatorOf(value, correlation, posts).map(creator -> new ProducerLink(creator.test(), creator.selector(), substitution));
-        }
-        if ((StringUtils.isNotBlank(correlation.getSourceMethod()) && !"POST".equalsIgnoreCase(correlation.getSourceMethod()))) {
-            return Optional.empty();
         }
         String selector = toFlowSelector(correlation.getSourceLocation());
         Optional<CatsTestCase> producer = findMatchingProducer(correlation.getSourcePath(), value, selector, posts);
-        return producer.filter(_ -> !"id".equalsIgnoreCase(selector) && !isLocationSelector(selector))
+        return producer.filter(_ -> !isOwnIdentifier(selector) && !isLocationSelector(selector))
                 .filter(post -> !namesResource(selector, post) && sendsValue(post, value)).flatMap(_ -> creatorOf(value, correlation, posts))
                 .filter(creator -> !sendsValue(creator.test(), value))
                 .map(creator -> new ProducerLink(creator.test(), creator.selector(), substitution))
@@ -464,8 +463,7 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
     private static Optional<SavedValue> creatorOf(String value, ResourceCorrelation correlation, List<CatsTestCase> posts) {
         return posts.stream()
                 .filter(post -> value.length() >= MIN_DISTINCTIVE_VALUE_LENGTH || createsResourceOf(post, correlation))
-                .sorted(Comparator.<CatsTestCase, Boolean>comparing(post -> !namesResource(correlation.getSourceLocation(), post))
-                        .thenComparing(post -> sendsValue(post, value)).thenComparing(post -> !createsResourceOf(post, correlation)))
+                .sorted(creatorsFirst(value, correlation))
                 .flatMap(post -> savedSelector(post, value).map(selector -> new SavedValue(post, selector)).stream())
                 .findFirst();
     }
@@ -475,11 +473,46 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
                 || Strings.CI.startsWith(correlation.getSourcePath(), StringUtils.stripEnd(collectionOf(post), "/") + "/");
     }
 
-    /** Checks if a field, such as {@code accountId}, names the resources created by a request to {@code /accounts}. */
+    /** Resources are usually nested, so the longest path leading to the source is the closest one. */
+    private static Comparator<CatsTestCase> creatorsFirst(String value, ResourceCorrelation correlation) {
+        Comparator<CatsTestCase> closest = Comparator.comparing((CatsTestCase post) -> !createsResourceOf(post, correlation))
+                .thenComparing(post -> collectionOf(post).length(), Comparator.reverseOrder());
+        Comparator<CatsTestCase> original = Comparator.comparing(post -> sendsValue(post, value));
+        String field = StringUtils.defaultString(correlation.getSourceLocation());
+        return Comparator.comparing((CatsTestCase post) -> !namesExactly(field, post)).thenComparing(post -> !namesResource(field, post))
+                .thenComparing(isOwnIdentifier(field) ? closest.thenComparing(original) : original.thenComparing(closest));
+    }
+
+    /** Checks if a field is the ID of the returned resource itself, which can be inside a wrapper such as {@code data}. */
+    private static boolean isOwnIdentifier(String field) {
+        String[] parts = field.split("[.#]");
+        return "id".equalsIgnoreCase(parts[parts.length - 1])
+                && (parts.length == 1 || RESPONSE_WRAPPERS.contains(parts[parts.length - 2].toLowerCase(Locale.ROOT)));
+    }
+
+    /** Checks if a field, such as {@code accountId} or {@code account.id}, names the resources created by a request to {@code /accounts}. */
     private static boolean namesResource(String field, CatsTestCase post) {
-        String leaf = StringUtils.defaultString(field).replaceAll("^.*[.#]", "");
+        return resourceNames(post).anyMatch(resource -> referencedName(field).contains(resource));
+    }
+
+    private static boolean namesExactly(String field, CatsTestCase post) {
+        return resourceNames(post).anyMatch(resource -> referencedName(field).equals(resource));
+    }
+
+    private static Stream<String> resourceNames(CatsTestCase post) {
         return WordUtils.nounForms(extractTrailingSegment(collectionOf(post)).toLowerCase(Locale.ROOT)).stream()
-                .anyMatch(resource -> resource.length() > 2 && Strings.CI.contains(leaf, resource));
+                .map(ReplayCommand::withoutSeparators).filter(resource -> resource.length() > 2);
+    }
+
+    private static String referencedName(String field) {
+        String[] parts = StringUtils.defaultString(field).replace("[]", "").split("[.#]");
+        String leaf = parts[parts.length - 1];
+        String name = "id".equalsIgnoreCase(leaf) && parts.length > 1 ? parts[parts.length - 2] : leaf;
+        return withoutSeparators(name).replaceFirst("(?<=.)ids?$", "");
+    }
+
+    private static String withoutSeparators(String name) {
+        return name.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
     }
 
     private static String collectionOf(CatsTestCase post) {
@@ -493,7 +526,7 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
         }
         return JsonUtils.getAllFieldsOf(response.rawBody()).stream()
                 .filter(field -> matchesSavedValue(response, field, value))
-                .min(Comparator.<String, Boolean>comparing(field -> !"id".equalsIgnoreCase(field) && !namesResource(field, post))
+                .min(Comparator.<String, Boolean>comparing(field -> !isOwnIdentifier(field) && !namesResource(field, post))
                         .thenComparing(field -> !Strings.CI.endsWith(field, "id")));
     }
 

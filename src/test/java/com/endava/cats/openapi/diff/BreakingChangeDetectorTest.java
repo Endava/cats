@@ -2,6 +2,8 @@ package com.endava.cats.openapi.diff;
 
 import com.endava.cats.openapi.diff.BreakingChangeDetector.OperationPair;
 import com.endava.cats.openapi.diff.SpecDiffModels.BreakingChange;
+import io.swagger.v3.oas.models.Components;
+import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.media.ArraySchema;
 import io.swagger.v3.oas.models.media.Content;
 import io.swagger.v3.oas.models.media.IntegerSchema;
@@ -187,6 +189,33 @@ class BreakingChangeDetectorTest {
         Assertions.assertThat(numericChanges(before, after)).containsExactlyInAnyOrder("Tightened minLength on requestBody.count (2 -> 5)",
                 "Tightened maxLength on requestBody.count (9 -> 6)", "Removed enum value(s) [B, C] on requestBody.count");
         Assertions.assertThat(numericChanges(after, before)).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"wrapper", "items", "parts"})
+    void shouldCompareRecursiveSchemasComposedWithAllOf(String form) {
+        OperationPair pair = new OperationPair(recursive(form, null), recursive(form, BigDecimal.TEN), "POST", "/orders");
+        RequestBody body = new RequestBody().content(content("application/json", new Schema<>().$ref("#/components/schemas/Main")));
+        ApiResponses responses = new ApiResponses().addApiResponse("200", new ApiResponse().content(body.getContent()));
+        List<BreakingChange> breaks = new ArrayList<>();
+
+        BreakingChangeDetector.detectRequestBodyBreaks(pair, body, body, breaks);
+        BreakingChangeDetector.detectResponseBreaks(pair, responses, responses, breaks);
+
+        Assertions.assertThat(breaks).extracting(BreakingChange::description).contains("Tightened maximum on requestBody.size (null -> 10)");
+    }
+
+    private static OpenAPI recursive(String form, BigDecimal maximum) {
+        Schema<?> main = new Schema<>().$ref("#/components/schemas/Main");
+        Schema<?> wrapper = new Schema<>().allOf(List.of(main, new Schema<>().description("The parent")));
+        Schema<?> own = new ObjectSchema().addProperty("size", new IntegerSchema().maximum(maximum));
+        Schema<?> schema = switch (form) {
+            case "wrapper" -> own.addProperty("parent", wrapper);
+            case "items" -> own.addProperty("children", new ArraySchema().items(wrapper));
+            default -> new Schema<>().allOf(List.of(new Schema<>().$ref("#/components/schemas/Base"), own.addProperty("child", main)));
+        };
+        return new OpenAPI().components(new Components().addSchemas("Main", schema)
+                .addSchemas("Base", new ObjectSchema().addProperty("child", new Schema<>().$ref("#/components/schemas/Base"))));
     }
 
     private static List<String> numericChanges(Schema<?> before, Schema<?> after) {

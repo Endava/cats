@@ -92,7 +92,7 @@ final class RefDataPayloadRewriter {
         RefDataMapInserter inserter = new RefDataMapInserter(data);
         RewriteContext context = new RewriteContext(data, fields, inserter);
         String rewritten = payload;
-        for (Map.Entry<String, Object> field : fields.entrySet()) {
+        for (Map.Entry<String, Object> field : FilesArguments.prefixedLast(fields)) {
             String rawKey = field.getKey();
             String resolvedKey = resolveLocationPrefixedKey(data, rewritten, rawKey);
             String target = resolveTargetKey(rewritten, resolvedKey);

@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.BiConsumer;
 import java.util.function.BinaryOperator;
 import java.util.function.Function;
@@ -23,6 +24,8 @@ import java.util.stream.Stream;
  * Combines the {@code allOf} parts of a schema, so that contracts can be compared field by field however they compose them.
  */
 final class AllOfMerger {
+    private static final String INLINE = "inline:";
+
     private AllOfMerger() {
     }
 
@@ -39,6 +42,32 @@ final class AllOfMerger {
         Schema<?> merged = new Schema<>();
         mergeInto(merged, openAPI, resolved, Collections.newSetFromMap(new IdentityHashMap<>()));
         return merged;
+    }
+
+    /**
+     * Identifies a schema by the references it is composed of, as locations never repeat in recursive schemas.
+     *
+     * @param schema the unresolved schema
+     * @return the references and the inline parts next to them, or an empty set when there are no references
+     */
+    static Set<String> identify(Schema<?> schema) {
+        Set<String> parts = new TreeSet<>();
+        collectParts(schema, parts);
+        return parts.stream().allMatch(part -> part.startsWith(INLINE)) ? Set.of() : parts;
+    }
+
+    private static void collectParts(Schema<?> schema, Set<String> parts) {
+        if (schema == null) {
+            return;
+        }
+        if (schema.get$ref() != null) {
+            parts.add(schema.get$ref());
+            return;
+        }
+        if (CatsUtil.isEmpty(schema.getAllOf()) || !CatsUtil.isEmpty(schema.getProperties())) {
+            parts.add(INLINE + System.identityHashCode(schema));
+        }
+        Optional.ofNullable(schema.getAllOf()).orElse(List.of()).forEach(branch -> collectParts(branch, parts));
     }
 
     private static void mergeInto(Schema<?> merged, OpenAPI openAPI, Schema<?> schema, Set<Schema<?>> visited) {

@@ -4,6 +4,7 @@ import com.endava.cats.args.FilesArguments;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.http.ResponseCodeFamilyPredefined;
 import com.endava.cats.io.ServiceCaller;
+import com.endava.cats.io.ServiceData;
 import com.endava.cats.model.CatsHeader;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.FuzzingData;
@@ -11,6 +12,9 @@ import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.report.TestReportsGenerator;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.mockito.InjectSpy;
+import io.swagger.v3.oas.models.OpenAPI;
+import io.swagger.v3.oas.models.PathItem;
+import io.swagger.v3.oas.models.Paths;
 import io.swagger.v3.oas.models.media.IntegerSchema;
 import io.swagger.v3.oas.models.media.ObjectSchema;
 import io.swagger.v3.oas.models.media.Schema;
@@ -18,18 +22,23 @@ import io.swagger.v3.oas.models.media.StringSchema;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.File;
 import java.io.FileNotFoundException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 @QuarkusTest
 class SecurityFuzzerTest {
@@ -104,6 +113,25 @@ class SecurityFuzzerTest {
         filesArguments.loadSecurityFuzzerFile();
         spySecurityFuzzer.fuzz(data);
         Mockito.verify(testCaseListener, Mockito.times(22)).reportResult(Mockito.any(), Mockito.eq(data), Mockito.any(), Mockito.argThat(arg -> arg.asString().equalsIgnoreCase("200")));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {"/plans/7?expand=items|/plans/{id}|1", "/plans/active|/plans/active|1", "/plans/active|/plans/{id}|0", "/plans/{id}|/plans/{id}|1", "/orders/7|/plans/{id}|0"})
+    void shouldRunStepsWithConcretePathsForTheirOperationOnly(String target, String contractPath, int expectedCalls, @TempDir Path tempDir) throws Exception {
+        Path flow = Files.writeString(tempDir.resolve("security.yml"), "steps:\n  - {name: step, GET: \"%s\", fuzz: {fields: [status], payloads: [PAY]}, expect: {status: 200}}\n".formatted(target));
+        ReflectionTestUtils.setField(filesArguments, "securityFuzzerFile", flow.toFile());
+        filesArguments.loadSecurityFuzzerFile();
+        OpenAPI openAPI = new OpenAPI().paths(new Paths().addPathItem("/plans/{id}", new PathItem()).addPathItem("/plans/active", new PathItem()));
+        Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(CatsResponse.builder().responseCode(200).body("{}").headers(List.of()).build());
+
+        securityFuzzer.fuzz(FuzzingData.builder().openApi(openAPI).method(HttpMethod.GET).path(contractPath).contractPath(contractPath).hasRequestBody(false)
+                .payload("{\"id\":\"generated\",\"status\":\"generated\"}").allRequiredFields(List.of("id")).reqSchema(new ObjectSchema()).schemaMap(Map.of())
+                .headers(new HashSet<>()).responseCodes(Set.of("200")).requestContentTypes(List.of("application/json")).build());
+
+        ArgumentCaptor<ServiceData> calls = ArgumentCaptor.forClass(ServiceData.class);
+        Mockito.verify(serviceCaller, Mockito.times(expectedCalls)).call(calls.capture());
+        Assertions.assertThat(calls.getAllValues()).allSatisfy(call -> Assertions.assertThat(call.getPayload()).contains("\"status\":\"PAY\""));
+        Assertions.assertThat(target.contains("?") ? calls.getValue().getPayload() : "").isEqualTo(target.contains("?") ? "{\"id\":\"7\",\"expand\":\"items\",\"status\":\"PAY\"}" : "");
     }
 
     @Test

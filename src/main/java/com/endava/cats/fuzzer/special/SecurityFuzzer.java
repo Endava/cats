@@ -7,7 +7,6 @@ import com.endava.cats.fuzzer.special.FunctionalFlowDocument.FunctionalFlowStep;
 import com.endava.cats.fuzzer.special.FunctionalFlowDocument.StepFuzzConfig;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.report.TestCaseListener;
-import com.endava.cats.util.CatsDSLWords;
 import com.endava.cats.util.ConsoleUtils;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
@@ -53,16 +52,10 @@ public class SecurityFuzzer implements Fuzzer {
         int stepIdx = 1;
         for (FunctionalFlowStep step : doc.steps()) {
             int currentIdx = stepIdx++;
-            if (step.matchesTags(includeTags, skipTags)
-                    && matchesStepPath(step, data.getContractPath())) {
-                executeSecurityStep(doc, step, currentIdx, data);
+            if (step.matchesTags(includeTags, skipTags)) {
+                functionalFlowFuzzer.forOperation(step, data).ifPresent(resolved -> executeSecurityStep(doc, resolved, currentIdx, data));
             }
         }
-    }
-
-    private static boolean matchesStepPath(FunctionalFlowStep step, String contractPath) {
-        List<String> paths = step.targetPaths().isEmpty() ? List.of(step.rawTarget()) : step.targetPaths();
-        return paths.stream().anyMatch(p -> CatsDSLWords.ALL.equalsIgnoreCase(p) || p.equalsIgnoreCase(contractPath));
     }
 
     private void executeSecurityStep(FunctionalFlowDocument doc, FunctionalFlowStep step, int stepIndex, FuzzingData data) {
