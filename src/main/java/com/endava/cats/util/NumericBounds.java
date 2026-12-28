@@ -74,6 +74,32 @@ public record NumericBounds(BigDecimal min, boolean minExclusive, BigDecimal max
     }
 
     /**
+     * Returns the largest number accepted by a schema, respecting {@code multipleOf}.
+     *
+     * @param schema the schema declaring the constraints
+     * @return the number, or empty when there is no upper bound or no number is accepted
+     */
+    public static Optional<BigDecimal> largestOf(Schema<?> schema) {
+        NumericBounds bounds = of(schema);
+        return bounds.largest().flatMap(value -> bounds.respectingStep(value, schema.getMultipleOf()));
+    }
+
+    /**
+     * Returns the smallest number accepted by a schema, respecting {@code multipleOf}.
+     *
+     * @param schema the schema declaring the constraints
+     * @return the number, or empty when there is no lower bound or no number is accepted
+     */
+    public static Optional<BigDecimal> smallestOf(Schema<?> schema) {
+        NumericBounds bounds = of(schema);
+        return bounds.smallest().flatMap(value -> bounds.respectingStep(value, schema.getMultipleOf()));
+    }
+
+    private Optional<BigDecimal> respectingStep(BigDecimal value, BigDecimal step) {
+        return step == null || step.signum() <= 0 ? Optional.of(value) : multipleNextTo(value, step);
+    }
+
+    /**
      * Describes a lower or upper bound in messages.
      *
      * @param bound     the bound, possibly null

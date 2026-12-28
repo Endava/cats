@@ -38,7 +38,7 @@ public class MinimumExactNumbersInNumericFieldsFuzzer extends ExactValuesInField
 
     @Override
     protected Function<Schema, Number> getExactMethod() {
-        return schema -> NumericBounds.of(schema).smallest().orElse(null);
+        return schema -> NumericBounds.smallestOf(schema).orElse(null);
     }
 
     @Override

@@ -153,4 +153,12 @@ class MaximumExactNumbersInNumericFieldsFuzzerTest {
         Assertions.assertThat(maximumExactNumbersInNumericFieldsFuzzer.hasBoundaryDefined("test", data)).isTrue();
         Assertions.assertThat(maximumExactNumbersInNumericFieldsFuzzer.getBoundaryValue(schema)).hasToString("9");
     }
+
+    @Test
+    void shouldRespectMultipleOf() {
+        IntegerSchema schema = new IntegerSchema();
+        schema.minimum(BigDecimal.ONE).maximum(BigDecimal.valueOf(50)).multipleOf(BigDecimal.valueOf(7));
+
+        Assertions.assertThat(maximumExactNumbersInNumericFieldsFuzzer.getBoundaryValue(schema)).hasToString("49");
+    }
 }

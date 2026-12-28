@@ -118,7 +118,7 @@ public class AllFieldsAtMaxBoundaryFuzzer implements Fuzzer {
     }
 
     private static Optional<Object> computeMaxNumericValue(Schema<?> schema) {
-        return NumericBounds.of(schema).largest()
+        return NumericBounds.largestOf(schema)
                 .map(max -> CatsModelUtils.isIntegerSchema(schema) ? NumberGenerator.toExactIntegerNumber(max.toBigInteger()) : max);
     }
 

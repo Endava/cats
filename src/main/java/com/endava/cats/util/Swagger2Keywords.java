@@ -11,7 +11,6 @@ import java.util.List;
 import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.stream.StreamSupport;
 
 /**
  * Keeps the keywords of Swagger 2.0 schemas which are lost when the contract is converted to OpenAPI 3.0. They are copied to an
@@ -22,6 +21,9 @@ final class Swagger2Keywords {
     private static final String MISSING_TYPE = "missingType";
     private static final List<String> LIMITS = List.of("minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf",
             "minLength", "maxLength", "pattern", "minItems", "maxItems", "uniqueItems", "minProperties", "maxProperties");
+    private static final List<String> CONVERTED_TYPES = List.of("integer", "number", "boolean");
+    private static final List<String> CONVERTED_VALUES = List.of("enum", "default");
+    private static final List<String> OBJECT_KEYWORDS = List.of("required", "minProperties", "maxProperties");
     private static final List<String> STRUCTURE = List.of("type", "$ref", "properties", "additionalProperties", "items");
 
     private Swagger2Keywords() {
@@ -30,14 +32,15 @@ final class Swagger2Keywords {
     static void keep(ObjectNode schema) {
         ObjectNode kept = schema.objectNode();
         LIMITS.stream().filter(schema::has).forEach(keyword -> kept.set(keyword, schema.get(keyword).deepCopy()));
-        if ("integer".equals(schema.path("type").asText()) && schema.path("enum").isArray()) {
-            kept.set("enum", schema.get("enum").deepCopy());
+        if (CONVERTED_TYPES.contains(schema.path("type").asText())) {
+            CONVERTED_VALUES.stream().filter(schema::has).forEach(keyword -> kept.set(keyword, schema.get(keyword).deepCopy()));
         }
         if (schema.path("required").isArray() && !schema.has("properties")) {
             kept.set("required", schema.get("required").deepCopy());
         }
         if ((schema.has("allOf") || !kept.isEmpty()) && STRUCTURE.stream().noneMatch(schema::has)) {
-            kept.put(MISSING_TYPE, true);
+            kept.put(MISSING_TYPE, OBJECT_KEYWORDS.stream().noneMatch(schema::has));
+            Optional.ofNullable(schema.get("example")).ifPresent(example -> kept.set("example", example.deepCopy()));
         }
         if (!kept.isEmpty() && !schema.has("$ref")) {
             schema.set(EXTENSION, kept);
@@ -57,7 +60,7 @@ final class Swagger2Keywords {
             schema.setExtensions(null);
         }
         restoreLimits(schema, kept);
-        restoreIntegerEnum(schema, kept.path("enum"));
+        restoreConvertedValues(schema, kept);
         if (CatsUtil.isEmpty(schema.getRequired())) {
             kept.path("required").valueStream().filter(JsonNode::isTextual).map(JsonNode::textValue).forEach(schema::addRequiredItem);
         }
@@ -101,10 +104,25 @@ final class Swagger2Keywords {
     }
 
     @SuppressWarnings("unchecked")
-    private static void restoreIntegerEnum(Schema<?> schema, JsonNode kept) {
-        List<Object> values = StreamSupport.stream(kept.spliterator(), false).filter(JsonNode::isIntegralNumber).<Object>map(JsonNode::numberValue).toList();
+    private static void restoreConvertedValues(Schema<?> schema, JsonNode kept) {
+        List<Object> values = kept.path("enum").valueStream().flatMap(value -> convert(schema.getType(), value).stream()).toList();
         if (CatsUtil.isEmpty(schema.getEnum()) && !values.isEmpty()) {
             ((Schema<Object>) schema).setEnum(values);
         }
+        if (schema.getDefault() == null) {
+            convert(schema.getType(), kept.path("default")).ifPresent(schema::setDefault);
+        }
+        if (kept.has("example")) {
+            schema.setExample(kept.get("example").isTextual() ? kept.get("example").textValue() : kept.get("example"));
+        }
+    }
+
+    private static Optional<Object> convert(String type, JsonNode value) {
+        return switch (type) {
+            case "integer" -> value.isIntegralNumber() ? Optional.of(value.numberValue()) : Optional.empty();
+            case "number" -> value.isNumber() ? Optional.of(value.decimalValue()) : Optional.empty();
+            case "boolean" -> value.isBoolean() ? Optional.of(value.booleanValue()) : Optional.empty();
+            case null, default -> Optional.empty();
+        };
     }
 }

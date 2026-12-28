@@ -1,6 +1,7 @@
 package com.endava.cats.openapi.diff;
 
 import com.endava.cats.openapi.diff.SpecDiffModels.BreakingChange;
+import com.endava.cats.generator.simple.StringGenerator;
 import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.CatsRandom;
 import com.endava.cats.util.NumericBounds;
@@ -16,11 +17,13 @@ import io.swagger.v3.oas.models.responses.ApiResponses;
 
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
 import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /**
  * High-confidence static breaking-change detector comparing a matched base vs. target OpenAPI operation.
@@ -128,8 +131,8 @@ final class BreakingChangeDetector {
     private static void detectRequestSchemaBreaks(OperationPair pair, String location,
                                                   Schema<?> rawBase, Schema<?> rawTarget,
                                                   Set<String> visited, List<BreakingChange> out) {
-        Schema<?> base = SchemaFingerprinter.resolveSchema(pair.baseApi(), rawBase);
-        Schema<?> target = SchemaFingerprinter.resolveSchema(pair.targetApi(), rawTarget);
+        Schema<?> base = AllOfMerger.merge(pair.baseApi(), rawBase);
+        Schema<?> target = AllOfMerger.merge(pair.targetApi(), rawTarget);
         if (base == null || target == null || !visited.add(schemaVisitKey(rawBase, rawTarget, location))) {
             return;
         }
@@ -155,8 +158,8 @@ final class BreakingChangeDetector {
     private static void detectResponseSchemaBreaks(OperationPair pair, String location,
                                                    Schema<?> rawBase, Schema<?> rawTarget,
                                                    Set<String> visited, List<BreakingChange> out) {
-        Schema<?> base = SchemaFingerprinter.resolveSchema(pair.baseApi(), rawBase);
-        Schema<?> target = SchemaFingerprinter.resolveSchema(pair.targetApi(), rawTarget);
+        Schema<?> base = AllOfMerger.merge(pair.baseApi(), rawBase);
+        Schema<?> target = AllOfMerger.merge(pair.targetApi(), rawTarget);
         if (base == null || target == null || !visited.add(schemaVisitKey(rawBase, rawTarget, location))) {
             return;
         }
@@ -251,10 +254,12 @@ final class BreakingChangeDetector {
             }
             Pattern baseRegex = CatsModelUtils.compilePattern(basePattern);
             Random isolatedRng = CatsRandom.isolated(PATTERN_WITNESS_SEED);
-            RgxGen generator = RgxGen.parse(CatsModelUtils.withoutLiteralDelimiters(basePattern));
+            RgxGen generator = RgxGen.parse(StringGenerator.toGeneratorPattern(basePattern));
             for (int i = 0; i < PATTERN_WITNESS_SAMPLES; i++) {
                 String sample = generator.generate(isolatedRng);
-                if (baseRegex.matcher(sample).find() && !targetRegex.matcher(sample).find()) {
+                // the other cases are only accepted by patterns which ignore the case
+                if (Stream.of(sample, sample.toUpperCase(Locale.ROOT), sample.toLowerCase(Locale.ROOT))
+                        .anyMatch(text -> baseRegex.matcher(text).find() && !targetRegex.matcher(text).find())) {
                     return true;
                 }
             }

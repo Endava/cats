@@ -243,6 +243,7 @@ class SchemaTreeNormalizerTest {
     }
 
     private static void collect(Schema<?> schema, OpenAPI openAPI, Set<String> properties, Set<String> required) {
+        Assertions.assertThat(schema.get$ref()).satisfiesAnyOf(ref -> Assertions.assertThat(ref).isNull(), ref -> Assertions.assertThat(ref).matches("#/(definitions|components/schemas)/.+"));
         Schema<?> resolved = CatsModelUtils.resolveSchema(schema, openAPI.getComponents().getSchemas());
         required.addAll(Optional.ofNullable(resolved.getRequired()).orElse(List.of()));
         properties.addAll(Optional.ofNullable(resolved.getProperties()).orElse(Map.of()).keySet());
@@ -279,6 +280,116 @@ class SchemaTreeNormalizerTest {
 
         Assertions.assertThat(((Schema<?>) holder.getProperties().get("field")).getType()).isEqualTo(type);
         Assertions.assertThat(((Schema<?>) holder.getProperties().get("list")).getItems().getType()).isEqualTo(type);
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {"{$ref: '#/Opt', required: [z]}|z", "{allOf: [{$ref: '#/Opt'}, {type: object, required: [z]}]}|z", "{allOf: [{$ref: '#/Opt'}]}|''"})
+    void shouldResolveReferencesInsideAllOfOfExternalSwagger2Files(String declared, String required) throws IOException {
+        write("models.yaml", """
+                Opt: {type: object, properties: {z: {type: integer}, y: {type: string}}}
+                Create: %1$s
+                Items: {type: array, items: %1$s}
+                Order: {type: object, required: [lines], properties: {lines: {type: array, items: {$ref: '#/Create'}}}}
+                """.formatted(declared));
+        OpenAPI openAPI = read("root.yaml", """
+                swagger: '2.0'
+                info: {title: t, version: '1'}
+                paths:
+                  /create: {post: {parameters: [{name: b, in: body, schema: {$ref: 'models.yaml#/Create'}}], responses: {'200': {description: ok}}}}
+                  /items: {post: {parameters: [{name: b, in: body, schema: {$ref: 'models.yaml#/Items'}}], responses: {'200': {description: ok}}}}
+                  /order: {post: {parameters: [{name: b, in: body, schema: {$ref: 'models.yaml#/Order'}}], responses: {'200': {description: ok}}}}
+                """);
+        Schema<?> create = bodySchema(openAPI, "/create");
+        Schema<?> item = bodySchema(openAPI, "/items").getItems();
+        Schema<?> line = ((Schema<?>) bodySchema(openAPI, "/order").getProperties().get("lines")).getItems();
+
+        for (Schema<?> schema : List.of(create, item, line)) {
+            Set<String> properties = new TreeSet<>();
+            Set<String> foundRequired = new TreeSet<>();
+            collect(schema, openAPI, properties, foundRequired);
+            Assertions.assertThat(properties).containsExactly("y", "z");
+            Assertions.assertThat(String.join(",", foundRequired)).isEqualTo(required);
+        }
+    }
+
+    private static Schema<?> bodySchema(OpenAPI openAPI, String path) {
+        return CatsModelUtils.resolveSchema(openAPI.getPaths().get(path).getPost().getRequestBody().getContent().values().iterator().next().getSchema(),
+                openAPI.getComponents().getSchemas());
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "{type: string, format: date, enum: ['2020-01-02']}|[2020-01-02]|date", "{type: string, format: byte, enum: [YWJj]}|[YWJj]|byte",
+            "{type: string, format: uuid, enum: [6F9619FF-8B86-D011-B42D-00C04FC964FF]}|[6F9619FF-8B86-D011-B42D-00C04FC964FF]|uuid",
+            "{type: string, format: uuid, enum: [user]}|[user]|null", "{type: number, enum: [1.5, 2.5]}|[1.5, 2.5]|null", "{type: boolean, enum: [true]}|[true]|null",
+            "{type: integer, enum: [1, 2]}|[1, 2]|null"})
+    void shouldKeepTheDeclaredTextOfEnums(String declared, String expected, String format) throws IOException {
+        for (boolean swagger2 : List.of(true, false)) {
+            String holder = "{Holder: {type: object, properties: {field: %1$s, list: {type: array, items: %1$s}, map: {type: object, additionalProperties: %1$s}}}}".formatted(declared);
+            OpenAPI openAPI = read(swagger2 ? "two.yaml" : "three.yaml", "info: {title: t, version: '1'}\npaths: {}\n"
+                    + (swagger2 ? "swagger: '2.0'\ndefinitions: " + holder : "openapi: 3.0.3\ncomponents: {schemas: " + holder + "}"));
+            Map<String, Schema> properties = openAPI.getComponents().getSchemas().get("Holder").getProperties();
+
+            for (Schema<?> schema : List.of(properties.get("field"), properties.get("list").getItems(), (Schema<?>) properties.get("map").getAdditionalProperties())) {
+                Assertions.assertThat(String.valueOf(schema.getEnum())).as("swagger2 " + swagger2).isEqualTo(expected);
+                Assertions.assertThat(String.valueOf(schema.getFormat())).as("swagger2 " + swagger2).isEqualTo(format);
+                Assertions.assertThat(schema.getExtensions()).isNull();
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "{maxProperties: 3, example: {q: 1}}|object|{\"q\":1}|null", "{required: [z], example: {z: 5}}|object|{\"z\":5}|null", "{maxItems: 2, example: [1]}|null|[1]|null",
+            "{maximum: 5, example: 3}|null|3|null", "{type: integer, default: 7}|integer|null|7", "{type: number, default: 7.5}|number|null|7.5",
+            "{type: boolean, default: true}|boolean|null|true", "{type: string, default: a, example: b}|string|b|a"})
+    void shouldKeepExamplesAndDefaultsInSwagger2(String declared, String type, String example, String defaultValue) throws IOException {
+        OpenAPI openAPI = read("values.yaml", """
+                swagger: '2.0'
+                info: {title: t, version: '1'}
+                paths: {}
+                definitions: {Holder: {type: object, properties: {field: %s}}}
+                """.formatted(declared));
+        Schema<?> field = (Schema<?>) openAPI.getComponents().getSchemas().get("Holder").getProperties().get("field");
+
+        Assertions.assertThat(String.valueOf(field.getType())).isEqualTo(type);
+        Assertions.assertThat(String.valueOf(field.getExample())).isEqualTo(example);
+        Assertions.assertThat(String.valueOf(field.getDefault())).isEqualTo(defaultValue);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"post/parameters/0/schema", "post/responses/200/schema", "post/parameters/0/schema/properties/self"})
+    void shouldResolveSwagger2ReferencesToSchemasOfOtherOperations(String pointer) throws IOException {
+        OpenAPI openAPI = read("operations.yaml", """
+                swagger: '2.0'
+                info: {title: t, version: '1'}
+                paths:
+                  /src/{id}:
+                    parameters: [{name: id, in: path, required: true, type: string}]
+                    post:
+                      parameters: [{name: b, in: body, schema: {type: object, properties: {name: {type: string}, self: {type: object, properties: {name: {type: string}, self: {$ref: '#/paths/~1src~1{id}/post/parameters/0/schema'}}}}}}]
+                      responses: {'200': {description: ok, schema: {type: object, properties: {name: {type: string}}}}}
+                  /target: {post: {parameters: [{name: b, in: body, schema: {$ref: '#/paths/~1src~1{id}/%s'}}], responses: {'200': {description: ok}}}}
+                """.formatted(pointer));
+
+        Assertions.assertThat(bodySchema(openAPI, "/target").getProperties()).containsKey("name");
+    }
+
+    @Test
+    void shouldResolveSharedSwagger2ParametersWhichReferenceOtherOperations() throws IOException {
+        OpenAPI openAPI = read("shared.yaml", """
+                swagger: '2.0'
+                info: {title: t, version: '1'}
+                parameters: {G: {$ref: '#/paths/~1src~1{id}/get/parameters/0'}}
+                paths:
+                  /src/{id}:
+                    parameters: [{name: id, in: path, required: true, type: string}]
+                    get: {parameters: [{name: q, in: query, type: string}], responses: {'200': {description: ok}}}
+                  /target: {get: {parameters: [{$ref: '#/parameters/G'}], responses: {'200': {description: ok}}}}
+                """);
+        var parameter = openAPI.getPaths().get("/target").getGet().getParameters().getFirst();
+
+        Assertions.assertThat(parameter.getName() != null ? parameter.getName() : openAPI.getComponents().getParameters().get("G").getName()).isEqualTo("q");
     }
 
     private OpenAPI read(String file, String contents) throws IOException {

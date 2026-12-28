@@ -130,4 +130,12 @@ class MinimumExactNumbersInNumericFieldsFuzzerTest {
         Assertions.assertThat(minimumExactNumbersInNumericFieldsFuzzer.hasBoundaryDefined("test", data)).isTrue();
         Assertions.assertThat(minimumExactNumbersInNumericFieldsFuzzer.getBoundaryValue(schema)).hasToString("2");
     }
+
+    @Test
+    void shouldRespectMultipleOf() {
+        IntegerSchema schema = new IntegerSchema();
+        schema.minimum(BigDecimal.ONE).maximum(BigDecimal.valueOf(50)).multipleOf(BigDecimal.valueOf(7));
+
+        Assertions.assertThat(minimumExactNumbersInNumericFieldsFuzzer.getBoundaryValue(schema)).hasToString("7");
+    }
 }

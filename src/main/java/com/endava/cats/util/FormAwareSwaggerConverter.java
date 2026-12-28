@@ -141,6 +141,7 @@ final class FormAwareSwaggerConverter extends SwaggerConverter {
         }
         if (converted != null && converted.getOpenAPI() != null) {
             Swagger2Keywords.restore(converted.getOpenAPI());
+            SchemaTreeNormalizer.restoreKeywords(converted.getOpenAPI());
         }
         SwaggerParseResult result = flatten(converted, auth, options);
         if (result != null && result.getOpenAPI() != null) {
@@ -219,7 +220,7 @@ final class FormAwareSwaggerConverter extends SwaggerConverter {
     @SuppressWarnings("unchecked")
     public io.swagger.v3.oas.models.parameters.Parameter convert(Parameter parameter) {
         if (!(parameter instanceof SerializableParameter declared) || !Swagger2EnumValues.needsConversion(declared.getType(), declared.getEnum())) {
-            return super.convert(parameter);
+            return SchemaTreeNormalizer.restoreFormat(super.convert(parameter));
         }
         List<String> values = declared.getEnum();
         declared.setEnum(null);

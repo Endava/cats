@@ -12,6 +12,7 @@ import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.examples.Example;
 import io.swagger.v3.oas.models.links.Link;
 import io.swagger.v3.oas.models.media.Schema;
+import io.swagger.v3.oas.models.parameters.Parameter;
 import io.swagger.v3.oas.models.security.SecurityScheme;
 
 import java.net.URLDecoder;
@@ -20,6 +21,7 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.Base64;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -37,12 +39,13 @@ import java.util.stream.StreamSupport;
  */
 final class SchemaTreeNormalizer {
     private static final String X_CATS_CONST = "x-cats-const";
+    private static final String X_CATS_FORMAT = "x-cats-format";
     private static final String X_CATS_TYPES = "x-cats-types";
     private static final int MAX_REFERENCE_HOPS = 10;
     private static final String NULL_CONST_SENTINEL = "__cats_const_null__";
     private static final Pattern NON_SCHEMA_COMPONENT_REF = Pattern.compile(
             "^#/components/(?:parameters|responses|requestBodies|headers|examples|links|callbacks|securitySchemes)/");
-    /** Formats whose enum values are converted by Swagger Parser, which loses the ones it cannot convert. */
+    /** Formats whose enum values are converted to dates, bytes or lower case by Swagger Parser, which loses the ones it cannot convert. */
     private static final Set<String> CONVERTED_FORMATS = Set.of("date", "date-time", "uuid", "byte");
     private static final List<String> OBJECT_KEYWORDS = List.of("properties", "required", "additionalProperties", "minProperties", "maxProperties");
     private static final Set<String> JSON_SCHEMA_TYPES = Set.of("string", "integer", "number", "boolean", "array", "object", "null");
@@ -82,6 +85,7 @@ final class SchemaTreeNormalizer {
      */
     static JsonNode normalizeSwagger2(JsonNode node) {
         inlineParametersOfOtherOperations(node);
+        moveReferencedOperationSchemas(node);
         visitObjects(node, SchemaTreeNormalizer::normalizeSwagger2Schema);
         return node;
     }
@@ -91,6 +95,9 @@ final class SchemaTreeNormalizer {
      * body parameters and adds the ones of the path to each operation.
      */
     private static void inlineParametersOfOtherOperations(JsonNode root) {
+        if (root.get("parameters") instanceof ObjectNode shared) {
+            shared.properties().forEach(parameter -> parameter.setValue(followOperationReferences(root, parameter.getValue())));
+        }
         root.path("paths").valueStream().forEach(path -> Stream.concat(Stream.of(path), path.valueStream())
                 .map(owner -> owner.path("parameters")).filter(ArrayNode.class::isInstance).map(ArrayNode.class::cast)
                 .forEach(parameters -> inlineParametersOfOtherOperations(root, parameters)));
@@ -98,14 +105,52 @@ final class SchemaTreeNormalizer {
 
     private static void inlineParametersOfOtherOperations(JsonNode root, ArrayNode parameters) {
         for (int i = 0; i < parameters.size(); i++) {
-            JsonNode target = parameters.get(i);
-            for (int hop = 0; hop < MAX_REFERENCE_HOPS && target.path("$ref").asText().startsWith("#/paths/"); hop++) {
-                target = resolveReference(root, target.path("$ref").asText());
-            }
-            if (target.isObject()) {
-                parameters.set(i, target.deepCopy());
-            }
+            parameters.set(i, followOperationReferences(root, parameters.get(i)));
         }
+    }
+
+    private static JsonNode followOperationReferences(JsonNode root, JsonNode declared) {
+        JsonNode target = declared;
+        for (int hop = 0; hop < MAX_REFERENCE_HOPS && isOperationReference(target); hop++) {
+            target = resolveReference(root, target.path("$ref").asText());
+        }
+        return target.isObject() && target != declared ? target.deepCopy() : declared;
+    }
+
+    private static boolean isOperationReference(JsonNode node) {
+        return node.path("$ref").asText().startsWith("#/paths/");
+    }
+
+    /** Swagger Parser only resolves references to definitions, so the referenced schemas of operations are copied there. */
+    private static void moveReferencedOperationSchemas(JsonNode root) {
+        Map<String, JsonNode> moved = new LinkedHashMap<>();
+        visitObjects(root, object -> {
+            JsonNode target = isOperationReference(object) ? resolveReference(root, object.path("$ref").asText()) : null;
+            if (target instanceof ObjectNode && mightBeSchema(target) && !target.has("schema")) {
+                String name = object.path("$ref").asText().replaceAll("[^A-Za-z0-9]+", "_");
+                moved.put(name, target);
+                object.put("$ref", "#/definitions/" + name);
+            }
+        });
+        if (!moved.isEmpty()) {
+            ObjectNode definitions = root.get("definitions") instanceof ObjectNode declared ? declared : ((ObjectNode) root).putObject("definitions");
+            moved.forEach((name, target) -> definitions.set(name, target.deepCopy()));
+        }
+    }
+
+    /**
+     * Swagger Parser resolves references of other files relative to the root contract when they are inside {@code allOf}.
+     *
+     * @param node the normalized file
+     * @param file the location of the file
+     * @return the same node
+     */
+    static JsonNode qualifyAllOfReferences(JsonNode node, String file) {
+        String prefix = "./" + file.substring(Math.max(file.lastIndexOf('/'), file.lastIndexOf('\\')) + 1);
+        visitObjects(node, object -> object.path("allOf").valueStream()
+                .filter(branch -> branch.path("$ref").asText().startsWith("#/"))
+                .forEach(branch -> ((ObjectNode) branch).put("$ref", prefix + branch.path("$ref").asText())));
+        return node;
     }
 
     private static JsonNode resolveReference(JsonNode root, String ref) {
@@ -152,7 +197,7 @@ final class SchemaTreeNormalizer {
             replaceTypeList(object);
             moveConstrainedRefIntoAllOf(object);
             removeKeywordsOfOtherTypes(object);
-            removeMismatchedFormat(object);
+            keepFormatOfConvertedEnum(object);
         }
     }
 
@@ -166,7 +211,7 @@ final class SchemaTreeNormalizer {
             nestedSchemas(object).forEach(SchemaTreeNormalizer::moveObjectKeywordsIntoAllOf);
             Swagger2Keywords.keep(object);
         }
-        removeMismatchedFormat(object);
+        keepFormatOfConvertedEnum(object);
     }
 
     private static Stream<JsonNode> nestedSchemas(ObjectNode schema) {
@@ -198,7 +243,7 @@ final class SchemaTreeNormalizer {
         }
     }
 
-    private static boolean mightBeSchema(ObjectNode object) {
+    private static boolean mightBeSchema(JsonNode object) {
         return Stream.of("openapi", "swagger", "paths", "responses").noneMatch(object::has);
     }
 
@@ -294,11 +339,13 @@ final class SchemaTreeNormalizer {
         }
     }
 
-    private static void removeMismatchedFormat(ObjectNode schema) {
+    private static void keepFormatOfConvertedEnum(ObjectNode schema) {
         String format = schema.path("format").asText();
-        if (CONVERTED_FORMATS.contains(format) && schema.get("enum") instanceof ArrayNode values
-                && StreamSupport.stream(values.spliterator(), false).anyMatch(value -> !isNullOrFormatted(value, format))) {
+        if (CONVERTED_FORMATS.contains(format) && schema.get("enum") instanceof ArrayNode values) {
             schema.remove("format");
+            if (values.valueStream().allMatch(value -> isNullOrFormatted(value, format))) {
+                schema.put(X_CATS_FORMAT, format);
+            }
         }
     }
 
@@ -320,6 +367,21 @@ final class SchemaTreeNormalizer {
         }
     }
 
+    /**
+     * Parameters of Swagger 2.0 declare the keywords of their schema next to their name.
+     *
+     * @param parameter the converted parameter
+     * @return the same parameter
+     */
+    static Parameter restoreFormat(Parameter parameter) {
+        Map<String, Object> extensions = parameter.getExtensions();
+        if (extensions != null && parameter.getSchema() != null && extensions.remove(X_CATS_FORMAT) instanceof String format) {
+            parameter.getSchema().setFormat(format);
+            parameter.setExtensions(extensions.isEmpty() ? null : extensions);
+        }
+        return parameter;
+    }
+
     private static void restoreKeywords(Schema<?> schema) {
         Map<String, Object> extensions = schema.getExtensions();
         if (extensions == null) {
@@ -328,6 +390,9 @@ final class SchemaTreeNormalizer {
         Object constant = extensions.remove(X_CATS_CONST);
         if (constant != null && schema.getConst() == null) {
             schema.setConst(NULL_CONST_SENTINEL.equals(constant) ? NullNode.getInstance() : constant);
+        }
+        if (extensions.remove(X_CATS_FORMAT) instanceof String format) {
+            schema.setFormat(format);
         }
         if (extensions.remove(X_CATS_TYPES) instanceof List<?> types && !types.isEmpty()) {
             schema.setTypes(types.stream().map(String::valueOf).collect(LinkedHashSet::new, Set::add, Set::addAll));

@@ -96,7 +96,8 @@ final class Yaml12Swagger2Resolver {
 
         @Override
         protected JsonNode deserialize(String contents, String file) {
-            return SchemaTreeNormalizer.normalizeSwagger2(super.deserialize(YamlTextScalars.quote(contents), file));
+            return SchemaTreeNormalizer.qualifyAllOfReferences(
+                    SchemaTreeNormalizer.normalizeSwagger2(super.deserialize(YamlTextScalars.quote(contents), file)), file);
         }
 
         @Override

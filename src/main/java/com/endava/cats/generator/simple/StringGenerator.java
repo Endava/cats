@@ -557,6 +557,16 @@ public class StringGenerator {
                 + "\\u%04X".formatted((int) CONTROL_CHARACTERS.get(escape.group(2)))));
     }
 
+    /**
+     * Writes a pattern so that the {@code RgxGen} library reads it like CATS does.
+     *
+     * @param pattern the pattern declared by a contract
+     * @return the pattern without the delimiters of a JavaScript literal and with readable control characters
+     */
+    public static String toGeneratorPattern(String pattern) {
+        return withUnicodeControlCharacters(CatsModelUtils.withoutLiteralDelimiters(pattern));
+    }
+
     private static boolean isAccepted(String value, GeneratorParams params) {
         return matchesLength(params.cleanedPattern(), params.min(), params.max(), value) && matchesPattern(value, params.originalPattern());
     }

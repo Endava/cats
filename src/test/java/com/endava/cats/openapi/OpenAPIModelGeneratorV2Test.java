@@ -3581,6 +3581,39 @@ class OpenAPIModelGeneratorV2Test {
         Assertions.assertThat(settings.get("Bitrate").getAsBigDecimal().stripTrailingZeros().scale()).isLessThanOrEqualTo(0);
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void shouldNotSwapRelatedNumbersOutsideTheAlternativesOfNullableFields(boolean oneOf) {
+        Schema<?> lower = nullableNumber(50, 90, oneOf);
+        Schema<?> upper = nullableNumber(1, 40, oneOf);
+        globalContext.putSchemaReference("Range", new ObjectSchema().addProperty("minLevel", lower).addProperty("maxLevel", upper));
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                globalContext, validDataFormat, new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+        JsonObject range = JsonParser.parseString(generator.generate("Range").getFirst()).getAsJsonObject();
+
+        Assertions.assertThat(range.get("minLevel").getAsInt()).isBetween(50, 90);
+        Assertions.assertThat(range.get("maxLevel").getAsInt()).isBetween(1, 40);
+    }
+
+    private static Schema<?> nullableNumber(int min, int max, boolean oneOf) {
+        List<Schema> alternatives = List.of(new Schema<>().type("integer").minimum(BigDecimal.valueOf(min)).maximum(BigDecimal.valueOf(max)), new Schema<>().type("null"));
+        return oneOf ? new Schema<>().oneOf(alternatives) : new Schema<>().anyOf(alternatives);
+    }
+
+    @Test
+    void shouldKeepArrayItemsWithMapExamplesNamedLikeTheirSchema() throws Exception {
+        globalContext.putSchemaReference("Me", new MapSchema().additionalProperties(new Schema<>().type("string"))
+                .example(JsonUtils.getSimpleObjectMapper().readTree("{\"Me\":\"E\"}")));
+        globalContext.putSchemaReference("Many", new ObjectSchema().addProperty("list", new ArraySchema().items(new Schema<>().$ref("#/components/schemas/Me"))));
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                globalContext, validDataFormat, new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+
+        Assertions.assertThat(JsonParser.parseString(generator.generate("Many").getFirst()).getAsJsonObject().getAsJsonArray("list"))
+                .allMatch(JsonElement::isJsonObject).first().isEqualTo(JsonParser.parseString("{\"Me\":\"E\"}"));
+    }
+
     private static Stream<Arguments> inlineScalarAllOfVariants() {
         Consumer<Schema<?>> boundedInteger = recorded -> {
             Assertions.assertThat(CatsModelUtils.isIntegerSchema(recorded)).isTrue();

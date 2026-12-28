@@ -166,7 +166,7 @@ public class RegexSemanticsAndPortabilityLinter extends BaseLinter {
         if (hasNestedQuantifierReDoS(pattern)) {
             violations.add("Schema '%s' pattern '%s' contains nested quantifiers with potential ReDoS backtracking risk".formatted(location, pattern));
         }
-        if (isUnanchoredPattern(pattern)) {
+        if (isUnanchoredPattern(CatsModelUtils.withoutLiteralDelimiters(pattern))) {
             violations.add("Schema '%s' pattern '%s' is unanchored (JSON Schema matches substrings while server validators like Java @Pattern anchor implicitly)".formatted(location, pattern));
         }
     }

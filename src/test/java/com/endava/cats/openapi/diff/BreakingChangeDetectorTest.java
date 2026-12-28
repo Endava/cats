@@ -17,6 +17,7 @@ import io.quarkus.test.junit.QuarkusTest;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.math.BigDecimal;
@@ -158,6 +159,23 @@ class BreakingChangeDetectorTest {
         Assertions.assertThat(numericChanges(before, after)).containsExactlyInAnyOrder(
                 "Tightened minimum on requestBody.count (0 -> exclusive 0)", "Tightened maximum on requestBody.count (10 -> exclusive 10)");
         Assertions.assertThat(numericChanges(after, before)).isEmpty();
+    }
+
+    @Test
+    void shouldCompareFieldsDeclaredThroughAllOf() {
+        Schema<?> before = new Schema<>().allOf(List.of(new ObjectSchema().addProperty("z", new IntegerSchema()), new ObjectSchema().addProperty("y", new IntegerSchema())));
+        Schema<?> after = new Schema<>().allOf(List.of(new ObjectSchema().addProperty("z", new IntegerSchema().maximum(BigDecimal.TEN)),
+                new Schema<>().allOf(List.of(new ObjectSchema().addProperty("y", new Schema<>().allOf(List.of(new IntegerSchema(), new Schema<>().minimum(BigDecimal.ONE)))).required(List.of("y"))))));
+
+        Assertions.assertThat(numericChanges(before, after)).containsExactlyInAnyOrder("Tightened maximum on requestBody.count.z (null -> 10)",
+                "Tightened minimum on requestBody.count.y (null -> 1)", "Field 'y' became required in requestBody.count");
+        Assertions.assertThat(numericChanges(after, before)).isEmpty();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"^a\\nb$,^b$,true", "^x\\t?$,^x$,true", "/^[a-c]+$/i,^[a-c]+$,true", "^[a-c]+$,/^[a-c]+$/i,false", "/^[a-c]+$/,^[a-c]+$,false"})
+    void shouldCompareLiteralsAndControlCharacters(String before, String after, boolean narrowed) {
+        Assertions.assertThat(BreakingChangeDetector.isPatternNarrowed(before, after)).isEqualTo(narrowed);
     }
 
     private static List<String> numericChanges(Schema<?> before, Schema<?> after) {

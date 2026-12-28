@@ -1207,6 +1207,12 @@ public class OpenAPIModelGeneratorV2 {
         if (propSchema == null) {
             return true;
         }
+        List<Schema> alternatives = Optional.ofNullable(propSchema.getOneOf()).orElse(Optional.ofNullable(propSchema.getAnyOf()).orElse(List.of()));
+        if (!alternatives.isEmpty() && alternatives.stream().map(this::resolveSchemaReference)
+                .filter(option -> CatsModelUtils.isIntegerSchema(option) || CatsModelUtils.isNumberSchema(option))
+                .noneMatch(option -> NumericSchemaIntersection.matches(candidate, List.of(option)))) {
+            return false;
+        }
         List<Schema<?>> composed = scalarAllOfConstraints(propSchema);
         return NumericSchemaIntersection.matches(candidate, composed.isEmpty() ? List.of(propSchema) : composed);
     }
@@ -1744,6 +1750,9 @@ public class OpenAPIModelGeneratorV2 {
     private Object unwrapMappedArrayItem(String propertyName, Map<?, ?> map, Schema<?> itemSchema) {
         if (map instanceof SyntheticWrapper && map.size() == 1) {
             return map.values().iterator().next();
+        }
+        if (!(map instanceof SyntheticWrapper) && CatsModelUtils.isMapSchema(resolveSchemaReference(itemSchema))) {
+            return map;
         }
         Object value = !propertyDeclaresOwnField(itemSchema, propertyName) ? map.get(propertyName) : null;
         if (value == null && map.size() == 1) {
