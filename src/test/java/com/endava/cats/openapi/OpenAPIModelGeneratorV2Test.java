@@ -3527,7 +3527,7 @@ class OpenAPIModelGeneratorV2Test {
         Schema<?> overlapping = new Schema<>().oneOf(List.of(new Schema<>().type("string").example(examples ? "acc_1" : null),
                 new Schema<>().type("string").example(examples ? "part_1" : null)));
         globalContext.putSchemaReference("Overlap", new ObjectSchema().addProperty("origin", overlapping)
-                .addProperty("list", new ArraySchema().items(overlapping)).required(List.of("origin")));
+                .addProperty("optional", overlapping).addProperty("list", new ArraySchema().items(overlapping)).required(List.of("origin", "list")));
 
         OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
                 globalContext, validDataFormat, new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
@@ -3535,6 +3535,7 @@ class OpenAPIModelGeneratorV2Test {
 
         Assertions.assertThat(generated.get("origin").getAsString()).isNotEmpty();
         Assertions.assertThat(generated.getAsJsonArray("list")).isNotEmpty();
+        Assertions.assertThat(generated.has("optional")).isFalse();
         Assertions.assertThat(globalContext.getRecordedErrors()).anyMatch(error -> error.toString().contains("more than one oneOf alternative"));
     }
 

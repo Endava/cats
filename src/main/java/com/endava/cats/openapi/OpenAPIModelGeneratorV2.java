@@ -156,6 +156,7 @@ public class OpenAPIModelGeneratorV2 {
     private Set<String> compactAllOfRequirements = Set.of();
     private boolean compactMode;
     private boolean requiredPropertiesOnly;
+    private boolean optionalProperty;
     private final Set<String> expandedSchemas = new HashSet<>();
     private int maxExamples;
     private final ExampleValueValidator exampleValidator;
@@ -659,7 +660,10 @@ public class OpenAPIModelGeneratorV2 {
      * The depth limits can leave nothing to send, but an empty object is closer to the contract than a missing required one.
      */
     private List<GeneratedExample> resolveDeclaredProperty(String propertyName, Schema<?> property, boolean required) {
+        boolean previousOptionalProperty = optionalProperty;
+        optionalProperty = !required;
         List<GeneratedExample> examples = resolvePropertyToExamples(propertyName, property);
+        optionalProperty = previousOptionalProperty;
         return examples.isEmpty() && required && isObject(property) ? List.of(GeneratedExample.of(new LinkedHashMap<>())) : examples;
     }
 
@@ -3160,11 +3164,11 @@ public class OpenAPIModelGeneratorV2 {
 
     /**
      * Generates one value for each alternative. When every value matches several {@code oneOf} alternatives, no value is valid.
-     * One which fits an alternative is still used, because APIs are more likely to accept it than a missing field.
+     * One which fits an alternative is still used for required fields, because APIs are more likely to accept it than a missing field.
      */
     private List<String> generateStringChoices(String propertyName, Schema<?> parent) {
         List<StringChoice> choices = collectStringChoices(propertyName, parent, CatsModelUtils.hasOneOf(parent));
-        if (choices.isEmpty() && CatsModelUtils.hasOneOf(parent)) {
+        if (choices.isEmpty() && !optionalProperty && CatsModelUtils.hasOneOf(parent)) {
             choices = collectStringChoices(propertyName, parent, false).stream().limit(1).toList();
             if (!choices.isEmpty()) {
                 globalContext.recordError("The values of the property '%s' match more than one oneOf alternative.".formatted(propertyName));
