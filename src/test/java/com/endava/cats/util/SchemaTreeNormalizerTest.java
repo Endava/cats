@@ -215,7 +215,8 @@ class SchemaTreeNormalizerTest {
     @CsvSource(delimiter = '|', value = {
             "{allOf: [{$ref: '#/definitions/Base'}], properties: {own: {type: string}}, required: [own]}|base,own|own",
             "{type: object, allOf: [{properties: {base: {type: string}}, required: [base]}], properties: {own: {type: string}}}|base,own|base",
-            "{allOf: [{allOf: [{$ref: '#/definitions/Base'}], properties: {mid: {type: string}}, required: [mid]}], properties: {own: {type: string}}}|base,mid,own|mid"})
+            "{allOf: [{allOf: [{$ref: '#/definitions/Base'}], properties: {mid: {type: string}}, required: [mid]}], properties: {own: {type: string}}}|base,mid,own|mid",
+            "{$ref: '#/definitions/Base', required: [base]}|base|base"})
     void shouldKeepPropertiesDeclaredNextToAllOfInSwagger2(String declared, String properties, String required) throws IOException {
         String holder = "{type: object, properties: {direct: %1$s, list: {type: array, items: %1$s}, map: {type: object, additionalProperties: %1$s}}}".formatted(declared);
         OpenAPI openAPI = read("composed.yaml", """

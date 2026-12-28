@@ -162,6 +162,7 @@ final class SchemaTreeNormalizer {
         }
         if (!object.has("in")) {
             removeKeywordsOfOtherTypes(object);
+            moveRequiredNextToRefIntoAllOf(object);
             nestedSchemas(object).forEach(SchemaTreeNormalizer::moveObjectKeywordsIntoAllOf);
             Swagger2Keywords.keep(object);
         }
@@ -184,6 +185,16 @@ final class SchemaTreeNormalizer {
         if (object.path("properties").isObject() || isListOfText(object.get("required"))) {
             ObjectNode own = allOf.addObject().put("type", "object");
             OBJECT_KEYWORDS.stream().filter(object::has).forEach(keyword -> own.set(keyword, object.remove(keyword)));
+        }
+    }
+
+    /** Like in OpenAPI 3.0, contracts use {@code required} next to {@code $ref} to require fields only in some requests. */
+    private static void moveRequiredNextToRefIntoAllOf(ObjectNode schema) {
+        if (schema.path("$ref").isTextual() && isListOfText(schema.get("required"))) {
+            JsonNode ref = schema.remove("$ref");
+            ArrayNode allOf = schema.putArray("allOf");
+            allOf.addObject().set("$ref", ref);
+            allOf.addObject().put("type", "object").set("required", schema.remove("required"));
         }
     }
 

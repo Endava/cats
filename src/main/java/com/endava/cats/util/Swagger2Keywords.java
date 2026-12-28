@@ -33,6 +33,9 @@ final class Swagger2Keywords {
         if ("integer".equals(schema.path("type").asText()) && schema.path("enum").isArray()) {
             kept.set("enum", schema.get("enum").deepCopy());
         }
+        if (schema.path("required").isArray() && !schema.has("properties")) {
+            kept.set("required", schema.get("required").deepCopy());
+        }
         if ((schema.has("allOf") || !kept.isEmpty()) && STRUCTURE.stream().noneMatch(schema::has)) {
             kept.put(MISSING_TYPE, true);
         }
@@ -55,6 +58,9 @@ final class Swagger2Keywords {
         }
         restoreLimits(schema, kept);
         restoreIntegerEnum(schema, kept.path("enum"));
+        if (CatsUtil.isEmpty(schema.getRequired())) {
+            kept.path("required").valueStream().filter(JsonNode::isTextual).map(JsonNode::textValue).forEach(schema::addRequiredItem);
+        }
         if (kept.path(MISSING_TYPE).asBoolean() && "object".equals(schema.getType())) {
             schema.setType(null);
         }
