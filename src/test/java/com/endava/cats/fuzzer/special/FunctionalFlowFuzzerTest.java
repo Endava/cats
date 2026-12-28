@@ -1656,6 +1656,9 @@ class FunctionalFlowFuzzerTest {
     @CsvSource(delimiter = '|', value = {
             "/orders/${oid}/items|a/b|/orders/{id}/items|{\"id\":\"a/b\"}", "/orders/#(replace('x/7','x/',''))/items|1|/orders/{id}/items|{\"id\":7}",
             "/sessions?key=k&active=true|1|/sessions?key={key}&active={active}|{\"key\":\"k\",\"active\":\"true\"}", "/sessions?key={key}&active={active}|1|/sessions?key={key}&active={active}|{}",
+            "/orders/a(b/items|1|/orders/{id}/items|{\"id\":\"a(b\"}", "/orders/a(b/items?x=1|1|/orders/{id}/items|{\"id\":\"a(b\",\"x\":\"1\"}",
+            "${oid}/7/items|/orders|/orders/{id}/items|{\"id\":\"7\"}", "/${oid}/items|orders/5|/orders/{id}/items|{\"id\":\"5\"}", "/orders/7/items/${oid}|''|/orders/{id}/items|{\"id\":\"7\"}",
+            "/${oid}/reports|api/v1|/api/v1/reports|{}", "/${oid}/reports|acme|/{tenant}/reports|{\"tenant\":\"acme\"}", "/${oid}|/orders/5/items|/orders/{id}/items|{\"id\":\"5\"}",
             "/files/a?op=LIST|1|/files/{path}?op=LIST|{\"path\":\"a\"}", "/files/a?op=READ&x=1|1|/files/{path}?op=READ|{\"path\":\"a\",\"x\":\"1\"}"})
     void shouldFindTheOperationOfPathsWithExpressionsAndQueries(String target, String saved, String contractPath, String expected, @TempDir Path tempDir) throws Exception {
         filesArguments.setFunctionalFlowFile(Files.writeString(tempDir.resolve("flow.yml"), """
@@ -1664,7 +1667,7 @@ class FunctionalFlowFuzzerTest {
                   - GET: "%s"
                     status: 200
                 """.formatted(saved, target)).toFile());
-        for (String path : List.of("/orders/{id}/items", "/sessions?key={key}&active={active}", "/files/{path}?op=READ", "/files/{path}?op=LIST")) {
+        for (String path : List.of("/orders/{id}/items", "/sessions?key={key}&active={active}", "/files/{path}?op=READ", "/files/{path}?op=LIST", "/{tenant}/reports", "/api/v1/reports")) {
             fuzzer.fuzz(getOperation(path, null));
         }
         Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(CatsResponse.builder().responseCode(200).body("{}").jsonBody(JsonParser.parseString("{}")).headers(List.of()).build());
@@ -1702,5 +1705,32 @@ class FunctionalFlowFuzzerTest {
         return FuzzingData.builder().method(HttpMethod.GET).path(path).contractPath(path).payload("{}").openApi(openAPI).hasRequestBody(false)
                 .allRequiredFields(List.of()).schemaMap(Map.of()).requestPropertyTypes(Map.of()).requestContentTypes(List.of("application/json"))
                 .queryParams(Set.of()).headers(Set.of()).responseCodes(Set.of("200")).reqSchema(new ObjectSchema()).build();
+    }
+
+    @Test
+    void shouldUseTheQueryMapToFindTheOperation(@TempDir Path tempDir) throws Exception {
+        filesArguments.setFunctionalFlowFile(Files.writeString(tempDir.resolve("flow.yml"), """
+                steps:
+                  - {GET: /files, query: {op: LIST, x: 1}, status: 200}
+                """).toFile());
+        fuzzer.fuzz(getOperation("/files?op=READ", null));
+        fuzzer.fuzz(getOperation("/files?op=LIST", null));
+        Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(CatsResponse.builder().responseCode(200).body("{}").jsonBody(JsonParser.parseString("{}")).headers(List.of()).build());
+
+        fuzzer.executeFlows();
+
+        ArgumentCaptor<ServiceData> call = ArgumentCaptor.forClass(ServiceData.class);
+        Mockito.verify(serviceCaller).call(call.capture());
+        Assertions.assertThat(call.getValue().getContractPath()).isEqualTo("/files?op=LIST");
+        Assertions.assertThat(call.getValue().getPayload()).isEqualTo("{\"x\":1}");
+    }
+
+    @Test
+    void shouldOnlyMatchSecurityStepsWithPathsWhichHaveTheirMethod() {
+        OpenAPI openAPI = new OpenAPI().paths(new Paths().addPathItem("/orders/special", new PathItem().post(new Operation()))
+                .addPathItem("/orders/{id}", new PathItem().get(new Operation())));
+        FunctionalFlowDocument document = FunctionalFlowParser.parseContent("steps: [{GET: /orders/special, status: 200, fuzz: {fields: [id], payloads: [x]}}]");
+
+        Assertions.assertThat(fuzzer.forOperation(document.steps().getFirst(), getOperation("/orders/{id}", openAPI))).isPresent();
     }
 }

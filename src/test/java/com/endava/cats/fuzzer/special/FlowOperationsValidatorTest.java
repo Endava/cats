@@ -27,7 +27,7 @@ class FlowOperationsValidatorTest {
     @CsvSource(delimiter = '|', value = {
             "GET: /pets", "GET: /pets/", "GET: /PETS/7?expand=items", "GET: /pets/{id}", "GET: /pets/${saved}", "GET: /${kind}/7", "GET: /${kind}s/7", "GET: /${steps.1.link}",
             "GET: /${resource}/7", "GET: /${stage}/7", "POST: /orders/7:cancel", "ALL: all", "ALL: /pets/{petId}", "DELETE: /shared", "GET: '/#(regex \"pets\")/7'",
-            "GET: /sessions?key={key}&active={active}", "GET: /sessions", "GET: /sessions?key=1", "GET: /files/a?op=LIST&x=1", "GET: /files/a?op=${op}", "GET: /pets/${id?}", "GET: /pets/#(replace('a/7','a/',''))"})
+            "GET: /sessions?key={key}&active={active}", "GET: /sessions", "GET: /sessions?key=1", "GET: /files/a?op=LIST&x=1", "GET: /files/a?op=${op}", "GET: /pets/${id?}", "GET: /pets/${file}", "GET: '${slash}/7'", "GET: /pets/a(b", "GET: /pets/a(b?x=1", "GET: '/pets/${bracket}'", "GET: /pets/#(replace('a/7','a/',''))"})
     void shouldAcceptStepsWithADeclaredOperation(String target) {
         FunctionalFlowDocument document = flow(target);
 
@@ -61,6 +61,14 @@ class FlowOperationsValidatorTest {
                 .hasMessageContaining("[GET /petz]").hasMessageContaining("[GET /ordres/{orderId}]").hasMessageNotContaining("[GET /pets]");
     }
 
+    @ParameterizedTest
+    @CsvSource({"LIST,true", "LSIT,false"})
+    void shouldReadFixedQueryValuesFromTheQueryMap(String operation, boolean declared) {
+        FunctionalFlowDocument document = FunctionalFlowParser.parseContent("steps: [{GET: /files/a, query: {op: %s}, status: 200}]".formatted(operation));
+
+        Assertions.assertThat(new FlowOperationsValidator(OPEN_API, Map.of()).isDeclared(document.steps().getFirst(), "/files/a")).isEqualTo(declared);
+    }
+
     @Test
     void shouldReportStepsWithoutAMethod() {
         FunctionalFlowDocument document = FunctionalFlowParser.parseContent("steps: [{name: a, path: /oders, status: 200, fuzz: {fields: [id], payloads: [x]}}]");
@@ -87,6 +95,9 @@ class FlowOperationsValidatorTest {
                 variables:
                   resource: pets
                   typo: petz
+                  file: docs/readme.md
+                  slash: /pets
+                  bracket: a(b?c
                 steps:
                   - name: my step
                     %s

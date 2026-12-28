@@ -36,7 +36,7 @@ record FlowOperationsValidator(OpenAPI openAPI, Map<String, String> constants) {
         return step.targetPaths().isEmpty() ? List.of(StringUtils.defaultString(step.rawTarget())) : step.targetPaths();
     }
 
-    private static boolean hasMethod(PathItem pathItem, FunctionalFlowStep step) {
+    static boolean hasMethod(PathItem pathItem, FunctionalFlowStep step) {
         return step.allMethods() || step.method() == null || pathItem.get$ref() != null
                 || pathItem.readOperationsMap().keySet().stream().anyMatch(method -> step.method().matches(method.name()));
     }
@@ -60,22 +60,30 @@ record FlowOperationsValidator(OpenAPI openAPI, Map<String, String> constants) {
                 .map(path -> "%s [%s %s]".formatted(step.name(), step.allMethods() || step.method() == null ? "ALL" : step.method(), path));
     }
 
+    boolean isDeclared(FunctionalFlowStep step, String path) {
+        FlowPath target = FlowPath.of(path);
+        return isDeclared(step, target, target.segments().stream().map(this::replaceConstants).toList());
+    }
+
     /**
      * Checks if the contract has the operation of a step.
      *
-     * @param step the step to check
-     * @param path one of the paths of the step
-     * @return {@code false} only when no value of the expressions from the path leads to an operation
+     * @param step   the step to check
+     * @param target one of the paths of the step
+     * @param values the segments of the path, with the values which are already known
+     * @return {@code false} only when no value of the remaining expressions leads to an operation
      */
-    boolean isDeclared(FunctionalFlowStep step, String path) {
+    boolean isDeclared(FunctionalFlowStep step, FlowPath target, List<String> values) {
         if (openAPI == null || openAPI.getPaths() == null) {
             return true;
         }
-        FlowPath target = FlowPath.of(replaceConstants(path));
+        FlowPath withQuery = target.withQuery(step.query());
         return openAPI.getPaths().entrySet().stream()
                 .filter(contractPath -> hasMethod(contractPath.getValue(), step))
                 .map(contractPath -> FlowPath.of(contractPath.getKey()))
-                .anyMatch(contractPath -> target.hasFixedQueryValuesOf(contractPath) && matches(target.segments(), contractPath.templateSegments()));
+                .filter(withQuery::hasFixedQueryValuesOf)
+                .map(FlowPath::templateSegments)
+                .anyMatch(template -> matches(values, template) || matches(FlowPath.splitValues(values), template));
     }
 
     private String replaceConstants(String path) {

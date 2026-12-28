@@ -13,6 +13,7 @@ import com.endava.cats.report.TestReportsGenerator;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.mockito.InjectSpy;
 import io.swagger.v3.oas.models.OpenAPI;
+import io.swagger.v3.oas.models.Operation;
 import io.swagger.v3.oas.models.PathItem;
 import io.swagger.v3.oas.models.Paths;
 import io.swagger.v3.oas.models.media.IntegerSchema;
@@ -121,7 +122,7 @@ class SecurityFuzzerTest {
         Path flow = Files.writeString(tempDir.resolve("security.yml"), "steps:\n  - {name: step, GET: \"%s\", fuzz: {fields: [status], payloads: [PAY]}, expect: {status: 200}}\n".formatted(target));
         ReflectionTestUtils.setField(filesArguments, "securityFuzzerFile", flow.toFile());
         filesArguments.loadSecurityFuzzerFile();
-        OpenAPI openAPI = new OpenAPI().paths(new Paths().addPathItem("/plans/{id}", new PathItem()).addPathItem("/plans/active", new PathItem()));
+        OpenAPI openAPI = new OpenAPI().paths(new Paths().addPathItem("/plans/{id}", new PathItem().get(new Operation())).addPathItem("/plans/active", new PathItem().get(new Operation())));
         Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(CatsResponse.builder().responseCode(200).body("{}").headers(List.of()).build());
 
         securityFuzzer.fuzz(FuzzingData.builder().openApi(openAPI).method(HttpMethod.GET).path(contractPath).contractPath(contractPath).hasRequestBody(false)

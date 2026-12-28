@@ -6,7 +6,10 @@ import org.apache.commons.lang3.StringUtils;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * The path of a flow step or of an operation, which can have expressions such as {@code ${orderId?}} or {@code #(replace('a/b', '/', '-'))}.
@@ -16,11 +19,18 @@ import java.util.regex.Pattern;
  */
 record FlowPath(String path, String query) {
     private static final Pattern EXPRESSION = Pattern.compile("\\$|#\\(|T\\(");
+    private static final List<String> EXPRESSION_STARTS = List.of("${", "#(", "T(");
     private static final Pattern QUERY_PLACEHOLDER = Pattern.compile("[^=]*=\\{[^{}]+}");
 
     static FlowPath of(String target) {
         List<String> parts = splitOutsideExpressions(StringUtils.defaultString(target), '?', 2);
         return new FlowPath(parts.getFirst(), parts.size() > 1 ? parts.getLast() : "");
+    }
+
+    /** Query parameters can be part of the path, or of the {@code query:} map of a step. */
+    FlowPath withQuery(Map<String, Object> parameters) {
+        Stream<String> pairs = parameters.entrySet().stream().map(parameter -> parameter.getKey() + "=" + parameter.getValue());
+        return new FlowPath(path, Stream.concat(queryValues().stream(), pairs).collect(Collectors.joining("&")));
     }
 
     static boolean hasExpression(String text) {
@@ -29,6 +39,11 @@ record FlowPath(String path, String query) {
 
     List<String> segments() {
         return splitOutsideExpressions(StringUtils.strip(path, "/"), '/', Integer.MAX_VALUE);
+    }
+
+    /** Values of expressions, such as {@code api/v1} or {@code /orders/7}, can have several segments. */
+    static List<String> splitValues(List<String> values) {
+        return new FlowPath(String.join("/", values), "").segments();
     }
 
     List<PathSegment> templateSegments() {
@@ -58,30 +73,41 @@ record FlowPath(String path, String query) {
         return (int) contractPath.queryValues().stream().map(FlowPath::nameOf).filter(names::contains).count();
     }
 
-    String withSegments(List<String> segments) {
-        return "/" + String.join("/", segments) + (query.isEmpty() ? "" : "?" + query);
-    }
-
     private static String nameOf(String queryValue) {
         return StringUtils.substringBefore(queryValue, "=");
     }
 
     private static List<String> splitOutsideExpressions(String text, char separator, int limit) {
         List<String> parts = new ArrayList<>();
-        int depth = 0;
         int start = 0;
-        for (int i = 0; i < text.length() && parts.size() < limit - 1; i++) {
-            char current = text.charAt(i);
-            if (current == '(' || current == '{') {
-                depth++;
-            } else if ((current == ')' || current == '}') && depth > 0) {
-                depth--;
-            } else if (current == separator && depth == 0) {
-                parts.add(text.substring(start, i));
-                start = i + 1;
+        int position = 0;
+        while (position < text.length() && parts.size() < limit - 1) {
+            if (text.charAt(position) == separator) {
+                parts.add(text.substring(start, position));
+                start = position + 1;
             }
+            position = Math.max(position + 1, expressionEnd(text, position));
         }
         parts.add(text.substring(start));
         return parts;
+    }
+
+    /** Brackets which are not closed, or do not belong to an expression, are plain text. */
+    private static int expressionEnd(String text, int start) {
+        if (EXPRESSION_STARTS.stream().noneMatch(expression -> text.startsWith(expression, start))) {
+            return -1;
+        }
+        int depth = 0;
+        boolean quoted = false;
+        for (int i = start + 1; i < text.length(); i++) {
+            char current = text.charAt(i);
+            quoted ^= current == '\'';
+            if (!quoted && (current == '(' || current == '{')) {
+                depth++;
+            } else if (!quoted && (current == ')' || current == '}') && --depth == 0) {
+                return i + 1;
+            }
+        }
+        return -1;
     }
 }
