@@ -159,6 +159,7 @@ final class SchemaTreeNormalizer {
         if (!object.has("in")) {
             removeKeywordsOfOtherTypes(object);
             nestedSchemas(object).forEach(SchemaTreeNormalizer::moveObjectKeywordsIntoAllOf);
+            Swagger2Keywords.keep(object);
         }
         removeMismatchedTemporalFormat(object);
     }

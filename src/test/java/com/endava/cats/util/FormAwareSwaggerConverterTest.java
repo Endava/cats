@@ -21,6 +21,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 
+import org.springframework.test.util.ReflectionTestUtils;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -584,6 +586,29 @@ class FormAwareSwaggerConverterTest {
         Schema<?> source = CatsModelUtils.resolveSchema((Schema<?>) schemas.get("Pipeline").getProperties().get("source"), schemas);
         Assertions.assertThat(source.getMinProperties()).isEqualTo(1);
         Assertions.assertThat(source.getMaxProperties()).isEqualTo(2);
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "{type: integer, enum: [7, 8]}|enum|[7, 8]", "{type: object, maxProperties: 1, properties: {a: {type: string}}}|maxProperties|1",
+            "{type: object, minProperties: 3, additionalProperties: {type: string}}|minProperties|3",
+            "{maximum: 7, exclusiveMaximum: true}|maximum|7", "{type: integer, maximum: 7}|maximum|7",
+            "{allOf: [{type: string}, {maxLength: 5}]}|type|null", "{type: object, properties: {a: {type: string}}}|type|object"})
+    void shouldKeepKeywordsOfNestedAndExternalSwagger2Schemas(String declared, String keyword, String expected, @TempDir Path tempDir) throws IOException {
+        Files.writeString(tempDir.resolve("models.yaml"), "Holder: {type: object, properties: {field: %1$s, list: {type: array, items: %1$s}, all: {allOf: [%1$s, {description: x}]}}}".formatted(declared));
+        Path contract = Files.writeString(tempDir.resolve("root.yaml"), SPEC_HEADER + """
+                paths:
+                  /a: {post: {parameters: [{name: body, in: body, schema: {$ref: 'models.yaml#/Holder'}}], responses: {'200': {description: OK}}}}
+                """);
+
+        Map<String, Schema> schemas = OpenApiUtils.readOpenApi(contract.toString()).getComponents().getSchemas();
+        Map<String, Schema> properties = schemas.get("Holder").getProperties();
+
+        for (Schema<?> schema : List.of(properties.get("field"), properties.get("list").getItems(), (Schema<?>) properties.get("all").getAllOf().getFirst())) {
+            Schema<?> resolved = CatsModelUtils.resolveSchema(schema, schemas);
+            Assertions.assertThat(String.valueOf(ReflectionTestUtils.getField(resolved, keyword.equals("enum") ? "_enum" : keyword))).isEqualTo(expected);
+            Assertions.assertThat(resolved.getExtensions()).isNull();
+        }
     }
 
     private static SwaggerParseResult readContents(String spec) {
