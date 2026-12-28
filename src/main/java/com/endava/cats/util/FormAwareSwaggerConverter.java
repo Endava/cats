@@ -252,7 +252,7 @@ final class FormAwareSwaggerConverter extends SwaggerConverter {
                 mergeRequiredIntoSchema(targetSchema, defNode.get("required"));
             }
             if (defNode != null && targetSchema != null) {
-                restoreMissingIntegerEnums(defNode, targetSchema);
+                restoreDroppedKeywords(defNode, targetSchema, openAPI);
             }
         }
     }
@@ -268,7 +268,7 @@ final class FormAwareSwaggerConverter extends SwaggerConverter {
             } else if (openAPI.getComponents().getParameters() != null) {
                 var param = openAPI.getComponents().getParameters().get(entry.getKey());
                 if (param != null) {
-                    restoreMissingIntegerEnums(paramNode, resolveConvertedSchema(param.getSchema(), openAPI));
+                    restoreDroppedKeywords(paramNode, param.getSchema(), openAPI);
                 }
             }
         }
@@ -320,7 +320,7 @@ final class FormAwareSwaggerConverter extends SwaggerConverter {
         }
         for (JsonNode rawParam : rawParams) {
             if (target.name().equals(rawParam.path("name").asText(null)) && target.in().equals(rawParam.path("in").asText(null))) {
-                restoreMissingIntegerEnums(rawParam, resolveConvertedSchema(target.schema(), openAPI));
+                restoreDroppedKeywords(rawParam, target.schema(), openAPI);
             }
         }
     }
@@ -337,7 +337,7 @@ final class FormAwareSwaggerConverter extends SwaggerConverter {
             return;
         }
         resolvedBody.getContent().values().forEach(mediaType ->
-                restoreMissingIntegerEnums(rawSchema, resolveConvertedSchema(mediaType.getSchema(), openAPI)));
+                restoreDroppedKeywords(rawSchema, mediaType.getSchema(), openAPI));
     }
 
     private static Schema<?> resolveConvertedSchema(Schema<?> schema, OpenAPI openAPI) {
@@ -349,26 +349,29 @@ final class FormAwareSwaggerConverter extends SwaggerConverter {
         return target != null ? target : schema;
     }
 
-    private static void restoreMissingIntegerEnums(JsonNode rawSchemaNode, Schema<?> convertedSchema) {
-        if (rawSchemaNode == null || !rawSchemaNode.isObject() || convertedSchema == null) {
+    /**
+     * Follows the contract and the converted schema together. Inline objects might have been moved to the components of the converted
+     * contract, unlike the ones which are already references in the original one.
+     */
+    private static void restoreDroppedKeywords(JsonNode rawSchemaNode, Schema<?> converted, OpenAPI openAPI) {
+        if (rawSchemaNode == null || !rawSchemaNode.isObject() || rawSchemaNode.has("$ref") || converted == null) {
             return;
         }
+        Schema<?> convertedSchema = resolveConvertedSchema(converted, openAPI);
         restoreIntegerEnumOnNode(rawSchemaNode, convertedSchema);
         restoreHybridMapProperties(rawSchemaNode, convertedSchema);
-        JsonNode rawProps = rawSchemaNode.get("properties");
-        if (rawProps != null && rawProps.isObject() && convertedSchema.getProperties() != null) {
+        if (rawSchemaNode.get("properties") instanceof ObjectNode rawProps && convertedSchema.getProperties() != null) {
             rawProps.properties().forEach(prop ->
-                    restoreMissingIntegerEnums(prop.getValue(), convertedSchema.getProperties().get(prop.getKey())));
+                    restoreDroppedKeywords(prop.getValue(), convertedSchema.getProperties().get(prop.getKey()), openAPI));
         }
-        restoreMissingIntegerEnums(rawSchemaNode.get("items"), convertedSchema.getItems());
+        restoreDroppedKeywords(rawSchemaNode.get("items"), convertedSchema.getItems(), openAPI);
         if (convertedSchema.getAdditionalProperties() instanceof Schema<?> additionalSchema) {
-            restoreMissingIntegerEnums(rawSchemaNode.get("additionalProperties"), additionalSchema);
+            restoreDroppedKeywords(rawSchemaNode.get("additionalProperties"), additionalSchema, openAPI);
         }
-        JsonNode rawAllOf = rawSchemaNode.get("allOf");
-        if (rawAllOf != null && rawAllOf.isArray() && convertedSchema.getAllOf() != null) {
+        if (rawSchemaNode.get("allOf") instanceof ArrayNode rawAllOf && convertedSchema.getAllOf() != null) {
             int count = Math.min(rawAllOf.size(), convertedSchema.getAllOf().size());
             for (int i = 0; i < count; i++) {
-                restoreMissingIntegerEnums(rawAllOf.get(i), convertedSchema.getAllOf().get(i));
+                restoreDroppedKeywords(rawAllOf.get(i), convertedSchema.getAllOf().get(i), openAPI);
             }
         }
     }

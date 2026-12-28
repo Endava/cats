@@ -24,6 +24,7 @@ import org.mockito.Mockito;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
 import java.util.List;
 import java.util.Objects;
 import java.util.stream.Stream;
@@ -536,6 +537,31 @@ class FormAwareSwaggerConverterTest {
         } finally {
             server.stop();
         }
+    }
+
+    @Test
+    void shouldRestorePropertiesOfMapsInsideInlineObjectsMovedToComponents(@TempDir Path tempDir) throws IOException {
+        Path contract = Files.writeString(tempDir.resolve("pipeline.yaml"), SPEC_HEADER + """
+                paths:
+                  /pipelines: {post: {parameters: [{name: body, in: body, schema: {$ref: '#/definitions/Pipeline'}}], responses: {'200': {description: OK}}}}
+                definitions:
+                  Pipeline:
+                    type: object
+                    properties:
+                      settings:
+                        type: object
+                        properties:
+                          activities:
+                            type: array
+                            items: {type: object, additionalProperties: {type: object}, required: [name], properties: {name: {type: string}}}
+                """);
+
+        Map<String, Schema> schemas = OpenApiUtils.readOpenApi(contract.toString()).getComponents().getSchemas();
+        Schema<?> settings = CatsModelUtils.resolveSchema((Schema<?>) schemas.get("Pipeline").getProperties().get("settings"), schemas);
+        Schema<?> activities = settings.getProperties().get("activities");
+
+        Assertions.assertThat(activities.getItems().getProperties()).containsKey("name");
+        Assertions.assertThat(activities.getItems().getRequired()).containsExactly("name");
     }
 
     private static SwaggerParseResult readContents(String spec) {

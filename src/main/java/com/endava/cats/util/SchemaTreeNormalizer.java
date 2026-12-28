@@ -35,6 +35,7 @@ final class SchemaTreeNormalizer {
     private static final String NULL_CONST_SENTINEL = "__cats_const_null__";
     private static final Pattern NON_SCHEMA_COMPONENT_REF = Pattern.compile(
             "^#/components/(?:parameters|responses|requestBodies|headers|examples|links|callbacks|securitySchemes)/");
+    private static final List<String> OBJECT_KEYWORDS = List.of("properties", "required", "additionalProperties", "minProperties", "maxProperties");
     private static final Set<String> JSON_SCHEMA_TYPES = Set.of("string", "integer", "number", "boolean", "array", "object", "null");
     private static final Set<Class<?>> TYPES_WITHOUT_SCHEMAS = Set.of(Example.class, Link.class, SecurityScheme.class);
     private static final Set<String> NAMED_MAP_KEYS = Set.of(
@@ -121,8 +122,28 @@ final class SchemaTreeNormalizer {
         }
         if (!object.has("in")) {
             removeKeywordsOfOtherTypes(object);
+            nestedSchemas(object).forEach(SchemaTreeNormalizer::moveObjectKeywordsIntoAllOf);
         }
         removeMismatchedTemporalFormat(object);
+    }
+
+    private static Stream<JsonNode> nestedSchemas(ObjectNode schema) {
+        Stream<JsonNode> properties = schema.get("properties") instanceof ObjectNode declared ? declared.valueStream() : Stream.empty();
+        return Stream.concat(properties, Stream.of("items", "additionalProperties").map(schema::path));
+    }
+
+    /**
+     * Swagger Parser reads either the {@code allOf} or the {@code properties} of a nested schema, so both have to be in {@code allOf}.
+     */
+    private static void moveObjectKeywordsIntoAllOf(JsonNode schema) {
+        if (!(schema instanceof ObjectNode object) || !(object.get("allOf") instanceof ArrayNode allOf) || allOf.isEmpty()) {
+            return;
+        }
+        allOf.forEach(SchemaTreeNormalizer::moveObjectKeywordsIntoAllOf);
+        if (object.path("properties").isObject() || isListOfText(object.get("required"))) {
+            ObjectNode own = allOf.addObject().put("type", "object");
+            OBJECT_KEYWORDS.stream().filter(object::has).forEach(keyword -> own.set(keyword, object.remove(keyword)));
+        }
     }
 
     private static boolean mightBeSchema(ObjectNode object) {

@@ -8,6 +8,7 @@ import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
@@ -15,6 +16,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
 
 @QuarkusTest
 class SchemaTreeNormalizerTest {
@@ -205,6 +209,43 @@ class SchemaTreeNormalizerTest {
 
         Assertions.assertThat(schemas.get("Local").getAllOf()).extracting(branch -> ((Schema<?>) branch).getType()).containsExactly("object");
         Assertions.assertThat(schemas.get("Name").getAllOf()).extracting(branch -> ((Schema<?>) branch).getType()).containsExactly("string");
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "{allOf: [{$ref: '#/definitions/Base'}], properties: {own: {type: string}}, required: [own]}|base,own|own",
+            "{type: object, allOf: [{properties: {base: {type: string}}, required: [base]}], properties: {own: {type: string}}}|base,own|base",
+            "{allOf: [{allOf: [{$ref: '#/definitions/Base'}], properties: {mid: {type: string}}, required: [mid]}], properties: {own: {type: string}}}|base,mid,own|mid"})
+    void shouldKeepPropertiesDeclaredNextToAllOfInSwagger2(String declared, String properties, String required) throws IOException {
+        String holder = "{type: object, properties: {direct: %1$s, list: {type: array, items: %1$s}, map: {type: object, additionalProperties: %1$s}}}".formatted(declared);
+        OpenAPI openAPI = read("composed.yaml", """
+                swagger: '2.0'
+                info: {title: composed, version: '1'}
+                paths:
+                  /inline: {post: {parameters: [{name: body, in: body, schema: %s}], responses: {'200': {description: ok}}}}
+                definitions:
+                  Base: {type: object, properties: {base: {type: string}}}
+                  Holder: %s
+                """.formatted(declared, holder));
+        Schema<?> holderSchema = openAPI.getComponents().getSchemas().get("Holder");
+        Schema<?> list = holderSchema.getProperties().get("list");
+        Schema<?> map = holderSchema.getProperties().get("map");
+        Schema<?> inline = openAPI.getPaths().get("/inline").getPost().getRequestBody().getContent().values().iterator().next().getSchema();
+
+        for (Schema<?> schema : List.of(holderSchema.getProperties().get("direct"), list.getItems(), (Schema<?>) map.getAdditionalProperties(), inline)) {
+            Set<String> foundProperties = new TreeSet<>();
+            Set<String> foundRequired = new TreeSet<>();
+            collect(schema, openAPI, foundProperties, foundRequired);
+            Assertions.assertThat(String.join(",", foundProperties)).isEqualTo(properties);
+            Assertions.assertThat(String.join(",", foundRequired)).isEqualTo(required);
+        }
+    }
+
+    private static void collect(Schema<?> schema, OpenAPI openAPI, Set<String> properties, Set<String> required) {
+        Schema<?> resolved = CatsModelUtils.resolveSchema(schema, openAPI.getComponents().getSchemas());
+        required.addAll(Optional.ofNullable(resolved.getRequired()).orElse(List.of()));
+        properties.addAll(Optional.ofNullable(resolved.getProperties()).orElse(Map.of()).keySet());
+        Optional.ofNullable(resolved.getAllOf()).orElse(List.of()).forEach(branch -> collect(branch, openAPI, properties, required));
     }
 
     private OpenAPI read(String file, String contents) throws IOException {
