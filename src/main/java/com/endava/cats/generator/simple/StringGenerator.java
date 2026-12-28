@@ -66,6 +66,8 @@ public class StringGenerator {
     private static final String DEFAULT_URL_SCHEME = "https";
     private static final long REGEX_MATCH_STACK_SIZE = 16L * 1024 * 1024;
     private static final int MAX_CACHED_PATTERNS = 1024;
+    /** Text whose only control characters are the ones used by formats with several lines, such as certificates. */
+    private static final Pattern LINE_BREAKS_ONLY = Pattern.compile("(?:[^\\p{Cntrl}]|[\\r\\n\\t])++");
     private static final Map<String, Pattern> PATTERN_CACHE = new ConcurrentHashMap<>();
     private static final Map<String, SimplifiedPattern> SIMPLIFIED_PATTERN_CACHE = new ConcurrentHashMap<>();
 
@@ -540,6 +542,11 @@ public class StringGenerator {
                         && matchesPattern(sanitized, originalPattern)) {
                     return sanitized;
                 }
+                if (LINE_BREAKS_ONLY.matcher(generatedValue).matches()
+                        && matchesLength(pattern, min, max, generatedValue)
+                        && matchesPattern(generatedValue, originalPattern)) {
+                    return generatedValue;
+                }
                 generatedValue = composeString(sanitized, min, max);
                 attempts++;
             } while (attempts < MAX_ATTEMPTS_GENERATE && !matchesPattern(generatedValue, originalPattern));
@@ -577,7 +584,7 @@ public class StringGenerator {
     }
 
     private static Pattern compileCachedPattern(String pattern) {
-        return computeBounded(PATTERN_CACHE, pattern, Pattern::compile);
+        return computeBounded(PATTERN_CACHE, pattern, CatsModelUtils::compilePattern);
     }
 
     private static <T> T computeBounded(Map<String, T> cache, String pattern, Function<String, T> producer) {

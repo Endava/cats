@@ -49,6 +49,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 import java.util.stream.Stream;
@@ -74,6 +75,7 @@ public abstract class CatsModelUtils {
             "time",
             "duration");
     private static final int MAX_INTEGER_DIGITS = 1_000;
+    private static final Pattern JAVASCRIPT_LITERAL = Pattern.compile("/(?<pattern>\\^.*)/(?<flags>[gimsuy]*)", Pattern.DOTALL);
     /** Times in contracts often leave out the seconds or the offset required by RFC 3339. */
     private static final Pattern TIME_PATTERN = Pattern.compile(
             "^([01]\\d|2[0-3]):[0-5]\\d(:([0-5]\\d|60)(\\.\\d+)?)?([zZ]|[+-]([01]\\d|2[0-3]):[0-5]\\d)?$");
@@ -257,10 +259,26 @@ public abstract class CatsModelUtils {
      */
     public static boolean isValueMatchingPattern(String pattern, String value) {
         try {
-            return Pattern.compile(pattern).matcher(value).find();
+            return compilePattern(pattern).matcher(value).find();
         } catch (PatternSyntaxException _) {
             return true;
         }
+    }
+
+    /**
+     * Compiles the pattern of a schema. Patterns written as JavaScript literals, such as {@code /^[a-z]+$/i}, are read without their
+     * delimiters. No value would match them otherwise, because a slash cannot come before the start of the text.
+     *
+     * @param pattern the pattern declared by the schema
+     * @return the compiled pattern
+     * @throws PatternSyntaxException if the pattern is not valid
+     */
+    public static Pattern compilePattern(String pattern) {
+        Matcher literal = JAVASCRIPT_LITERAL.matcher(pattern);
+        if (!literal.matches()) {
+            return Pattern.compile(pattern);
+        }
+        return Pattern.compile(literal.group("pattern"), literal.group("flags").contains("i") ? Pattern.CASE_INSENSITIVE : 0);
     }
 
     /**

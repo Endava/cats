@@ -3424,7 +3424,7 @@ public class OpenAPIModelGeneratorV2 {
         private static StringConstraints from(List<Schema<?>> parts, List<String> expressions) {
             int min = Math.max(0, parts.stream().map(Schema::getMinLength).filter(Objects::nonNull).mapToInt(Integer::intValue).max().orElse(0));
             int max = parts.stream().map(Schema::getMaxLength).filter(Objects::nonNull).mapToInt(Integer::intValue).min().orElse(Integer.MAX_VALUE);
-            return new StringConstraints(parts, min, max, expressions.stream().map(Pattern::compile).toList());
+            return new StringConstraints(parts, min, max, expressions.stream().map(CatsModelUtils::compilePattern).toList());
         }
 
         private boolean isDecidable() {

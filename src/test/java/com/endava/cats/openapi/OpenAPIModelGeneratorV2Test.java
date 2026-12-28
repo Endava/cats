@@ -3520,6 +3520,20 @@ class OpenAPIModelGeneratorV2Test {
         Assertions.assertThat(globalContext.getRecordedErrors()).anyMatch(error -> error.toString().contains("more than one oneOf alternative"));
     }
 
+    @ParameterizedTest
+    @CsvSource(nullValues = "-", value = {"jane_doe,jane_doe", "Jane Doe,-", "-,-"})
+    void shouldMergePatternsWrittenAsJavaScriptLiterals(String example, String expected) {
+        Schema<?> username = new Schema<>().type("string").minLength(1).maxLength(50).pattern("/^[a-z0-9._]+$/").example(example);
+        Schema<?> field = new Schema<>().allOf(List.of(username, new Schema<>().description("The name")));
+        globalContext.putSchemaReference("Literal", new ObjectSchema().addProperty("username", field));
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                globalContext, validDataFormat, new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+        String value = JsonParser.parseString(generator.generate("Literal").getFirst()).getAsJsonObject().get("username").getAsString();
+
+        Assertions.assertThat(value).matches("[a-z0-9._]{1,50}").matches(text -> expected == null || expected.equals(text));
+    }
+
     private static Stream<Arguments> inlineScalarAllOfVariants() {
         Consumer<Schema<?>> boundedInteger = recorded -> {
             Assertions.assertThat(CatsModelUtils.isIntegerSchema(recorded)).isTrue();

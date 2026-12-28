@@ -417,4 +417,11 @@ class CatsModelUtilsTest {
         Assertions.assertThat(CatsModelUtils.isObjectSchemaUsingOAT(stringWithEmptyProps)).isFalse();
         Assertions.assertThat(CatsModelUtils.isStringSchema(stringWithEmptyProps)).isTrue();
     }
+
+    @ParameterizedTest
+    @CsvSource({"/^[a-z]+$/,abc,true", "/^[a-z]+$/,ABC,false", "/^[a-z]+$/i,ABC,true", "^/[a-z]+/$,/abc/,true", "/v1/,a/v1/b,true",
+            "/^[a-z]+/,abc,true", "/^a$/x,a,false", "[a-z,1,true"})
+    void shouldReadPatternsWrittenAsJavaScriptLiterals(String pattern, String value, boolean expected) {
+        Assertions.assertThat(CatsModelUtils.isValueMatchingPattern(pattern, value)).isEqualTo(expected);
+    }
 }

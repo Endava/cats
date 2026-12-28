@@ -497,4 +497,14 @@ class StringGeneratorTest {
                 .isEqualTo("ab");
         Assertions.assertThat(StringGenerator.stripLookaroundAssertions(null)).isNull();
     }
+
+    @Test
+    void shouldGenerateTextWithTheLineBreaksRequiredByThePattern() {
+        String pattern = "-{5}BEGIN CERTIFICATE-{5}\\u000D?\\u000A([A-Za-z0-9/+]{64}\\u000D?\\u000A)*[A-Za-z0-9/+]{1,64}={0,2}\\u000D?\\u000A-{5}END CERTIFICATE-{5}(\\u000D?\\u000A)?";
+
+        String certificate = StringGenerator.generate(pattern, 1, 8192);
+
+        Assertions.assertThat(certificate).matches(pattern).hasSizeLessThanOrEqualTo(8192);
+        Assertions.assertThat(StringGenerator.generate("[a-z\\s]{5,9}", 5, 9)).doesNotContainPattern("\\p{Cntrl}");
+    }
 }
