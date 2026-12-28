@@ -108,6 +108,27 @@ class RandomResourcesFuzzerTest {
         Assertions.assertThat(captor.getAllValues()).extracting(ServiceData::getPayload).containsExactlyElementsOf(expected);
     }
 
+    @ParameterizedTest
+    @CsvSource({"DELETE", "GET"})
+    void shouldSendRandomValuesForOperationsWithoutBodyMethodsWhichDeclareABody(HttpMethod method) {
+        FuzzingData data = FuzzingData.builder().method(method).path("/test/{id}").hasRequestBody(true).pathParamsPayload("{\"id\":12345}").
+                reqSchema(new StringSchema()).requestContentTypes(List.of("application/json")).responseCodes(Set.of("400")).build();
+        ReflectionTestUtils.setField(data, "processedPayload", "{\"reason\":\"test\"}");
+        Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(CatsResponse.builder().body("{}").responseCode(404).build());
+        Mockito.doNothing().when(testCaseListener).reportResult(Mockito.any(), Mockito.eq(data), Mockito.any(), Mockito.any(), Mockito.anyBoolean());
+
+        randomResourcesFuzzer.fuzz(data);
+
+        ArgumentCaptor<ServiceData> captor = ArgumentCaptor.forClass(ServiceData.class);
+        Mockito.verify(serviceCaller, Mockito.times(10)).call(captor.capture());
+        Assertions.assertThat(captor.getAllValues()).allSatisfy(call -> {
+            Assertions.assertThat(call.getRelativePath()).startsWith("/test/").doesNotContain("{", "12345");
+            Assertions.assertThat(call.getPayload()).isEqualTo("{\"reason\":\"test\"}");
+            Assertions.assertThat(call.hasRequestBody()).isTrue();
+        });
+        Mockito.verify(testCaseListener, Mockito.never()).recordError(Mockito.any());
+    }
+
     @Test
     void shouldRecordErrorWhenPathParamNotDeclared() {
         FuzzingData data = FuzzingData.builder().method(HttpMethod.GET).path("/test/{id}").

@@ -62,7 +62,7 @@ public class RandomResourcesFuzzer implements Fuzzer {
             return;
         }
 
-        if (HttpMethod.requiresBody(data.getMethod())) {
+        if (HttpMethod.requiresBody(data.getMethod()) || data.sendsRequestBody()) {
             fuzzBodyMethods(data, pathVariables);
         } else {
             fuzzNonBodyMethods(data, pathVariables);
