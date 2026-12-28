@@ -130,6 +130,23 @@ class RandomResourcesFuzzerTest {
     }
 
     @ParameterizedTest
+    @CsvSource({"POST", "DELETE"})
+    void shouldOnlyReplaceTheVariablesOfThePath(HttpMethod method) {
+        FuzzingData data = FuzzingData.builder().method(method).path("/users/{user}/roles/{role}?key={key}").hasRequestBody(true).
+                reqSchema(new StringSchema()).requestContentTypes(List.of("application/json")).responseCodes(Set.of("400")).build();
+        ReflectionTestUtils.setField(data, "processedPayload", "{}");
+        Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(CatsResponse.builder().body("{}").responseCode(404).build());
+        Mockito.doNothing().when(testCaseListener).reportResult(Mockito.any(), Mockito.eq(data), Mockito.any(), Mockito.any(), Mockito.anyBoolean());
+
+        randomResourcesFuzzer.fuzz(data);
+
+        ArgumentCaptor<ServiceData> captor = ArgumentCaptor.forClass(ServiceData.class);
+        Mockito.verify(serviceCaller, Mockito.times(20)).call(captor.capture());
+        Assertions.assertThat(captor.getAllValues()).extracting(ServiceData::getRelativePath)
+                .allSatisfy(path -> Assertions.assertThat(path).matches("/users/[\\w-]*/roles/[\\w-]*\\?key=\\{key}"));
+    }
+
+    @ParameterizedTest
     @CsvSource({"first", "second"})
     void shouldKeepTheRandomValuesOfTheOtherVariablesWhenOneIsAnUrlParam(String urlParam) {
         String other = "first".equals(urlParam) ? "second" : "first";

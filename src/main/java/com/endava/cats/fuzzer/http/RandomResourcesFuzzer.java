@@ -27,7 +27,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
-import java.util.regex.Pattern;
 
 /**
  * Iterates through path variables and sens random resource identifiers.
@@ -40,7 +39,6 @@ public class RandomResourcesFuzzer implements Fuzzer {
     private final FilesArguments filesArguments;
     private final TestCaseListener testCaseListener;
     private static final int ITERATIONS = 10;
-    private static final Pattern CURLY_BRACES_PATTERN = Pattern.compile("[{}]");
 
     /**
      * Creates a new instance.
@@ -74,10 +72,8 @@ public class RandomResourcesFuzzer implements Fuzzer {
         for (int i = 0; i < pathVariables.size() * ITERATIONS; i++) {
             String path = data.getPath();
             for (String pathVar : pathVariables) {
-                Object generatedValue = generateNewValue();
-                path = path.replace(pathVar, String.valueOf(generatedValue));
+                path = path.replace("{" + pathVar + "}", String.valueOf(generateNewValue()));
             }
-            path = CURLY_BRACES_PATTERN.matcher(path).replaceAll("");
             paths.add(path);
         }
         for (String path : paths) {
