@@ -25,6 +25,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonArray;
 import com.google.gson.JsonParser;
 import io.quarkus.test.junit.QuarkusTest;
 import io.swagger.parser.OpenAPIParser;
@@ -49,6 +50,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
 
@@ -60,6 +62,7 @@ import java.nio.file.Paths;
 import java.util.HashSet;
 import java.util.Properties;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -3332,5 +3335,33 @@ class FuzzingDataFactoryTest {
         } finally {
             Files.deleteIfExists(spec);
         }
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "GET|{type: object, properties: {id: {type: integer}, type: {type: string}}}", "GET|{format: object, properties: {id: {type: integer}}}", "POST|{type: object, required: [id], properties: {id: {type: integer}}}",
+            "POST|{properties: {id: {type: integer}}}", "GET|{$ref: '#/components/schemas/Contact'}"})
+    void shouldGenerateQueryArraysOfObjects(String method, String items, @TempDir Path tempDir) throws Exception {
+        Mockito.when(filesArguments.isNotUrlParam(Mockito.anyString())).thenReturn(true);
+        Path spec = Files.writeString(tempDir.resolve("spec.yml"), """
+                openapi: 3.0.1
+                info: {title: t, version: "1"}
+                paths:
+                  /merge:
+                    %s:
+                      parameters:
+                        - {name: contacts, in: query, required: true, schema: {type: array, nullable: true, items: %s}}
+                      responses: {'200': {description: ok}}
+                components:
+                  schemas:
+                    Contact: {type: object, properties: {id: {type: integer}}}
+                """.formatted(method.toLowerCase(Locale.ROOT), items));
+
+        FuzzingData data = setupFuzzingData("/merge", spec.toString()).getFirst();
+
+        JsonObject payload = JsonUtils.parseAsJsonElement(data.getPayload()).getAsJsonObject();
+        Assertions.assertThat(payload.get("contacts")).as(payload.toString()).isInstanceOf(JsonArray.class);
+        Assertions.assertThat(payload.getAsJsonArray("contacts")).isNotEmpty()
+                .allSatisfy(contact -> Assertions.assertThat(contact.getAsJsonObject().get("id").getAsJsonPrimitive().isNumber()).isTrue());
     }
 }
