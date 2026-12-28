@@ -1,8 +1,10 @@
 package com.endava.cats.util;
 
 import com.endava.cats.openapi.DeclaredSchemas;
+import com.fasterxml.jackson.core.JsonPointer;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.MissingNode;
 import com.fasterxml.jackson.databind.node.NullNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.node.TextNode;
@@ -12,6 +14,8 @@ import io.swagger.v3.oas.models.links.Link;
 import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.security.SecurityScheme;
 
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
@@ -32,6 +36,7 @@ import java.util.stream.StreamSupport;
 final class SchemaTreeNormalizer {
     private static final String X_CATS_CONST = "x-cats-const";
     private static final String X_CATS_TYPES = "x-cats-types";
+    private static final int MAX_REFERENCE_HOPS = 10;
     private static final String NULL_CONST_SENTINEL = "__cats_const_null__";
     private static final Pattern NON_SCHEMA_COMPONENT_REF = Pattern.compile(
             "^#/components/(?:parameters|responses|requestBodies|headers|examples|links|callbacks|securitySchemes)/");
@@ -72,8 +77,39 @@ final class SchemaTreeNormalizer {
      * @return the same node
      */
     static JsonNode normalizeSwagger2(JsonNode node) {
+        inlineParametersOfOtherOperations(node);
         visitObjects(node, SchemaTreeNormalizer::normalizeSwagger2Schema);
         return node;
+    }
+
+    /**
+     * References such as {@code #/paths/~1pets/get/parameters/0} use the declared positions, but the conversion to OpenAPI 3.0 removes
+     * body parameters and adds the ones of the path to each operation.
+     */
+    private static void inlineParametersOfOtherOperations(JsonNode root) {
+        root.path("paths").valueStream().forEach(path -> Stream.concat(Stream.of(path), path.valueStream())
+                .map(owner -> owner.path("parameters")).filter(ArrayNode.class::isInstance).map(ArrayNode.class::cast)
+                .forEach(parameters -> inlineParametersOfOtherOperations(root, parameters)));
+    }
+
+    private static void inlineParametersOfOtherOperations(JsonNode root, ArrayNode parameters) {
+        for (int i = 0; i < parameters.size(); i++) {
+            JsonNode target = parameters.get(i);
+            for (int hop = 0; hop < MAX_REFERENCE_HOPS && target.path("$ref").asText().startsWith("#/paths/"); hop++) {
+                target = resolveReference(root, target.path("$ref").asText());
+            }
+            if (target.isObject()) {
+                parameters.set(i, target.deepCopy());
+            }
+        }
+    }
+
+    private static JsonNode resolveReference(JsonNode root, String ref) {
+        try {
+            return root.at(JsonPointer.compile(URLDecoder.decode(ref.substring(1).replace("+", "%2B"), StandardCharsets.UTF_8)));
+        } catch (IllegalArgumentException _) {
+            return MissingNode.getInstance();
+        }
     }
 
     /**

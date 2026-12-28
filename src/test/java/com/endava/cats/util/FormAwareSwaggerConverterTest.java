@@ -539,6 +539,24 @@ class FormAwareSwaggerConverterTest {
         }
     }
 
+    @ParameterizedTest
+    @CsvSource({"get/parameters/0,q", "get/parameters/1,X-H", "parameters/1,lvl", "post/parameters/1,p", "put/parameters/0,q"})
+    void shouldResolveReferencesToTheDeclaredParametersOfOtherOperations(String pointer, String expected, @TempDir Path tempDir) throws IOException {
+        Path contract = Files.writeString(tempDir.resolve("parameters.yaml"), SPEC_HEADER + """
+                paths:
+                  /src/{id}:
+                    parameters: [{name: id, in: path, required: true, type: string}, {name: lvl, in: query, type: string}]
+                    get: {parameters: [{name: q, in: query, type: string}, {name: X-H, in: header, type: string}], responses: {'200': {description: OK}}}
+                    post: {parameters: [{name: b, in: body, schema: {type: object}}, {name: p, in: query, type: string}], responses: {'200': {description: OK}}}
+                    put: {parameters: [{$ref: '#/paths/~1src~1%%7Bid%%7D/get/parameters/0'}], responses: {'200': {description: OK}}}
+                  /target: {get: {parameters: [{$ref: '#/paths/~1src~1%%7Bid%%7D/%s'}], responses: {'200': {description: OK}}}}
+                """.formatted(pointer));
+
+        var parameters = OpenApiUtils.readOpenApi(contract.toString()).getPaths().get("/target").getGet().getParameters();
+
+        Assertions.assertThat(parameters).extracting(parameter -> parameter.getName()).containsExactly(expected);
+    }
+
     @Test
     void shouldRestoreKeywordsOfInlineObjectsMovedToComponents(@TempDir Path tempDir) throws IOException {
         Path contract = Files.writeString(tempDir.resolve("pipeline.yaml"), SPEC_HEADER + """
