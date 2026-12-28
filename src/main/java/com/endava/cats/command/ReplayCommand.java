@@ -34,6 +34,7 @@ import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.KeyValuePair;
 import com.endava.cats.util.SensitiveDataPolicy;
 import com.endava.cats.util.VersionProvider;
+import com.endava.cats.util.WordUtils;
 import com.endava.cats.logging.PrettyLevel;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
@@ -440,7 +441,8 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
         }
         String selector = toFlowSelector(correlation.getSourceLocation());
         Optional<CatsTestCase> producer = findMatchingProducer(correlation.getSourcePath(), value, selector, posts);
-        return producer.filter(post -> sendsValue(post, value)).flatMap(_ -> creatorOf(value, correlation, posts))
+        return producer.filter(_ -> !"id".equalsIgnoreCase(selector) && !isLocationSelector(selector))
+                .filter(post -> !namesResource(selector, post) && sendsValue(post, value)).flatMap(_ -> creatorOf(value, correlation, posts))
                 .filter(creator -> !sendsValue(creator.test(), value))
                 .map(creator -> new ProducerLink(creator.test(), creator.selector(), substitution))
                 .or(() -> producer.map(post -> new ProducerLink(post, selector, substitution)));
@@ -462,25 +464,37 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
     private static Optional<SavedValue> creatorOf(String value, ResourceCorrelation correlation, List<CatsTestCase> posts) {
         return posts.stream()
                 .filter(post -> value.length() >= MIN_DISTINCTIVE_VALUE_LENGTH || createsResourceOf(post, correlation))
-                .sorted(Comparator.<CatsTestCase, Boolean>comparing(post -> sendsValue(post, value)).thenComparing(post -> !createsResourceOf(post, correlation)))
-                .flatMap(post -> savedSelector(post.getResponse(), value).map(selector -> new SavedValue(post, selector)).stream())
+                .sorted(Comparator.<CatsTestCase, Boolean>comparing(post -> !namesResource(correlation.getSourceLocation(), post))
+                        .thenComparing(post -> sendsValue(post, value)).thenComparing(post -> !createsResourceOf(post, correlation)))
+                .flatMap(post -> savedSelector(post, value).map(selector -> new SavedValue(post, selector)).stream())
                 .findFirst();
     }
 
     private static boolean createsResourceOf(CatsTestCase post, ResourceCorrelation correlation) {
-        String collection = StringUtils.defaultIfBlank(post.getContractPath(), post.getPath());
-        String resource = Strings.CS.removeEnd(extractTrailingSegment(collection), "s");
-        return Strings.CI.startsWith(correlation.getSourcePath(), StringUtils.stripEnd(collection, "/") + "/")
-                || (!resource.isBlank() && Strings.CI.contains(correlation.getSourceLocation(), resource));
+        return namesResource(correlation.getSourceLocation(), post)
+                || Strings.CI.startsWith(correlation.getSourcePath(), StringUtils.stripEnd(collectionOf(post), "/") + "/");
     }
 
-    private static Optional<String> savedSelector(CatsResponse response, String value) {
+    /** Checks if a field, such as {@code accountId}, names the resources created by a request to {@code /accounts}. */
+    private static boolean namesResource(String field, CatsTestCase post) {
+        String leaf = StringUtils.defaultString(field).replaceAll("^.*[.#]", "");
+        return WordUtils.nounForms(extractTrailingSegment(collectionOf(post)).toLowerCase(Locale.ROOT)).stream()
+                .anyMatch(resource -> resource.length() > 2 && Strings.CI.contains(leaf, resource));
+    }
+
+    private static String collectionOf(CatsTestCase post) {
+        return StringUtils.defaultIfBlank(post.getContractPath(), Objects.toString(post.getPath(), ""));
+    }
+
+    private static Optional<String> savedSelector(CatsTestCase post, String value) {
+        CatsResponse response = post.getResponse();
         if (!response.rawBody().contains(value) || !JsonUtils.isValidJson(response.rawBody())) {
             return Optional.empty();
         }
         return JsonUtils.getAllFieldsOf(response.rawBody()).stream()
                 .filter(field -> matchesSavedValue(response, field, value))
-                .min(Comparator.comparing(field -> !Strings.CI.endsWith(field, "id")));
+                .min(Comparator.<String, Boolean>comparing(field -> !"id".equalsIgnoreCase(field) && !namesResource(field, post))
+                        .thenComparing(field -> !Strings.CI.endsWith(field, "id")));
     }
 
     private static Optional<ProducerLink> inferFallbackProducerLink(CatsTestCase target, List<CatsTestCase> posts) {

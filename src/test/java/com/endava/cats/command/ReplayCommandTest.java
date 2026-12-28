@@ -668,6 +668,23 @@ class ReplayCommandTest {
                 "orderId: \"id\"", "POST: \"/v1/shipments\"", "${customerId}", "${orderId}").doesNotContain("cus_100", "ord_100");
     }
 
+    @Test
+    void shouldNotMixUpResourcesWhichHaveTheSameNumericId() throws Exception {
+        writeChainStep(1, "/customers", "{\"name\":\"a\"}", "{\"id\":1}", "");
+        Path accounts = Path.of(writeChainStep(2, "/customers/{customerId}/accounts", "{}", "{\"accountId\":1,\"customerId\":1}",
+                chainLink("/customers", "id", "customerId", "1").replace("BODY", "PATH")));
+        Files.writeString(accounts, Files.readString(accounts).replace("v1/customers/{customerId}/accounts", "v1/customers/1/accounts"));
+        Path target = Path.of(writeChainStep(3, "/customers/{customerId}/accounts/{accountId}/cards", "{}", "{}",
+                chainLink("/customers/{customerId}/accounts", "customerId", "customerId", "1").replace("BODY", "PATH") + ","
+                        + chainLink("/customers/{customerId}/accounts", "accountId", "accountId", "1").replace("BODY", "PATH")));
+        Files.writeString(target, Files.readString(target).replace("v1/customers/{customerId}/accounts/{accountId}/cards", "v1/customers/1/accounts/1/cards"));
+
+        String flow = replayCommand.buildFunctionalFlowYaml(List.of(target.toString()));
+
+        Assertions.assertThat(flow).containsSubsequence("POST: \"/v1/customers\"", "customerId: \"id\"", "POST: \"/v1/customers/${customerId}/accounts\"",
+                "accountId: \"accountId\"", "POST: \"/v1/customers/${customerId}/accounts/${accountId}/cards\"");
+    }
+
     private static String chainLink(String source, String field, String target, String value) {
         return """
                 {"sourceMethod":"POST","sourcePath":"%s","sourceLocation":"response.body.$.%s","target":{"location":"BODY","name":"%s"},"value":"%s"}""".formatted(source, field, target, value);

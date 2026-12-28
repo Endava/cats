@@ -376,6 +376,27 @@ class SchemaTreeNormalizerTest {
     }
 
     @Test
+    void shouldNotMixUpReferencedSchemasOfPathsWithSimilarNames() throws IOException {
+        OpenAPI openAPI = read("similar.yaml", """
+                swagger: '2.0'
+                info: {title: t, version: '1'}
+                paths:
+                  /a-b: {post: {parameters: [{name: b, in: body, schema: {type: object, properties: {x1: {type: string}}}}], responses: {'200': {description: ok}}}}
+                  /a_b: {post: {parameters: [{name: b, in: body, schema: {type: object, properties: {y1: {type: string}}}}], responses: {'200': {description: ok}}}}
+                  /both:
+                    post:
+                      parameters:
+                        - {name: b, in: body, schema: {type: object, properties: {p: {$ref: '#/paths/~1a-b/post/parameters/0/schema'}, q: {$ref: '#/paths/~1a_b/post/parameters/0/schema'}}}}
+                      responses: {'200': {description: ok}}
+                """);
+        Map<String, Schema> schemas = openAPI.getComponents().getSchemas();
+        Map<String, Schema> properties = ((Schema<?>) bodySchema(openAPI, "/both")).getProperties();
+
+        Assertions.assertThat(CatsModelUtils.resolveSchema(properties.get("p"), schemas).getProperties()).containsOnlyKeys("x1");
+        Assertions.assertThat(CatsModelUtils.resolveSchema(properties.get("q"), schemas).getProperties()).containsOnlyKeys("y1");
+    }
+
+    @Test
     void shouldResolveSharedSwagger2ParametersWhichReferenceOtherOperations() throws IOException {
         OpenAPI openAPI = read("shared.yaml", """
                 swagger: '2.0'

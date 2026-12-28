@@ -126,6 +126,9 @@ public class ServiceData {
     private final boolean redirectOnlyOperation = false;
     /** Explicit override for whether the operation sends a request body (supports body-carrying GET/DELETE and body-less POST/PUT/PATCH). */
     private final Boolean sendsRequestBody;
+    /** Whether the URL parameters already include their refData values, so that values set by functional flow steps are not replaced. */
+    @Builder.Default
+    private final boolean urlParamsResolved = false;
     /** Optional WFC auth identity name to use for this call instead of the primary identity. */
     private final String identity;
 

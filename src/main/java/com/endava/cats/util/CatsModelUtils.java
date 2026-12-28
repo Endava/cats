@@ -840,8 +840,8 @@ public abstract class CatsModelUtils {
             return new Schema<>();
         }
         boolean isOpenApi31 = isOpenApi31SchemaTree(originalSchema);
-        Schema<?> schemaCopy = Optional.ofNullable((isOpenApi31 ? SCHEMA_COPY_MAPPER_31 : SCHEMA_COPY_MAPPER)
-                        .convertValue(originalSchema, Schema.class))
+        Schema<?> schemaCopy = Optional.ofNullable(isOpenApi31 ? SCHEMA_COPY_MAPPER_31.convertValue(originalSchema, Schema.class)
+                        : SCHEMA_COPY_MAPPER.convertValue(SchemaTreeNormalizer.keepConvertedValues(SCHEMA_COPY_MAPPER.valueToTree(originalSchema)), Schema.class))
                 .orElseGet(Schema::new);
         Set<String> originalTypes = originalSchema.getTypes();
         if (originalTypes != null && !originalTypes.isEmpty() && CatsUtil.isEmpty(schemaCopy.getTypes())) {
@@ -876,7 +876,12 @@ public abstract class CatsModelUtils {
         }
     }
 
+    @SuppressWarnings("unchecked")
     private static void preserveSchemaExampleAndDefault(Schema<?> original, Schema<?> copy) {
+        SchemaTreeNormalizer.restoreFormat(copy);
+        if (original.getEnum() != null) {
+            ((Schema<Object>) copy).setEnum(new ArrayList<>(original.getEnum()));
+        }
         if (original.getExample() != null && copy.getExample() == null) {
             copy.setExample(original.getExample());
         }

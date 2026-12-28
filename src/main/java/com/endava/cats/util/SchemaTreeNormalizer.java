@@ -29,6 +29,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 
@@ -127,7 +128,7 @@ final class SchemaTreeNormalizer {
         visitObjects(root, object -> {
             JsonNode target = isOperationReference(object) ? resolveReference(root, object.path("$ref").asText()) : null;
             if (target instanceof ObjectNode && mightBeSchema(target) && !target.has("schema")) {
-                String name = object.path("$ref").asText().replaceAll("[^A-Za-z0-9]+", "_");
+                String name = definitionName(root, moved, object.path("$ref").asText(), target);
                 moved.put(name, target);
                 object.put("$ref", "#/definitions/" + name);
             }
@@ -136,6 +137,13 @@ final class SchemaTreeNormalizer {
             ObjectNode definitions = root.get("definitions") instanceof ObjectNode declared ? declared : ((ObjectNode) root).putObject("definitions");
             moved.forEach((name, target) -> definitions.set(name, target.deepCopy()));
         }
+    }
+
+    private static String definitionName(JsonNode root, Map<String, JsonNode> moved, String ref, JsonNode target) {
+        String base = ref.replaceAll("[^A-Za-z0-9]+", "_");
+        return IntStream.iterate(1, i -> i + 1).mapToObj(i -> i == 1 ? base : base + "_" + i)
+                .filter(name -> moved.containsKey(name) ? moved.get(name) == target : !root.path("definitions").has(name))
+                .findFirst().orElse(base);
     }
 
     /**
@@ -159,6 +167,17 @@ final class SchemaTreeNormalizer {
         } catch (IllegalArgumentException _) {
             return MissingNode.getInstance();
         }
+    }
+
+    /**
+     * Keeps the declared text of enums and defaults which are converted when a tree is read as a schema.
+     *
+     * @param schema the tree of a schema
+     * @return the same tree, whose schemas have to be passed to {@link #restoreFormat(Schema)} after they are read
+     */
+    static JsonNode keepConvertedValues(JsonNode schema) {
+        visitObjects(schema, SchemaTreeNormalizer::keepFormatOfConvertedValues);
+        return schema;
     }
 
     /**
@@ -197,7 +216,7 @@ final class SchemaTreeNormalizer {
             replaceTypeList(object);
             moveConstrainedRefIntoAllOf(object);
             removeKeywordsOfOtherTypes(object);
-            keepFormatOfConvertedEnum(object);
+            keepFormatOfConvertedValues(object);
         }
     }
 
@@ -211,7 +230,7 @@ final class SchemaTreeNormalizer {
             nestedSchemas(object).forEach(SchemaTreeNormalizer::moveObjectKeywordsIntoAllOf);
             Swagger2Keywords.keep(object);
         }
-        keepFormatOfConvertedEnum(object);
+        keepFormatOfConvertedValues(object);
     }
 
     private static Stream<JsonNode> nestedSchemas(ObjectNode schema) {
@@ -339,11 +358,16 @@ final class SchemaTreeNormalizer {
         }
     }
 
-    private static void keepFormatOfConvertedEnum(ObjectNode schema) {
+    private static void keepFormatOfConvertedValues(ObjectNode schema) {
         String format = schema.path("format").asText();
-        if (CONVERTED_FORMATS.contains(format) && schema.get("enum") instanceof ArrayNode values) {
+        if (!CONVERTED_FORMATS.contains(format)) {
+            return;
+        }
+        Stream<JsonNode> values = Stream.concat(schema.path("enum").valueStream(), Stream.ofNullable(schema.get("default")));
+        boolean formatted = values.allMatch(value -> isNullOrFormatted(value, format));
+        if (schema.path("enum").isArray() || (formatted && schema.path("default").isTextual())) {
             schema.remove("format");
-            if (values.valueStream().allMatch(value -> isNullOrFormatted(value, format))) {
+            if (formatted) {
                 schema.put(X_CATS_FORMAT, format);
             }
         }
@@ -382,7 +406,17 @@ final class SchemaTreeNormalizer {
         return parameter;
     }
 
+    static void restoreFormat(Schema<?> schema) {
+        if (schema.getExtensions() != null && schema.getExtensions().remove(X_CATS_FORMAT) instanceof String format) {
+            schema.setFormat(format);
+            if (schema.getExtensions().isEmpty()) {
+                schema.setExtensions(null);
+            }
+        }
+    }
+
     private static void restoreKeywords(Schema<?> schema) {
+        restoreFormat(schema);
         Map<String, Object> extensions = schema.getExtensions();
         if (extensions == null) {
             return;
@@ -390,9 +424,6 @@ final class SchemaTreeNormalizer {
         Object constant = extensions.remove(X_CATS_CONST);
         if (constant != null && schema.getConst() == null) {
             schema.setConst(NULL_CONST_SENTINEL.equals(constant) ? NullNode.getInstance() : constant);
-        }
-        if (extensions.remove(X_CATS_FORMAT) instanceof String format) {
-            schema.setFormat(format);
         }
         if (extensions.remove(X_CATS_TYPES) instanceof List<?> types && !types.isEmpty()) {
             schema.setTypes(types.stream().map(String::valueOf).collect(LinkedHashSet::new, Set::add, Set::addAll));

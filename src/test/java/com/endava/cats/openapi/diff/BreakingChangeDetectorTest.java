@@ -178,6 +178,17 @@ class BreakingChangeDetectorTest {
         Assertions.assertThat(BreakingChangeDetector.isPatternNarrowed(before, after)).isEqualTo(narrowed);
     }
 
+    @Test
+    void shouldUseTheStricterLimitsOfAllParts() {
+        Schema<?> code = new Schema<Object>().type("string").minLength(2).maxLength(9)._enum(List.of("A", "B", "C"));
+        Schema<?> before = new Schema<>().allOf(List.of(code));
+        Schema<?> after = new Schema<>().allOf(List.of(code, new Schema<Object>().minLength(5).maxLength(6)._enum(List.of("A"))));
+
+        Assertions.assertThat(numericChanges(before, after)).containsExactlyInAnyOrder("Tightened minLength on requestBody.count (2 -> 5)",
+                "Tightened maxLength on requestBody.count (9 -> 6)", "Removed enum value(s) [B, C] on requestBody.count");
+        Assertions.assertThat(numericChanges(after, before)).isEmpty();
+    }
+
     private static List<String> numericChanges(Schema<?> before, Schema<?> after) {
         List<BreakingChange> breaks = new ArrayList<>();
         BreakingChangeDetector.detectRequestBodyBreaks(ORDERS, new RequestBody().content(content("application/json", new ObjectSchema().addProperty("count", before))),

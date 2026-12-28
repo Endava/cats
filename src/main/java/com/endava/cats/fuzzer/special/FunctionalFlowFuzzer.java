@@ -500,7 +500,7 @@ public class FunctionalFlowFuzzer implements Fuzzer {
                 for (CatsHeader header : existingHeaders) {
                     Map<String, Object> headerOverride = new LinkedHashMap<>(step.headers());
                     headerOverride.put(header.getName(), payloadVal);
-                    FunctionalFlowStep mutatedStep = withOverrides(step, step.body(), headerOverride);
+                    FunctionalFlowStep mutatedStep = withRequest(step, new StepRequest(step.path(), step.query(), headerOverride, step.body()));
                     String scenario = step.scenarioText() + ", header [" + header.getName() + "]";
                     executeMutatedAndFollowUp(document, mutatedStep, stepIndex, data, scenario, activeFuzzer);
                 }
@@ -508,8 +508,7 @@ public class FunctionalFlowFuzzer implements Fuzzer {
             return;
         }
         for (String payloadVal : payloads) {
-            Object mutatedBody = buildMutatedBodyForField(step.body(), targetField, payloadVal);
-            FunctionalFlowStep mutatedStep = withOverrides(step, mutatedBody, step.headers());
+            FunctionalFlowStep mutatedStep = withFieldValue(step, data, targetField, payloadVal);
             String scenario = step.scenarioText() + ", field [" + targetField + "]";
             executeMutatedAndFollowUp(document, mutatedStep, stepIndex, data, scenario, activeFuzzer);
         }
@@ -520,13 +519,12 @@ public class FunctionalFlowFuzzer implements Fuzzer {
                                        List<String> payloads, Fuzzer activeFuzzer) {
         String joinedFields = String.join(", ", targetFields);
         for (String payloadVal : payloads) {
-            Object mutatedBody = step.body();
+            FunctionalFlowStep mutatedStep = step;
             for (String field : targetFields) {
                 if (!CatsDSLWords.CATS_HEADERS.equalsIgnoreCase(field)) {
-                    mutatedBody = buildMutatedBodyForField(mutatedBody, field, payloadVal);
+                    mutatedStep = withFieldValue(mutatedStep, data, field, payloadVal);
                 }
             }
-            FunctionalFlowStep mutatedStep = withOverrides(step, mutatedBody, step.headers());
             String scenario = step.scenarioText() + ", cross-fields [" + joinedFields + "]";
             executeMutatedAndFollowUp(document, mutatedStep, stepIndex, data, scenario, activeFuzzer);
         }
@@ -550,11 +548,27 @@ public class FunctionalFlowFuzzer implements Fuzzer {
         return bodyMap;
     }
 
-    private static FunctionalFlowStep withOverrides(FunctionalFlowStep step, Object newBody, Map<String, Object> newHeaders) {
+    private record StepRequest(Map<String, Object> path, Map<String, Object> query, Map<String, Object> headers, Object body) {
+    }
+
+    /** The fields of operations without a body are their path and query parameters. */
+    private static FunctionalFlowStep withFieldValue(FunctionalFlowStep step, FuzzingData data, String field, String value) {
+        boolean inUrl = !data.sendsRequestBody() && !CatsDSLWords.CATS_BODY_FUZZ.equalsIgnoreCase(field)
+                && !(step.body() instanceof Map<?, ?> body && body.containsKey(field));
+        if (!inUrl) {
+            return withRequest(step, new StepRequest(step.path(), step.query(), step.headers(), buildMutatedBodyForField(step.body(), field, value)));
+        }
+        boolean pathParameter = OpenApiUtils.getPathVariables(data.getContractPath()).contains(field);
+        Map<String, Object> parameters = new LinkedHashMap<>(pathParameter ? step.path() : step.query());
+        parameters.put(pathParameter ? field : QueryParamAliases.toWireName(data.getQueryParamAliases(), field), value);
+        return withRequest(step, new StepRequest(pathParameter ? parameters : step.path(), pathParameter ? step.query() : parameters, step.headers(), step.body()));
+    }
+
+    private static FunctionalFlowStep withRequest(FunctionalFlowStep step, StepRequest request) {
         return new FunctionalFlowStep(
                 step.name(), step.description(), step.method(), step.allMethods(),
-                step.rawTarget(), step.targetPaths(), step.path(), step.query(),
-                newHeaders, newBody, step.base(), step.omit(), step.variant(),
+                step.rawTarget(), step.targetPaths(), request.path(), request.query(),
+                request.headers(), request.body(), step.base(), step.omit(), step.variant(),
                 step.variantMatch(), step.correlate(), step.save(), step.expect(), step.fuzz(),
                 step.delayMs(), step.repeat(), step.poll(), step.forEach(), step.tags(), step.headersRef());
     }
@@ -628,10 +642,14 @@ public class FunctionalFlowFuzzer implements Fuzzer {
         boolean expectsRateLimit = step.expect() != null
                 && step.expect().status() != null
                 && step.expect().status().contains(String.valueOf(ResponseCodeFamily.STATUS_TOO_MANY_REQUESTS));
-        boolean undeclaredBody = step.body() != null && !data.sendsRequestBody();
+        boolean undeclaredBody = suppliesBody(step) && !data.sendsRequestBody();
+        Set<String> queryParams = new LinkedHashSet<>(Optional.ofNullable(data.getQueryParams()).orElse(Set.of()));
+        target.extractedQueryParams().keySet().forEach(name -> queryParams.add(QueryParamAliases.toWireName(data.getQueryParamAliases(), queryPayloadKey(data, name)).split("#")[0]));
         CatsResponse response = serviceCaller.call(ServiceData.from(data)
                 .contentType(undeclaredBody ? "application/json" : data.getFirstRequestContentType())
                 .replaceRefData(false)
+                .urlParamsResolved(true)
+                .queryParams(queryParams)
                 .sendsRequestBody(data.sendsRequestBody() || undeclaredBody)
                 .protectedHeaders(Set.copyOf(protectedHeaders))
                 .headers(headers)
@@ -868,17 +886,18 @@ public class FunctionalFlowFuzzer implements Fuzzer {
         return Objects.equals(String.valueOf(value), field.getValue());
     }
 
-    private record StepInputs(FunctionalFlowStep step, ResolvedStepTarget target, FuzzingData data, Set<String> changedFields) {
+    /** Steps can also send a body which the contract does not declare. */
+    private record StepInputs(FunctionalFlowStep step, ResolvedStepTarget target, FuzzingData data, boolean sendsBody, Set<String> changedFields) {
+    }
 
-        /** Steps can also send a body which the contract does not declare. */
-        private boolean sendsBody() {
-            return data.sendsRequestBody() || step.body() != null;
-        }
+    private boolean suppliesBody(FunctionalFlowStep step) {
+        return step.body() != null && !(step.body() instanceof String text && extractStandaloneOptionalVariableName(text)
+                .filter(name -> resolveOptionalVariableValue(name) == OMIT_OPTIONAL_FIELD).isPresent());
     }
 
     private PreparedStepPayloads preparePayloads(FunctionalFlowDocument document, FunctionalFlowStep step,
                                                  ResolvedStepTarget target, FuzzingData data) {
-        StepInputs inputs = new StepInputs(step, target, data, new LinkedHashSet<>());
+        StepInputs inputs = new StepInputs(step, target, data, data.sendsRequestBody() || suppliesBody(step), new LinkedHashSet<>());
         RefDataPayloads configured = applyConfiguredRefData(data, basePayloads(inputs), inputs.sendsBody());
         String bodyPayload = applyBodyOverrides(configured.bodyPayload(), step.body(), data.getContractPath(), inputs.changedFields());
         for (String omitField : resolveOmitEntries(step.omit(), bodyPayload)) {

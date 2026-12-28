@@ -181,9 +181,14 @@ final class RequestUrlBuilder {
         Set<String> pathVariables = OpenApiUtils.getPathVariables(StringUtils.defaultIfBlank(data.getContractPath(), data.getRelativePath()));
         Set<String> configured = filesArguments.getAdditionalQueryParamsForPath(data.getRelativePath()).keySet();
         data.declaredQueryParams().stream().filter(Predicate.not(configured::contains))
-                .filter(name -> (urlParams != null && urlParams.has(name) && !pathVariables.contains(name)) || findQueryRefDataKey(refData, name, data) != null)
+                .filter(name -> hasOwnValue(urlParams, name, data, pathVariables) || findQueryRefDataKey(refData, name, data) != null)
                 .sorted().forEach(names::add);
         return names;
+    }
+
+    private static boolean hasOwnValue(JsonObject urlParams, String name, ServiceData data, Set<String> pathVariables) {
+        String payloadKey = data.queryParamPayloadKey(name);
+        return urlParams != null && urlParams.has(payloadKey) && !pathVariables.contains(payloadKey);
     }
 
     private static String findQueryRefDataKey(Map<String, Object> refData, String name, ServiceData data) {
@@ -319,7 +324,7 @@ final class RequestUrlBuilder {
         Map<String, Object> currentPathRefData = FilesArguments.resolveRefData(filesArguments, data.getRelativePath(), data.getHttpMethod());
         logger.debug("Path reference data replacement: path {} has the following reference data: {}",
                 data.getRelativePath(), SensitiveDataPolicy.maskFieldsForDisplay(currentPathRefData, reportingArguments));
-        if (currentUrl == null || currentPathRefData == null || currentPathRefData.isEmpty()) {
+        if (data.isUrlParamsResolved() || currentUrl == null || currentPathRefData == null || currentPathRefData.isEmpty()) {
             return currentUrl;
         }
         String updatedUrl = currentUrl;

@@ -355,6 +355,18 @@ class RequestUrlBuilderTest {
     }
 
     @Test
+    void shouldKeepResolvedPathValuesAndSendQueryParametersWithTheSameName() {
+        ReflectionTestUtils.setField(filesArguments, "refData", Map.of("/configs/{id}", Map.of("id", "pinned")));
+        ServiceData data = ServiceData.builder().relativePath("/configs/{id}").contractPath("/configs/{id}").httpMethod(HttpMethod.PATCH)
+                .replaceRefData(false).urlParamsResolved(true).queryParamAliases(Map.of("__cats_query_id", "id"))
+                .queryParameterSerializations(Map.of("id", new QueryParameterSerialization("form", true))).build();
+
+        String url = urlBuilder.constructUrl(data, "{}", "{\"id\":\"step\",\"__cats_query_id\":\"q\"}", UnaryOperator.identity());
+
+        Assertions.assertThat(url).isEqualTo("http://localhost:8080/api/configs/step?id=q");
+    }
+
+    @Test
     void shouldSendParametersSetInBothFilesOnce() {
         ReflectionTestUtils.setField(filesArguments, "refData", Map.of("/configs", Map.of("query.mode", "pinned")));
         ReflectionTestUtils.setField(filesArguments, "queryParams", Map.of("/configs", Map.of("mode", "added")));

@@ -18,6 +18,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import org.springframework.test.util.ReflectionTestUtils;
+
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -423,5 +425,21 @@ class CatsModelUtilsTest {
             "/^[a-z]+/,abc,true", "/^a$/x,a,false", "[a-z,1,true"})
     void shouldReadPatternsWrittenAsJavaScriptLiterals(String pattern, String value, boolean expected) {
         Assertions.assertThat(CatsModelUtils.isValueMatchingPattern(pattern, value)).isEqualTo(expected);
+    }
+
+    @Test
+    void shouldNotChangeTheTextOfEnumsAndDefaultsInCopies() {
+        Schema<?> date = new Schema<>().type("string").format("date");
+        ReflectionTestUtils.setField(date, "_enum", List.of("2020-01-01"));
+        date.setDefault("2020-01-01");
+        Schema<?> uuid = new Schema<>().type("string").format("uuid");
+        ReflectionTestUtils.setField(uuid, "_enum", List.of("6F9619FF-8B86-D011-B42D-00C04FC964FF"));
+
+        Schema<?> copy = CatsModelUtils.copySchema(new Schema<>().type("object").addProperty("list", new Schema<>().type("array").items(date)).addProperty("id", uuid));
+
+        Schema<?> copiedDate = ((Schema<?>) copy.getProperties().get("list")).getItems();
+        Assertions.assertThat(copiedDate.getEnum()).hasToString("[2020-01-01]");
+        Assertions.assertThat(copiedDate.getDefault()).isEqualTo("2020-01-01");
+        Assertions.assertThat(((Schema<?>) copy.getProperties().get("id")).getEnum()).hasToString("[6F9619FF-8B86-D011-B42D-00C04FC964FF]");
     }
 }

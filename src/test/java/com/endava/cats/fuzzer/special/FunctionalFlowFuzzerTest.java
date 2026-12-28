@@ -17,6 +17,7 @@ import com.endava.cats.logging.PrettyLoggerFactory;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.mockito.InjectSpy;
 import io.swagger.v3.oas.models.media.ObjectSchema;
+import io.swagger.v3.oas.models.media.Schema;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -1539,5 +1540,31 @@ class FunctionalFlowFuzzerTest {
             Assertions.assertThat(JsonParser.parseString(call.getPayload())).isEqualTo(JsonParser.parseString(expectedBody));
             Assertions.assertThat(call.hasRequestBody()).isTrue();
         });
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "fuzz: {fields: [limit], payloads: [PAY]}|{\"id\":\"generated\",\"limit\":\"PAY\"}|false", "fuzz: {fields: [id], payloads: [PAY]}|{\"id\":\"PAY\",\"limit\":\"3\"}|false",
+            "fuzz: {fields: [id, limit], payloads: [PAY], mode: cross}|{\"id\":\"PAY\",\"limit\":\"PAY\"}|false",
+            "query: {unknown: zz}|{\"id\":\"generated\",\"limit\":\"3\",\"unknown\":\"zz\"}|false", "body: \"${nope?}\"|{\"id\":\"generated\",\"limit\":\"3\"}|false"})
+    void shouldUseUrlParametersForStepsOfOperationsWithoutABody(String step, String expected, boolean sendsBody, @TempDir Path tempDir) throws Exception {
+        filesArguments.setFunctionalFlowFile(Files.writeString(tempDir.resolve("flow.yml"), """
+                steps:
+                  - {name: step, GET: "/plans/{id}", %s, expect: {status: 200}}
+                """.formatted(step)).toFile());
+        fuzzer.fuzz(FuzzingData.builder().method(HttpMethod.GET).path("/plans/{id}").contractPath("/plans/{id}").hasRequestBody(false)
+                .payload("{\"id\":\"generated\",\"limit\":\"3\"}").queryParams(Set.of("limit")).allRequiredFields(List.of("id", "limit")).reqSchema(new ObjectSchema())
+                .requestPropertyTypes(Map.of("id", new Schema<>().type("string"), "limit", new Schema<>().type("string"))).schemaMap(Map.of()).headers(Set.of())
+                .responseCodes(Set.of("200")).requestContentTypes(List.of("application/json")).build());
+        List<ServiceData> calls = new ArrayList<>();
+        Mockito.when(serviceCaller.call(Mockito.any())).thenAnswer(call -> {
+            calls.add(call.getArgument(0));
+            return CatsResponse.builder().responseCode(200).body("{}").jsonBody(JsonParser.parseString("{}")).headers(List.of()).build();
+        });
+
+        fuzzer.executeFlows();
+
+        Assertions.assertThat(calls).isNotEmpty().allSatisfy(call -> Assertions.assertThat(call.hasRequestBody()).isEqualTo(sendsBody));
+        Assertions.assertThat(calls).anySatisfy(call -> Assertions.assertThat(JsonParser.parseString(call.getPayload())).isEqualTo(JsonParser.parseString(expected)));
     }
 }

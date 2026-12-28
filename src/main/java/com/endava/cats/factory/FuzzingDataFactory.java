@@ -226,6 +226,16 @@ public class FuzzingDataFactory {
         return aliases.isEmpty() ? Map.of() : Collections.unmodifiableMap(aliases);
     }
 
+    /**
+     * Optional query parameters are not generated for requests with a body, but they can be pinned or set by functional flows.
+     */
+    private static Map<String, String> withOptionalCollisions(String path, Map<String, String> generated, Set<String> declaredNames) {
+        Map<String, String> aliases = new LinkedHashMap<>(generated);
+        OpenApiUtils.getPathVariables(path).stream().filter(declaredNames::contains).filter(Predicate.not(generated::containsValue))
+                .forEach(name -> aliases.put(QueryParamAliases.allocate(name, aliases.keySet()), name));
+        return Collections.unmodifiableMap(aliases);
+    }
+
     private static String wireQueryParamName(Map.Entry<String, Schema> entry) {
         String taggedName = entry.getValue().getName();
         return taggedName != null && taggedName.endsWith("|query")
@@ -482,9 +492,9 @@ public class FuzzingDataFactory {
         String pathParamsExample = paramsGeneration.examplePayloads().getFirst();
         Map<String, Schema> parameterPropertyTypes = paramsGeneration.requestDataTypes();
         Set<String> queryParams = this.extractQueryParams(paramsSchema.getValue());
-        Map<String, String> queryParamAliases = this.extractQueryParamAliases(paramsSchema.getValue());
         Map<String, QueryParameterSerialization> queryParameterSerializations =
                 this.extractQueryParameterSerializations(mergeParameters(item, operation));
+        Map<String, String> queryParamAliases = withOptionalCollisions(path, this.extractQueryParamAliases(paramsSchema.getValue()), queryParameterSerializations.keySet());
         logger.debug("Query params for path {}, method {}: {}", path, method, queryParams);
 
         Map<String, List<String>> responses = this.getDocumentedResponseBodies(operation);
