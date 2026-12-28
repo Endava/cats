@@ -7,6 +7,7 @@ import com.endava.cats.args.FilterArguments;
 import com.endava.cats.args.ReportingArguments;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.model.QueryParameterSerialization;
+import com.endava.cats.util.CatsUtil;
 import com.endava.cats.model.RequestTarget;
 import io.quarkus.test.junit.QuarkusTest;
 import io.swagger.v3.oas.models.media.Schema;
@@ -18,6 +19,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.UnaryOperator;
@@ -332,6 +334,37 @@ class RequestUrlBuilderTest {
 
         String empty = urlBuilder.constructUrl(getData, "{}", null, UnaryOperator.identity());
         Assertions.assertThat(empty).isEqualTo("http://localhost:8080/api/sellers?fixed=yes");
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "GET|{\"active\":true}|/sessions/?active=true", "GET|{\"active\":true,\"API_KEY\":\"a&b\"}|/sessions/?key=a%26b&active=true",
+            "GET|{\"active\":\"{active}\"}|/sessions/?active={active}", "GET|{}|/sessions/", "POST|{\"active\":true,\"API_KEY\":\"k\"}|/sessions/?key=k&active=true", "POST|{}|/sessions/"})
+    void shouldReplaceOrLeaveOutQueryPlaceholdersOfThePathKey(HttpMethod method, String parameters, String expected) {
+        ServiceData data = ServiceData.builder().relativePath("/sessions/?key={API_KEY}&active={active}").httpMethod(method).sendsRequestBody(method == HttpMethod.POST)
+                .queryParams(Set.of("active")).pathParamsPayload(parameters).build();
+
+        String url = urlBuilder.constructUrl(data, method == HttpMethod.POST ? "{\"name\":\"cats\"}" : parameters, parameters, UnaryOperator.identity());
+
+        Assertions.assertThat(CatsUtil.unescapeCurlyBrackets(url)).isEqualTo("http://localhost:8080/api" + expected);
+    }
+
+    @Test
+    void shouldKeepSuppliedAndFixedQueryValuesOfThePathKey() {
+        ReflectionTestUtils.setField(filesArguments, "urlParams", List.of("API_KEY:secret"));
+        ReflectionTestUtils.setField(filesArguments, "refData", Map.of("/sessions?op=LIST&key={API_KEY}&zone={zone}&x={x}", Map.of("zone", "eu")));
+        ServiceData data = ServiceData.builder().relativePath("/sessions?op=LIST&key={API_KEY}&zone={zone}&x={x}").httpMethod(HttpMethod.PUT).build();
+
+        Assertions.assertThat(urlBuilder.constructUrl(data, "{\"name\":\"cats\"}", null, UnaryOperator.identity()))
+                .isEqualTo("http://localhost:8080/api/sessions?op=LIST&key=secret&zone=eu");
+    }
+
+    @Test
+    void shouldReplaceQueryPlaceholdersOfExplicitPaths() {
+        ServiceData data = ServiceData.builder().relativePath("/sessions/{id}?key={API_KEY}&other={other}").httpMethod(HttpMethod.GET).replaceUrlParams(false).build();
+
+        Assertions.assertThat(urlBuilder.constructUrl(data, "{\"id\":7,\"API_KEY\":\"k\"}", null, UnaryOperator.identity()))
+                .isEqualTo("http://localhost:8080/api/sessions/7?key=k");
     }
 
     @ParameterizedTest

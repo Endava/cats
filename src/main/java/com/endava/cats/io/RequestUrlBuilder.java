@@ -31,6 +31,7 @@ import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
@@ -42,9 +43,12 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 final class RequestUrlBuilder {
+    private static final Pattern QUERY_PLACEHOLDER = Pattern.compile("([^=]*=)\\{([^{}]+)}");
     private static final Pattern FORM_PARAMETER_PREFIX = Pattern.compile("^[\\w.\\[\\]%-]+=");
 
     private record UrlParameters(JsonObject values, boolean malformed) {
@@ -88,8 +92,36 @@ final class RequestUrlBuilder {
     private String resolveExplicitPath(String url, String payload, String pathParamsPayload, ServiceData data) {
         boolean bodyMutation = data.getAllMutationTargets().contains(RequestTarget.requestBody());
         UrlParameters parameters = readProcessedParameters(payload, data, bodyMutation);
-        String path = replacePathParams(url, parameters.values(), data);
+        String path = resolveQueryPlaceholders(replacePathParams(url, parameters.values(), data), parameters.values(), data);
         return resolveMissingPathParams(path, pathParamsPayload, data, parameters.malformed());
+    }
+
+    /**
+     * Some contracts declare the query as part of the path, such as {@code /sessions?key={key}&active={active}}. Declared query parameters are
+     * added to the URL on their own. The other placeholders are replaced when they have a value, and left out otherwise.
+     */
+    private static String resolveQueryPlaceholders(String url, JsonObject parameters, ServiceData data) {
+        String withoutFragment = StringUtils.substringBefore(url, "#");
+        String query = StringUtils.substringAfter(withoutFragment, "?");
+        if (!query.contains("{")) {
+            return url;
+        }
+        String resolved = Arrays.stream(query.split("&")).map(pair -> resolveQueryPlaceholder(pair, parameters, data))
+                .filter(Predicate.not(String::isEmpty)).collect(Collectors.joining("&"));
+        return StringUtils.substringBefore(withoutFragment, "?") + (resolved.isEmpty() ? "" : "?" + resolved) + url.substring(withoutFragment.length());
+    }
+
+    private static String resolveQueryPlaceholder(String pair, JsonObject parameters, ServiceData data) {
+        Matcher placeholder = QUERY_PLACEHOLDER.matcher(pair);
+        if (!placeholder.matches()) {
+            return pair;
+        }
+        String name = placeholder.group(2);
+        if (parameters == null || !parameters.has(name) || data.declaresQueryParam(name)) {
+            return "";
+        }
+        data.getPathParams().add(name);
+        return placeholder.group(1) + CatsUtil.urlEncodePathSegment(formatJsonElementPathValue(parameters.get(name)));
     }
 
     String resolveRawRequestTarget(ServiceData data, String processedPayload,
@@ -249,14 +281,14 @@ final class RequestUrlBuilder {
     private String resolveEntityOrNonEntityUrl(ServiceData data, String processedPayload,
                                                String pathParamsPayload, String baseUrl) {
         if (data.hasRequestBody()) {
-            return getPathWithRefDataReplacedForHttpEntityRequests(data, baseUrl);
+            return resolveQueryPlaceholders(getPathWithRefDataReplacedForHttpEntityRequests(data, baseUrl), readUrlParameters(pathParamsPayload, true).values(), data);
         }
         boolean mutatedBodyOnNonBodyMethod = data.getAllMutationTargets().contains(RequestTarget.requestBody());
         UrlParameters primaryParams = readPrimaryParameters(processedPayload, pathParamsPayload, data, mutatedBodyOnNonBodyMethod);
         String path = filesArguments.replacePathWithUrlParams(baseUrl);
         String url = primaryParams.values() == null
                 ? replacePathWithRefData(data, path) : replacePathParams(path, primaryParams.values(), data);
-        url = resolveMissingPathParams(url, pathParamsPayload, data, primaryParams.malformed());
+        url = resolveQueryPlaceholders(resolveMissingPathParams(url, pathParamsPayload, data, primaryParams.malformed()), primaryParams.values(), data);
         return mutatedBodyOnNonBodyMethod ? url : addUriParams(primaryParams.values(), data, url);
     }
 
