@@ -10,6 +10,7 @@ import com.endava.cats.model.FuzzingData;
 import com.endava.cats.model.PayloadFormat;
 import com.endava.cats.model.RequestTarget;
 import com.endava.cats.util.JsonUtils;
+import com.google.gson.JsonParser;
 import com.google.gson.JsonElement;
 import io.swagger.v3.oas.models.media.ArraySchema;
 import io.swagger.v3.oas.models.media.ComposedSchema;
@@ -20,6 +21,9 @@ import io.quarkus.test.junit.QuarkusTest;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.ParameterizedTest;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
@@ -544,5 +548,22 @@ class OnlyRequiredFieldsFuzzerTest {
         ArgumentCaptor<SimpleExecutorContext> captor = ArgumentCaptor.forClass(SimpleExecutorContext.class);
         Mockito.verify(simpleExecutor).execute(captor.capture());
         return captor.getValue();
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "{\"outputs\":{\"brain\":{\"note\":\"n\",\"value\":\"v\",\"activated\":false}}}|{\"outputs\":{\"brain\":{\"value\":\"v\",\"activated\":false}}}",
+            "{\"outputs\":{\"email\":{\"note\":\"n\",\"other\":\"o\"}}}|{\"outputs\":{\"email\":{\"note\":\"n\"}}}",
+            "{\"outputs\":{\"wrap\":{\"brain\":{\"value\":\"v\",\"activated\":true}}}}|{\"outputs\":{\"wrap\":{\"brain\":{\"value\":\"v\",\"activated\":true}}}}",
+            "{\"outputs\":{\"brain\":{\"empty\":{},\"value\":\"v\"}}}|{\"outputs\":{\"brain\":{\"value\":\"v\"}}}"})
+    void shouldKeepTheRequiredFieldsOfTheOptionalObjectSentForAnEmptyFormObject(String payload, String expected) {
+        List<String> required = List.of("outputs", "outputs#brain#value", "outputs#brain#activated", "outputs#wrap#brain#value", "outputs#wrap#brain#activated");
+
+        for (PayloadFormat format : List.of(PayloadFormat.FORM, PayloadFormat.MULTIPART)) {
+            String generated = RequiredOnlyPayloadGenerator.generate(payload, required, new RequiredOnlyPayloadGenerator.GenerationContext(
+                    "/process", true, null, Map.of(), Map.of(), true, format));
+
+            Assertions.assertThat(JsonParser.parseString(generated)).isEqualTo(JsonParser.parseString(expected));
+        }
     }
 }

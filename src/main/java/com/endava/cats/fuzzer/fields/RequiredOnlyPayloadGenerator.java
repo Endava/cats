@@ -101,10 +101,10 @@ public final class RequiredOnlyPayloadGenerator {
             }
             JsonElement requiredOnly = retainRequired(root, required, "", effectiveContext);
             if (isFormOrMultipartBody(root, requiredOnly, effectiveContext)) {
-                requiredOnly = populateEmptyRequiredFormObjects(root.getAsJsonObject(), requiredOnly.getAsJsonObject());
+                requiredOnly = populateEmptyRequiredFormObjects(root.getAsJsonObject(), requiredOnly.getAsJsonObject(), new RetentionContext(required, "", effectiveContext));
             }
             if (shouldPreserveNonEmptyRoot(root, requiredOnly, effectiveContext)) {
-                requiredOnly = retainMinimalFormBody(root.getAsJsonObject(), requiredOnly.getAsJsonObject(), effectiveContext);
+                requiredOnly = retainMinimalFormBody(root.getAsJsonObject(), requiredOnly.getAsJsonObject(), new RetentionContext(required, "", effectiveContext));
             }
             return JsonUtils.GSON_NO_PRETTY_PRINTING.toJson(requiredOnly);
         } catch (RuntimeException exception) {
@@ -120,7 +120,7 @@ public final class RequiredOnlyPayloadGenerator {
                 && (context.payloadFormat() == PayloadFormat.FORM || context.payloadFormat() == PayloadFormat.MULTIPART);
     }
 
-    private static JsonObject populateEmptyRequiredFormObjects(JsonObject rootObj, JsonObject requiredObj) {
+    private static JsonObject populateEmptyRequiredFormObjects(JsonObject rootObj, JsonObject requiredObj, RetentionContext retention) {
         JsonObject populated = new JsonObject();
         for (Map.Entry<String, JsonElement> entry : requiredObj.entrySet()) {
             String key = entry.getKey();
@@ -130,9 +130,9 @@ public final class RequiredOnlyPayloadGenerator {
                 JsonObject sourceObj = sourceChild.getAsJsonObject();
                 JsonObject valueObj = value.getAsJsonObject();
                 if (hasNoFormLeafValues(valueObj) && !hasNoFormLeafValues(sourceObj)) {
-                    populated.add(key, extractSingleLeafPath(sourceObj));
+                    populated.add(key, extractSingleLeafPath(sourceObj, retention.child(key)));
                 } else {
-                    populated.add(key, populateEmptyRequiredFormObjects(sourceObj, valueObj));
+                    populated.add(key, populateEmptyRequiredFormObjects(sourceObj, valueObj, retention.child(key)));
                 }
             } else {
                 populated.add(key, value.deepCopy());
@@ -174,35 +174,41 @@ public final class RequiredOnlyPayloadGenerator {
         return true;
     }
 
-    private static JsonObject retainMinimalFormBody(JsonObject rootObj, JsonObject requiredObj, GenerationContext context) {
+    private static JsonObject retainMinimalFormBody(JsonObject rootObj, JsonObject requiredObj, RetentionContext retention) {
         if (requiredObj.isEmpty()) {
-            return retainMinimalOptionalField(rootObj, context);
+            return retainMinimalOptionalField(rootObj, retention.context());
         }
         JsonObject populated = requiredObj.deepCopy();
         for (Map.Entry<String, JsonElement> entry : populated.entrySet()) {
             JsonElement sourceChild = rootObj.get(entry.getKey());
             if (entry.getValue().isJsonObject() && sourceChild != null && sourceChild.isJsonObject()
                     && !hasNoFormLeafValues(sourceChild)) {
-                populated.add(entry.getKey(), extractSingleLeafPath(sourceChild.getAsJsonObject()));
+                populated.add(entry.getKey(), extractSingleLeafPath(sourceChild.getAsJsonObject(), retention.child(entry.getKey())));
                 return populated;
             }
         }
-        JsonObject fallbackOptional = retainMinimalOptionalField(rootObj, context);
+        JsonObject fallbackOptional = retainMinimalOptionalField(rootObj, retention.context());
         fallbackOptional.entrySet().forEach(entry -> populated.add(entry.getKey(), entry.getValue()));
         return populated;
     }
 
-    private static JsonElement extractSingleLeafPath(JsonObject source) {
+    /** Keeps one of the optional properties of an object, together with the fields it requires. */
+    private static JsonElement extractSingleLeafPath(JsonObject source, RetentionContext retention) {
         JsonObject single = new JsonObject();
         for (Map.Entry<String, JsonElement> entry : source.entrySet()) {
             JsonElement val = entry.getValue();
             if (hasNoFormLeafValues(val)) {
                 continue;
             }
-            single.add(entry.getKey(), val.isJsonObject() ? extractSingleLeafPath(val.getAsJsonObject()) : val.deepCopy());
+            single.add(entry.getKey(), val.isJsonObject() ? retainMinimalObject(val.getAsJsonObject(), retention.child(entry.getKey())) : val.deepCopy());
             return single;
         }
         return single;
+    }
+
+    private static JsonElement retainMinimalObject(JsonObject source, RetentionContext retention) {
+        JsonElement required = retainRequired(source, retention.requiredFields(), retention.parent(), retention.context());
+        return hasNoFormLeafValues(required) ? extractSingleLeafPath(source, retention) : required;
     }
 
     private static JsonObject retainMinimalOptionalField(JsonObject rootObj, GenerationContext context) {
@@ -320,6 +326,9 @@ public final class RequiredOnlyPayloadGenerator {
     }
 
     private record RetentionContext(Set<String> requiredFields, String parent, GenerationContext context) {
+        private RetentionContext child(String property) {
+            return new RetentionContext(requiredFields, appendPath(parent, property), context);
+        }
     }
 
     private record RetainedObject(JsonObject source, JsonObject result) {
