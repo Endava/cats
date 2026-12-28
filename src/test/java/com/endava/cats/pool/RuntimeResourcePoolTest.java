@@ -3742,7 +3742,7 @@ class RuntimeResourcePoolTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"/division/{divisionId}.{format},4.json,divisionId,4", "/division/{divisionId}.{format},4.json,format,json", "/range/{from}-{to},a-b,to,b", "/pets/{petId},7.json,petId,7.json", "/pets/{petId},7%0A,petId,7"})
+    @CsvSource({"/division/{divisionId}.{format},4.json,divisionId,4", "/division/{divisionId}.{format},4.json,format,json", "/range/{from}-{to},a-b,to,b", "/pets/{petId},7.json,petId,7.json", "/pets/{petId},7%0A,petId,7", "/pets/{petId}?key={key},7?key=k,petId,7", "/pets/{petId}#update,7,petId,7"})
     void shouldReadEachParameterOfAPathSegment(String template, String segment, String parameter, String expected) {
         String url = "http://localhost/v1" + template.substring(0, template.lastIndexOf('/') + 1) + segment;
 

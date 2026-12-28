@@ -23,6 +23,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 import okhttp3.HttpUrl;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
@@ -46,9 +47,10 @@ import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 final class RequestUrlBuilder {
-    private static final Pattern QUERY_PLACEHOLDER = Pattern.compile("([^=]*=)\\{([^{}]+)}");
+    private static final Pattern QUERY_PLACEHOLDER = Pattern.compile("([^=]*)=\\{([^{}]+)}");
     private static final Pattern FORM_PARAMETER_PREFIX = Pattern.compile("^[\\w.\\[\\]%-]+=");
 
     private record UrlParameters(JsonObject values, boolean malformed) {
@@ -94,20 +96,20 @@ final class RequestUrlBuilder {
         UrlParameters parameters = readProcessedParameters(payload, data, bodyMutation);
         String path = replacePathParams(url, parameters.values(), data);
         JsonObject urlParameters = data.hasRequestBody() ? readUrlParameters(pathParamsPayload, true).values() : parameters.values();
-        return resolveQueryPlaceholders(resolveMissingPathParams(path, pathParamsPayload, data, parameters.malformed()), urlParameters, data);
+        return resolveQueryPlaceholders(resolveMissingPathParams(path, pathParamsPayload, data, parameters.malformed()), urlParameters, data, true);
     }
 
     /**
      * Some contracts declare the query as part of the path, such as {@code /sessions?key={key}&active={active}}. Placeholders are replaced when
      * they have a value, and left out otherwise. Declared query parameters are already added to the URL on their own, except for explicit paths.
      */
-    private String resolveQueryPlaceholders(String url, JsonObject parameters, ServiceData data) {
+    private String resolveQueryPlaceholders(String url, JsonObject parameters, ServiceData data, boolean explicitPath) {
         Set<String> declared = Set.copyOf(List.of(queryOf(StringUtils.defaultIfBlank(data.getContractPath(), data.getRelativePath())).split("&")));
         String query = queryOf(url);
         if (declared.stream().noneMatch(pair -> QUERY_PLACEHOLDER.matcher(pair).matches())) {
             return url;
         }
-        String resolved = Arrays.stream(query.split("&")).map(pair -> declared.contains(pair) ? resolveQueryPlaceholder(pair, parameters, data) : pair)
+        String resolved = Arrays.stream(query.split("&")).map(pair -> declared.contains(pair) ? resolveQueryPlaceholder(pair, parameters, data, explicitPath) : pair)
                 .filter(Predicate.not(String::isEmpty)).collect(Collectors.joining("&"));
         String withoutFragment = StringUtils.substringBefore(url, "#");
         return StringUtils.substringBefore(withoutFragment, "?") + (resolved.isEmpty() ? "" : "?" + resolved) + url.substring(withoutFragment.length());
@@ -117,26 +119,37 @@ final class RequestUrlBuilder {
         return StringUtils.substringAfter(StringUtils.substringBefore(url, "#"), "?");
     }
 
-    private String resolveQueryPlaceholder(String pair, JsonObject parameters, ServiceData data) {
+    private String resolveQueryPlaceholder(String pair, JsonObject parameters, ServiceData data, boolean explicitPath) {
         Matcher placeholder = QUERY_PLACEHOLDER.matcher(pair);
         if (!placeholder.matches()) {
             return pair;
         }
+        String queryName = placeholder.group(1);
         String name = placeholder.group(2);
-        boolean addedOnItsOwn = data.isReplaceUrlParams() && data.declaresQueryParam(name);
-        Optional<String> value = addedOnItsOwn ? Optional.empty() : queryPlaceholderValue(name, parameters, data);
-        value.ifPresent(_ -> data.getPathParams().add(name));
-        return value.map(text -> placeholder.group(1) + CatsUtil.urlEncodePathSegment(text)).orElse("");
+        if (!explicitPath && data.declaresQueryParam(name)) {
+            return "";
+        }
+        data.getPathParams().add(name);
+        boolean suppliedByUser = !explicitPath && filesArguments.getAdditionalQueryParamsForPath(data.getRelativePath()).containsKey(queryName);
+        Optional<JsonElement> value = suppliedByUser ? Optional.empty() : queryPlaceholderValue(name, parameters, data);
+        return value.map(element -> serializeQueryPlaceholder(queryName, name, element, data)).orElse("");
     }
 
-    private Optional<String> queryPlaceholderValue(String name, JsonObject parameters, ServiceData data) {
-        if (parameters != null && parameters.has(name)) {
-            return Optional.of(formatJsonElementPathValue(parameters.get(name)));
-        }
-        Map<String, Object> refData = data.isReplaceRefData()
-                ? FilesArguments.resolveRefData(filesArguments, data.getRelativePath(), data.getHttpMethod()) : Map.of();
-        return Optional.ofNullable(refData).map(values -> values.get(name))
-                .map(value -> DynamicValueResolver.resolve(String.valueOf(value), authArguments.getDynamicVariablesContext()));
+    private String serializeQueryPlaceholder(String queryName, String name, JsonElement value, ServiceData data) {
+        List<KeyValuePair<String, String>> values = queryName.equals(name) && data.declaresQueryParam(name) && !value.isJsonNull()
+                ? buildQueryParameter(name, value, data) : List.of(new KeyValuePair<>(queryName, formatJsonElementPathValue(value)));
+        return values.stream().map(pair -> CatsUtil.urlEncodePathSegment(pair.getKey()) + "=" + CatsUtil.urlEncodePathSegment(pair.getValue()))
+                .collect(Collectors.joining("&"));
+    }
+
+    private Optional<JsonElement> queryPlaceholderValue(String name, JsonObject parameters, ServiceData data) {
+        boolean fuzzed = data.isFuzzedField(name, RequestTarget.Location.PATH) || data.isFuzzedField(name, RequestTarget.Location.QUERY);
+        Map<String, Object> refData = fuzzed || data.hasResolvedUrlParams() || !data.isReplaceRefData()
+                ? Map.of() : Optional.ofNullable(FilesArguments.resolveRefData(filesArguments, data.getRelativePath(), data.getHttpMethod())).orElse(Map.of());
+        Optional<Object> pinned = Stream.of("path#", "path.", "query#", "query.", "").map(prefix -> refData.get(prefix + name)).filter(Objects::nonNull).findFirst();
+        return pinned.isEmpty() ? Optional.ofNullable(parameters).map(values -> values.get(name))
+                : pinned.map(String::valueOf).filter(Predicate.not(ServiceCaller.CATS_REMOVE_FIELD::equalsIgnoreCase))
+                .map(value -> new JsonPrimitive(DynamicValueResolver.resolve(value, authArguments.getDynamicVariablesContext())));
     }
 
     String resolveRawRequestTarget(ServiceData data, String processedPayload,
@@ -148,7 +161,8 @@ final class RequestUrlBuilder {
         if (rawTarget.startsWith("http://") || rawTarget.startsWith("https://")) {
             return rawTarget;
         }
-        String resolved = resolveRemainingPathPlaceholders(rawTarget, data, processedPayload, pathParamsPayload);
+        JsonObject urlParameters = readUrlParameters(data.hasRequestBody() ? pathParamsPayload : processedPayload, true).values();
+        String resolved = resolveRemainingPathPlaceholders(resolveQueryPlaceholders(rawTarget, urlParameters, data, true), data, processedPayload, pathParamsPayload);
         String basePath = extractServerBasePath(apiArguments.getServer());
         if (!basePath.isEmpty() && !resolved.equals(basePath) && !resolved.startsWith(basePath + "/")) {
             resolved = resolved.startsWith("/") ? basePath + resolved : basePath + "/" + resolved;
@@ -297,14 +311,14 @@ final class RequestUrlBuilder {
                                                String pathParamsPayload, String baseUrl) {
         if (data.hasRequestBody()) {
             String withUrlParams = filesArguments.replacePathWithUrlParams(baseUrl);
-            return replacePathWithRefData(data, resolveQueryPlaceholders(withUrlParams, readUrlParameters(pathParamsPayload, true).values(), data));
+            return replacePathWithRefData(data, resolveQueryPlaceholders(withUrlParams, readUrlParameters(pathParamsPayload, true).values(), data, false));
         }
         boolean mutatedBodyOnNonBodyMethod = data.getAllMutationTargets().contains(RequestTarget.requestBody());
         UrlParameters primaryParams = readPrimaryParameters(processedPayload, pathParamsPayload, data, mutatedBodyOnNonBodyMethod);
         String path = filesArguments.replacePathWithUrlParams(baseUrl);
         String url = primaryParams.values() == null
                 ? replacePathWithRefData(data, path) : replacePathParams(path, primaryParams.values(), data);
-        url = resolveQueryPlaceholders(resolveMissingPathParams(url, pathParamsPayload, data, primaryParams.malformed()), primaryParams.values(), data);
+        url = resolveQueryPlaceholders(resolveMissingPathParams(url, pathParamsPayload, data, primaryParams.malformed()), primaryParams.values(), data, false);
         return mutatedBodyOnNonBodyMethod ? url : addUriParams(primaryParams.values(), data, url);
     }
 

@@ -643,7 +643,13 @@ public abstract class OpenApiUtils {
         return parameters;
     }
 
-    private static String stripQueryAndFragment(String path) {
+    /**
+     * Some contracts declare a query or a fragment as part of the path, such as {@code /orders/{id}?view=full} or {@code /orders#create}.
+     *
+     * @param path the path declared by the contract
+     * @return the part which is sent as the path of the request
+     */
+    public static String stripQueryAndFragment(String path) {
         int queryIdx = path.indexOf('?');
         int fragmentIdx = path.indexOf('#');
         int cut = path.length();

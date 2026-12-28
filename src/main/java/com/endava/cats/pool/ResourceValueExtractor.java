@@ -6,6 +6,7 @@ import com.endava.cats.model.RequestTarget;
 import com.endava.cats.strategy.FuzzingStrategy;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.KeyValuePair;
+import com.endava.cats.util.OpenApiUtils;
 import com.endava.cats.util.PathSegment;
 import com.endava.cats.util.WordUtils;
 import com.google.common.base.Splitter;
@@ -47,7 +48,7 @@ final class ResourceValueExtractor {
         if (StringUtils.isBlank(templatePath) || StringUtils.isBlank(actualUrl)) {
             return Map.of();
         }
-        List<String> templateSegments = ResourceSemanticNaming.pathSegments(templatePath);
+        List<String> templateSegments = ResourceSemanticNaming.pathSegments(OpenApiUtils.stripQueryAndFragment(templatePath));
         List<String> actualSegments;
         try {
             actualSegments = HttpUrl.get(actualUrl).pathSegments().stream()

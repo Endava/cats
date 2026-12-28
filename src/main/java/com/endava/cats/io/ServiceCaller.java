@@ -33,6 +33,7 @@ import com.endava.cats.report.TestCaseListener;
 import com.endava.cats.util.HttpHeaders;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.KeyValuePair;
+import com.endava.cats.util.OpenApiUtils;
 import com.endava.cats.util.PathSegment;
 import com.endava.cats.util.RateLimiter;
 import com.endava.cats.util.SensitiveDataPolicy;
@@ -569,7 +570,7 @@ public class ServiceCaller {
     }
 
     private static Map<String, String> matchPathTemplateValues(String template, String actualPath) {
-        String[] templateSegments = template.split("/", -1);
+        String[] templateSegments = OpenApiUtils.stripQueryAndFragment(template).split("/", -1);
         String[] actualSegments = actualPath.split("/", -1);
         if (templateSegments.length != actualSegments.length) {
             return Map.of();

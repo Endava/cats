@@ -439,4 +439,58 @@ class RequestUrlBuilderTest {
 
         Assertions.assertThat(urlBuilder.constructUrl(data, "{}", "{}", UnaryOperator.identity())).isEqualTo("http://localhost:8080/api/configs?mode=added");
     }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "POST|key|REF|?key=REF&active=true", "POST|path.key|REF|?key=REF&active=true", "POST|query.key|REF|?key=REF&active=true", "POST|key|cats_remove_field|?active=true",
+            "GET|other|x|?key=generated&active=true", "GET|key|cats_remove_field|?active=true"})
+    void shouldApplyReferenceDataToQueryPlaceholdersOfThePath(HttpMethod method, String pin, String value, String expected) {
+        String path = "/p?key={key}&active={active}";
+        ReflectionTestUtils.setField(filesArguments, "refData", Map.of(path, Map.of(pin, value)));
+        boolean removed = "GET".equals(method.name()) && "key".equals(pin);
+        String parameters = removed ? "{\"active\":true}" : "{\"key\":\"generated\",\"active\":true}";
+        ServiceData data = ServiceData.builder().contractPath(path).relativePath(path).httpMethod(method).sendsRequestBody(method == HttpMethod.POST)
+                .queryParams(Set.of("active")).pathParamsPayload(parameters).build();
+
+        Assertions.assertThat(urlBuilder.constructUrl(data, method == HttpMethod.POST ? "{}" : parameters, parameters, UnaryOperator.identity()))
+                .isEqualTo("http://localhost:8080/api/p" + expected);
+    }
+
+    @Test
+    void shouldKeepFuzzedValuesOfQueryPlaceholders() {
+        String path = "/p?key={key}";
+        ReflectionTestUtils.setField(filesArguments, "refData", Map.of(path, Map.of("key", "REF")));
+        ServiceData data = ServiceData.builder().contractPath(path).relativePath(path).httpMethod(HttpMethod.POST).sendsRequestBody(true)
+                .pathParamsPayload("{\"key\":\"fuzzed\"}").mutationTargets(List.of(RequestTarget.path("key"))).build();
+
+        Assertions.assertThat(urlBuilder.constructUrl(data, "{}", "{\"key\":\"fuzzed\"}", UnaryOperator.identity())).isEqualTo("http://localhost:8080/api/p?key=fuzzed");
+    }
+
+    @Test
+    void shouldSendQueryPlaceholdersConfiguredByTheUserOnce() {
+        String path = "/p?key={key}";
+        ReflectionTestUtils.setField(filesArguments, "queryParams", Map.of(path, Map.of("key", "USER")));
+        ServiceData data = ServiceData.builder().contractPath(path).relativePath(path).httpMethod(HttpMethod.GET).build();
+
+        Assertions.assertThat(urlBuilder.constructUrl(data, "{\"key\":\"generated\"}", null, UnaryOperator.identity())).isEqualTo("http://localhost:8080/api/p?key=USER");
+    }
+
+    @Test
+    void shouldSerializeArraysOfQueryPlaceholdersInExplicitPaths() {
+        ServiceData data = ServiceData.builder().contractPath("/p/{id}?tags={tags}").relativePath("/p/7?tags={tags}").httpMethod(HttpMethod.DELETE).sendsRequestBody(true)
+                .queryParams(Set.of("tags")).replaceUrlParams(false).build();
+
+        Assertions.assertThat(urlBuilder.constructUrl(data, "{}", "{\"tags\":[\"a\",\"b&c\"]}", UnaryOperator.identity())).isEqualTo("http://localhost:8080/api/p/7?tags=a&tags=b%26c");
+    }
+
+    @Test
+    void shouldReplaceQueryPlaceholdersOfRawRequestTargets() {
+        String path = "/p/{id}?key={key}&active={active}";
+        ServiceData data = ServiceData.builder().contractPath(path).relativePath(path).rawRequestTarget("/p/..%2f?key={key}&active={active}").httpMethod(HttpMethod.GET)
+                .queryParams(Set.of("active")).build();
+        String parameters = "{\"id\":7,\"key\":\"k\",\"active\":true}";
+        String url = urlBuilder.constructUrl(data, parameters, null, UnaryOperator.identity());
+
+        Assertions.assertThat(urlBuilder.resolveRawRequestTarget(data, parameters, null, url)).isEqualTo("/api/p/..%2f?key=k&active=true");
+    }
 }
