@@ -704,7 +704,7 @@ public class FunctionalFlowFuzzer implements Fuzzer {
                 .payload(payloads.bodyPayload())
                 .pathParamsPayload(payloads.pathParamsPayload())
                 .dynamicVariables(Map.copyOf(variables))
-                .mutationTargets(mutationTargets)
+                .mutationTargets(Stream.concat(mutationTargets.stream(), urlTargets(target, data)).distinct().toList())
                 .expectsRateLimit(expectsRateLimit)
                 .build());
         return new ExchangeExecutionResult(payloads.bodyPayload(), payloads.pathParamsPayload(), headers, response);
@@ -1453,6 +1453,11 @@ public class FunctionalFlowFuzzer implements Fuzzer {
             byName.remove(headerName);
             protectedHeaders.add(headerName);
         }
+    }
+
+    private static Stream<RequestTarget> urlTargets(ResolvedStepTarget target, FuzzingData data) {
+        return Stream.concat(target.extractedPathParams().keySet().stream().map(RequestTarget::path),
+                target.extractedQueryParams().keySet().stream().map(name -> RequestTarget.query(queryPayloadKey(data, name))));
     }
 
     private List<RequestTarget> computeMutationTargets(FuzzingData data, String mutatedPayload,
