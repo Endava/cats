@@ -21,13 +21,17 @@ class FlowOperationsValidatorTest {
             .addPathItem("/orders/{orderId}:cancel", new PathItem().post(new Operation()))
             .addPathItem("/sessions?key={key}&active={active}", new PathItem().get(new Operation()))
             .addPathItem("/files/{path}?op=LIST", new PathItem().get(new Operation()))
+            .addPathItem("/plans", new PathItem().post(new Operation()))
+            .addPathItem("/queues/{sid}.json", new PathItem().get(new Operation()))
             .addPathItem("/shared", new PathItem().$ref("other.yml#/shared")));
 
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
             "GET: /pets", "GET: /pets/", "GET: /PETS/7?expand=items", "GET: /pets/{id}", "GET: /pets/${saved}", "GET: /${kind}/7", "GET: /${kind}s/7", "GET: /${steps.1.link}",
             "GET: /${resource}/7", "GET: /${stage}/7", "POST: /orders/7:cancel", "ALL: all", "ALL: /pets/{petId}", "DELETE: /shared", "GET: '/#(regex \"pets\")/7'",
-            "GET: /sessions?key={key}&active={active}", "GET: /sessions", "GET: /sessions?key=1", "GET: /files/a?op=LIST&x=1", "GET: /files/a?op=${op}", "GET: /pets/${id?}", "GET: /pets/${file}", "GET: '${slash}/7'", "GET: /pets/a(b", "GET: /pets/a(b?x=1", "GET: '/pets/${bracket}'", "GET: /pets/#(replace('a/7','a/',''))"})
+            "GET: /sessions?key={key}&active={active}", "GET: /sessions", "GET: /sessions?key=1", "GET: /files/a?op=LIST&x=1", "GET: /files/a?op=${op}", "GET: /pets/${id?}", "GET: /pets/${file}", "GET: '${slash}/7'", "GET: /pets/a(b", "GET: /pets/a(b?x=1", "GET: '/pets/${bracket}'",
+            "POST: '${empty}/plans'", "POST: '${nothing}/plans'", "POST: '/plans/${empty}'", "POST: '${saved}/plans'", "POST: '/plans/${saved}'", "POST: '${any?}/plans'", "POST: '${any?}/${empty}/plans'",
+            "GET: '/queues/${saved}.json'", "GET: '/files/a?${qs}'", "GET: '/files/a?${saved}'", "GET: '/files/a?${name}=LIST'", "GET: /pets/#(replace('a/7','a/',''))"})
     void shouldAcceptStepsWithADeclaredOperation(String target) {
         FunctionalFlowDocument document = flow(target);
 
@@ -36,12 +40,13 @@ class FlowOperationsValidatorTest {
 
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
-            "GET: /petz", "GET: /petz/${saved}", "GET: /pets/7/toys", "DELETE: /pets/7", "POST: /orders/7:cnacel", "ALL: /petz", "GET: /${typo}/7", "GET: /${env}/7", "GET: /files/a?op=LSIT", "GET: /files/a"})
+            "GET: /petz", "GET: /petz/${saved}", "GET: /pets/7/toys", "DELETE: /pets/7", "POST: /orders/7:cnacel", "ALL: /petz", "GET: /${typo}/7", "GET: /${env}/7", "GET: /files/a?op=LSIT", "GET: /files/a", "GET: '/files/a?${name}=LSIT'",
+            "GET: '/pets/${saved}/toys'", "POST: '/plans/${saved}/x'"})
     void shouldRejectStepsWithAnUnknownOperation(String target) {
         FunctionalFlowDocument document = flow(target);
 
         Assertions.assertThatThrownBy(() -> FlowOperationsValidator.validate(document, document.steps(), Map.of("env", "petz"), OPEN_API))
-                .isInstanceOf(CatsUsageException.class).hasMessageContaining("my step").hasMessageContaining(target.substring(target.indexOf('/')));
+                .isInstanceOf(CatsUsageException.class).hasMessageContaining("my step").hasMessageContaining(target.replace("'", "").substring(target.replace("'", "").indexOf('/')));
     }
 
     @Test
@@ -97,6 +102,10 @@ class FlowOperationsValidatorTest {
                   typo: petz
                   file: docs/readme.md
                   slash: /pets
+                  empty: ""
+                  nothing: null
+                  qs: "op=LIST&x=1"
+                  name: op
                   bracket: a(b?c
                 steps:
                   - name: my step

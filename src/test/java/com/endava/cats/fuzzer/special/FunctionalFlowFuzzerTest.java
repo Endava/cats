@@ -44,6 +44,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.IntStream;
 
 @QuarkusTest
 class FunctionalFlowFuzzerTest {
@@ -1659,6 +1660,9 @@ class FunctionalFlowFuzzerTest {
             "/orders/a(b/items|1|/orders/{id}/items|{\"id\":\"a(b\"}", "/orders/a(b/items?x=1|1|/orders/{id}/items|{\"id\":\"a(b\",\"x\":\"1\"}",
             "${oid}/7/items|/orders|/orders/{id}/items|{\"id\":\"7\"}", "/${oid}/items|orders/5|/orders/{id}/items|{\"id\":\"5\"}", "/orders/7/items/${oid}|''|/orders/{id}/items|{\"id\":\"7\"}",
             "/${oid}/reports|api/v1|/api/v1/reports|{}", "/${oid}/reports|acme|/{tenant}/reports|{\"tenant\":\"acme\"}", "/${oid}|/orders/5/items|/orders/{id}/items|{\"id\":\"5\"}",
+            "/files/a?op=${oid}|LIST|/files/{path}?op=LIST|{\"path\":\"a\"}", "/files/a?${oid}|op=LIST&x=1|/files/{path}?op=LIST|{\"path\":\"a\",\"x\":\"1\"}",
+            "/queues/Q9.${oid}|json|/queues/{sid}.json|{\"sid\":\"Q9\"}", "/queues/${oid}.json|Q9|/queues/{sid}.json|{\"sid\":\"Q9\"}", "/users|1|/users|{}", "/users/5|1|/users/{id}|{\"id\":\"5\"}",
+            "/users?expand=all|1|/users?expand={expand}|{\"expand\":\"all\"}", "/users/5?expand=all|1|/users/{id}?expand={expand}|{\"id\":\"5\",\"expand\":\"all\"}",
             "/files/a?op=LIST|1|/files/{path}?op=LIST|{\"path\":\"a\"}", "/files/a?op=READ&x=1|1|/files/{path}?op=READ|{\"path\":\"a\",\"x\":\"1\"}"})
     void shouldFindTheOperationOfPathsWithExpressionsAndQueries(String target, String saved, String contractPath, String expected, @TempDir Path tempDir) throws Exception {
         filesArguments.setFunctionalFlowFile(Files.writeString(tempDir.resolve("flow.yml"), """
@@ -1667,7 +1671,8 @@ class FunctionalFlowFuzzerTest {
                   - GET: "%s"
                     status: 200
                 """.formatted(saved, target)).toFile());
-        for (String path : List.of("/orders/{id}/items", "/sessions?key={key}&active={active}", "/files/{path}?op=READ", "/files/{path}?op=LIST", "/{tenant}/reports", "/api/v1/reports")) {
+        for (String path : List.of("/orders/{id}/items", "/sessions?key={key}&active={active}", "/files/{path}?op=READ", "/files/{path}?op=LIST", "/{tenant}/reports", "/api/v1/reports", "/queues/{sid}.json",
+                "/users?expand={expand}", "/users", "/users/{id}?expand={expand}", "/users/{id}")) {
             fuzzer.fuzz(getOperation(path, null));
         }
         Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(CatsResponse.builder().responseCode(200).body("{}").jsonBody(JsonParser.parseString("{}")).headers(List.of()).build());
@@ -1681,24 +1686,25 @@ class FunctionalFlowFuzzerTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"", "a/b", "a?b"})
-    void shouldNotBlameTheContractForValuesReturnedByTheApi(String saved, @TempDir Path tempDir) throws Exception {
+    @CsvSource({"'',/orders/${oid}", "a/b,/orders/${oid}", "a?b,/orders/${oid}", "'',/orders/${oid}.json", "a/b,/orders/${oid}.json", "'',${oid}/orders", "a,'/orders/7?op=${oid}'"})
+    void shouldNotBlameTheContractForValuesReturnedByTheApi(String saved, String target, @TempDir Path tempDir) throws Exception {
         filesArguments.setFunctionalFlowFile(Files.writeString(tempDir.resolve("flow.yml"), """
                 steps:
                   - GET: /pets
                     status: 200
                     save: {oid: id}
-                  - DELETE: /orders/${oid}
+                  - DELETE: "%s"
                     status: 200
-                """).toFile());
+                """.formatted(target)).toFile());
         OpenAPI openAPI = new OpenAPI().paths(new Paths().addPathItem("/pets", new PathItem().get(new Operation()))
-                .addPathItem("/orders/{id}", new PathItem().delete(new Operation())));
+                .addPathItem("/orders", new PathItem().delete(new Operation())).addPathItem("/orders/{id}", new PathItem().delete(new Operation()))
+                .addPathItem("/orders/{id}.json", new PathItem().delete(new Operation())));
         fuzzer.fuzz(getOperation("/pets", openAPI));
         Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(CatsResponse.builder().responseCode(200).body("{\"id\":\"%s\"}".formatted(saved))
                 .jsonBody(JsonParser.parseString("{\"id\":\"%s\"}".formatted(saved))).headers(List.of()).build());
 
         Assertions.assertThatCode(() -> fuzzer.executeFlows()).doesNotThrowAnyException();
-        Mockito.verify(testCaseListener).recordError(Mockito.contains("/orders/${oid}"));
+        Mockito.verify(testCaseListener).recordError(Mockito.contains(target));
     }
 
     private static FuzzingData getOperation(String path, OpenAPI openAPI) {
@@ -1732,5 +1738,33 @@ class FunctionalFlowFuzzerTest {
         FunctionalFlowDocument document = FunctionalFlowParser.parseContent("steps: [{GET: /orders/special, status: 200, fuzz: {fields: [id], payloads: [x]}}]");
 
         Assertions.assertThat(fuzzer.forOperation(document.steps().getFirst(), getOperation("/orders/{id}", openAPI))).isPresent();
+    }
+
+    @Test
+    void shouldReportFixedQueryValuesWhichAreOnlyKnownToBeWrongWhileRunning(@TempDir Path tempDir) throws Exception {
+        filesArguments.setFunctionalFlowFile(Files.writeString(tempDir.resolve("flow.yml"), """
+                steps:
+                  - {GET: "/files?op=${op}", status: 200, forEach: [{op: LIST}, {op: LSIT}]}
+                """).toFile());
+        OpenAPI openAPI = new OpenAPI().paths(new Paths().addPathItem("/files?op=LIST", new PathItem().get(new Operation())));
+        fuzzer.fuzz(getOperation("/files?op=LIST", openAPI));
+        Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(CatsResponse.builder().responseCode(200).body("{}").jsonBody(JsonParser.parseString("{}")).headers(List.of()).build());
+
+        Assertions.assertThatThrownBy(() -> fuzzer.executeFlows()).isInstanceOf(CatsUsageException.class).hasMessageContaining("op=${op}");
+        Mockito.verify(serviceCaller).call(Mockito.any());
+    }
+
+    @Test
+    void shouldMatchSecurityStepsWithTheContractOnce() {
+        Paths paths = Mockito.spy(new Paths());
+        IntStream.range(0, 50).forEach(i -> paths.addPathItem("/orders" + i + "/{id}", new PathItem().get(new Operation())));
+        OpenAPI openAPI = new OpenAPI().paths(paths);
+        FunctionalFlowDocument document = FunctionalFlowParser.parseContent("steps: [{GET: /orders7/5, status: 200, fuzz: {fields: [id], payloads: [x]}}]");
+        fuzzer.initVariablesForExternalExecution(document);
+
+        List<String> matched = paths.keySet().stream().filter(path -> fuzzer.forOperation(document.steps().getFirst(), getOperation(path, openAPI)).isPresent()).toList();
+
+        Assertions.assertThat(matched).containsExactly("/orders7/{id}");
+        Mockito.verify(paths, Mockito.atMost(1)).entrySet();
     }
 }

@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -64,8 +65,8 @@ record FlowPath(String path, String query) {
     }
 
     boolean hasFixedQueryValuesOf(FlowPath contractPath) {
-        return contractPath.fixedQueryValues().stream().allMatch(pair -> queryValues().contains(pair)
-                || queryValues().stream().anyMatch(own -> hasExpression(own) && nameOf(own).equals(nameOf(pair))));
+        return contractPath.fixedQueryValues().stream().allMatch(pair -> queryValues().stream()
+                .anyMatch(own -> own.equals(pair) || hasExpression(nameOf(own)) || (hasExpression(own) && nameOf(own).equals(nameOf(pair)))));
     }
 
     int queryNamesInCommonWith(FlowPath contractPath) {
@@ -73,8 +74,26 @@ record FlowPath(String path, String query) {
         return (int) contractPath.queryValues().stream().map(FlowPath::nameOf).filter(names::contains).count();
     }
 
-    private static String nameOf(String queryValue) {
+    static String nameOf(String queryValue) {
         return StringUtils.substringBefore(queryValue, "=");
+    }
+
+    /**
+     * Replaces each expression of a text on its own.
+     *
+     * @param text     a text such as {@code ${id}.json}
+     * @param replacer receives each expression
+     * @return the text with the replaced expressions
+     */
+    static String replaceExpressions(String text, UnaryOperator<String> replacer) {
+        StringBuilder result = new StringBuilder();
+        int position = 0;
+        while (position < text.length()) {
+            int end = expressionEnd(text, position);
+            result.append(end > 0 ? replacer.apply(text.substring(position, end)) : text.charAt(position));
+            position = Math.max(position + 1, end);
+        }
+        return result.toString();
     }
 
     private static List<String> splitOutsideExpressions(String text, char separator, int limit) {

@@ -45,7 +45,7 @@ record FlowOperationsValidator(OpenAPI openAPI, Map<String, String> constants) {
         Map<String, String> constants = new HashMap<>(Optional.ofNullable(environmentVariables).orElse(Map.of()));
         Optional.ofNullable(document.variables()).orElse(Map.of()).forEach((name, value) -> constants.put(name, Objects.toString(value, "")));
         document.steps().stream().flatMap(FlowOperationsValidator::changedVariables).forEach(constants::remove);
-        constants.values().removeIf(value -> value == null || value.isEmpty() || FlowPath.hasExpression(value));
+        constants.values().removeIf(value -> value == null || FlowPath.hasExpression(value));
         return constants;
     }
 
@@ -61,15 +61,15 @@ record FlowOperationsValidator(OpenAPI openAPI, Map<String, String> constants) {
     }
 
     boolean isDeclared(FunctionalFlowStep step, String path) {
-        FlowPath target = FlowPath.of(path);
-        return isDeclared(step, target, target.segments().stream().map(this::replaceConstants).toList());
+        FlowPath target = FlowPath.of(path).withQuery(step.query());
+        return isDeclared(step, new FlowPath(target.path(), replaceConstants(target.query())), target.segments().stream().map(this::replaceConstants).toList());
     }
 
     /**
      * Checks if the contract has the operation of a step.
      *
      * @param step   the step to check
-     * @param target one of the paths of the step
+     * @param target one of the paths of the step, and its query
      * @param values the segments of the path, with the values which are already known
      * @return {@code false} only when no value of the remaining expressions leads to an operation
      */
@@ -77,13 +77,22 @@ record FlowOperationsValidator(OpenAPI openAPI, Map<String, String> constants) {
         if (openAPI == null || openAPI.getPaths() == null) {
             return true;
         }
-        FlowPath withQuery = target.withQuery(step.query());
+        List<List<String>> alternatives = withEmptyExpressions(values).flatMap(segments -> Stream.of(segments, FlowPath.splitValues(segments))).distinct().toList();
         return openAPI.getPaths().entrySet().stream()
                 .filter(contractPath -> hasMethod(contractPath.getValue(), step))
                 .map(contractPath -> FlowPath.of(contractPath.getKey()))
-                .filter(withQuery::hasFixedQueryValuesOf)
+                .filter(target::hasFixedQueryValuesOf)
                 .map(FlowPath::templateSegments)
-                .anyMatch(template -> matches(values, template) || matches(FlowPath.splitValues(values), template));
+                .anyMatch(template -> alternatives.stream().anyMatch(segments -> matches(segments, template)));
+    }
+
+    /** The first and the last segment can be missing, when the path starts with a base path or ends with an optional value which is empty. */
+    private static Stream<List<String>> withEmptyExpressions(List<String> segments) {
+        int size = segments.size();
+        List<String> withoutFirst = FlowPath.hasExpression(segments.getFirst()) ? segments.subList(1, size) : segments;
+        Stream<List<String>> withoutLast = Stream.of(segments, withoutFirst).filter(own -> own.size() > 1 && FlowPath.hasExpression(own.getLast()))
+                .map(own -> own.subList(0, own.size() - 1));
+        return Stream.concat(Stream.of(segments, withoutFirst), withoutLast);
     }
 
     private String replaceConstants(String path) {
