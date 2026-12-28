@@ -41,6 +41,7 @@ import io.quarkus.arc.Unremovable;
 import io.quarkus.runtime.annotations.RegisterForReflection;
 import jakarta.inject.Inject;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import picocli.CommandLine;
 
@@ -68,6 +69,7 @@ import java.util.Set;
 import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
@@ -97,6 +99,7 @@ import java.util.stream.Stream;
 @Unremovable
 public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
     private static final Pattern ENV_PLACEHOLDER = SensitiveDataPolicy.ENV_VAR_PATTERN;
+    private static final int MIN_DISTINCTIVE_VALUE_LENGTH = 6;
     private static final Pattern TEST_FILE_PATTERN = Pattern.compile("^Test(\\d+)\\.json$");
     private final PrettyLogger logger = PrettyLoggerFactory.getLogger(ReplayCommand.class);
     private final ServiceCaller serviceCaller;
@@ -401,7 +404,7 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
         List<ProducerLink> links = new ArrayList<>();
         for (ResourceCorrelation correlation : correlations) {
             producerFor(correlation, successfulPosts, targetTest.getContractPath())
-                    .filter(link -> !links.contains(link)).ifPresent(links::add);
+                    .ifPresentOrElse(link -> addMissing(links, link), () -> warnAboutMissingProducer(targetTest, correlation));
         }
         if (correlations.isEmpty()) {
             inferFallbackProducerLink(targetTest, successfulPosts).ifPresent(links::add);
@@ -409,18 +412,67 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
         return links;
     }
 
+    private static void addMissing(List<ProducerLink> links, ProducerLink link) {
+        if (!links.contains(link)) {
+            links.add(link);
+        }
+    }
+
+    private void warnAboutMissingProducer(CatsTestCase targetTest, ResourceCorrelation correlation) {
+        if (correlation.getTarget() != null) {
+            logger.warning("{} reuses a value for [{}], but the report has no successful request which created it. The recorded value is used.",
+                    targetTest.getTestId(), correlation.getTarget().name());
+        }
+    }
+
     private static Optional<ProducerLink> producerFor(ResourceCorrelation correlation, List<CatsTestCase> posts, String path) {
         Object recorded = correlation.getValue();
         String value = recorded instanceof Double number && Double.isFinite(number)
                 ? BigDecimal.valueOf(number).stripTrailingZeros().toPlainString() : Objects.toString(recorded, "");
-        if (value.isBlank() || correlation.getTarget() == null
-                || (StringUtils.isNotBlank(correlation.getSourceMethod()) && !"POST".equalsIgnoreCase(correlation.getSourceMethod()))) {
+        if (value.isBlank() || correlation.getTarget() == null) {
+            return Optional.empty();
+        }
+        ReplaySubstitution substitution = new ReplaySubstitution(correlation.getTarget(), value, path);
+        if (Strings.CS.startsWith(correlation.getSourceLocation(), "request.")) {
+            return creatorOf(value, correlation, posts).map(creator -> new ProducerLink(creator.test(), creator.selector(), substitution));
+        }
+        if ((StringUtils.isNotBlank(correlation.getSourceMethod()) && !"POST".equalsIgnoreCase(correlation.getSourceMethod()))) {
             return Optional.empty();
         }
         String selector = toFlowSelector(correlation.getSourceLocation());
-        ReplaySubstitution substitution = new ReplaySubstitution(correlation.getTarget(), value, path);
         return findMatchingProducer(correlation.getSourcePath(), value, selector, posts)
                 .map(producer -> new ProducerLink(producer, selector, substitution));
+    }
+
+    private record SavedValue(CatsTestCase test, String selector) {
+    }
+
+    /**
+     * Values can be recorded from a request which already reused them, so the request which created them has to be found.
+     * Short values, such as {@code 1}, can belong to several resources and are only accepted from a related one.
+     */
+    private static Optional<SavedValue> creatorOf(String value, ResourceCorrelation correlation, List<CatsTestCase> posts) {
+        return posts.stream()
+                .filter(post -> value.length() >= MIN_DISTINCTIVE_VALUE_LENGTH || createsResourceOf(post, correlation))
+                .sorted(Comparator.comparing(post -> !createsResourceOf(post, correlation)))
+                .flatMap(post -> savedSelector(post.getResponse(), value).map(selector -> new SavedValue(post, selector)).stream())
+                .findFirst();
+    }
+
+    private static boolean createsResourceOf(CatsTestCase post, ResourceCorrelation correlation) {
+        String collection = StringUtils.defaultIfBlank(post.getContractPath(), post.getPath());
+        String resource = Strings.CS.removeEnd(extractTrailingSegment(collection), "s");
+        return Strings.CI.startsWith(correlation.getSourcePath(), StringUtils.stripEnd(collection, "/") + "/")
+                || (!resource.isBlank() && Strings.CI.contains(correlation.getSourceLocation(), resource));
+    }
+
+    private static Optional<String> savedSelector(CatsResponse response, String value) {
+        if (!response.rawBody().contains(value) || !JsonUtils.isValidJson(response.rawBody())) {
+            return Optional.empty();
+        }
+        return JsonUtils.getAllFieldsOf(response.rawBody()).stream()
+                .filter(field -> matchesSavedValue(response, field, value))
+                .min(Comparator.comparing(field -> !Strings.CI.endsWith(field, "id")));
     }
 
     private static Optional<ProducerLink> inferFallbackProducerLink(CatsTestCase target, List<CatsTestCase> posts) {
@@ -619,7 +671,7 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
         sb.append("    description: \"Prerequisite producer from ").append(escapeYaml(StringUtils.defaultIfBlank(prod.getTestId(), "report"))).append("\"\n");
         sb.append("    ").append(method).append(": \"").append(escapeYaml(path)).append("\"\n");
         sb.append("    base: empty\n");
-        appendStepBodyIfPresent(sb, prod.getRequest().getPayload());
+        appendStepBodyIfPresent(sb, prod.getRequest(), prod.getRequest().getPayload());
     }
 
     private static void appendSavedFields(StringBuilder sb, Map<String, String> selectors) {
@@ -648,7 +700,8 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
         sb.append("    description: \"").append(escapeYaml(desc)).append("\"\n");
         sb.append("    ").append(method).append(": \"").append(escapeYaml(urlPath)).append("\"\n");
         sb.append("    base: empty\n");
-        appendStepBodyIfPresent(sb, payload);
+        appendCorrelatedHeaders(sb, bindings);
+        appendStepBodyIfPresent(sb, target.getRequest(), payload);
         sb.append("    expect:\n");
         appendTargetExpectation(sb, target);
     }
@@ -664,8 +717,18 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
         }
     }
 
-    private static void appendStepBodyIfPresent(StringBuilder sb, String payload) {
-        if (StringUtils.isNotBlank(payload) && !"{}".equals(payload.trim())) {
+    private static void appendCorrelatedHeaders(StringBuilder sb, Map<ProducerLink, String> bindings) {
+        String headers = bindings.entrySet().stream()
+                .filter(binding -> binding.getKey().substitution().target().location() == RequestTarget.Location.HEADER)
+                .map(binding -> "      \"%s\": \"${%s}\"\n".formatted(escapeYaml(binding.getKey().substitution().target().name()), binding.getValue()))
+                .collect(Collectors.joining());
+        if (!headers.isEmpty()) {
+            sb.append("    headers:\n").append(headers);
+        }
+    }
+
+    private static void appendStepBodyIfPresent(StringBuilder sb, CatsRequest request, String payload) {
+        if (request.sendsBody() && StringUtils.isNotBlank(payload) && !"{}".equals(payload.trim())) {
             sb.append("    body: \"").append(escapeYaml(payload)).append("\"\n");
         }
     }

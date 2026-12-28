@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Deque;
 import java.util.List;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -40,7 +41,7 @@ record ReplayBodySubstitution(String field, String oldValue) {
     String replace(String body, String replacement) {
         String content = body.strip();
         if (content.startsWith("<")) {
-            return edit(body, xmlEdits(body, WireText.isFlowVariable(replacement) ? replacement : StringEscapeUtils.escapeXml10(replacement)));
+            return edit(body, allXmlEdits(body, WireText.isFlowVariable(replacement) ? replacement : StringEscapeUtils.escapeXml10(replacement)));
         }
         List<Edit> edits = jsonEdits(body, replacement);
         if (!edits.isEmpty() || Strings.CS.startsWithAny(content, "{", "[", "\"")) {
@@ -113,16 +114,26 @@ record ReplayBodySubstitution(String field, String oldValue) {
                 ? replacement : new JsonPrimitive(replacement).toString();
     }
 
-    private List<Edit> xmlEdits(String body, String replacement) {
+    /** Contracts can give elements other names than the fields have, so a value which is only in one place is also replaced. */
+    private List<Edit> allXmlEdits(String body, String replacement) {
+        List<Edit> edits = xmlEdits(body, replacement, this::isField);
+        if (!edits.isEmpty() || field.isEmpty()) {
+            return edits;
+        }
+        List<Edit> sameValue = xmlEdits(body, replacement, _ -> true);
+        return sameValue.size() == 1 ? sameValue : List.of();
+    }
+
+    private List<Edit> xmlEdits(String body, String replacement, Predicate<String> matchingField) {
         List<Edit> edits = new ArrayList<>();
         Deque<String> elements = new ArrayDeque<>();
         Matcher token = XML_TOKEN.matcher(body);
         while (token.find()) {
             if (token.group("open") != null) {
                 elements.addLast(token.group("open"));
-                addAttributeEdits(edits, elements, token, replacement);
+                edits.addAll(attributeEdits(elements, token, replacement, matchingField));
             }
-            if (token.group("text") != null && isField(xmlPath(elements, null)) && isOldValue(token.group("text"))) {
+            if (token.group("text") != null && matchingField.test(xmlPath(elements, null)) && isOldValue(token.group("text"))) {
                 edits.add(new Edit(token.start("text"), token.end("text"), replacement));
             }
             if (token.group().startsWith("</") || "/".equals(token.group("empty"))) {
@@ -132,11 +143,11 @@ record ReplayBodySubstitution(String field, String oldValue) {
         return edits;
     }
 
-    private void addAttributeEdits(List<Edit> edits, Deque<String> elements, Matcher token, String replacement) {
+    private List<Edit> attributeEdits(Deque<String> elements, Matcher token, String replacement, Predicate<String> matchingField) {
         int offset = token.start("attributes");
-        XML_ATTRIBUTE.matcher(token.group("attributes")).results()
-                .filter(attribute -> isField(xmlPath(elements, attribute.group("name"))) && isOldValue(attribute.group("value")))
-                .forEach(attribute -> edits.add(new Edit(offset + attribute.start("value"), offset + attribute.end("value"), replacement)));
+        return XML_ATTRIBUTE.matcher(token.group("attributes")).results()
+                .filter(attribute -> matchingField.test(xmlPath(elements, attribute.group("name"))) && isOldValue(attribute.group("value")))
+                .map(attribute -> new Edit(offset + attribute.start("value"), offset + attribute.end("value"), replacement)).toList();
     }
 
     private boolean isOldValue(String xmlText) {

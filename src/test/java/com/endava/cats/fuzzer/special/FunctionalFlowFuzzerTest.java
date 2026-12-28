@@ -1467,4 +1467,36 @@ class FunctionalFlowFuzzerTest {
                 .payload("{\"name\":\"Plan\"}").reqSchema(new ObjectSchema()).schemaMap(Map.of())
                 .headers(Set.of()).responseCodes(Set.of("201")).requestContentTypes(List.of("application/json")).build();
     }
+
+    @ParameterizedTest
+    @CsvSource({
+            "/orders/${id}:cancel,/orders/{orderId}:cancel", "/orders/${id},/orders/{orderId}", "/orders/${id}/items,/orders/{orderId}/items",
+            "/orders/ord_7:cancel,/orders/{orderId}:cancel"})
+    void shouldSendStepsWithoutABodyToTheMostSpecificPath(String target, String contractPath, @TempDir Path tempDir) throws Exception {
+        filesArguments.setFunctionalFlowFile(Files.writeString(tempDir.resolve("flow.yml"), """
+                variables: {id: ord_7}
+                steps:
+                  - name: "step"
+                    POST: "%s"
+                    base: empty
+                    expect: {status: 200}
+                """.formatted(target)).toFile());
+        for (String path : List.of("/orders/{orderId}", "/{collection}/{orderId}/items", "/orders/{orderId}:cancel", "/orders/{orderId}/items")) {
+            fuzzer.fuzz(FuzzingData.builder().method(HttpMethod.POST).path(path).contractPath(path).payload("{\"orderId\":\"generated\"}")
+                    .hasRequestBody(false).allRequiredFields(List.of()).reqSchema(new ObjectSchema()).schemaMap(Map.of()).headers(Set.of())
+                    .responseCodes(Set.of("200")).requestContentTypes(List.of("application/json")).build());
+        }
+        List<ServiceData> calls = new ArrayList<>();
+        Mockito.when(serviceCaller.call(Mockito.any())).thenAnswer(call -> {
+            calls.add(call.getArgument(0));
+            return CatsResponse.builder().responseCode(200).body("{}").jsonBody(JsonParser.parseString("{}")).headers(List.of()).build();
+        });
+
+        fuzzer.executeFlows();
+
+        Assertions.assertThat(calls).singleElement().satisfies(call -> {
+            Assertions.assertThat(call.getContractPath()).isEqualTo(contractPath);
+            Assertions.assertThat(JsonParser.parseString(call.getPayload()).getAsJsonObject().get("orderId").getAsString()).isEqualTo("ord_7");
+        });
+    }
 }

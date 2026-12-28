@@ -3,6 +3,7 @@ package com.endava.cats.command;
 import com.endava.cats.model.CatsRequest;
 import com.endava.cats.model.RequestTarget;
 import com.endava.cats.util.KeyValuePair;
+import com.endava.cats.util.PathSegment;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.List;
@@ -13,7 +14,6 @@ import java.util.regex.Pattern;
 /** Replaces only the recorded request coordinate, preserving the original wire representation elsewhere. */
 record ReplaySubstitution(RequestTarget target, String oldValue, String contractPath) {
     private static final Pattern ORIGIN = Pattern.compile("^(?:https?:)?//[^/?#]*", Pattern.CASE_INSENSITIVE);
-    private static final Pattern PATH_PARAMETER = Pattern.compile("\\{([^{}]+)}");
 
     void apply(CatsRequest request, String value) {
         String encoded = WireText.encode(value);
@@ -49,33 +49,10 @@ record ReplaySubstitution(RequestTarget target, String oldValue, String contract
         String[] segments = StringUtils.stripEnd(path, "/").split("/", -1);
         int offset = segments.length - template.length;
         for (int i = Math.max(0, -offset); i < template.length; i++) {
-            segments[i + offset] = replaceSegment(template[i], segments[i + offset], replacement);
+            segments[i + offset] = new PathSegment(template[i]).replace(segments[i + offset], target.name(),
+                    value -> WireText.decodePath(value).equals(oldValue), replacement);
         }
         return String.join("/", segments) + path.substring(StringUtils.stripEnd(path, "/").length());
-    }
-
-    /**
-     * A segment can have text around its parameters, such as {@code {orderId}:cancel} or {@code {from}-{to}}.
-     */
-    private String replaceSegment(String template, String segment, String replacement) {
-        if (!template.contains("{" + target.name() + "}")) {
-            return segment;
-        }
-        Matcher value = segmentPattern(template).matcher(segment);
-        return value.matches() && WireText.decodePath(value.group("value")).equals(oldValue)
-                ? segment.substring(0, value.start("value")) + replacement + segment.substring(value.end("value")) : segment;
-    }
-
-    private Pattern segmentPattern(String template) {
-        StringBuilder regex = new StringBuilder();
-        Matcher parameter = PATH_PARAMETER.matcher(template);
-        int copied = 0;
-        while (parameter.find()) {
-            regex.append(Pattern.quote(template.substring(copied, parameter.start())))
-                    .append(parameter.group(1).equals(target.name()) ? "(?<value>.+)" : ".+?");
-            copied = parameter.end();
-        }
-        return Pattern.compile(regex.append(Pattern.quote(template.substring(copied))).toString());
     }
 
     private String replaceQuery(String suffix, String replacement) {

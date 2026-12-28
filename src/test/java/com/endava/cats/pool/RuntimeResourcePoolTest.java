@@ -249,6 +249,19 @@ class RuntimeResourcePoolTest {
     }
 
     @Test
+    void shouldRecordFieldsOfQueryObjectsAsQueryParametersAndReuseOnlyIdentifiers() {
+        enableResourceReuse();
+        resourcePool.observe(postData("/orders", "{}"), request("POST", "/orders", "{}"), response(201, "{\"id\":\"ord_42\",\"note\":\"created\"}"));
+        ServiceData search = ServiceData.builder().relativePath("/search").contractPath("/search").httpMethod(HttpMethod.GET)
+                .payload("{\"filter\":{\"orderId\":\"generated\",\"note\":\"kept\"}}").queryParams(Set.of("filter")).headers(Set.of()).build();
+
+        RuntimeResourcePool.ResolvedRequest result = resourcePool.enrich(search, search.getPayload());
+
+        Assertions.assertThat(result.payload()).isEqualTo("{\"filter\":{\"orderId\":\"ord_42\",\"note\":\"kept\"}}");
+        Assertions.assertThat(result.correlations()).extracting(ResourceCorrelation::getTarget).containsExactly(RequestTarget.query("filter#orderId"));
+    }
+
+    @Test
     void shouldEnrichPrimitiveIdentifierArraysInTopLevelAndNestedRequestBodies() {
         enableResourceReuse();
         resourcePool.observe(postData("/customers", "{}"), request("POST", "/customers", "{}"),

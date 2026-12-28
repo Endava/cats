@@ -598,6 +598,53 @@ class ReplayCommandTest {
         Assertions.assertThat(flow).contains("Prerequisite producer from Test 2").doesNotContain("producer from Test 1");
     }
 
+    @ParameterizedTest
+    @CsvSource({
+            "GET,/orders/{orderId},request.path.orderId,1,true", "POST,/batches,request.body.$.orderIds[],1,true",
+            "POST,/batches,request.body.$.references[],1,false", "POST,/batches,request.body.$.references[],1234567,true"})
+    void shouldFindTheRequestWhichCreatedAValueRecordedFromAnotherRequest(String method, String path, String location, String id, boolean found) throws IOException {
+        Path target = Path.of(writeNumericReplay(id));
+        Files.writeString(target, Files.readString(target).replace("\"sourceMethod\":\"POST\",\"sourcePath\":\"/orders\"", "\"sourceMethod\":\"%s\",\"sourcePath\":\"%s\"".formatted(method, path))
+                .replace("response.body.$.id", location).replace("\"value\":\"1\"", "\"value\":\"%s\"".formatted(id)));
+
+        Assertions.assertThat(replayCommand.buildFunctionalFlowYaml(List.of(target.toString())).contains("Prerequisite producer from Test 1")).isEqualTo(found);
+    }
+
+    @Test
+    void shouldExportCorrelatedHeadersButNoBodyForRequestsWithoutOne() throws IOException {
+        Path target = Path.of(writeNumericReplay("1"));
+        Files.writeString(target, Files.readString(target).replace("\"httpMethod\":\"PUT\"", "\"httpMethod\":\"GET\",\"omitRequestBody\":true")
+                .replace("\"location\":\"PATH\",\"name\":\"orderId\"", "\"location\":\"HEADER\",\"name\":\"X-Order-Id\""));
+
+        String step = replayCommand.buildFunctionalFlowYaml(List.of(target.toString())).split("Test3")[1];
+
+        Assertions.assertThat(step).contains("headers:\n      \"X-Order-Id\": \"${XOrderId}\"").doesNotContain("body:");
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "filter#orderId|filter%5BorderId%5D=1&x=1|filter%5BorderId%5D=9&x=1", "filter#orderId|orderId=1&x=1|orderId=9&x=1",
+            "filter#orderId|filter=orderId,1,x,1|filter=orderId,9,x,1", "filter#orderId|filter=x,1,orderId,1|filter=x,1,orderId,9",
+            "ids|ids=1%7C2|ids=9%7C2", "ids|ids=2%201|ids=2%209", "ids|ids=2+1|ids=2+9", "ids|ids=11|ids=11"})
+    void shouldRefreshIdsInQueryObjectsAndLists(String field, String query, String expected) {
+        CatsRequest request = CatsRequest.builder().url("http://localhost/search?" + query).build();
+
+        new ReplaySubstitution(RequestTarget.query(field), "1", "/search").apply(request, "9");
+
+        Assertions.assertThat(request.getUrl()).isEqualTo("http://localhost/search?" + expected);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"<o><order_ref>1</order_ref></o>,<o><order_ref>9</order_ref></o>", "<o><a>1</a><b>1</b></o>,<o><a>1</a><b>1</b></o>",
+            "<o><orderId>1</orderId><b>1</b></o>,<o><orderId>9</orderId><b>1</b></o>"})
+    void shouldRefreshIdsOfRenamedXmlElementsWhenTheyAreUnambiguous(String payload, String expected) {
+        CatsRequest request = CatsRequest.builder().url("http://localhost/ship").payload(payload).build();
+
+        new ReplaySubstitution(RequestTarget.body("orderId"), "1", "/ship").apply(request, "9");
+
+        Assertions.assertThat(request.getPayload()).isEqualTo(expected);
+    }
+
     @Test
     void shouldNotInferAProducerFromAnUnrelatedPostToTheSameCollection() throws IOException {
         writeOrderProducer(1, "11");

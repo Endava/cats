@@ -32,6 +32,7 @@ import com.endava.cats.util.CatsDSLWords;
 import com.endava.cats.util.CatsUtil;
 import com.endava.cats.util.ConsoleUtils;
 import com.endava.cats.util.JsonUtils;
+import com.endava.cats.util.PathSegment;
 import com.endava.cats.util.KeyValuePair;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
@@ -49,6 +50,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -60,6 +62,8 @@ import java.util.Set;
 import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 /**
  * Standalone fuzzer that executes sequential functional and security test flows (`steps:`).
@@ -355,6 +359,8 @@ public class FunctionalFlowFuzzer implements Fuzzer {
         if (matchingData.isEmpty()) {
             logger.error("No OpenAPI operation found matching [{} {}] for step [{}]",
                     step.method(), step.rawTarget(), step.name());
+            testCaseListener.recordError("No OpenAPI operation found matching [%s %s] for step [%s]"
+                    .formatted(step.method(), step.rawTarget(), step.name()));
             return;
         }
         executeSingleStepOnOperation(document, step, stepIndex, target, matchingData.get(),
@@ -742,38 +748,28 @@ public class FunctionalFlowFuzzer implements Fuzzer {
         String resolvedRawPath = resolveStringExpression(rawPath, "{}");
         String[] actualSegs = stripLeadingTrailingSlashes(resolvedRawPath).split("/", -1);
         String[] rawSegs = stripLeadingTrailingSlashes(rawPath).split("/", -1);
-        for (String candidate : candidatePaths) {
-            String[] templateSegs = stripLeadingTrailingSlashes(candidate).split("/", -1);
-            if (templateSegs.length == actualSegs.length && matchesTemplateSegments(templateSegs, actualSegs)) {
-                extractTemplateParams(templateSegs, rawSegs, actualSegs, pathParams);
-                return candidate;
-            }
-        }
-        return rawPath;
+        Optional<String> matched = candidatePaths.stream()
+                .filter(candidate -> matchesTemplateSegments(templateSegments(candidate), actualSegs))
+                .max(Comparator.comparingInt(candidate -> templateSegments(candidate).stream().mapToInt(PathSegment::literalLength).sum()));
+        matched.ifPresent(candidate -> extractTemplateParams(templateSegments(candidate), rawSegs, pathParams));
+        return matched.orElse(rawPath);
     }
 
-    private static boolean matchesTemplateSegments(String[] templateSegs, String[] actualSegs) {
-        for (int i = 0; i < templateSegs.length; i++) {
-            String t = templateSegs[i];
-            if (!isTemplateVar(t) && !t.equalsIgnoreCase(actualSegs[i])) {
-                return false;
-            }
-        }
-        return true;
+    private static List<PathSegment> templateSegments(String contractPath) {
+        return Stream.of(stripLeadingTrailingSlashes(contractPath).split("/", -1)).map(PathSegment::new).toList();
     }
 
-    private static void extractTemplateParams(String[] templateSegs, String[] rawSegs,
-                                              String[] actualSegs, Map<String, Object> pathParams) {
-        for (int i = 0; i < templateSegs.length; i++) {
-            String t = templateSegs[i];
-            if (isTemplateVar(t)) {
-                String paramName = t.substring(1, t.length() - 1);
-                String rawSeg = i < rawSegs.length ? rawSegs[i] : actualSegs[i];
-                if (!isTemplateVar(rawSeg)) {
-                    pathParams.putIfAbsent(paramName, rawSeg);
-                }
-            }
-        }
+    private static boolean matchesTemplateSegments(List<PathSegment> template, String[] segments) {
+        return template.size() == segments.length
+                && IntStream.range(0, segments.length).allMatch(i -> template.get(i).match(segments[i]).isPresent());
+    }
+
+    private static void extractTemplateParams(List<PathSegment> template, String[] rawSegs, Map<String, Object> pathParams) {
+        IntStream.range(0, Math.min(template.size(), rawSegs.length))
+                .mapToObj(i -> template.get(i).match(rawSegs[i]).orElse(Map.of()))
+                .flatMap(values -> values.entrySet().stream())
+                .filter(value -> !isTemplateVar(value.getValue()))
+                .forEach(value -> pathParams.putIfAbsent(value.getKey(), value.getValue()));
     }
 
     private static boolean isTemplateVar(String segment) {
@@ -865,7 +861,7 @@ public class FunctionalFlowFuzzer implements Fuzzer {
 
     private PreparedStepPayloads preparePayloads(FunctionalFlowDocument document, FunctionalFlowStep step,
                                                  ResolvedStepTarget target, FuzzingData data) {
-        boolean bodyMethod = HttpMethod.requiresBody(data.getMethod());
+        boolean bodyMethod = data.sendsRequestBody();
         String basePayload = resolveBasePayload(step.base(), data, bodyMethod);
         String pathParamsPayload = StringUtils.defaultIfBlank(data.getPathParamsPayload(), "{}");
         Set<String> changedFields = new LinkedHashSet<>();

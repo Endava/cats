@@ -94,6 +94,15 @@ public class CatsRequest {
         return cmd.toString();
     }
 
+    /**
+     * Checks if the payload was sent as the body of the request. It holds the path and query parameters of requests without a body.
+     *
+     * @return true if the request had a body
+     */
+    public boolean sendsBody() {
+        return HttpMethod.fromString(httpMethod).filter(this::sendsBody).isPresent();
+    }
+
     private boolean sendsBody(HttpMethod method) {
         return !omitRequestBody && (HttpMethod.requiresBody(method) || sendBody);
     }

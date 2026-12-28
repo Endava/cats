@@ -750,6 +750,10 @@ public class ServiceCaller {
         if (JsonUtils.isEmptyPayload(payload) || !data.isValidJson()) {
             return new EncodedRequestBody(JsonUtils.isEmptyPayload(payload) ? "" : payload, data.getContentType());
         }
+        String formText = encodeTextPayload(payload, true);
+        if (!payload.equals(formText)) {
+            return new EncodedRequestBody(formText, data.getContentType());
+        }
         try {
             HashMap<String, Object> payloadAsMap = new ObjectMapper().readValue(payload, new TypeReference<>() {
             });

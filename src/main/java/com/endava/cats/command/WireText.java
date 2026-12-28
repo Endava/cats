@@ -16,7 +16,7 @@ import java.util.stream.Collectors;
  * @param oldValue the decoded value to replace
  */
 record WireText(String field, String oldValue) {
-    private static final Pattern LIST_SEPARATOR = Pattern.compile("(?i),|%2C");
+    private static final Pattern LIST_SEPARATOR = Pattern.compile("(?i)[,|+]|%2C|%7C|%20");
     private static final Pattern ARRAY_INDEX = Pattern.compile("\\[(?:\\d*|\\*)]");
 
     /**
@@ -53,6 +53,9 @@ record WireText(String field, String oldValue) {
 
     private String replacePair(String pair, String replacement, boolean explodedObjects) {
         int separator = pair.indexOf('=');
+        if (explodedObjects && separator > 0 && isObjectWithField(decode(pair.substring(0, separator)))) {
+            return pair.substring(0, separator + 1) + replaceProperty(pair.substring(separator + 1), replacement);
+        }
         if (separator < 0 || !isField(fieldPath(decode(pair.substring(0, separator))), explodedObjects)) {
             return pair;
         }
@@ -63,6 +66,22 @@ record WireText(String field, String oldValue) {
     private boolean isField(String name, boolean explodedObjects) {
         String path = fieldPath(field);
         return name.equals(path) || (explodedObjects && name.equals(StringUtils.substringAfterLast(path, "#")));
+    }
+
+    private boolean isObjectWithField(String name) {
+        return fieldPath(field).contains("#") && name.equals(StringUtils.substringBeforeLast(fieldPath(field), "#"));
+    }
+
+    /** Query objects can also be sent as a list with the name of each property followed by its value. */
+    private String replaceProperty(String value, String replacement) {
+        String property = StringUtils.substringAfterLast(fieldPath(field), "#");
+        String[] parts = LIST_SEPARATOR.splitWithDelimiters(value, -1);
+        for (int i = 2; i < parts.length; i += 4) {
+            if (decode(parts[i - 2]).equals(property) && decode(parts[i]).equals(oldValue)) {
+                parts[i] = replacement;
+            }
+        }
+        return String.join("", parts);
     }
 
     private String replaceValue(String value, String replacement) {

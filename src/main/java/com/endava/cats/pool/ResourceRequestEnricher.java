@@ -331,8 +331,8 @@ final class ResourceRequestEnricher {
             if (data.isDiscriminatorOrConstantField(path, semanticName)) {
                 return;
             }
-            RequestTarget.Location location = targetLocation(data, entry.getKey(), collection.pathParametersPayload());
-            if (shouldCollectPrimitiveTarget(location, semanticName, collection)) {
+            RequestTarget.Location location = targetLocation(data, path, collection.pathParametersPayload());
+            if (shouldCollectPrimitiveTarget(location, path, semanticName, collection)) {
                 collection.targets().add(new TargetField(path, semanticName, location,
                         ResourceSemanticNaming.valueShape(value.getAsJsonPrimitive())));
             }
@@ -344,30 +344,31 @@ final class ResourceRequestEnricher {
     }
 
     private void collectArrayTarget(JsonArray array, String path, String key, TargetCollection collection) {
-        RequestTarget.Location location = targetLocation(collection.data(), key, collection.pathParametersPayload());
+        RequestTarget.Location location = targetLocation(collection.data(), path, collection.pathParametersPayload());
         String semanticName = collection.data().queryParamWireName(key);
         if ((array.size() <= 1 || !collection.data().isUniqueItemsArrayField(path, location))
-                && isParameterOrIdentifier(location, semanticName)) {
+                && isParameterOrIdentifier(location, path, semanticName)) {
             collection.targets().add(new TargetField(path, semanticName, location,
                     ResourceSemanticNaming.valueShape(array.get(0).getAsJsonPrimitive())));
         }
     }
 
-    private boolean shouldCollectPrimitiveTarget(RequestTarget.Location location, String key, TargetCollection collection) {
+    private boolean shouldCollectPrimitiveTarget(RequestTarget.Location location, String path, String key, TargetCollection collection) {
         if (ResourceSemanticNaming.isPerRequestTraceKey(key)) {
             return false;
         }
-        return isParameterOrIdentifier(location, key) || collection.nameMatches().computeIfAbsent(key,
+        return isParameterOrIdentifier(location, path, key) || collection.nameMatches().computeIfAbsent(key,
                 _ -> hasSiblingPostValue(collection.targetSegments(), key) || hasMatchingResourceCollection(collection.targetSegments(), key));
     }
 
-    private static boolean isParameterOrIdentifier(RequestTarget.Location location, String key) {
-        return location == RequestTarget.Location.PATH ||
-                location == RequestTarget.Location.QUERY ||
+    /** The fields of query objects are only reused when they are identifiers, like the ones of bodies. */
+    private static boolean isParameterOrIdentifier(RequestTarget.Location location, String path, String key) {
+        return (location != RequestTarget.Location.BODY && !path.contains("#")) ||
                 ResourceSemanticNaming.isIdentifierName(key);
     }
 
-    private RequestTarget.Location targetLocation(ServiceData data, String name, boolean pathParametersPayload) {
+    private RequestTarget.Location targetLocation(ServiceData data, String path, boolean pathParametersPayload) {
+        String name = StringUtils.substringBefore(path, "#");
         if (pathParametersPayload || !data.hasRequestBody()) {
             if (data.isAliasedQueryParam(name)) {
                 return RequestTarget.Location.QUERY;
@@ -388,11 +389,13 @@ final class ResourceRequestEnricher {
         }
         String locationPrefix = target.location() == RequestTarget.Location.PATH ? "path#"
                 : target.location() == RequestTarget.Location.QUERY ? "query#" : "";
+        boolean nested = target.path().contains("#");
+        String urlName = nested ? target.path() : target.name();
         boolean hasRefData = FilesArguments.resolveRefData(filesArguments, data.getRelativePath(), data.getHttpMethod())
                 .keySet().stream()
                 .map(key -> key.replace('.', '#'))
                 .anyMatch(key -> key.equalsIgnoreCase(target.path())
-                        || (!locationPrefix.isEmpty() && key.equalsIgnoreCase(locationPrefix + target.name()))
+                        || (!locationPrefix.isEmpty() && key.equalsIgnoreCase(locationPrefix + urlName))
                         || (target.location() == RequestTarget.Location.QUERY
                                 && data.isAliasedQueryParam(target.path())
                                 && key.equalsIgnoreCase(target.name())));
@@ -402,7 +405,7 @@ final class ResourceRequestEnricher {
         if (target.location() == RequestTarget.Location.PATH && !filesArguments.isNotUrlParam(target.name())) {
             return true;
         }
-        return target.location() == RequestTarget.Location.QUERY &&
+        return target.location() == RequestTarget.Location.QUERY && !nested &&
                 filesArguments.getAdditionalQueryParamsForPath(data.getRelativePath()).keySet().stream()
                         .anyMatch(key -> key.equalsIgnoreCase(target.name()));
     }
