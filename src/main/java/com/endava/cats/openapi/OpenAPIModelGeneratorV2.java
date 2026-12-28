@@ -416,13 +416,11 @@ public class OpenAPIModelGeneratorV2 {
             generatedExample = map.get(null);
         }
 
-        if (generatedExample instanceof Map map && map.get(modelName) != null
-                && (map instanceof SyntheticWrapper || !propertyDeclaresOwnField(schema, modelName))) {
+        if (generatedExample instanceof SyntheticWrapper map && map.get(modelName) != null) {
             // If the generated example is a map of size 1, and it contains the model name as a key, we return the value of that key
             // If it has a bigger size, we merge the properties of the model with the additional properties. This happens when model uses allOf with one of the schemes
             // having additionalProperties i.e. MapSchema
-            boolean declaredProperty = !(map instanceof SyntheticWrapper) && CatsModelUtils.isObjectSchema(schema) && !(map.get(modelName) instanceof Map);
-            if (map.size() == 1 && !declaredProperty) {
+            if (map.size() == 1) {
                 generatedExample = map.get(modelName);
             } else if (map.get(modelName) instanceof Map additionalProperties) {
                 map.remove(modelName);
@@ -667,9 +665,12 @@ public class OpenAPIModelGeneratorV2 {
 
     private boolean isObject(Schema<?> schema) {
         Schema<?> resolved = resolveSchemaReference(schema);
-        return resolved != null && (CatsModelUtils.isObjectSchema(resolved) || hasImplicitObjectProperties(resolved)
-                || (CatsModelUtils.isAllOf(resolved) && resolved.getAllOf().stream().map(this::resolveSchemaReference)
-                .anyMatch(branch -> branch != null && (CatsModelUtils.isObjectSchema(branch) || hasImplicitObjectProperties(branch)))));
+        return isOwnObject(resolved)
+                || (CatsModelUtils.isAllOf(resolved) && resolved.getAllOf().stream().map(this::resolveSchemaReference).anyMatch(this::isOwnObject));
+    }
+
+    private boolean isOwnObject(Schema<?> schema) {
+        return schema != null && (CatsModelUtils.isObjectSchema(schema) || CatsModelUtils.isMapSchema(schema) || hasImplicitObjectProperties(schema));
     }
 
     private List<GeneratedExample> emptyObjectWhenNothingRequired(List<GeneratedExample> examples, Schema<?> schema) {
@@ -3160,7 +3161,7 @@ public class OpenAPIModelGeneratorV2 {
     private List<String> generateStringChoices(String propertyName, Schema<?> parent) {
         List<StringChoice> choices = collectStringChoices(propertyName, parent, CatsModelUtils.hasOneOf(parent));
         if (choices.isEmpty() && CatsModelUtils.hasOneOf(parent)) {
-            choices = collectStringChoices(propertyName, parent, false);
+            choices = collectStringChoices(propertyName, parent, false).stream().limit(1).toList();
             if (!choices.isEmpty()) {
                 globalContext.recordError("The values of the property '%s' match more than one oneOf alternative.".formatted(propertyName));
             }

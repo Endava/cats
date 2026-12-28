@@ -3552,14 +3552,17 @@ class OpenAPIModelGeneratorV2Test {
         Assertions.assertThat(value).matches("[a-z0-9._]{1,50}").matches(text -> expected == null || expected.equals(text));
     }
 
-    @Test
-    void shouldKeepAnExampleWhosePropertyIsNamedLikeItsSchema() {
-        globalContext.putSchemaReference("count", new Schema<>().type("object").example(Map.of("count", 1)));
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {"false|1", "true|\"E\"", "false|{\"a\":\"EX\"}", "true|{\"a\":\"EX\"}"})
+    void shouldKeepAnExampleWhosePropertyIsNamedLikeItsSchema(boolean map, String value) throws Exception {
+        String example = "{\"count\":%s}".formatted(value);
+        Schema<?> schema = map ? new MapSchema().additionalProperties(new Schema<>()) : new Schema<>().type("object");
+        globalContext.putSchemaReference("count", schema.example(JsonUtils.getSimpleObjectMapper().readTree(example)));
 
         OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
                 globalContext, validDataFormat, new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
 
-        Assertions.assertThat(JsonParser.parseString(generator.generate("count").getFirst())).isEqualTo(JsonParser.parseString("{\"count\":1}"));
+        Assertions.assertThat(JsonParser.parseString(generator.generate("count").getFirst())).isEqualTo(JsonParser.parseString(example));
     }
 
     private static Stream<Arguments> inlineScalarAllOfVariants() {
