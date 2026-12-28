@@ -5,14 +5,16 @@ import okhttp3.HttpUrl;
 import picocli.CommandLine.Model.OptionSpec;
 import picocli.CommandLine.ParseResult;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
-import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 /** Checks shared options before a command starts its own execution. */
@@ -39,12 +41,54 @@ final class CliExecutionPolicy {
         if (root == command) {
             return;
         }
-        Stream.concat(root.matchedOptions().stream(), command.matchedOptions().stream())
-                .map(OptionSpec::longestName)
-                .distinct()
-                .filter(Predicate.not(HEADER::equals))
-                .forEach(name -> restoreExplicitOption(root, command, name));
+        root.matchedOptions().stream().filter(option -> !HEADER.equals(option.longestName()))
+                .forEach(option -> sameOption(command, option).filter(target -> !command.hasMatchedOption(target)).ifPresent(target -> applyValue(option, target)));
+        command.matchedOptions().stream().filter(option -> !HEADER.equals(option.longestName())).forEach(option -> applyValue(option, option));
         restoreHeaders(root, command);
+    }
+
+    /** Commands can have fewer names for an option, or another long name, such as {@code -X} for one or several HTTP methods. */
+    private static Optional<OptionSpec> sameOption(ParseResult command, OptionSpec option) {
+        return Stream.concat(Stream.of(option.longestName()), Stream.of(option.names()))
+                .map(command.commandSpec()::findOption).filter(Objects::nonNull).findFirst();
+    }
+
+    private static void applyValue(OptionSpec explicit, OptionSpec target) {
+        if (explicit.getValue() instanceof boolean[] occurrences) {
+            // Picocli only keeps repeated flags, such as -vv, in the value of the option.
+            applyFlags(occurrences, target);
+            return;
+        }
+        if (explicit.typedValues().isEmpty()) {
+            return;
+        }
+        if (target.type() == explicit.type()) {
+            target.setValue(parsedValue(explicit));
+        } else if (explicit.originalStringValues().size() == 1) {
+            convert(explicit.typedValues().getLast(), explicit.originalStringValues().getLast(), target.type()).ifPresent(target::setValue);
+        }
+    }
+
+    private static void applyFlags(boolean[] occurrences, OptionSpec target) {
+        if (target.type() == boolean[].class) {
+            target.setValue(occurrences);
+        } else if (target.type() == boolean.class && occurrences.length > 0) {
+            target.setValue(occurrences[occurrences.length - 1]);
+        }
+    }
+
+    private static Optional<Object> convert(Object value, String text, Class<?> type) {
+        if (type == boolean.class || type == Boolean.class) {
+            return value instanceof Boolean ? Optional.of(value) : Optional.empty();
+        }
+        if (type == String.class) {
+            return Optional.of(text);
+        }
+        if (type == File.class) {
+            return Optional.of(new File(text));
+        }
+        return type.isEnum() ? Stream.of(type.getEnumConstants()).filter(constant -> constant.toString().equalsIgnoreCase(text)).map(Object.class::cast).findFirst()
+                : Optional.empty();
     }
 
     private static void restoreHeaders(ParseResult root, ParseResult command) {
@@ -64,15 +108,6 @@ final class CliExecutionPolicy {
                 headers.keySet().removeIf(key -> key.equalsIgnoreCase(name.toString()));
                 headers.put(name.toString(), value.toString());
             });
-        }
-    }
-
-    private static void restoreExplicitOption(ParseResult root, ParseResult command, String name) {
-        OptionSpec option = command.commandSpec().findOption(name);
-        OptionSpec explicit = command.hasMatchedOption(name) ? command.matchedOption(name) : root.matchedOption(name);
-        if (option != null && explicit != null && option.type() == explicit.type()
-                && !explicit.typedValues().isEmpty() && !option.type().isArray()) {
-            option.setValue(parsedValue(explicit));
         }
     }
 

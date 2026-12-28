@@ -28,6 +28,7 @@ public class CatsConfigDefaultProvider implements CommandLine.IDefaultValueProvi
             "replay", Set.of("output", "server"));
 
     private final CatsProjectConfig config;
+    private CommandLine.Model.CommandSpec selectedSubcommand;
 
     public CatsConfigDefaultProvider(CatsProjectConfig config) {
         this.config = config != null ? config : CatsProjectConfig.empty();
@@ -48,9 +49,36 @@ public class CatsConfigDefaultProvider implements CommandLine.IDefaultValueProvi
         if (ISOLATED_FROM_ROOT_DEFAULTS.contains(commandName)) {
             return null;
         }
+        if (isRootOption(optionSpec)) {
+            String sharedValue = sharedSubcommandValue(optionSpec);
+            if (sharedValue != null) {
+                return sharedValue;
+            }
+        } else {
+            selectedSubcommand = optionSpec.command();
+        }
         Set<String> excludedRootOptions = EXCLUDED_ROOT_OPTIONS_BY_SUBCOMMAND.getOrDefault(commandName, Set.of());
         return findMatchingOption(optionSpec, config.rootOptionDefaults(),
                 optionKey -> !excludedRootOptions.contains(optionKey) && hasRootOptionShape(optionSpec, optionKey));
+    }
+
+    private static boolean isRootOption(CommandLine.Model.OptionSpec option) {
+        return option.command() == null || option.command().root() == option.command();
+    }
+
+    /**
+     * Picocli applies the defaults of the root command after the ones of the subcommand. They would replace the values from the
+     * section of the subcommand when both commands use the same field.
+     */
+    private String sharedSubcommandValue(CommandLine.Model.OptionSpec rootOption) {
+        if (selectedSubcommand == null || rootOption.command() != selectedSubcommand.root()) {
+            return null;
+        }
+        Map<String, String> defaults = config.subcommandOptionDefaults().getOrDefault(selectedSubcommand.name(), Map.of());
+        return findMatchingOption(rootOption, defaults, key -> {
+            CommandLine.Model.OptionSpec option = selectedSubcommand.findOption(LONG_OPTION_PREFIX + key);
+            return option != null && Objects.equals(option.userObject(), rootOption.userObject());
+        });
     }
 
     private static boolean hasRootOptionShape(CommandLine.Model.OptionSpec optionSpec, String optionKey) {

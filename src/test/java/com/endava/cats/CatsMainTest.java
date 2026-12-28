@@ -10,6 +10,7 @@ import com.endava.cats.args.ProcessingArguments;
 import com.endava.cats.args.ReportingArguments;
 import com.endava.cats.args.StopArguments;
 import com.endava.cats.args.util.ProfileLoader;
+import com.endava.cats.command.CatsCommand;
 import com.endava.cats.command.CatsExitCode;
 import com.endava.cats.command.model.ConfigOptions;
 import com.endava.cats.command.triage.TriageReportFixtures;
@@ -33,6 +34,8 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.test.util.ReflectionTestUtils;
+
+import picocli.CommandLine;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -94,6 +97,12 @@ class CatsMainTest {
 
     @Inject
     ReportingArguments reportingArguments;
+
+    @Inject
+    CatsCommand catsCommand;
+
+    @Inject
+    CommandLine.IFactory factory;
 
     @TempDir
     Path tempDir;
@@ -1159,6 +1168,46 @@ class CatsMainTest {
         }
 
         Assertions.assertThat(JsonParser.parseString(captured.toString(StandardCharsets.UTF_8)).isJsonObject()).isTrue();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true,lintout", "false,rootout"})
+    void shouldPreferTheSectionOfTheCommandOverRootOptions(boolean section, String expected) throws IOException {
+        Path contract = smokeContract();
+        Files.writeString(tempDir.resolve("cats.yml"), "options: {output: %1$s/rootout, maxHtmlPerProblem: 3}\n%2$s".formatted(
+                tempDir, section ? "lint: {output: %s/lintout, maxHtmlPerProblem: 1}".formatted(tempDir) : ""));
+        try {
+            catsMain.run("lint", "-c", contract.toString());
+
+            Assertions.assertThat(tempDir.resolve(expected)).exists();
+            Assertions.assertThat(tempDir.resolve(section ? "rootout" : "lintout")).doesNotExist();
+            Assertions.assertThat(ReflectionTestUtils.getField(reportingArguments, "maxHtmlPerProblem")).isEqualTo(section ? 1 : 3);
+        } finally {
+            ReflectionTestUtils.setField(reportingArguments, "maxHtmlPerProblem", 0);
+            ReflectionTestUtils.setField(reportingArguments, "outputReportFolder", "cats-report");
+            resetSharedSingletons();
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"-X PUT,template,httpMethod,PUT", "-X PUT -X POST,template,httpMethod,GET", "-o out,init,output,out", "--exportRefData r.yml,triage,exportRefData,r.yml",
+            "--skipDeprecatedOperations,lint,skipDeprecatedOperations,true", "-vv,replay,verbose,2", "-v,compare,verbose,true"})
+    void shouldConvertRootOptionsToTheTypeOfTheCommand(String rootOption, String command, String option, String expected) {
+        CommandLine line = new CommandLine(catsCommand, factory);
+        List<String> args = new ArrayList<>(List.of(rootOption.split(" ")));
+        args.add(command);
+        args.addAll(switch (command) {
+            case "template" -> expected.equals("GET") ? List.of("http://localhost", "-X", "GET") : List.of("http://localhost");
+            case "compare" -> List.of("--baseline", "a", "--target", "b");
+            case "init" -> List.of("-c", "a.yml");
+            default -> List.<String>of();
+        });
+
+        CommandLine.ParseResult parsed = line.parseArgs(args.toArray(String[]::new));
+        CliExecutionPolicy.applyExplicitOptions(parsed);
+
+        Object value = parsed.subcommand().commandSpec().findOption("--" + option).getValue();
+        Assertions.assertThat(String.valueOf(value instanceof boolean[] flags ? flags.length : value)).isEqualTo(expected);
     }
 
     private List<String> replaySelection(String command, String saved) throws IOException {
