@@ -540,7 +540,7 @@ class FormAwareSwaggerConverterTest {
     }
 
     @Test
-    void shouldRestorePropertiesOfMapsInsideInlineObjectsMovedToComponents(@TempDir Path tempDir) throws IOException {
+    void shouldRestoreKeywordsOfInlineObjectsMovedToComponents(@TempDir Path tempDir) throws IOException {
         Path contract = Files.writeString(tempDir.resolve("pipeline.yaml"), SPEC_HEADER + """
                 paths:
                   /pipelines: {post: {parameters: [{name: body, in: body, schema: {$ref: '#/definitions/Pipeline'}}], responses: {'200': {description: OK}}}}
@@ -554,6 +554,7 @@ class FormAwareSwaggerConverterTest {
                           activities:
                             type: array
                             items: {type: object, additionalProperties: {type: object}, required: [name], properties: {name: {type: string}}}
+                      source: {type: object, minProperties: 1, maxProperties: 2, properties: {a: {type: string}, b: {type: string}, c: {type: string}}}
                 """);
 
         Map<String, Schema> schemas = OpenApiUtils.readOpenApi(contract.toString()).getComponents().getSchemas();
@@ -562,6 +563,9 @@ class FormAwareSwaggerConverterTest {
 
         Assertions.assertThat(activities.getItems().getProperties()).containsKey("name");
         Assertions.assertThat(activities.getItems().getRequired()).containsExactly("name");
+        Schema<?> source = CatsModelUtils.resolveSchema((Schema<?>) schemas.get("Pipeline").getProperties().get("source"), schemas);
+        Assertions.assertThat(source.getMinProperties()).isEqualTo(1);
+        Assertions.assertThat(source.getMaxProperties()).isEqualTo(2);
     }
 
     private static SwaggerParseResult readContents(String spec) {

@@ -359,6 +359,7 @@ final class FormAwareSwaggerConverter extends SwaggerConverter {
         }
         Schema<?> convertedSchema = resolveConvertedSchema(converted, openAPI);
         restoreIntegerEnumOnNode(rawSchemaNode, convertedSchema);
+        restorePropertyLimits(rawSchemaNode, convertedSchema);
         restoreHybridMapProperties(rawSchemaNode, convertedSchema);
         if (rawSchemaNode.get("properties") instanceof ObjectNode rawProps && convertedSchema.getProperties() != null) {
             rawProps.properties().forEach(prop ->
@@ -373,6 +374,15 @@ final class FormAwareSwaggerConverter extends SwaggerConverter {
             for (int i = 0; i < count; i++) {
                 restoreDroppedKeywords(rawAllOf.get(i), convertedSchema.getAllOf().get(i), openAPI);
             }
+        }
+    }
+
+    private static void restorePropertyLimits(JsonNode rawSchemaNode, Schema<?> convertedSchema) {
+        if (rawSchemaNode.path("minProperties").isInt() && convertedSchema.getMinProperties() == null) {
+            convertedSchema.setMinProperties(rawSchemaNode.get("minProperties").intValue());
+        }
+        if (rawSchemaNode.path("maxProperties").isInt() && convertedSchema.getMaxProperties() == null) {
+            convertedSchema.setMaxProperties(rawSchemaNode.get("maxProperties").intValue());
         }
     }
 
