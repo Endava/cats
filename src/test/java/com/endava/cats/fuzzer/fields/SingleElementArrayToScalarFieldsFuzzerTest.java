@@ -245,10 +245,13 @@ class SingleElementArrayToScalarFieldsFuzzerTest {
 
     @Test
     void shouldSkipFieldsWithoutAValue() {
-        FuzzingData data = FuzzingData.builder().method(HttpMethod.POST).path("/test").reqSchema(new StringSchema())
-                .requestPropertyTypes(Map.of("nothing", new StringSchema(), "name", new StringSchema())).requestContentTypes(List.of("application/json"))
-                .responseCodes(Set.of("200")).headers(Set.of()).build();
-        ReflectionTestUtils.setField(data, "processedPayload", "{\"nothing\":null,\"name\":\"cats\"}");
+        FuzzingData data = Mockito.mock(FuzzingData.class);
+        Mockito.when(data.getAllFieldsByHttpMethod()).thenReturn(Set.of("nothing", "name"));
+        Mockito.when(data.getPayload()).thenReturn("{\"nothing\":null,\"name\":\"cats\"}");
+        Mockito.when(data.getRequestPropertyTypes()).thenReturn(Map.of("nothing", new StringSchema(), "name", new StringSchema()));
+        Mockito.when(data.getMethod()).thenReturn(HttpMethod.POST);
+        Mockito.when(data.getHeaders()).thenReturn(Set.of());
+        Mockito.when(data.getFirstRequestContentType()).thenReturn("application/json");
         Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(CatsResponse.builder().body("{}").responseCode(400).build());
 
         fuzzer.fuzz(data);
