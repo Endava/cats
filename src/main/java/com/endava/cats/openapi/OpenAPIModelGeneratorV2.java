@@ -3137,30 +3137,45 @@ public class OpenAPIModelGeneratorV2 {
         return CatsModelUtils.hasOneOf(schema) ? schema.getOneOf() : schema.getAnyOf();
     }
 
+    /**
+     * Generates one value for each alternative. When every value matches several {@code oneOf} alternatives, no value is valid.
+     * One which fits an alternative is still used, because APIs are more likely to accept it than a missing field.
+     */
     private List<String> generateStringChoices(String propertyName, Schema<?> parent) {
-        Set<String> values = new LinkedHashSet<>();
-        List<Schema> branches = stringChoiceBranches(parent);
-        boolean oneOf = CatsModelUtils.hasOneOf(parent);
-        Schema<?> requestSchema = parent;
+        List<StringChoice> choices = collectStringChoices(propertyName, parent, CatsModelUtils.hasOneOf(parent));
+        if (choices.isEmpty() && CatsModelUtils.hasOneOf(parent)) {
+            choices = collectStringChoices(propertyName, parent, false);
+            if (!choices.isEmpty()) {
+                globalContext.recordError("The values of the property '%s' match more than one oneOf alternative.".formatted(propertyName));
+            }
+        }
+        if (choices.isEmpty()) {
+            globalContext.recordError("A valid string could not be generated for the property '%s' using its alternatives.".formatted(propertyName));
+        }
+        Schema<?> requestSchema = choices.stream().map(StringChoice::branch).<Schema<?>>reduce(parent,
+                (current, branch) -> stringChoiceRequestSchema(parent, branch, current), (_, last) -> last);
+        recordRequestSchema(currentProperty, requestSchema);
+        return choices.stream().map(StringChoice::value).distinct().toList();
+    }
+
+    private record StringChoice(String value, Schema<?> branch) {
+    }
+
+    private List<StringChoice> collectStringChoices(String propertyName, Schema<?> parent, boolean exclusive) {
+        List<StringChoice> choices = new ArrayList<>();
         try {
-            Predicate<String> validChoice = buildStringChoiceValidator(branches, oneOf);
+            List<Schema> branches = stringChoiceBranches(parent);
+            Predicate<String> validChoice = buildStringChoiceValidator(branches, exclusive);
             for (Schema<?> branch : branches) {
-                if (values.size() >= maxExamples) {
+                if (choices.stream().map(StringChoice::value).distinct().count() >= maxExamples) {
                     break;
                 }
-                Optional<String> value = generateStringChoiceBranch(propertyName, parent, branch, validChoice, oneOf);
-                value.ifPresent(values::add);
-                requestSchema = value.isPresent() ? stringChoiceRequestSchema(parent, branch, requestSchema) : requestSchema;
+                generateStringChoiceBranch(propertyName, parent, branch, validChoice).ifPresent(value -> choices.add(new StringChoice(value, branch)));
             }
         } catch (IllegalArgumentException _) {
             // An invalid pattern can prevent validating the enclosing choice.
-        } finally {
-            recordRequestSchema(currentProperty, requestSchema);
         }
-        if (values.isEmpty()) {
-            globalContext.recordError("A valid string could not be generated for the property '%s' using its alternatives.".formatted(propertyName));
-        }
-        return List.copyOf(values);
+        return choices;
     }
 
     /**
@@ -3197,18 +3212,14 @@ public class OpenAPIModelGeneratorV2 {
         return decidableMatches == 1 || (decidableMatches == 0 && undecidableMatch);
     }
 
-    private Optional<String> generateStringChoiceBranch(String propertyName, Schema<?> parent, Schema<?> branch,
-                                                        Predicate<String> validChoice, boolean oneOf) {
+    private Optional<String> generateStringChoiceBranch(String propertyName, Schema<?> parent, Schema<?> branch, Predicate<String> validChoice) {
         try {
             StringConstraints combined = StringConstraints.from(List.of(parent, branch));
             Object example = existingStringChoiceCandidate(propertyName, branch);
             String value = example instanceof String text && combined.matches(text) && validChoice.test(text)
                     ? text : sampleMatchingString(propertyName, combined, validChoice);
             return Optional.ofNullable(value);
-        } catch (IllegalArgumentException e) {
-            if (oneOf) {
-                throw e;
-            }
+        } catch (IllegalArgumentException _) {
             return Optional.empty();
         }
     }

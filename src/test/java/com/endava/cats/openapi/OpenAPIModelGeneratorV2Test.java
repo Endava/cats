@@ -33,6 +33,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -3500,6 +3501,23 @@ class OpenAPIModelGeneratorV2Test {
 
             Assertions.assertThat(CatsModelUtils.isWithinNumericConstraints(field, value)).as("%s for %s", value, field).isTrue();
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void shouldNotDropStringsWhichAlwaysMatchSeveralOneOfOptions(boolean examples) {
+        Schema<?> overlapping = new Schema<>().oneOf(List.of(new Schema<>().type("string").example(examples ? "acc_1" : null),
+                new Schema<>().type("string").example(examples ? "part_1" : null)));
+        globalContext.putSchemaReference("Overlap", new ObjectSchema().addProperty("origin", overlapping)
+                .addProperty("list", new ArraySchema().items(overlapping)).required(List.of("origin")));
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                globalContext, validDataFormat, new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+        JsonObject generated = JsonParser.parseString(generator.generate("Overlap").getFirst()).getAsJsonObject();
+
+        Assertions.assertThat(generated.get("origin").getAsString()).isNotEmpty();
+        Assertions.assertThat(generated.getAsJsonArray("list")).isNotEmpty();
+        Assertions.assertThat(globalContext.getRecordedErrors()).anyMatch(error -> error.toString().contains("more than one oneOf alternative"));
     }
 
     private static Stream<Arguments> inlineScalarAllOfVariants() {
