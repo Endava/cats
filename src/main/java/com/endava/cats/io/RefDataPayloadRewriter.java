@@ -29,6 +29,7 @@ import com.jayway.jsonpath.PathNotFoundException;
 import io.swagger.v3.oas.models.media.Schema;
 import org.apache.commons.lang3.StringUtils;
 
+import java.math.BigDecimal;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -95,13 +96,28 @@ final class RefDataPayloadRewriter {
             String rawKey = field.getKey();
             String resolvedKey = resolveLocationPrefixedKey(data, rewritten, rawKey);
             String target = resolveTargetKey(rewritten, resolvedKey);
-            Object value = resolveRefDataValue(field.getValue(), target, rewritten);
+            Object resolved = resolveRefDataValue(field.getValue(), target, rewritten);
+            Object value = pooled.containsKey(rawKey) && data.hasRequestBody() ? withExistingType(resolved, target, rewritten) : resolved;
             RefDataEntry entry = new RefDataEntry(target, FieldCorrelationEvaluator.normalizeFieldPath(target),
                     value, !pooled.containsKey(rawKey) && !namesOnlyUrlParameter(data, target));
             rewritten = applyEntry(data, entry, rewritten, inserter);
             rewritten = mirrorCompatibleCollidingQuery(context, rawKey, entry, rewritten);
         }
         return rewritten;
+    }
+
+    /**
+     * Path parameters are text, but a body field with the same name can be a number.
+     */
+    private static Object withExistingType(Object pooled, String target, String payload) {
+        if (!(JsonUtils.getVariableFromJson(payload, target) instanceof Number existing)) {
+            return pooled;
+        }
+        try {
+            return new BigDecimal(String.valueOf(pooled).strip());
+        } catch (NumberFormatException _) {
+            return existing;
+        }
     }
 
     /**

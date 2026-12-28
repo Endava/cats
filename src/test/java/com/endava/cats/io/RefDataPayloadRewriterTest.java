@@ -469,6 +469,22 @@ class RefDataPayloadRewriterTest {
         Assertions.assertThat(JsonParser.parseString(rewritten).getAsJsonObject().keySet()).containsExactly("key", "region");
     }
 
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "42|{\"orderId\":7}|{\"orderId\":42}", "42.5|{\"orderId\":7}|{\"orderId\":42.5}", "42|{\"orderId\":\"7\"}|{\"orderId\":\"42\"}",
+            "ord_1|{\"orderId\":7}|{\"orderId\":7}", "ord_1|{\"orderId\":\"a\"}|{\"orderId\":\"ord_1\"}"})
+    void shouldKeepTheTypeOfBodyFieldsNamedLikePooledPathParameters(String pooled, String payload, String expected) {
+        RuntimeResourcePool pool = Mockito.mock(RuntimeResourcePool.class);
+        Mockito.when(pool.resolvePathParameters(Mockito.any())).thenReturn(Map.of("orderId", pooled));
+        AuthArguments authArguments = new AuthArguments();
+        ReflectionTestUtils.setField(authArguments, "filterArguments", new FilterArguments());
+        RefDataPayloadRewriter poolRewriter = new RefDataPayloadRewriter(filesArguments, authArguments, reportingArguments, pool);
+        ServiceData data = ServiceData.builder().relativePath("/orders/{orderId}").httpMethod(HttpMethod.DELETE)
+                .sendsRequestBody(true).contentType("application/json").build();
+
+        Assertions.assertThat(JsonParser.parseString(poolRewriter.replacePayloadWithRefData(data, payload))).isEqualTo(JsonParser.parseString(expected));
+    }
+
     @Test
     void shouldNotAddKeysThatWouldAlterADeliberateMutation() {
         Map<String, Object> pathRef = new LinkedHashMap<>();
