@@ -50,6 +50,7 @@ class RunCommandTest {
         ReflectionTestUtils.setField(catsCommand, "filterArguments", filterArguments);
         ReflectionTestUtils.setField(runCommand, "catsCommand", catsCommand);
         ReflectionTestUtils.setField(catsCommand, "testCaseListener", testCaseListener);
+        ReflectionTestUtils.setField(catsCommand, "executionStatisticsListener", new ExecutionStatisticsListener());
         CommandLine.Model.CommandSpec spec = Mockito.mock(CommandLine.Model.CommandSpec.class);
         Mockito.when(spec.commandLine()).thenReturn(Mockito.mock(CommandLine.class));
         ReflectionTestUtils.setField(runCommand, "spec", spec);
