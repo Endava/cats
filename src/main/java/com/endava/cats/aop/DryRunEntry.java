@@ -5,7 +5,7 @@ package com.endava.cats.aop;
  *
  * @param path       The path associated with the dry run entry.
  * @param httpMethod The HTTP method used in the dry run.
- * @param tests      A string containing information about the tests associated with the dry run entry.
+ * @param tests      The number of tests planned for the dry run entry.
  */
-public record DryRunEntry(String path, String httpMethod, String tests) {
+public record DryRunEntry(String path, String httpMethod, int tests) {
 }

@@ -102,7 +102,7 @@ public class DryRunAspect {
                         String path = entry.getKey().substring(0, splitIndex);
                         String httpMethod = entry.getKey().substring(splitIndex + 1);
 
-                        return new DryRunEntry(path, httpMethod, String.valueOf(entry.getValue()));
+                        return new DryRunEntry(path, httpMethod, entry.getValue());
                     })
                     .toList();
             logger.noFormat(JsonUtils.GSON.toJson(pathTests));
