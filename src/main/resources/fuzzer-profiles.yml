@@ -443,6 +443,7 @@ profiles:
       - RemoveFields
       - NumericValuesInStringFields
       - AlternateMediaTypes
+      - SemanticValidValues
       - ErrorGuidedInputRepair
 
   # ============================================

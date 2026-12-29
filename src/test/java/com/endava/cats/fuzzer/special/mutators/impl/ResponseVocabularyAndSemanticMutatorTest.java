@@ -1,0 +1,111 @@
+package com.endava.cats.fuzzer.special.mutators.impl;
+
+import com.endava.cats.args.FilesArguments;
+import com.endava.cats.args.ProcessingArguments;
+import com.endava.cats.http.HttpMethod;
+import com.endava.cats.io.ServiceData;
+import com.endava.cats.model.CatsRequest;
+import com.endava.cats.model.CatsResponse;
+import com.endava.cats.model.FuzzingData;
+import com.endava.cats.pool.RuntimeResourcePool;
+import com.endava.cats.util.CatsRandom;
+import com.endava.cats.util.JsonUtils;
+import io.quarkus.test.junit.QuarkusTest;
+import io.swagger.v3.oas.models.media.Schema;
+import org.assertj.core.api.Assertions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.math.BigDecimal;
+import java.util.Map;
+
+@QuarkusTest
+class ResponseVocabularyAndSemanticMutatorTest {
+
+    private RuntimeResourcePool resourcePool;
+    private ResponseVocabularyAndSemanticMutator mutator;
+
+    @BeforeEach
+    void setup() throws Exception {
+        CatsRandom.initRandom(42L);
+        ProcessingArguments processingArguments = new ProcessingArguments();
+        FilesArguments filesArguments = new FilesArguments();
+        filesArguments.loadRefData();
+        filesArguments.loadQueryParams();
+        filesArguments.loadURLParams();
+        filesArguments.loadHeaders();
+        resourcePool = new RuntimeResourcePool(processingArguments, filesArguments);
+        mutator = new ResponseVocabularyAndSemanticMutator(resourcePool);
+    }
+
+    @Test
+    void shouldMutateFieldUsingMinedResponseVocabularyWhenAvailable() {
+        resourcePool.observe(
+                ServiceData.builder().relativePath("/v2/languages").httpMethod(HttpMethod.GET).payload("{}").build(),
+                CatsRequest.builder().httpMethod("GET").url("http://localhost/v2/languages").payload("{}").build(),
+                CatsResponse.builder().responseCode(200)
+                        .body("[{\"code\":\"en\",\"longCode\":\"en-US\"},{\"code\":\"de\",\"longCode\":\"de-DE\"}]")
+                        .build());
+
+        String mutated = mutator.mutate("{\"language\":\"xyz\",\"text\":\"abc\"}", "language");
+
+        Assertions.assertThat(String.valueOf(JsonUtils.getVariableFromJson(mutated, "language")))
+                .isIn("en-US", "de-DE", "en", "de");
+    }
+
+    @Test
+    void shouldMutateProseFieldWithNaturalLanguageRespectingMaxLength() {
+        Schema<String> schema = new Schema<>();
+        schema.setType("string");
+        schema.setMaxLength(32);
+        FuzzingData data = FuzzingData.builder()
+                .requestPropertyTypes(Map.of("text", schema))
+                .build();
+
+        String mutated = mutator.mutate("{\"text\":\"abc\"}", "text", data);
+        String value = String.valueOf(JsonUtils.getVariableFromJson(mutated, "text"));
+
+        Assertions.assertThat(value).isNotEqualTo("abc");
+        Assertions.assertThat(value.length()).isLessThanOrEqualTo(32);
+        Assertions.assertThat(value).contains(" ");
+    }
+
+    @Test
+    void shouldMutateNumericFieldWithSmallDomainBoundaryRespectingSchemaBounds() {
+        Schema<BigDecimal> schema = new Schema<>();
+        schema.setType("integer");
+        schema.setMinimum(BigDecimal.ONE);
+        schema.setMaximum(BigDecimal.valueOf(5));
+        FuzzingData data = FuzzingData.builder()
+                .requestPropertyTypes(Map.of("n", schema))
+                .build();
+
+        String mutated = mutator.mutate("{\"n\":100}", "n", data);
+        Number value = (Number) JsonUtils.getVariableFromJson(mutated, "n");
+
+        Assertions.assertThat(value.longValue()).isBetween(1L, 5L);
+        Assertions.assertThat(mutator.description()).isNotBlank();
+    }
+
+    @Test
+    void shouldNotInjectStringVocabularyIntoNumericSchemaField() {
+        resourcePool.observe(
+                ServiceData.builder().relativePath("/api/categories").httpMethod(HttpMethod.GET).payload("{}").build(),
+                CatsRequest.builder().httpMethod("GET").url("http://localhost/api/categories").payload("{}").build(),
+                CatsResponse.builder().responseCode(200).body("[{\"code\":\"BOOKS\"}]").build());
+
+        Schema<BigDecimal> intSchema = new Schema<>();
+        intSchema.setType("integer");
+        intSchema.setMinimum(BigDecimal.ZERO);
+        intSchema.setMaximum(BigDecimal.TEN);
+        FuzzingData data = FuzzingData.builder()
+                .requestPropertyTypes(Map.of("code", intSchema))
+                .build();
+
+        String mutated = mutator.mutate("{\"code\":7}", "code", data);
+        Object value = JsonUtils.getVariableFromJson(mutated, "code");
+
+        Assertions.assertThat(value).isInstanceOf(Number.class);
+        Assertions.assertThat(((Number) value).longValue()).isBetween(0L, 10L);
+    }
+}

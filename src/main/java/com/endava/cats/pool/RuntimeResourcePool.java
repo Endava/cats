@@ -61,6 +61,7 @@ public class RuntimeResourcePool {
     private final List<ResourceInstance> resources = new ArrayList<>();
     private final SuccessfulBaselineStore baselineStore = new SuccessfulBaselineStore();
     private final SuccessfulExchangeRecorder exchangeRecorder = new SuccessfulExchangeRecorder();
+    private final ResponseVocabularyStore vocabularyStore = new ResponseVocabularyStore();
     private final ResourceRequestEnricher enricher;
     private final Map<CorrelationFeedbackKey, Integer> correlationFeedback = new LinkedHashMap<>();
     private final Map<PairFeedbackKey, Integer> pairFeedback = new LinkedHashMap<>();
@@ -332,6 +333,9 @@ public class RuntimeResourcePool {
         if (!ResponseCodeFamily.is2xxCode(response.getResponseCode())
                 || StringUtils.isNotBlank(data.getRawRequestTarget())) {
             return;
+        }
+        if (!response.isBodyTruncated()) {
+            vocabularyStore.record(data.getRelativePath(), response.getBody());
         }
         exchangeRecorder.recordSuccessfulExchange(data, request, response);
         if (data.getHttpMethod() == HttpMethod.DELETE) {
@@ -891,6 +895,10 @@ public class RuntimeResourcePool {
         }
     }
 
+    public synchronized List<Object> vocabularyValuesForField(String fieldName) {
+        return vocabularyStore.valuesForField(fieldName);
+    }
+
     /**
      * Clears all values captured by the current run.
      */
@@ -898,6 +906,7 @@ public class RuntimeResourcePool {
         resources.clear();
         enricher.clear();
         baselineStore.clear();
+        vocabularyStore.clear();
         correlationFeedback.clear();
         pairFeedback.clear();
         observedProducers.clear();
