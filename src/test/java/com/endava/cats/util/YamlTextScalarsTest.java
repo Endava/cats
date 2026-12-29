@@ -734,6 +734,174 @@ class YamlTextScalarsTest {
         Assertions.assertThat(YamlTextScalars.quote(contents)).isEqualTo("example: &loop\n  start: \"12:00\"\n  next: *loop\n");
     }
 
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "{type: string}|m: NO|m: \"NO\"",
+            "{type: string}|m: 1_3008|m: \"1_3008\"",
+            "{type: string}|m: +01:00|m: \"+01:00\"",
+            "{type: string}|m: 'NO'|m: 'NO'",
+            "{type: string}|m: false|m: false",
+            "{type: string}|m: 13|m: 13",
+            "{type: [string, 'null']}|m: off|m: \"off\"",
+            "{enum: [NO, DE]}|m: NO|m: \"NO\"",
+            "{$ref: '#/s/Text'}|m: yes|m: \"yes\"",
+            "{$ref: '#/s/a~1b'}|m: yes|m: \"yes\"",
+            "{$ref: '#/s/a%20b'}|m: yes|m: \"yes\"",
+            "{allOf: [{$ref: '#/s/Text'}, {description: d}]}|m: yes|m: \"yes\"",
+            "{oneOf: [{type: string}, {type: number}]}|m: yes|m: \"yes\"",
+            "{type: array, items: {type: string}}|m: [no, a]|m: [\"no\", a]",
+            "{type: object, additionalProperties: {type: string}}|m: {a: no}|m: {a: \"no\"}",
+            "{type: object, properties: {n: {type: array, items: {$ref: '#/s/Item'}}}}|m: {n: [{t: no, b: no}]}|m: {n: [{t: \"no\", b: no}]}",
+            "{type: boolean}|m: yes|m: yes",
+            "{type: integer}|m: 1_000|m: 1_000",
+            "{type: number}|m: yes|m: yes",
+            "{}|m: yes|m: yes",
+            "{description: d}|m: yes|m: yes",
+            "{type: any}|m: yes|m: yes",
+            "{enum: [true, false]}|m: yes|m: yes",
+            "{type: [string, boolean]}|m: yes|m: yes",
+            "{type: [string, integer]}|m: 1_000|m: 1_000",
+            "{oneOf: [{type: string}, {type: boolean}]}|m: yes|m: yes",
+            "{anyOf: [{type: string}, {}]}|m: yes|m: yes",
+            "{anyOf: [{type: string}, {$ref: 'other.yaml#/X'}]}|m: yes|m: yes",
+            "{$ref: 'other.yaml#/X'}|m: yes|m: yes",
+            "{$ref: '#/s/Missing'}|m: yes|m: yes",
+            "{$ref: '#/s/Loop'}|m: yes|m: yes",
+            "{type: object, additionalProperties: true}|m: {a: no}|m: {a: no}",
+            "{type: object, additionalProperties: false}|m: {a: no}|m: {a: no}",
+            "{type: object}|m: {a: no}|m: {a: no}"
+    })
+    void shouldQuoteExampleValuesOnlyWhenTheirSchemaRequiresText(String property, String value, String expected) {
+        String contract = """
+                s:
+                  Text: {type: string}
+                  a/b: {type: string}
+                  a b: {type: string}
+                  Item: {type: object, properties: {t: {type: string}, b: {type: boolean}}}
+                  Loop: {allOf: [{$ref: '#/s/Loop'}]}
+                media:
+                  schema: {type: object, properties: {m: %s}}
+                  example: {%s}
+                """;
+
+        Assertions.assertThat(YamlTextScalars.quote(contract.formatted(property, value))).isEqualTo(contract.formatted(property.replace("[NO, DE]", "[\"NO\", DE]"), expected));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "oneOf: [{properties: {m: {type: string}}}, {properties: {n: {type: string}}}]|\"no\"",
+            "oneOf: [{properties: {m: {type: string}}}, {properties: {m: {type: boolean}}}]|no",
+            "oneOf: [{properties: {m: {type: string}}}, {type: object, additionalProperties: true}]|no",
+            "oneOf: [{properties: {m: {type: string}}}, {}]|no",
+            "oneOf: [{properties: {m: {type: string}}}, {type: object}]|no",
+            "oneOf: [{properties: {m: {type: string}}}, {type: string}]|\"no\"",
+            "properties: {m: {type: string}}, anyOf: [{required: [m]}, {required: [n]}]|\"no\"",
+            "allOf: [{properties: {m: {type: string}}}, {type: object}]|\"no\"",
+            "allOf: [{properties: {m: {type: string}}}, {properties: {n: {type: string}}}]|\"no\"",
+            "allOf: [{properties: {m: {description: d}}}], properties: {m: {type: string}}|\"no\"",
+            "allOf: [{properties: {m: {type: [string, boolean]}}}], properties: {m: {type: string}}|\"no\"",
+            "allOf: [{properties: {m: {type: boolean}}}], properties: {m: {type: string}}|no",
+            "patternProperties: {'^m': {type: string}}|\"no\"",
+            "patternProperties: {'^m': {type: string}, '^n': {type: boolean}}|no"
+    })
+    void shouldCombineAllSchemasOfAnExampleValue(String schema, String expected) {
+        String contract = "schema: {%s}\nexamples: {one: {summary: no, value: {m: %s}}}\n";
+
+        Assertions.assertThat(YamlTextScalars.quote(contract.formatted(schema, "no"))).isEqualTo(contract.formatted(schema, expected));
+    }
+
+    @Test
+    void shouldFindTheSchemaOfEachKindOfExample() {
+        String contract = """
+                schema: {type: object, properties: {m: {type: string}}, example: {m: NO}, examples: [{m: NO}], x-examples: {a: {m: NO}}}
+                parameter: {in: query, schema: {type: string}, example: 1_1, examples: {a: {value: 1_1}}}
+                header: {schema: {type: string}, example: off}
+                swagger2:
+                  schema: {type: array, items: {$ref: '#/schema'}}
+                  examples: {application/json: [{m: NO, value: NO}]}
+                scalar: {schema: {type: string}, examples: {a: {$ref: '#/components/examples/word'}}}
+                referenced:
+                  schema: {$ref: '#/schema'}
+                  examples: {a: {$ref: '#/components/examples/shared'}, b: {$ref: 'other.yaml'}}
+                components:
+                  examples:
+                    shared: {value: {m: NO}}
+                    word: {value: YES}
+                    unused: {value: {m: NO}}
+                """;
+
+        Assertions.assertThat(YamlTextScalars.quote(contract)).isEqualTo(contract
+                .replace("m: NO", "m: \"NO\"").replace("unused: {value: {m: \"NO\"", "unused: {value: {m: NO")
+                .replace("1_1", "\"1_1\"").replace("example: off", "example: \"off\"").replace("value: YES", "value: \"YES\""));
+    }
+
+    @Test
+    void shouldKeepSharedExampleValuesWhenOnlySomeSchemasRequireText() {
+        String contract = """
+                text: {schema: {type: string}, examples: {a: {$ref: '#/components/examples/shared'}}}
+                flag: {schema: {type: boolean}, examples: {a: {$ref: '#/components/examples/shared'}}}
+                aliased:
+                  schema: {properties: {t: {properties: {v: {type: string}}}, b: {properties: {v: {type: boolean}}}}}
+                  example: {t: &shared {v: no}, b: *shared}
+                components: {examples: {shared: {value: yes}}}
+                """;
+
+        Assertions.assertThat(YamlTextScalars.quote(contract)).isEqualTo(contract);
+    }
+
+    @Test
+    void shouldReadNamesInsideExamplesAsText() {
+        Assertions.assertThat(YamlTextScalars.quote("example: {NO: Norway, a: [{on: true}]}\n"))
+                .isEqualTo("example: {\"NO\": Norway, a: [{\"on\": true}]}\n");
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {"90|\"no\"", "900|no"})
+    void shouldSupportDeepExamplesAndSchemas(int depth, String expected) {
+        String contents = "schema: &s {type: object, properties: {n: *s, m: {type: string}}}\nexample: " + "{n: ".repeat(depth) + "{m: %s}" + "}".repeat(depth) + "\n";
+
+        Assertions.assertThat(YamlTextScalars.quote(contents.formatted("no"))).isEqualTo(contents.formatted(expected));
+    }
+
+    @Test
+    void shouldSupportManyAliasesInsideExamples() {
+        String levels = IntStream.range(1, 60).mapToObj(i -> "  l%d: &l%d [*l%d, *l%d]\n".formatted(i, i, i - 1, i - 1)).collect(Collectors.joining());
+        String contents = "schema: {additionalProperties: {type: string}}\nexample:\n  l0: &l0 [no]\n" + levels;
+
+        Assertions.assertThat(YamlTextScalars.quote(contents)).isEqualTo(contents);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"3.0.3", "3.1.0", "2.0"})
+    void shouldReadExamplesAsDeclaredFromFileAndContents(String version) throws IOException {
+        boolean swagger2 = "2.0".equals(version);
+        String item = """
+                Item:
+                      type: object
+                      example: {country: NO, active: yes, code: 1_1, size: 1_000, names: {on: ON}}
+                      properties:
+                        country: {type: string}
+                        active: {type: boolean}
+                        code: {type: string}
+                        size: {type: integer}
+                        names: {type: object, additionalProperties: {type: string}}
+                """;
+        String contents = (swagger2 ? "swagger: '2.0'\n" : "openapi: " + version + "\n") + """
+                info: {title: t, version: '1'}
+                paths:
+                  /items:
+                    get:
+                      responses: {'200': {description: ok, %s}}
+                """.formatted(swagger2 ? "schema: {$ref: '#/definitions/Item'}" : "content: {application/json: {schema: {$ref: '#/components/schemas/Item'}}}")
+                + (swagger2 ? "definitions:\n    " : "components:\n  schemas:\n    ") + item;
+        Path contract = Files.writeString(directory.resolve("examples-" + version + ".yaml"), contents);
+
+        for (OpenAPI openAPI : List.of(OpenApiUtils.readOpenApi(contract.toString()), OpenApiUtils.readOpenApiFromContents(contents))) {
+            Assertions.assertThat(JsonUtils.parseAsJsonElement(JsonUtils.serialize(openAPI.getComponents().getSchemas().get("Item").getExample())))
+                    .isEqualTo(JsonUtils.parseAsJsonElement("{\"country\": \"NO\", \"active\": true, \"code\": \"1_1\", \"size\": 1000, \"names\": {\"on\": \"ON\"}}"));
+        }
+    }
+
     private static List<Object> enumOf(Schema<?> schema) {
         return List.copyOf(schema.getEnum());
     }

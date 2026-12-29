@@ -25,7 +25,7 @@ import java.util.stream.Stream;
  * Swagger Parser reads YAML 1.1, where unquoted {@code OFF}, {@code no} or {@code 12:30} are booleans and numbers.
  * OpenAPI uses YAML 1.2, where they are text. This quotes them wherever a contract declares text: enum values, defaults
  * and examples of string schemas, names of properties, headers and components, and lists of required properties.
- * Structured examples do not declare the types of their values, so there it only quotes times, which are never meant as numbers.
+ * In structured examples it quotes names, times, which are never meant as numbers, and the values which their schemas declare as text.
  */
 final class YamlTextScalars {
     private static final String TEXT = "(?:yes|Yes|YES|no|No|NO|on|On|ON|off|Off|OFF|[-+]?\\d[\\d_]*(?::[0-5]?\\d)+(?:\\.\\d*)?|[-+]?\\d+(?:_\\d+)+)";
@@ -36,14 +36,18 @@ final class YamlTextScalars {
     private static final Set<String> STRING_SCHEMA_VALUES = Set.of("default", "example", "x-example", "const");
     private static final Set<String> MAPS_BY_NAME = Set.of("properties", "headers", "schemas", "definitions", "parameters", "responses",
             "requestBodies", "examples", "links", "callbacks", "securitySchemes", "encoding", "variables");
-    private static final Set<String> EXAMPLES = Set.of("example", "examples", "x-example", "x-examples");
+    private static final Set<String> SINGLE_EXAMPLE = Set.of("example", "x-example");
+    private static final Set<String> SEVERAL_EXAMPLES = Set.of("examples", "x-examples");
     private static final Set<String> NON_TEXT_TYPES = Set.of("boolean", "integer", "number");
 
     private final Set<Node> visited = Collections.newSetFromMap(new IdentityHashMap<>());
     private final Set<Node> visitedExamples = Collections.newSetFromMap(new IdentityHashMap<>());
     private final Map<Integer, String> scalarsByCodePoint = new TreeMap<>();
 
-    private YamlTextScalars() {
+    private final ExampleTextScalars exampleValues;
+
+    private YamlTextScalars(Node root) {
+        exampleValues = new ExampleTextScalars(root, YamlTextScalars::isTextScalar);
     }
 
     /**
@@ -57,8 +61,10 @@ final class YamlTextScalars {
             return contents;
         }
         try {
-            YamlTextScalars scalars = new YamlTextScalars();
-            scalars.visit(new Yaml(loaderOptions()).compose(new StringReader(contents)));
+            Node root = new Yaml(loaderOptions()).compose(new StringReader(contents));
+            YamlTextScalars scalars = new YamlTextScalars(root);
+            scalars.visit(root);
+            scalars.exampleValues.values().forEach(scalars::collect);
             return scalars.quoteIn(contents);
         } catch (YAMLException _) {
             return contents;
@@ -82,6 +88,7 @@ final class YamlTextScalars {
         } else if (node instanceof MappingNode mapping) {
             Set<String> types = declaredTypes(mapping);
             mapping.getValue().forEach(entry -> visitEntry(entry, types));
+            mapping.getValue().forEach(entry -> visitExamples(mapping, entry));
             collectParameterName(mapping);
         }
     }
@@ -95,8 +102,6 @@ final class YamlTextScalars {
             valuesOf(discriminator, "mapping").forEach(this::collectKeys);
         } else if (STRING_SCHEMA_VALUES.contains(key) && types.contains("string")) {
             collect(value);
-        } else if (EXAMPLES.contains(key)) {
-            collectTimes(value);
         }
         if (MAPS_BY_NAME.contains(key)) {
             collectKeys(value);
@@ -104,14 +109,27 @@ final class YamlTextScalars {
         visit(value);
     }
 
-    private void collectTimes(Node node) {
+    private void visitExamples(MappingNode owner, NodeTuple entry) {
+        String key = entry.getKeyNode() instanceof ScalarNode scalar ? scalar.getValue() : "";
+        if (SINGLE_EXAMPLE.contains(key)) {
+            exampleValues.addExample(owner, entry.getValueNode());
+        } else if (SEVERAL_EXAMPLES.contains(key)) {
+            exampleValues.addExamples(owner, entry.getValueNode());
+        } else {
+            return;
+        }
+        collectNamesAndTimes(entry.getValueNode());
+    }
+
+    private void collectNamesAndTimes(Node node) {
         if (!visitedExamples.add(node)) {
             return;
         }
         if (node instanceof SequenceNode sequence) {
-            sequence.getValue().forEach(this::collectTimes);
+            sequence.getValue().forEach(this::collectNamesAndTimes);
         } else if (node instanceof MappingNode mapping) {
-            mapping.getValue().stream().map(NodeTuple::getValueNode).forEach(this::collectTimes);
+            collectKeys(mapping);
+            mapping.getValue().stream().map(NodeTuple::getValueNode).forEach(this::collectNamesAndTimes);
         } else if (node instanceof ScalarNode scalar && TIME.matcher(scalar.getValue()).matches()) {
             collect(scalar);
         }
@@ -149,10 +167,14 @@ final class YamlTextScalars {
     }
 
     private void collect(Node node) {
-        if (node instanceof ScalarNode scalar && scalar.getScalarStyle() == DumperOptions.ScalarStyle.PLAIN
-                && TEXT_SCALAR.matcher(scalar.getValue()).matches()) {
+        if (isTextScalar(node) && node instanceof ScalarNode scalar) {
             scalarsByCodePoint.put(scalar.getStartMark().getIndex(), scalar.getValue());
         }
+    }
+
+    private static boolean isTextScalar(Node node) {
+        return node instanceof ScalarNode scalar && scalar.getScalarStyle() == DumperOptions.ScalarStyle.PLAIN
+                && TEXT_SCALAR.matcher(scalar.getValue()).matches();
     }
 
     private String quoteIn(String contents) {
