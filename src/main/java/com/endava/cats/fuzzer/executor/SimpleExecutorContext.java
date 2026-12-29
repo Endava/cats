@@ -74,6 +74,11 @@ public class SimpleExecutorContext {
     String payload;
 
     /**
+     * Overrides the request {@code Content-Type} (and corresponding wire payload format) when non-null.
+     */
+    String contentType;
+
+    /**
      * A modified path/query parameters payload for body-carrying HTTP methods. When null,
      * {@code fuzzingData.getPathParamsPayload()} is used.
      */

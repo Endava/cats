@@ -712,11 +712,15 @@ public class ServiceCaller {
             case JSON -> new EncodedRequestBody(payload, data.getContentType());
             case FORM -> encodeFormPayload(payload, data);
             case XML -> {
+                if (!data.isValidJson()) {
+                    yield new EncodedRequestBody(payload, data.getContentType());
+                }
                 boolean stripRootIdOnPost = data.getHttpMethod() == HttpMethod.POST && !data.hasDeclaredMutation();
                 yield new EncodedRequestBody(
                         XmlPayloadEncoder.encode(payload, data.getReqSchema(), data.getSchemaMap(), stripRootIdOnPost),
                         data.getContentType());
             }
+            case YAML -> new EncodedRequestBody(YamlPayloadEncoder.encode(payload, data.isValidJson()), data.getContentType());
             case TEXT -> new EncodedRequestBody(encodeTextPayload(payload, data.isValidJson()), data.getContentType());
             case NDJSON ->
                     new EncodedRequestBody(encodeNdjsonPayload(payload, data.isValidJson()), data.getContentType());

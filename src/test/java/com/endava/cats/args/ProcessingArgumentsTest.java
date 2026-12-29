@@ -228,6 +228,7 @@ class ProcessingArgumentsTest {
                 "(?:application|text)\\/(?:json(?:\\+[^;]+)?|[^;]+\\+json)(?:;.*)?",
                 "application/x-www-form-urlencoded",
                 "application/xml", "text/xml", "application/.*\\+xml",
+                "application/yaml", "application/x-yaml", "text/yaml", "text/x-yaml", "application/.*\\+yaml",
                 "text/plain", "application/x-ndjson", "application/ndjson",
                 "application/octet-stream");
     }

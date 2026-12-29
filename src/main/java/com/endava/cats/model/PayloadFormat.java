@@ -6,6 +6,7 @@ public enum PayloadFormat {
     JSON,
     FORM,
     XML,
+    YAML,
     TEXT,
     NDJSON,
     MULTIPART,
@@ -30,6 +31,9 @@ public enum PayloadFormat {
         }
         if (isXmlSubtype(type, subtype)) {
             return XML;
+        }
+        if (isYamlSubtype(type, subtype)) {
+            return YAML;
         }
         if ("application".equals(type)) {
             return classifyApplicationSubtype(subtype);
@@ -65,7 +69,13 @@ public enum PayloadFormat {
                 || ("xml".equals(subtype) && ("application".equals(type) || "text".equals(type)));
     }
 
+    private static boolean isYamlSubtype(String type, String subtype) {
+        return subtype.endsWith("+yaml")
+                || (("yaml".equals(subtype) || "x-yaml".equals(subtype))
+                && ("application".equals(type) || "text".equals(type)));
+    }
+
     public boolean supportsNamedFields() {
-        return this == JSON || this == FORM || this == XML || this == MULTIPART;
+        return this == JSON || this == FORM || this == XML || this == YAML || this == MULTIPART;
     }
 }

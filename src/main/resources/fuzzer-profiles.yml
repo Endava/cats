@@ -81,6 +81,7 @@ profiles:
       - RegexEngineAndPatternDifferentialFields
       - UnicodeNormalizationDifferentialFields
       - ContentTypeParameterDifferentialHeaders
+      - AlternateMediaTypes
       - CombinatorialBoundaryAndHeaderHavoc
       - VeryLargeStringsInFields
       - MultipartOversizedFile
@@ -360,6 +361,7 @@ profiles:
       - RegexEngineAndPatternDifferentialFields
       - UnicodeNormalizationDifferentialFields
       - ContentTypeParameterDifferentialHeaders
+      - AlternateMediaTypes
       - CombinatorialBoundaryAndHeaderHavoc
       - InvalidValuesInEnumsFields
       - EnumCaseVariantFields
@@ -440,6 +442,7 @@ profiles:
       - QueryObjectAsRequestBody
       - RemoveFields
       - NumericValuesInStringFields
+      - AlternateMediaTypes
       - ErrorGuidedInputRepair
 
   # ============================================
@@ -487,6 +490,7 @@ profiles:
       - HttpMethods
       - DummyRequest
       - MalformedJson
+      - AlternateMediaTypes
       - MultipartDuplicateParts
       - MultipartMalformedBoundary
       - MultipartMissingPartHeaders

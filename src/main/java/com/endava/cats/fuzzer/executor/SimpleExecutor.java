@@ -135,7 +135,7 @@ public class SimpleExecutor {
     }
 
     private static ServiceData toServiceData(SimpleExecutorContext context) {
-        return ServiceData.from(context.getFuzzingData())
+        ServiceData.ServiceDataBuilder builder = ServiceData.from(context.getFuzzingData())
                 .relativePath(context.getPath())
                 .rawRequestTarget(context.getRawRequestTarget())
                 .headers(context.getHeaders())
@@ -152,8 +152,11 @@ public class SimpleExecutor {
                 .validJson(context.isValidJson())
                 .mutationTargets(context.getMutationTargets())
                 .multipartMutation(context.getMultipartMutation())
-                .identity(context.getIdentity())
-                .build();
+                .identity(context.getIdentity());
+        if (context.getContentType() != null) {
+            builder.contentType(context.getContentType());
+        }
+        return builder.build();
     }
 
     private static boolean resolveSendsRequestBody(SimpleExecutorContext context) {
