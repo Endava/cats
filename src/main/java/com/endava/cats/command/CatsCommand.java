@@ -38,6 +38,7 @@ import com.endava.cats.fuzzer.rules.LintRuleEngine;
 import com.endava.cats.fuzzer.rules.LintRuleParser;
 import com.endava.cats.fuzzer.special.FunctionalFlowFuzzer;
 import com.endava.cats.fuzzer.special.FunctionalFlowParser;
+import com.endava.cats.fuzzer.special.ContinuousFuzzingScheduler;
 import com.endava.cats.fuzzer.special.RandomFuzzer;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.io.ServiceCaller;
@@ -265,6 +266,9 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
     RandomFuzzer randomFuzzer;
 
     @Inject
+    ContinuousFuzzingScheduler continuousFuzzingScheduler;
+
+    @Inject
     LintRuleEngine lintRuleEngine;
 
     @Getter
@@ -414,6 +418,9 @@ public class CatsCommand implements Runnable, CommandLine.IExitCodeGenerator, Au
         try (var _ = FingerprintingContext.useIfPresent(configOptions != null ? configOptions.getProjectConfig() : null)) {
             reportingArguments.processLogData();
             testCaseListener.startSession();
+            if (continuousFuzzingScheduler != null) {
+                continuousFuzzingScheduler.reset();
+            }
             newVersion = this.checkForNewVersion();
             executionStopController.startSession();
             this.doLogic();

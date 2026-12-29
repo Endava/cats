@@ -10,6 +10,7 @@ import com.endava.cats.fuzzer.FuzzerTypes;
 import com.endava.cats.fuzzer.api.Fuzzer;
 import com.endava.cats.fuzzer.fields.OnlyRequiredFieldsFuzzer;
 import com.endava.cats.fuzzer.http.HappyPathFuzzer;
+import com.endava.cats.fuzzer.special.ContinuousFuzzingScheduler;
 import com.endava.cats.fuzzer.special.FunctionalFlowFuzzer;
 import com.endava.cats.fuzzer.special.RandomFuzzer;
 import com.endava.cats.fuzzer.special.SecurityFuzzer;
@@ -753,25 +754,33 @@ final class FuzzerWaveExecutor {
         if (!shouldRunContinuousRandom()) {
             return;
         }
-        List<FuzzingData> nonEmptyData = preparedPaths.stream()
-                .flatMap(path -> excludeSeedOnlyOperations(path.primaryFuzzingData()).stream())
-                .filter(data -> !JsonUtils.isEmptyPayload(data.getPayload()))
-                .toList();
-        if (nonEmptyData.isEmpty()) {
-            nonEmptyData = preparedPaths.stream()
-                    .flatMap(path -> excludeSeedOnlyOperations(path.filteredFuzzingData()).stream())
-                    .filter(data -> !JsonUtils.isEmptyPayload(data.getPayload()))
-                    .toList();
-        }
-        if (nonEmptyData.isEmpty()) {
+        List<FuzzingData> candidates = collectContinuousCandidates(preparedPaths);
+        if (candidates.isEmpty()) {
             return;
         }
-        for (int round = 0; round < MAX_CONTINUOUS_RANDOM_ROUNDS; round++) {
-            for (FuzzingData data : nonEmptyData) {
-                CatsExecutionCancelledException.check();
-                runSingleFuzzer(command.randomFuzzer, data, command.randomFuzzer::fuzzContinuous);
-            }
+        ContinuousFuzzingScheduler scheduler = command.continuousFuzzingScheduler != null
+                ? command.continuousFuzzingScheduler
+                : new ContinuousFuzzingScheduler(command.executionStatisticsListener);
+        long maxSlices = (long) MAX_CONTINUOUS_RANDOM_ROUNDS * candidates.size();
+        for (long slice = 0; slice < maxSlices; slice++) {
+            CatsExecutionCancelledException.check();
+            FuzzingData selected = scheduler.selectNext(candidates);
+            runSingleFuzzer(command.randomFuzzer, selected, command.randomFuzzer::fuzzContinuous);
         }
+    }
+
+    private List<FuzzingData> collectContinuousCandidates(List<PreparedPath> preparedPaths) {
+        List<FuzzingData> primary = preparedPaths.stream()
+                .filter(path -> !path.binaryStreamOnly())
+                .flatMap(path -> excludeSeedOnlyOperations(path.primaryFuzzingData()).stream())
+                .toList();
+        if (!primary.isEmpty()) {
+            return primary;
+        }
+        return preparedPaths.stream()
+                .filter(path -> !path.binaryStreamOnly())
+                .flatMap(path -> excludeSeedOnlyOperations(path.filteredFuzzingData()).stream())
+                .toList();
     }
 
     private boolean shouldRunContinuousRandom() {

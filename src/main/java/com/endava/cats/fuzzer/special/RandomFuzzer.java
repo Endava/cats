@@ -74,14 +74,25 @@ public class RandomFuzzer implements Fuzzer {
     private final StopArguments stopArguments;
     private final FilesArguments filesArguments;
     private final Instance<Mutator> mutators;
+    private final ContinuousFuzzingScheduler continuousFuzzingScheduler;
     private boolean reportServerErrorsWhenUnmatched;
     private boolean capPerOperationSlice;
+    private boolean continuousMode;
+
+    public RandomFuzzer(SimpleExecutor simpleExecutor, TestCaseListener testCaseListener,
+                        ExecutionStatisticsListener executionStatisticsListener,
+                        MatchArguments matchArguments, Instance<Mutator> mutators,
+                        StopArguments stopArguments, FilesArguments filesArguments) {
+        this(simpleExecutor, testCaseListener, executionStatisticsListener, matchArguments, mutators,
+                stopArguments, filesArguments, new ContinuousFuzzingScheduler(executionStatisticsListener));
+    }
 
     @Inject
     public RandomFuzzer(SimpleExecutor simpleExecutor, TestCaseListener testCaseListener,
                         ExecutionStatisticsListener executionStatisticsListener,
                         MatchArguments matchArguments, Instance<Mutator> mutators,
-                        StopArguments stopArguments, FilesArguments filesArguments) {
+                        StopArguments stopArguments, FilesArguments filesArguments,
+                        ContinuousFuzzingScheduler continuousFuzzingScheduler) {
         this.simpleExecutor = simpleExecutor;
         this.testCaseListener = testCaseListener;
         this.executionStatisticsListener = executionStatisticsListener;
@@ -89,6 +100,7 @@ public class RandomFuzzer implements Fuzzer {
         this.mutators = mutators;
         this.stopArguments = stopArguments;
         this.filesArguments = filesArguments;
+        this.continuousFuzzingScheduler = continuousFuzzingScheduler;
     }
 
     /**
@@ -110,84 +122,160 @@ public class RandomFuzzer implements Fuzzer {
     public void fuzzContinuous(FuzzingData data) {
         boolean previousReport = this.reportServerErrorsWhenUnmatched;
         boolean previousCap = this.capPerOperationSlice;
+        boolean previousContinuous = this.continuousMode;
         this.reportServerErrorsWhenUnmatched = true;
         this.capPerOperationSlice = true;
+        this.continuousMode = true;
+        continuousFuzzingScheduler.beginRound(data);
         try {
             fuzz(data);
         } finally {
+            continuousFuzzingScheduler.endRound(data);
             this.reportServerErrorsWhenUnmatched = previousReport;
             this.capPerOperationSlice = previousCap;
+            this.continuousMode = previousContinuous;
         }
     }
 
     @Override
     public void fuzz(FuzzingData data) {
-        if (JsonUtils.isEmptyPayload(data.getPayload())) {
-            logger.error("Skipping fuzzer as payload is empty");
-            return;
-        }
         List<Mutator> mutatorsToRun = this.getMutators();
-
         if (mutatorsToRun.isEmpty()) {
             logger.error("No Mutators to run! Enable debug for more details.");
             return;
         }
-
         long startTime = System.currentTimeMillis();
-
-        boolean shouldStop = false;
-        int iterationsForOperation = 0;
         boolean capPerOperation = this.capPerOperationSlice &&
                 stopArguments.getStopAfterTimeInSec() > 0 && stopArguments.getStopAfterMutations() <= 0;
-        Set<String> allCatsFields = data.getAllFieldsByHttpMethod();
-        if (allCatsFields == null || allCatsFields.stream().noneMatch(field -> JsonUtils.isFieldInJson(data.getPayload(), field))) {
-            logger.debug("No mutable fields found in the request payload");
+        int sliceLimit = continuousMode ? continuousFuzzingScheduler.sliceSizeFor(data) : ContinuousFuzzingScheduler.DEFAULT_SLICE_SIZE;
+
+        if (JsonUtils.isEmptyPayload(data.getPayload()) || !hasMutableFields(data)) {
+            handleEmptyOrFieldlessOperation(data, mutatorsToRun, startTime, capPerOperation, sliceLimit);
             return;
         }
+        fuzzPayloadLoop(data, data.getAllFieldsByHttpMethod(), mutatorsToRun, startTime, capPerOperation, sliceLimit);
+    }
 
+    private static boolean hasMutableFields(FuzzingData data) {
+        Set<String> allCatsFields = data.getAllFieldsByHttpMethod();
+        return allCatsFields != null && allCatsFields.stream().anyMatch(field -> JsonUtils.isFieldInJson(data.getPayload(), field));
+    }
+
+    private void handleEmptyOrFieldlessOperation(FuzzingData data, List<Mutator> mutatorsToRun,
+                                                 long startTime, boolean capPerOperation, int sliceLimit) {
+        if (continuousMode) {
+            fuzzEmptyPayloadContinuously(data, mutatorsToRun, startTime, capPerOperation, sliceLimit);
+            return;
+        }
+        if (JsonUtils.isEmptyPayload(data.getPayload())) {
+            logger.error("Skipping fuzzer as payload is empty");
+        } else {
+            logger.debug("No mutable fields found in the request payload");
+        }
+    }
+
+    private void fuzzPayloadLoop(FuzzingData data, Set<String> allCatsFields, List<Mutator> mutatorsToRun,
+                                 long startTime, boolean capPerOperation, int sliceLimit) {
+        boolean shouldStop = false;
+        int iterationsForOperation = 0;
         testCaseListener.updateUnknownProgress(data);
 
         while (!shouldStop) {
-            String targetField = CatsUtil.selectRandom(allCatsFields);
-            logger.debug("Selected field to be mutated: [{}]", targetField);
-
-            if (!JsonUtils.isFieldInJson(data.getPayload(), targetField)) {
-                logger.debug("Field not in this payload, selecting another one...");
-                continue;
+            String basePayload = continuousMode ? continuousFuzzingScheduler.selectSeed(data) : data.getPayload();
+            String targetField = selectPresentField(basePayload, allCatsFields, data.getPayload());
+            if (targetField == null) {
+                return;
             }
-
             Mutator selectedRandomMutator = CatsUtil.selectRandom(mutatorsToRun);
             logger.debug("Selected mutator [{}]", selectedRandomMutator.getClass().getSimpleName());
 
             Set<String> mutatedFields = new LinkedHashSet<>();
             mutatedFields.add(targetField);
-            String mutatedPayload = applyMutations(data, targetField, selectedRandomMutator,
+            String effectiveBase = JsonUtils.isFieldInJson(basePayload, targetField) ? basePayload : data.getPayload();
+            String mutatedPayload = applyMutations(effectiveBase, data, targetField, selectedRandomMutator,
                     mutatorsToRun, mutatedFields);
             Collection<CatsHeader> mutatedHeaders = applyHeaderMutations(
                     data.getHeaders(), selectedRandomMutator, mutatorsToRun);
 
-            simpleExecutor.execute(
-                    SimpleExecutorContext.builder()
-                            .fuzzer(this)
-                            .fuzzingData(data)
-                            .logger(logger)
-                            .payload(mutatedPayload)
-                            .headers(mutatedHeaders)
-                            .mutationTargets(getMutationTargets(data, mutatedFields, mutatedPayload, mutatedHeaders))
-                            .scenario("Send a random payload mutating field [%s] with [%s] mutator".formatted(targetField, selectedRandomMutator.description()))
-                            .expectedSpecificResponseCode("a response that doesn't match given --matchXXX arguments")
-                            .responseProcessor(this::processResponse)
-                            .build());
+            executeIteration(data, mutatedPayload, mutatedHeaders, null,
+                    getMutationTargets(data, mutatedFields, mutatedPayload, mutatedHeaders, null),
+                    "Send a random payload mutating field [%s] with [%s] mutator".formatted(targetField, selectedRandomMutator.description()));
 
             testCaseListener.updateUnknownProgress(data);
             iterationsForOperation++;
-            shouldStop = shouldStopExecution(startTime, capPerOperation, iterationsForOperation);
+            shouldStop = shouldStopExecution(startTime, capPerOperation, iterationsForOperation, sliceLimit);
         }
     }
 
-    private String applyMutations(FuzzingData data, String targetField, Mutator primaryMutator,
+    private void fuzzEmptyPayloadContinuously(FuzzingData data, List<Mutator> mutatorsToRun,
+                                              long startTime, boolean capPerOperation, int sliceLimit) {
+        List<Mutator> headerMutators = mutatorsToRun.stream().filter(HeadersMutator.class::isInstance).toList();
+        boolean shouldStop = false;
+        int iterations = 0;
+        testCaseListener.updateUnknownProgress(data);
+
+        while (!shouldStop) {
+            Mutator headerMutator = headerMutators.isEmpty() ? null : CatsUtil.selectRandom(headerMutators);
+            Collection<CatsHeader> safeHeaders = data.getHeaders() == null ? Set.of() : data.getHeaders();
+            Collection<CatsHeader> mutatedHeaders = headerMutator == null ? safeHeaders : headerMutator.mutate(safeHeaders);
+            String rawTarget = CatsRandom.instance().nextBoolean() || headerMutator == null
+                    ? RawRequestTargetMutator.mutate(data)
+                    : null;
+            String scenario = rawTarget != null
+                    ? "Send a continuous raw request-target and header mutation"
+                    : "Send a continuous header mutation with [%s] mutator".formatted(headerMutator.description());
+
+            executeIteration(data, data.getPayload(), mutatedHeaders, rawTarget,
+                    getMutationTargets(data, Set.of(), data.getPayload(), mutatedHeaders, rawTarget), scenario);
+
+            testCaseListener.updateUnknownProgress(data);
+            iterations++;
+            shouldStop = shouldStopExecution(startTime, capPerOperation, iterations, sliceLimit);
+        }
+    }
+
+    private void executeIteration(FuzzingData data, String payload, Collection<CatsHeader> headers,
+                                  String rawRequestTarget, List<RequestTarget> targets, String scenario) {
+        simpleExecutor.execute(
+                SimpleExecutorContext.builder()
+                        .fuzzer(this)
+                        .fuzzingData(data)
+                        .logger(logger)
+                        .payload(payload)
+                        .headers(headers)
+                        .rawRequestTarget(rawRequestTarget)
+                        .mutationTargets(targets)
+                        .scenario(scenario)
+                        .expectedSpecificResponseCode("a response that doesn't match given --matchXXX arguments")
+                        .responseProcessor((response, fuzzingData) -> processContinuousResponse(response, fuzzingData, payload))
+                        .build());
+    }
+
+    private void processContinuousResponse(CatsResponse response, FuzzingData fuzzingData, String sentPayload) {
+        if (continuousMode) {
+            continuousFuzzingScheduler.observe(fuzzingData, sentPayload, response);
+        }
+        processResponse(response, fuzzingData);
+    }
+
+    private String selectPresentField(String seedPayload, Set<String> allCatsFields, String fallbackPayload) {
+        for (int attempt = 0; attempt < 16; attempt++) {
+            String candidate = CatsUtil.selectRandom(allCatsFields);
+            logger.debug("Selected field to be mutated: [{}]", candidate);
+            if (JsonUtils.isFieldInJson(seedPayload, candidate) || JsonUtils.isFieldInJson(fallbackPayload, candidate)) {
+                return candidate;
+            }
+            logger.debug("Field not in this payload, selecting another one...");
+        }
+        return allCatsFields.stream()
+                .sorted()
+                .filter(field -> JsonUtils.isFieldInJson(seedPayload, field) || JsonUtils.isFieldInJson(fallbackPayload, field))
+                .findFirst()
+                .orElse(null);
+    }
+
+    private String applyMutations(String basePayload, FuzzingData data, String targetField, Mutator primaryMutator,
                                   List<Mutator> mutatorsToRun, Set<String> mutatedFields) {
-        String basePayload = data.getPayload();
         String mutatedPayload = safeMutate(primaryMutator, basePayload, targetField, data);
         if (Objects.equals(basePayload, mutatedPayload) && primaryMutator instanceof HeadersMutator) {
             mutatedPayload = applyPairedBodyMutation(basePayload, targetField, data, mutatorsToRun);
@@ -275,13 +363,13 @@ public class RandomFuzzer implements Fuzzer {
         return headerMutators.get(CatsRandom.instance().nextInt(headerMutators.size())).mutate(mutated);
     }
 
-    private boolean shouldStopExecution(long startTime, boolean capPerOperation, int iterationsForOperation) {
+    private boolean shouldStopExecution(long startTime, boolean capPerOperation, int iterationsForOperation, int sliceLimit) {
         return stopArguments.shouldStop(executionStatisticsListener.getErrors(), testCaseListener.getCurrentTestCaseNumber(), startTime)
-                || (capPerOperation && iterationsForOperation >= 25);
+                || (capPerOperation && iterationsForOperation >= sliceLimit);
     }
 
     private List<RequestTarget> getMutationTargets(FuzzingData data, Set<String> mutatedFields, String mutatedPayload,
-                                                     Collection<CatsHeader> mutatedHeaders) {
+                                                     Collection<CatsHeader> mutatedHeaders, String rawRequestTarget) {
         List<RequestTarget> targets = new ArrayList<>();
         Collection<CatsHeader> originalHeaders = data.getHeaders() == null ? List.of() : data.getHeaders();
         if (!Objects.equals(data.getPayload(), mutatedPayload)) {
@@ -296,6 +384,9 @@ public class RandomFuzzer implements Fuzzer {
                                 Objects.equals(original.getValue(), mutated.getValue())))
                 .map(header -> RequestTarget.header(header.getName()))
                 .forEach(targets::add);
+        if (rawRequestTarget != null) {
+            targets.add(rawRequestTarget.contains("?") ? RequestTarget.query("rawRequestTarget") : RequestTarget.path("rawRequestTarget"));
+        }
         return List.copyOf(targets);
     }
 

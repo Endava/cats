@@ -100,6 +100,10 @@ public class ExecutionStatisticsListener {
 
     private final Map<String, Integer> operationTotalResponses = new LinkedHashMap<>();
     private final Map<String, Integer> operation429Responses = new LinkedHashMap<>();
+    private final Set<String> operation2xx = new LinkedHashSet<>();
+    private final Set<String> operation5xx = new LinkedHashSet<>();
+    private final Set<String> operation405 = new LinkedHashSet<>();
+    private final Set<String> operationNon405 = new LinkedHashSet<>();
 
     @Getter
     private RunOutcome runOutcome = RunOutcome.completed();
@@ -116,6 +120,10 @@ public class ExecutionStatisticsListener {
         throttledOperations.clear();
         operationTotalResponses.clear();
         operation429Responses.clear();
+        operation2xx.clear();
+        operation5xx.clear();
+        operation405.clear();
+        operationNon405.clear();
         processedTests = 0;
         requestsAttempted = 0;
         authErrors = 0;
@@ -229,13 +237,49 @@ public class ExecutionStatisticsListener {
     }
 
     public void recordOperationResponse(String operation, int responseCode, boolean expectsRateLimit) {
-        if (operation == null || operation.isBlank() || expectsRateLimit) {
+        if (operation == null || operation.isBlank()) {
+            return;
+        }
+        recordOperationOutcome(operation, responseCode);
+        if (expectsRateLimit) {
             return;
         }
         this.operationTotalResponses.merge(operation, 1, Integer::sum);
         if (responseCode == ResponseCodeFamily.STATUS_TOO_MANY_REQUESTS) {
             this.operation429Responses.merge(operation, 1, Integer::sum);
         }
+    }
+
+    private void recordOperationOutcome(String operation, int responseCode) {
+        if (responseCode < 100 || responseCode >= 600) {
+            return;
+        }
+        if (ResponseCodeFamily.is2xxCode(responseCode)) {
+            this.operation2xx.add(operation);
+        } else if (ResponseCodeFamily.is5xxCode(responseCode)) {
+            this.operation5xx.add(operation);
+        }
+        if (responseCode == 405) {
+            this.operation405.add(operation);
+        } else {
+            this.operationNon405.add(operation);
+        }
+    }
+
+    public boolean hasObserved2xx(String operation) {
+        return operation != null && this.operation2xx.contains(operation);
+    }
+
+    public boolean hasObserved5xx(String operation) {
+        return operation != null && this.operation5xx.contains(operation);
+    }
+
+    public boolean hasObservedOnly405(String operation) {
+        return operation != null && this.operation405.contains(operation) && !this.operationNon405.contains(operation);
+    }
+
+    public boolean hasObservedNon405(String operation) {
+        return operation != null && this.operationNon405.contains(operation);
     }
 
     public int getThrottledOperationsCount() {

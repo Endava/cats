@@ -13,6 +13,7 @@ import com.endava.cats.factory.FuzzingDataFactory;
 import com.endava.cats.fuzzer.api.Fuzzer;
 import com.endava.cats.fuzzer.fields.OnlyRequiredFieldsFuzzer;
 import com.endava.cats.fuzzer.http.HappyPathFuzzer;
+import com.endava.cats.fuzzer.special.ContinuousFuzzingScheduler;
 import com.endava.cats.fuzzer.special.RandomFuzzer;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.io.ServiceData;
@@ -469,5 +470,84 @@ class FuzzerWaveExecutorTest {
                 .matches(e -> ((CatsExecutionLimitReachedException) e).isServerUnavailable());
 
         Assertions.assertThat(events).containsExactly("HAPPY:POST /items");
+    }
+
+    @Test
+    void shouldIncludeEmptyPayloadOperationsAndPrioritizeUnsaturatedOpsInContinuousRandom() {
+        List<String> continuousTargets = new ArrayList<>();
+        ExecutionStatisticsListener stats = new ExecutionStatisticsListener();
+        stats.startSession();
+        stats.recordOperationResponse("POST /saturated", 200, false);
+        stats.recordOperationResponse("POST /saturated", 500, false);
+        stats.recordOperationResponse("GET /clusters", 200, false);
+
+        HappyPathFuzzer happyPath = Mockito.mock(HappyPathFuzzer.class);
+        Mockito.when(happyPath.skipForHttpMethods()).thenReturn(List.of());
+        Mockito.when(happyPath.isApplicableTo(Mockito.any())).thenReturn(true);
+
+        RandomFuzzer randomFuzzer = Mockito.mock(RandomFuzzer.class);
+        Mockito.doAnswer(inv -> {
+            FuzzingData target = inv.getArgument(0);
+            continuousTargets.add(target.getMethod() + " " + target.getPath());
+            if (continuousTargets.size() >= 2) {
+                throw new CatsExecutionLimitReachedException("time budget reached");
+            }
+            return null;
+        }).when(randomFuzzer).fuzzContinuous(Mockito.any());
+
+        CatsCommand cmd = new CatsCommand();
+        FilterArguments filterArguments = Mockito.mock(FilterArguments.class);
+        ProcessingArguments processingArguments = Mockito.mock(ProcessingArguments.class);
+        FilesArguments filesArguments = Mockito.mock(FilesArguments.class);
+        ReportingArguments reportingArguments = Mockito.mock(ReportingArguments.class);
+        StopArguments stopArguments = Mockito.mock(StopArguments.class);
+        FuzzingDataFactory fuzzingDataFactory = Mockito.mock(FuzzingDataFactory.class);
+        TestCaseListener testCaseListener = Mockito.mock(TestCaseListener.class);
+        CatsExecutionEventPublisher eventPublisher = Mockito.mock(CatsExecutionEventPublisher.class);
+        ContinuousFuzzingScheduler scheduler = new ContinuousFuzzingScheduler(stats);
+
+        ReflectionTestUtils.setField(cmd, "filterArguments", filterArguments);
+        ReflectionTestUtils.setField(cmd, "processingArguments", processingArguments);
+        ReflectionTestUtils.setField(cmd, "filesArguments", filesArguments);
+        ReflectionTestUtils.setField(cmd, "reportingArguments", reportingArguments);
+        ReflectionTestUtils.setField(cmd, "stopArguments", stopArguments);
+        ReflectionTestUtils.setField(cmd, "fuzzingDataFactory", fuzzingDataFactory);
+        ReflectionTestUtils.setField(cmd, "testCaseListener", testCaseListener);
+        ReflectionTestUtils.setField(cmd, "executionEventPublisher", eventPublisher);
+        ReflectionTestUtils.setField(cmd, "randomFuzzer", randomFuzzer);
+        ReflectionTestUtils.setField(cmd, "executionStatisticsListener", stats);
+        ReflectionTestUtils.setField(cmd, "continuousFuzzingScheduler", scheduler);
+
+        Mockito.when(filterArguments.getPathsToRun(Mockito.any())).thenReturn(List.of("/saturated", "/clusters"));
+        Mockito.when(filterArguments.isHttpMethodSupplied(Mockito.any())).thenReturn(true);
+        Mockito.when(filterArguments.isDryRun()).thenReturn(false);
+        Mockito.when(filterArguments.filterOutFuzzersNotMatchingHttpMethodsAndPath(Mockito.anySet(), Mockito.anyString()))
+                .thenReturn(List.of(happyPath));
+        Mockito.when(filterArguments.getSecondPhaseFuzzers()).thenReturn(List.of());
+        Mockito.when(processingArguments.isReuseSuccessfulResources()).thenReturn(false);
+        Mockito.when(processingArguments.isPreseedCollectionGets()).thenReturn(false);
+        Mockito.when(processingArguments.matchesXxxSelection(Mockito.any())).thenReturn(true);
+        Mockito.when(filesArguments.getPathsOrder()).thenReturn(List.of());
+        Mockito.when(stopArguments.getStopAfterTimeInSec()).thenReturn(60L);
+        Mockito.when(stopArguments.isFillTimeBudget()).thenReturn(true);
+
+        FuzzingData postSaturated = FuzzingData.builder().path("/saturated").contractPath("/saturated")
+                .method(HttpMethod.POST).payload("{\"a\":1}").build();
+        FuzzingData emptyBodyGet = FuzzingData.builder().path("/clusters").contractPath("/clusters")
+                .method(HttpMethod.GET).payload("{}").build();
+
+        OpenAPI openAPI = new OpenAPI().paths(new Paths()
+                .addPathItem("/saturated", new PathItem().post(new Operation()))
+                .addPathItem("/clusters", new PathItem().get(new Operation())));
+        Mockito.when(fuzzingDataFactory.fromPathItem(Mockito.eq("/saturated"), Mockito.any(), Mockito.any()))
+                .thenReturn(List.of(postSaturated));
+        Mockito.when(fuzzingDataFactory.fromPathItem(Mockito.eq("/clusters"), Mockito.any(), Mockito.any()))
+                .thenReturn(List.of(emptyBodyGet));
+
+        FuzzerWaveExecutor executor = new FuzzerWaveExecutor(cmd, PrettyLoggerFactory.getLogger(FuzzerWaveExecutorTest.class));
+        Assertions.assertThatThrownBy(() -> executor.startFuzzing(openAPI))
+                .isInstanceOf(CatsExecutionLimitReachedException.class);
+
+        Assertions.assertThat(continuousTargets.getFirst()).isEqualTo("GET /clusters");
     }
 }

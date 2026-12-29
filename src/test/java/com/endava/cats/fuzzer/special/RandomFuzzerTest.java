@@ -41,7 +41,9 @@ import org.springframework.test.util.ReflectionTestUtils;
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Stream;
@@ -363,6 +365,86 @@ class RandomFuzzerTest {
 
         Assertions.assertThatCode(() -> resilientFuzzer.fuzz(data)).doesNotThrowAnyException();
         Mockito.verify(simpleExecutor, Mockito.times(10)).execute(Mockito.any());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldFuzzEmptyPayloadOperationsContinuouslyWithHeadersAndRawTargets() {
+        CatsRandom.initRandom(7);
+        HeadersMutator headersMutator = new RandomProtocolAndOverrideHeadersMutator();
+        Instance<Mutator> mutatorsInstance = Mockito.mock(Instance.class);
+        Mockito.when(mutatorsInstance.stream()).thenAnswer(_ -> Stream.of(headersMutator));
+        Mockito.when(stopArguments.getStopAfterTimeInSec()).thenReturn(60L);
+        Mockito.when(stopArguments.getStopAfterMutations()).thenReturn(0L);
+        Mockito.when(stopArguments.shouldStop(Mockito.anyLong(), Mockito.anyLong(), Mockito.anyLong()))
+                .thenReturn(false, false, false, false, false, true);
+
+        ContinuousFuzzingScheduler scheduler = new ContinuousFuzzingScheduler(executionStatisticsListener);
+        RandomFuzzer continuousFuzzer = new RandomFuzzer(simpleExecutor, testCaseListener, executionStatisticsListener,
+                matchArguments, mutatorsInstance, stopArguments, filesArguments, scheduler);
+        FuzzingData emptyBodyGet = FuzzingData.builder()
+                .method(HttpMethod.GET)
+                .path("/clusters")
+                .contractPath("/clusters")
+                .payload("{}")
+                .headers(Set.of(CatsHeader.from("Accept", "application/json", false, null)))
+                .queryParams(Set.of("limit"))
+                .build();
+
+        continuousFuzzer.fuzzContinuous(emptyBodyGet);
+
+        ArgumentCaptor<SimpleExecutorContext> captor = ArgumentCaptor.forClass(SimpleExecutorContext.class);
+        Mockito.verify(simpleExecutor, Mockito.times(6)).execute(captor.capture());
+        Assertions.assertThat(captor.getAllValues())
+                .anyMatch(ctx -> ctx.getRawRequestTarget() != null && !ctx.getRawRequestTarget().isBlank());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldEvolveFromNoveltyCorpusSeedsAndRecordResponsesInContinuousMode() {
+        CatsRandom.initRandom(11);
+        BodyMutator tagMutator = new BodyMutator() {
+            @Override
+            public String mutate(String inputJson, String selectedField) {
+                return inputJson.contains("\"seed\"") ? "{\"id\":\"evolved\"}" : "{\"id\":\"seed\"}";
+            }
+
+            @Override
+            public String description() {
+                return "toggle seed marker";
+            }
+        };
+        Instance<Mutator> mutatorsInstance = Mockito.mock(Instance.class);
+        Mockito.when(mutatorsInstance.stream()).thenAnswer(_ -> Stream.of(tagMutator));
+        Mockito.when(stopArguments.getStopAfterTimeInSec()).thenReturn(60L);
+        Mockito.when(stopArguments.getStopAfterMutations()).thenReturn(0L);
+        Mockito.when(stopArguments.shouldStop(Mockito.anyLong(), Mockito.anyLong(), Mockito.anyLong()))
+                .thenReturn(false, false, false, false, false, false, false, false, false, true);
+
+        ContinuousFuzzingScheduler scheduler = new ContinuousFuzzingScheduler(executionStatisticsListener);
+        RandomFuzzer continuousFuzzer = new RandomFuzzer(simpleExecutor, testCaseListener, executionStatisticsListener,
+                matchArguments, mutatorsInstance, stopArguments, filesArguments, scheduler);
+        FuzzingData data = FuzzingData.builder()
+                .method(HttpMethod.POST)
+                .path("/items")
+                .contractPath("/items")
+                .payload("{\"id\":\"base\"}")
+                .build();
+        FuzzingData spyData = Mockito.spy(data);
+        Mockito.when(spyData.getAllFieldsByHttpMethod()).thenReturn(Set.of("id"));
+
+        List<String> sentPayloads = new ArrayList<>();
+        Mockito.doAnswer(inv -> {
+            SimpleExecutorContext ctx = inv.getArgument(0);
+            sentPayloads.add(ctx.getPayload());
+            ctx.getResponseProcessor().accept(CatsResponse.from(200, "ok-" + sentPayloads.size(), "", 0), spyData);
+            return null;
+        }).when(simpleExecutor).execute(Mockito.any());
+
+        continuousFuzzer.fuzzContinuous(spyData);
+
+        Assertions.assertThat(sentPayloads).contains("{\"id\":\"seed\"}", "{\"id\":\"evolved\"}");
+        Assertions.assertThat(scheduler.corpusSize(spyData)).isGreaterThan(0);
     }
 
     @NotNull
