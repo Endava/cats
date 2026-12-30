@@ -1069,12 +1069,13 @@ class CatsCommandTest {
 
             // Parameterized binary path (/files/{id}/content) runs before deferred DELETE,
             // while unparameterized binary dump (/actuator/heapdump) runs after deferred DELETE.
-            Assertions.assertThat(executionOrder).containsExactly(
+            Assertions.assertThat(executionOrder).hasSize(5).startsWith(
                     "HappyPath:POST /files/{id}",
                     "HappyPath:GET /files/{id}/content",
                     "HappyPath:DELETE /files/{id}",
-                    "HappyPath:GET /actuator/heapdump",
-                    "RandomContinuous:POST /files/{id}");
+                    "HappyPath:GET /actuator/heapdump");
+            // operations with the same priority are selected randomly
+            Assertions.assertThat(executionOrder.getLast()).isIn("RandomContinuous:POST /files/{id}", "RandomContinuous:DELETE /files/{id}");
 
             // Also verify that if the stop limit is hit during a wave (before normal deferred deletes),
             // the catch block still executes the deferred HappyPath DELETEs before rethrowing.
