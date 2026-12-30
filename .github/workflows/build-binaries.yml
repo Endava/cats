@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v6.1.0
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -56,13 +56,13 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v6.1.0
         with:
           persist-credentials: false
           ref: cats-${{ github.event.inputs.releaseversion }}
 
       - name: Setup GraalVM
-        uses: graalvm/setup-graalvm@v1
+        uses: graalvm/setup-graalvm@v1.6.11
         with:
           java-version: '25'
           distribution: 'liberica'
@@ -95,13 +95,13 @@ jobs:
         os: [ macos-15, macos-15-intel, windows-2025, ubuntu-24.04, ubuntu-24.04-arm ]
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v6.1.0
         with:
           persist-credentials: false
           ref: cats-${{ github.event.inputs.releaseversion }}
 
       - name: Setup GraalVM
-        uses: graalvm/setup-graalvm@v1
+        uses: graalvm/setup-graalvm@v1.6.11
         with:
           java-version: '25'
           distribution: 'liberica'
