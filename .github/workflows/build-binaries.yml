@@ -7,6 +7,10 @@ on:
         required: true
         default: 'X.X.X'
 
+# the three jobs create the release or upload to it with gh release
+permissions:
+  contents: write
+
 jobs:
   release:
     name: Creating Release for CATS ${{ github.event.inputs.releaseversion }}
@@ -16,6 +20,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          persist-credentials: false
           ref: cats-${{ github.event.inputs.releaseversion }}
 
       - name: Get Previous Tag
@@ -53,6 +58,7 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v6
         with:
+          persist-credentials: false
           ref: cats-${{ github.event.inputs.releaseversion }}
 
       - name: Setup GraalVM
@@ -91,6 +97,7 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v6
         with:
+          persist-credentials: false
           ref: cats-${{ github.event.inputs.releaseversion }}
 
       - name: Setup GraalVM

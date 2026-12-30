@@ -7,12 +7,18 @@ on:
         description: 'Release version'
         required: true
         default: 'X.X.X'
+
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@v3
+        with:
+          persist-credentials: false
 
       - name: Set up Apache Maven Central
         uses: actions/setup-java@v3

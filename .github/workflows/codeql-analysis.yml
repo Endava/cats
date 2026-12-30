@@ -20,6 +20,10 @@ on:
   schedule:
     - cron: '20 1 * * 1'
 
+permissions:
+  contents: read
+  security-events: write # upload the CodeQL results
+
 jobs:
   analyze:
     name: Analyze
@@ -36,6 +40,8 @@ jobs:
     steps:
     - name: Checkout repository
       uses: actions/checkout@v2
+      with:
+        persist-credentials: false
     - name: Set up JDK 25
       uses: actions/setup-java@v3
       with:
