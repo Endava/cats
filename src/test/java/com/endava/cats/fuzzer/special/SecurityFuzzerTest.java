@@ -119,7 +119,7 @@ class SecurityFuzzerTest {
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {"/plans/7?expand=items|/plans/{id}|1", "/plans/active|/plans/active|1", "/plans/active|/plans/{id}|0", "/plans/{id}|/plans/{id}|1", "/orders/7|/plans/{id}|0"})
     void shouldRunStepsWithConcretePathsForTheirOperationOnly(String target, String contractPath, int expectedCalls, @TempDir Path tempDir) throws Exception {
-        Path flow = Files.writeString(tempDir.resolve("security.yml"), "steps:\n  - {name: step, GET: \"%s\", fuzz: {fields: [status], payloads: [PAY]}, expect: {status: 200}}\n".formatted(target));
+        Path flow = Files.writeString(tempDir.resolve("security.yml"), "steps:%n  - {name: step, GET: \"%s\", fuzz: {fields: [status], payloads: [PAY]}, expect: {status: 200}}%n".formatted(target));
         ReflectionTestUtils.setField(filesArguments, "securityFuzzerFile", flow.toFile());
         filesArguments.loadSecurityFuzzerFile();
         OpenAPI openAPI = new OpenAPI().paths(new Paths().addPathItem("/plans/{id}", new PathItem().get(new Operation())).addPathItem("/plans/active", new PathItem().get(new Operation())));

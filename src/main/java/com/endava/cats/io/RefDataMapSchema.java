@@ -110,9 +110,9 @@ final class RefDataMapSchema {
         if (!rule.allowed() || rule.values().isEmpty()) {
             return Optional.empty();
         }
-        Set<JsonType> types = possibleTypes(rule.values());
-        return types == null || types.isEmpty() ? Optional.empty()
-                : Optional.of(new EntryRule(types, rule.maxProperties(), rule.values()));
+        return possibleTypes(rule.values())
+                .filter(Predicate.not(Set::isEmpty))
+                .map(types -> new EntryRule(types, rule.maxProperties(), rule.values()));
     }
 
     boolean canCreateParent(EntryRule rule, String childKey) {
@@ -125,9 +125,9 @@ final class RefDataMapSchema {
             return true;
         }
         try {
-            List<Schema<?>> children = applicableSchemas(schema, JsonType.OBJECT);
-            return children != null && allowsSingleProperty(schema, childKey)
-                    && children.stream().allMatch(child -> acceptsSyntheticParent(child, childKey, visiting));
+            Optional<List<Schema<?>>> children = applicableSchemas(schema, JsonType.OBJECT);
+            return children.isPresent() && allowsSingleProperty(schema, childKey)
+                    && children.get().stream().allMatch(child -> acceptsSyntheticParent(child, childKey, visiting));
         } finally {
             visiting.remove(schema);
         }
@@ -196,13 +196,13 @@ final class RefDataMapSchema {
     }
 
     private KeyRule combinedKeyRule(Schema<?> schema, String key, boolean allowDeclared, Set<Schema<?>> visiting) {
-        List<Schema<?>> children = applicableSchemas(schema, JsonType.OBJECT);
+        Optional<List<Schema<?>>> children = applicableSchemas(schema, JsonType.OBJECT);
         boolean declared = declares(schema, key);
-        if (children == null || (declared && !allowDeclared) || !acceptsName(schema.getPropertyNames(), key)) {
+        if (children.isEmpty() || (declared && !allowDeclared) || !acceptsName(schema.getPropertyNames(), key)) {
             return KeyRule.FORBIDDEN;
         }
         KeyRule local = localKeyRule(schema, key, declared);
-        KeyRule combined = children.stream().map(child -> keyRule(child, key, allowDeclared, visiting))
+        KeyRule combined = children.get().stream().map(child -> keyRule(child, key, allowDeclared, visiting))
                 .reduce(local, KeyRule::intersect);
         // Only property applicators at this scope and its successful subschemas mark a key evaluated.
         if (combined.allowed() && !combined.evaluated() && schema.getUnevaluatedProperties() != null) {
@@ -227,7 +227,7 @@ final class RefDataMapSchema {
     private KeyRule additionalKeyRule(Schema<?> schema) {
         return switch (schema.getAdditionalProperties()) {
             case Schema<?> value -> evaluates(List.of(value));
-            case Boolean allows -> allows ? evaluates(List.of(OPEN_VALUE)) : KeyRule.FORBIDDEN;
+            case Boolean allows -> Boolean.TRUE.equals(allows) ? evaluates(List.of(OPEN_VALUE)) : KeyRule.FORBIDDEN;
             case null, default -> allowsImplicitMap(schema) ? KeyRule.IMPLICIT_MAP : KeyRule.UNSPECIFIED;
         };
     }
@@ -258,13 +258,13 @@ final class RefDataMapSchema {
             return true;
         }
         try {
-            List<Schema<?>> children = applicableSchemas(array, JsonType.ARRAY);
+            Optional<List<Schema<?>>> children = applicableSchemas(array, JsonType.ARRAY);
             Schema<?> item = itemAt(array, selector);
-            if (children == null || item == null) {
+            if (children.isEmpty() || item == null) {
                 return false;
             }
             items.add(item);
-            return children.stream().allMatch(child -> collectItems(child, selector, items, visiting));
+            return children.get().stream().allMatch(child -> collectItems(child, selector, items, visiting));
         } finally {
             visiting.remove(array);
         }
@@ -295,21 +295,21 @@ final class RefDataMapSchema {
         }
     }
 
-    private List<Schema<?>> applicableSchemas(Schema<?> schema, JsonType container) {
+    private Optional<List<Schema<?>>> applicableSchemas(Schema<?> schema, JsonType container) {
         if (!declaredTypes(schema).contains(container) || requiresInstanceSelection(schema) || definesNestedScope(schema)) {
-            return null;
+            return Optional.empty();
         }
         List<Schema<?>> children = new ArrayList<>();
         if (schema.get$ref() != null) {
             Schema<?> referenced = referencedSchema(schema);
             if (referenced == null) {
-                return null;
+                return Optional.empty();
             }
             children.add(referenced);
         }
         Optional.ofNullable(schema.getAllOf()).orElse(List.of()).forEach(children::add);
         return selectBranch(schema.getOneOf(), container, children) && selectBranch(schema.getAnyOf(), container, children)
-                ? children : null;
+                ? Optional.of(children) : Optional.empty();
     }
 
     private boolean selectBranch(List<Schema> alternatives, JsonType container, List<Schema<?>> children) {
@@ -318,11 +318,11 @@ final class RefDataMapSchema {
         }
         List<Schema<?>> candidates = new ArrayList<>();
         for (Schema<?> branch : alternatives) {
-            Set<JsonType> types = possibleTypes(branch, identitySet());
-            if (types == null) {
+            Optional<EnumSet<JsonType>> types = possibleTypes(branch, identitySet());
+            if (types.isEmpty()) {
                 return false;
             }
-            if (types.contains(container)) {
+            if (types.get().contains(container)) {
                 candidates.add(branch);
             }
         }
@@ -339,21 +339,22 @@ final class RefDataMapSchema {
                 || !CatsUtil.isEmpty(schema.getDependentRequired());
     }
 
-    private EnumSet<JsonType> possibleTypes(List<Schema<?>> schemas) {
+    private Optional<EnumSet<JsonType>> possibleTypes(List<Schema<?>> schemas) {
         EnumSet<JsonType> types = EnumSet.allOf(JsonType.class);
-        return intersectTypes(types, schemas, identitySet()) ? types : null;
+        return intersectTypes(types, schemas, identitySet()) ? Optional.of(types) : Optional.empty();
     }
 
-    private EnumSet<JsonType> possibleTypes(Schema<?> schema, Set<Schema<?>> visiting) {
+    private Optional<EnumSet<JsonType>> possibleTypes(Schema<?> schema, Set<Schema<?>> visiting) {
         if (schema == null || definesNestedScope(schema) || !visiting.add(schema)) {
-            return null;
+            return Optional.empty();
         }
         try {
             EnumSet<JsonType> result = declaredTypes(schema);
             return intersectReferencedTypes(result, schema, visiting)
                     && intersectTypes(result, Optional.ofNullable(schema.getAllOf()).orElse(List.of()), visiting)
                     && restrictTypesToAlternatives(result, schema.getOneOf(), visiting)
-                    && restrictTypesToAlternatives(result, schema.getAnyOf(), visiting) ? result : null;
+                    && restrictTypesToAlternatives(result, schema.getAnyOf(), visiting)
+                    ? Optional.of(result) : Optional.empty();
         } finally {
             visiting.remove(schema);
         }
@@ -363,21 +364,21 @@ final class RefDataMapSchema {
         if (schema.get$ref() == null) {
             return true;
         }
-        Set<JsonType> referenced = possibleTypes(referencedSchema(schema), visiting);
-        if (referenced == null) {
+        Optional<EnumSet<JsonType>> referenced = possibleTypes(referencedSchema(schema), visiting);
+        if (referenced.isEmpty()) {
             return false;
         }
-        types.retainAll(referenced);
+        types.retainAll(referenced.get());
         return true;
     }
 
     private boolean intersectTypes(Set<JsonType> types, List<? extends Schema> schemas, Set<Schema<?>> visiting) {
         for (Schema<?> schema : schemas) {
-            Set<JsonType> branch = possibleTypes(schema, visiting);
-            if (branch == null) {
+            Optional<EnumSet<JsonType>> branch = possibleTypes(schema, visiting);
+            if (branch.isEmpty()) {
                 return false;
             }
-            types.retainAll(branch);
+            types.retainAll(branch.get());
         }
         return true;
     }
@@ -388,11 +389,11 @@ final class RefDataMapSchema {
         }
         EnumSet<JsonType> allowed = EnumSet.noneOf(JsonType.class);
         for (Schema<?> schema : alternatives) {
-            Set<JsonType> branch = possibleTypes(schema, visiting);
-            if (branch == null) {
+            Optional<EnumSet<JsonType>> branch = possibleTypes(schema, visiting);
+            if (branch.isEmpty()) {
                 return false;
             }
-            allowed.addAll(branch);
+            allowed.addAll(branch.get());
         }
         types.retainAll(allowed);
         return true;

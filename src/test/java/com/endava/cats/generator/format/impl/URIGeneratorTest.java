@@ -43,8 +43,10 @@ class URIGeneratorTest {
 
         String generated = String.valueOf(uriGenerator.generate(schema));
 
-        Assertions.assertThat(generated).startsWith("https://").endsWith(".png");
-        Assertions.assertThat(generated).matches(".*" + schema.getPattern() + ".*");
+        Assertions.assertThat(generated)
+                .startsWith("https://")
+                .endsWith(".png")
+                .matches(".*" + schema.getPattern() + ".*");
     }
 }
 

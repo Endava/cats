@@ -77,10 +77,9 @@ public abstract class CatsModelUtils {
     private static final int MAX_INTEGER_DIGITS = 1_000;
     private static final Pattern JAVASCRIPT_LITERAL = Pattern.compile("/(?<pattern>\\^.*)/(?<flags>[gimsuy]*)", Pattern.DOTALL);
     /** Times in contracts often leave out the seconds or the offset required by RFC 3339. */
-    private static final Pattern TIME_PATTERN = Pattern.compile(
-            "^([01]\\d|2[0-3]):[0-5]\\d(:([0-5]\\d|60)(\\.\\d+)?)?([zZ]|[+-]([01]\\d|2[0-3]):[0-5]\\d)?$");
-    private static final Pattern ISO_DURATION_PATTERN = Pattern.compile(
-            "^[-+]?P(?:(?:\\d+Y)?(?:\\d+M)?(?:\\d+D)?(?:T(?:\\d+H)?(?:\\d+M)?(?:\\d+(?:[.,]\\d+)?S)?)?|\\d+W)$");
+    private static final Pattern DURATION_WEEKS_PATTERN = Pattern.compile("^\\d+W$");
+    private static final Pattern DURATION_DATE_PATTERN = Pattern.compile("^(?:\\d+Y)?(?:\\d+M)?(?:\\d+D)?$");
+    private static final Pattern DURATION_TIME_PATTERN = Pattern.compile("^(?:\\d+H)?(?:\\d+M)?(?:\\d+(?:[.,]\\d+)?S)?$");
     private static final Pattern SYNTHETIC_GET_SCHEMA = Pattern.compile("^" + SYNTH_SCHEMA_NAME + ".*");
     private static final Pattern GENERATED_BODY_OBJECTS_1 = Pattern.compile("body_\\d*");
     private static final Pattern GENERATED_BODY_OBJECTS_2 = Pattern.compile("^\\w{1,30}_body");
@@ -385,7 +384,56 @@ public abstract class CatsModelUtils {
     }
 
     private static boolean isValidTime(String value) {
-        return value != null && TIME_PATTERN.matcher(value).matches();
+        if (value == null || value.length() < 5) {
+            return false;
+        }
+        int end = stripTimeOffset(value);
+        if (end < 5 || !isValidHourMinute(value, 0)) {
+            return false;
+        }
+        if (end == 5) {
+            return true;
+        }
+        if (end < 8 || value.charAt(5) != ':' || !isTwoDigitRange(value, 6, 60)) {
+            return false;
+        }
+        return end == 8 || (end >= 10 && value.charAt(8) == '.' && areAllAsciiDigits(value, 9, end));
+    }
+
+    private static int stripTimeOffset(String value) {
+        int len = value.length();
+        char last = value.charAt(len - 1);
+        if (last == 'Z' || last == 'z') {
+            return len - 1;
+        }
+        if (len >= 11 && (value.charAt(len - 6) == '+' || value.charAt(len - 6) == '-')) {
+            return isValidHourMinute(value, len - 5) ? len - 6 : -1;
+        }
+        return len;
+    }
+
+    private static boolean isValidHourMinute(String value, int offset) {
+        return offset + 5 <= value.length()
+                && isTwoDigitRange(value, offset, 23)
+                && value.charAt(offset + 2) == ':'
+                && isTwoDigitRange(value, offset + 3, 59);
+    }
+
+    private static boolean isTwoDigitRange(String value, int offset, int max) {
+        char tens = value.charAt(offset);
+        char ones = value.charAt(offset + 1);
+        return tens >= '0' && tens <= '9' && ones >= '0' && ones <= '9'
+                && (tens - '0') * 10 + (ones - '0') <= max;
+    }
+
+    private static boolean areAllAsciiDigits(String value, int start, int end) {
+        for (int i = start; i < end; i++) {
+            char ch = value.charAt(i);
+            if (ch < '0' || ch > '9') {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -398,7 +446,20 @@ public abstract class CatsModelUtils {
         if (value == null || value.length() < 3 || value.endsWith("T") || value.endsWith("P")) {
             return false;
         }
-        return ISO_DURATION_PATTERN.matcher(value).matches();
+        int start = value.charAt(0) == '+' || value.charAt(0) == '-' ? 1 : 0;
+        if (start >= value.length() || value.charAt(start) != 'P') {
+            return false;
+        }
+        String body = value.substring(start + 1);
+        if (DURATION_WEEKS_PATTERN.matcher(body).matches()) {
+            return true;
+        }
+        int timeIndex = body.indexOf('T');
+        if (timeIndex < 0) {
+            return DURATION_DATE_PATTERN.matcher(body).matches();
+        }
+        return DURATION_DATE_PATTERN.matcher(body.substring(0, timeIndex)).matches()
+                && DURATION_TIME_PATTERN.matcher(body.substring(timeIndex + 1)).matches();
     }
 
     private static boolean containsWhitespace(String value) {

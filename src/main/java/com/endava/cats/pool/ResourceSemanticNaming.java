@@ -690,6 +690,14 @@ final class ResourceSemanticNaming {
         }
     }
 
+    static Set<String> nounForms(String name) {
+        return WordUtils.nounForms(name);
+    }
+
+    static boolean isPlural(String word) {
+        return WordUtils.isPlural(word);
+    }
+
     static NameMatch matchAlias(String alias, TargetMatchContext ctx) {
         boolean target = ctx.targetAliases().contains(alias);
         return new NameMatch(aliasSimilarity(alias, ctx), target ? alias.length() : 0, target, ctx.targetSingulars().contains(alias),

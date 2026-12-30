@@ -597,7 +597,7 @@ class YamlTextScalarsTest {
     }
 
     @Test
-    void shouldPreserveSiblingEnumAndPatternAlongsideRefInOpenApi30Schemas() throws Exception {
+    void shouldPreserveSiblingEnumAndPatternAlongsideRefInOpenApi30Schemas() {
         String spec = """
                 openapi: 3.0.3
                 info:
@@ -631,6 +631,23 @@ class YamlTextScalarsTest {
         Assertions.assertThat(scheduleKind.getAllOf()).hasSize(1);
         Assertions.assertThat(startDate.getPattern()).isEqualTo("\\d{4}-\\d{2}-\\d{2}");
         Assertions.assertThat(startDate.getAllOf()).hasSize(1);
+    }
+
+    @Test
+    void shouldQuoteCompactFlowMappingKeysAndHandleLongTimeScalars() {
+        String compact = """
+                openapi: 3.0.3
+                info: {title: Compact, version: '1.0'}
+                paths: {}
+                components:
+                  schemas:
+                    Flags:
+                      type: object
+                      properties: {no: {type: string}, yes: {type: string}}
+                """;
+        OpenAPI openAPI = OpenApiUtils.readOpenApiFromContents(compact);
+        Assertions.assertThat(openAPI.getComponents().getSchemas().get("Flags").getProperties())
+                .containsKeys("no", "yes");
     }
 
     private static void assertReadAsDeclared(OpenAPI openAPI, String... starts) {

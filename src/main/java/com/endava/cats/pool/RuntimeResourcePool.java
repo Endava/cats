@@ -11,11 +11,8 @@ import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.RequestTarget;
 import com.endava.cats.model.ResourceCorrelation;
 import com.endava.cats.strategy.FuzzingStrategy;
-import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.KeyValuePair;
 import com.endava.cats.util.OpenApiUtils;
-import com.endava.cats.util.WordUtils;
-import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -320,6 +317,9 @@ public class RuntimeResourcePool {
 
     public synchronized void observe(ServiceData data, CatsRequest request, CatsResponse response,
                                      ResolvedRequest resolvedRequest) {
+        if (response == null) {
+            return;
+        }
         response = responseForResourceReuse(response);
         volatileFieldRegistry.observeExchange(data, request, response);
         if (!processingArguments.isReuseSuccessfulResources()) {
@@ -367,6 +367,9 @@ public class RuntimeResourcePool {
     }
 
     private static CatsResponse responseForResourceReuse(CatsResponse response) {
+        if (response == null) {
+            return null;
+        }
         int status = CatsResponse.resourceReuseCode(response);
         return status == response.getResponseCode() ? response : response.toBuilder().responseCode(status).build();
     }
@@ -418,19 +421,12 @@ public class RuntimeResourcePool {
     private void addResourceFromReusableIndicators(ServiceData data, CatsResponse response, Map<String, StoredValue> pathValues) {
         boolean reusableHeaders = ResourceValueExtractor.collectResponseHeaders(response, pathValues);
         boolean reusableItemPath = !ResourceSemanticNaming.isCollectionPath(data.getRelativePath()) && !pathValues.isEmpty();
-        if (ResourceSemanticNaming.isCollectionPath(data.getRelativePath()) && JsonUtils.isValidJson(response.getBody())) {
-            try {
-                JsonElement root = JsonUtils.parseAsJsonElement(response.getBody());
-                if (root != null && root.isJsonObject()) {
-                    ResourceValueExtractor.collectPrimitiveValues(root.getAsJsonObject(), "$.", "response.body.", pathValues);
-                    removeMutatedResponseValues(data, pathValues);
-                    if (!pathValues.isEmpty()) {
-                        addResource(data, pathValues);
-                        return;
-                    }
-                }
-            } catch (RuntimeException _) {
-                // ignore invalid json
+        if (ResourceSemanticNaming.isCollectionPath(data.getRelativePath())
+                && ResourceValueExtractor.collectRootObjectPrimitives(response.getBody(), pathValues)) {
+            removeMutatedResponseValues(data, pathValues);
+            if (!pathValues.isEmpty()) {
+                addResource(data, pathValues);
+                return;
             }
         }
         if (reusableHeaders || reusableItemPath) {
@@ -582,44 +578,13 @@ public class RuntimeResourcePool {
         if (locId.isPresent()) {
             values.put("id", locId.get());
         } else {
-            populateFallbackBodyIdentifier(data, response.getBody(), values);
+            boolean isPost = data.getHttpMethod() == HttpMethod.POST;
+            boolean collectionGet = data.getHttpMethod() == HttpMethod.GET
+                    && ResourceSemanticNaming.isCollectionPath(data.getRelativePath());
+            ResourceValueExtractor.populateFallbackBodyIdentifier(
+                    data.getRelativePath(), isPost, collectionGet, response.getBody(), values);
         }
         addResource(data, values, ResourceValueExtractor.isFuzzedRequest(data));
-    }
-
-    private static void populateFallbackBodyIdentifier(ServiceData data, String body, Map<String, StoredValue> values) {
-        if (data.getHttpMethod() == HttpMethod.POST && body != null) {
-            String trimmedBody = body.trim().replace("\"", "");
-            if (ResourceValueExtractor.isScalarIdentifierBody(trimmedBody)) {
-                values.put("id", new StoredValue(trimmedBody, "response.body.$", Set.of("id")));
-                return;
-            }
-        }
-        boolean collectionGet = data.getHttpMethod() == HttpMethod.GET &&
-                ResourceSemanticNaming.isCollectionPath(data.getRelativePath());
-        if (collectionGet && JsonUtils.isValidJson(body)) {
-            JsonElement root = JsonUtils.parseAsJsonElement(body);
-            if (ResourceValueExtractor.isPrimitiveArray(root)) {
-                Object val = ResourceSemanticNaming.primitiveValue(root.getAsJsonArray().get(0).getAsJsonPrimitive());
-                String resource = ResourceSemanticNaming.resourceName(data.getRelativePath());
-                Set<String> aliases = new LinkedHashSet<>(List.of(resource, resource + "id"));
-                for (String form : WordUtils.nounForms(resource)) {
-                    aliases.add(form);
-                    aliases.add(form + "id");
-                }
-                values.put("$[]", new StoredValue(val, "response.body.$[]", Set.copyOf(aliases)));
-                return;
-            }
-        }
-        if (data.getHttpMethod() == HttpMethod.POST || collectionGet) {
-            ResourceValueExtractor.extractXmlIdentifier(body).ifPresent(parsedXmlId -> {
-                Set<String> aliases = new LinkedHashSet<>(Set.of("id"));
-                aliases.addAll(ResourceSemanticNaming.primaryResourceIdentifierAliases(data.getRelativePath()));
-                StoredValue storedXmlId = new StoredValue(parsedXmlId, "response.body.xml.id", Set.copyOf(aliases));
-                values.put("id", storedXmlId);
-                values.put("$.id", storedXmlId);
-            });
-        }
     }
 
     private void addResource(ServiceData data, Map<String, StoredValue> values) {
@@ -730,7 +695,7 @@ public class RuntimeResourcePool {
         if (primaryId == null) {
             return false;
         }
-        Set<String> incomingForms = WordUtils.nounForms(ResourceSemanticNaming.resourceName(data.getRelativePath()));
+        Set<String> incomingForms = ResourceSemanticNaming.nounForms(ResourceSemanticNaming.resourceName(data.getRelativePath()));
         int index = findMatchingResourceIndex(incomingForms, resourceIdAliases, primaryId);
         if (index < 0) {
             return false;
@@ -1038,7 +1003,7 @@ public class RuntimeResourcePool {
             return true;
         }
         String itemSubSegment = singleLiteralSubSegment(sourcePath, itemPath);
-        return itemSubSegment != null && !WordUtils.isPlural(itemSubSegment);
+        return itemSubSegment != null && !ResourceSemanticNaming.isPlural(itemSubSegment);
     }
 
     private static String singleLiteralSubSegment(String sourcePath, String prefixPath) {
@@ -1085,13 +1050,8 @@ public class RuntimeResourcePool {
     }
 
     private String effectiveJsonPayload(CatsRequest request, ResolvedRequest resolvedRequest) {
-        if (JsonUtils.isValidJson(request.getPayload())) {
-            return request.getPayload();
-        }
-        if (resolvedRequest != null && JsonUtils.isValidJson(resolvedRequest.payload())) {
-            return resolvedRequest.payload();
-        }
-        return request.getPayload();
+        return ResourceValueExtractor.effectiveJsonPayload(
+                request.getPayload(), resolvedRequest != null ? resolvedRequest.payload() : null);
     }
 
     private void updateCorrelationFeedback(ServiceData data, CatsResponse response, ResolvedRequest resolvedRequest) {
@@ -1136,23 +1096,11 @@ public class RuntimeResourcePool {
         return switch (responseCode) {
             case 404, 410 -> NOT_FOUND_PENALTY;
             case 409, 422 -> CONFLICT_PENALTY;
-            case 400 -> (correlatedTargetsCount == 1 && isSingleInputRequest(data)) ||
+            case 400 -> (correlatedTargetsCount == 1 && ResourceValueExtractor.isSingleInputRequest(data)) ||
                     (data.getHttpMethod() == HttpMethod.DELETE && data.getQueryParams().isEmpty())
                     ? CONFLICT_PENALTY : 0;
             default -> 0;
         };
-    }
-
-    private boolean isSingleInputRequest(ServiceData data) {
-        if (data.hasRequestBody() && StringUtils.isNotBlank(data.getPathParamsPayload()) &&
-                !JsonUtils.isEmptyPayload(data.getPayload())) {
-            return false;
-        }
-        if (!JsonUtils.isValidJson(data.getPayload())) {
-            return false;
-        }
-        JsonElement el = JsonUtils.parseAsJsonElement(data.getPayload());
-        return el.isJsonObject() && el.getAsJsonObject().size() == 1;
     }
 
     private void updateCorrelationFeedback(CorrelationFeedbackKey key, int adjustment) {

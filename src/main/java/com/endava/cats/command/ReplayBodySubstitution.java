@@ -27,9 +27,7 @@ import java.util.regex.Pattern;
  */
 record ReplayBodySubstitution(String field, String oldValue) {
     private static final JsonFactory JSON = new JsonFactory();
-    private static final Pattern INTEGER = Pattern.compile("-?(0|[1-9][0-9]*)");
-    private static final Pattern XML_TOKEN = Pattern.compile(
-            "<!--.*?-->|<!\\[CDATA\\[.*?]]>|<[?!].*?>|</[^>]*>|<(?<open>[^\\s/>]+)(?<attributes>[^>]*?)(?<empty>/?)>|(?<text>[^<]+)", Pattern.DOTALL);
+    private static final Pattern INTEGER = Pattern.compile("-?(0|[1-9]\\d*)");
     private static final Pattern XML_ATTRIBUTE = Pattern.compile("(?<name>[^\\s=]+)\\s*=\\s*([\"'])(?<value>.*?)\\2", Pattern.DOTALL);
     private static final Pattern MULTIPART_FIELD = Pattern.compile(
             "(?i)Content-Disposition:[^\\r\\n]*?;\\s*name=\"(?<name>[^\"]*)\"[^\\r\\n]*\\r\\n(?:[^\\r\\n]+\\r\\n)*\\r\\n(?<value>.*?)(?=\\r\\n--)", Pattern.DOTALL);
@@ -77,10 +75,15 @@ record ReplayBodySubstitution(String field, String oldValue) {
     }
 
     private List<Edit> multipartEdits(String body, String replacement) {
-        return MULTIPART_FIELD.matcher(body).results()
-                .filter(part -> isField(WireText.fieldPath(part.group("name"))) && part.group("value").equals(asBytes(oldValue)))
-                .map(part -> new Edit(part.start("value"), part.end("value"), replacement))
-                .toList();
+        List<Edit> edits = new ArrayList<>();
+        String expectedBytes = asBytes(oldValue);
+        Matcher part = MULTIPART_FIELD.matcher(body);
+        while (part.find()) {
+            if (isField(WireText.fieldPath(part.group("name"))) && part.group("value").equals(expectedBytes)) {
+                edits.add(new Edit(part.start("value"), part.end("value"), replacement));
+            }
+        }
+        return edits;
     }
 
     private List<Edit> jsonEdits(String body, String replacement) {
@@ -127,27 +130,90 @@ record ReplayBodySubstitution(String field, String oldValue) {
     private List<Edit> xmlEdits(String body, String replacement, Predicate<String> matchingField) {
         List<Edit> edits = new ArrayList<>();
         Deque<String> elements = new ArrayDeque<>();
-        Matcher token = XML_TOKEN.matcher(body);
-        while (token.find()) {
-            if (token.group("open") != null) {
-                elements.addLast(token.group("open"));
-                edits.addAll(attributeEdits(elements, token, replacement, matchingField));
-            }
-            if (token.group("text") != null && matchingField.test(xmlPath(elements, null)) && isOldValue(token.group("text"))) {
-                edits.add(new Edit(token.start("text"), token.end("text"), replacement));
-            }
-            if (token.group().startsWith("</") || "/".equals(token.group("empty"))) {
-                elements.pollLast();
+        int pos = 0;
+        int len = body.length();
+        while (pos < len) {
+            if (body.charAt(pos) != '<') {
+                int nextTag = body.indexOf('<', pos);
+                int end = nextTag < 0 ? len : nextTag;
+                if (matchingField.test(xmlPath(elements, null)) && isOldValue(body.substring(pos, end))) {
+                    edits.add(new Edit(pos, end, replacement));
+                }
+                pos = end;
+            } else {
+                pos = consumeXmlTag(body, pos, elements, edits, replacement, matchingField);
             }
         }
         return edits;
     }
 
-    private List<Edit> attributeEdits(Deque<String> elements, Matcher token, String replacement, Predicate<String> matchingField) {
-        int offset = token.start("attributes");
-        return XML_ATTRIBUTE.matcher(token.group("attributes")).results()
-                .filter(attribute -> matchingField.test(xmlPath(elements, attribute.group("name"))) && isOldValue(attribute.group("value")))
-                .map(attribute -> new Edit(offset + attribute.start("value"), offset + attribute.end("value"), replacement)).toList();
+    private int consumeXmlTag(String body, int pos, Deque<String> elements, List<Edit> edits,
+                              String replacement, Predicate<String> matchingField) {
+        int skipped = skipNonElementTag(body, pos);
+        if (skipped > pos) {
+            return skipped;
+        }
+        int close = body.indexOf('>', pos + 1);
+        if (close < 0) {
+            return pos + 1;
+        }
+        if (body.startsWith("</", pos)) {
+            elements.pollLast();
+            return close + 1;
+        }
+        return consumeOpenXmlTag(body, pos, close, elements, edits, replacement, matchingField);
+    }
+
+    private static int skipNonElementTag(String body, int pos) {
+        if (body.startsWith("<!--", pos)) {
+            int end = body.indexOf("-->", pos + 4);
+            if (end >= 0) {
+                return end + 3;
+            }
+        }
+        if (body.startsWith("<![CDATA[", pos)) {
+            int end = body.indexOf("]]>", pos + 9);
+            if (end >= 0) {
+                return end + 3;
+            }
+        }
+        if (pos + 1 < body.length() && (body.charAt(pos + 1) == '?' || body.charAt(pos + 1) == '!')) {
+            int end = body.indexOf('>', pos + 2);
+            return end >= 0 ? end + 1 : pos;
+        }
+        return pos;
+    }
+
+    private int consumeOpenXmlTag(String body, int pos, int close, Deque<String> elements, List<Edit> edits,
+                                  String replacement, Predicate<String> matchingField) {
+        int nameStart = pos + 1;
+        int nameEnd = nameStart;
+        while (nameEnd < close && !Character.isWhitespace(body.charAt(nameEnd)) && body.charAt(nameEnd) != '/') {
+            nameEnd++;
+        }
+        if (nameEnd == nameStart) {
+            return pos + 1;
+        }
+        boolean empty = close - 1 >= nameEnd && body.charAt(close - 1) == '/';
+        int attrEnd = empty ? close - 1 : close;
+        elements.addLast(body.substring(nameStart, nameEnd));
+        edits.addAll(attributeEdits(elements, body.substring(nameEnd, attrEnd), nameEnd, replacement, matchingField));
+        if (empty) {
+            elements.pollLast();
+        }
+        return close + 1;
+    }
+
+    private List<Edit> attributeEdits(Deque<String> elements, String attributes, int offset,
+                                      String replacement, Predicate<String> matchingField) {
+        List<Edit> edits = new ArrayList<>();
+        Matcher attribute = XML_ATTRIBUTE.matcher(attributes);
+        while (attribute.find()) {
+            if (matchingField.test(xmlPath(elements, attribute.group("name"))) && isOldValue(attribute.group("value"))) {
+                edits.add(new Edit(offset + attribute.start("value"), offset + attribute.end("value"), replacement));
+            }
+        }
+        return edits;
     }
 
     private boolean isOldValue(String xmlText) {

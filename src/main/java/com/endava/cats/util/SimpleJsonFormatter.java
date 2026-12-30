@@ -111,12 +111,14 @@ public abstract class SimpleJsonFormatter {
         }
         int level = 0;
         boolean inString = false;
+        boolean escaped = false;
         for (int i = 0; i < json.length() && level <= MAX_INDENT_LEVEL; i++) {
             char current = json.charAt(i);
-            if (current == '"') {
-                inString = !inString;
-            } else if (inString) {
-                i += current == '\\' ? 1 : 0;
+            if (inString) {
+                inString = escaped || current != '"';
+                escaped = !escaped && current == '\\';
+            } else if (current == '"') {
+                inString = true;
             } else {
                 level += nestingChange(current);
             }

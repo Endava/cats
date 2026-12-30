@@ -39,6 +39,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import picocli.CommandLine;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -1536,10 +1537,11 @@ class ReplayCommandTest {
         }).when(serviceCaller).callService(Mockito.any(), Mockito.anySet());
         ReflectionTestUtils.invokeMethod(replayCommand, "executeTestCase",
                 statefulDir.resolve("Test2.json").toString(), new ReplayCommand.ReplayStats());
-        Assertions.assertThat(requestedUrls).containsExactly(
-                "http://localhost:8080/orders",
-                "http://localhost:8080/orders/old-order-1");
-        Assertions.assertThat(requestedUrls).noneMatch(u -> u.contains("failed-producer"));
+        Assertions.assertThat(requestedUrls)
+                .containsExactly(
+                        "http://localhost:8080/orders",
+                        "http://localhost:8080/orders/old-order-1")
+                .noneMatch(u -> u.contains("failed-producer"));
 
         // 3. Explicit mapping: a live producer response without the status field keeps its 2XX wire status
         //    (as during fuzzing) and supplies its fresh ID, whether or not the saved producer was enveloped
@@ -1657,10 +1659,11 @@ class ReplayCommandTest {
         }).when(serviceCaller).callService(Mockito.any(), Mockito.anySet());
         ReflectionTestUtils.invokeMethod(replayCommand, "executeTestCase",
                 inheritedDir.resolve("Test2.json").toString(), new ReplayCommand.ReplayStats());
-        Assertions.assertThat(requestedUrls).containsExactly(
-                "http://localhost:8080/orders",
-                "http://localhost:8080/orders/old-order-1");
-        Assertions.assertThat(requestedUrls).noneMatch(u -> u.contains("failed-inherited"));
+        Assertions.assertThat(requestedUrls)
+                .containsExactly(
+                        "http://localhost:8080/orders",
+                        "http://localhost:8080/orders/old-order-1")
+                .noneMatch(u -> u.contains("failed-inherited"));
 
         requestedUrls.clear();
         Mockito.doAnswer(inv -> {
@@ -1828,5 +1831,24 @@ class ReplayCommandTest {
         Path file = tempDir.resolve("binary-body.json");
         Files.writeString(file, JsonUtils.GSON.toJson(testCase));
         return file;
+    }
+
+    @Test
+    void shouldSubstituteXmlAndMultipartFieldsWithCommentsCdataAndSelfClosingTags() {
+        ReplayBodySubstitution xmlSub = new ReplayBodySubstitution("order#id", "old-1");
+        String xml = "<?xml version=\"1.0\"?><!-- <id>old-1</id> --><order><meta flag=\"1\"/><note><![CDATA[old-1]]></note><id>old-1</id></order>";
+        Assertions.assertThat(xmlSub.replace(xml, "new-2"))
+                .isEqualTo("<?xml version=\"1.0\"?><!-- <id>old-1</id> --><order><meta flag=\"1\"/><note><![CDATA[old-1]]></note><id>new-2</id></order>");
+
+        ReplayBodySubstitution attrSub = new ReplayBodySubstitution("order#item#id", "old-1");
+        Assertions.assertThat(attrSub.replace("<order><item id=\"old-1\"/></order>", "new-2"))
+                .isEqualTo("<order><item id=\"new-2\"/></order>");
+
+        ReplayBodySubstitution multipartSub = new ReplayBodySubstitution("id", "old-1");
+        String multipart = "--b\r\nContent-Disposition: form-data; name=\"id\"\r\n\r\nold-1\r\n--b--\r\n";
+        String encoded = Base64.getEncoder().encodeToString(multipart.getBytes(StandardCharsets.ISO_8859_1));
+        String replaced = new String(Base64.getDecoder().decode(multipartSub.replaceInMultipart(encoded, "new-2")), StandardCharsets.ISO_8859_1);
+        Assertions.assertThat(replaced)
+                .isEqualTo("--b\r\nContent-Disposition: form-data; name=\"id\"\r\n\r\nnew-2\r\n--b--\r\n");
     }
 }

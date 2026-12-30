@@ -37,8 +37,8 @@ final class AllOfMerger {
      * @param schema  the schema or a reference to it
      * @return the resolved schema, including everything declared by its parts, or null when it cannot be resolved
      */
-    static Schema<?> merge(OpenAPI openAPI, Schema<?> schema) {
-        Schema<?> resolved = SchemaFingerprinter.resolveSchema(openAPI, schema);
+    static Schema merge(OpenAPI openAPI, Schema<?> schema) {
+        Schema resolved = SchemaFingerprinter.resolveSchema(openAPI, schema);
         if (resolved == null || CatsUtil.isEmpty(resolved.getAllOf())) {
             return resolved;
         }

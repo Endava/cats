@@ -386,20 +386,26 @@ final class RequestUrlBuilder {
         }
         String updatedUrl = currentUrl;
         for (Map.Entry<String, Object> entry : currentPathRefData.entrySet()) {
-            String key = entry.getKey();
-            if (key.startsWith("query#") || key.startsWith("query.")) {
-                continue;
+            String pathVar = resolvePathRefDataVar(entry.getKey(), currentPathRefData);
+            if (pathVar != null) {
+                String valueToReplace = DynamicValueResolver.resolve(String.valueOf(entry.getValue()), authArguments.getDynamicVariablesContext());
+                updatedUrl = updatedUrl.replace("{" + pathVar + "}", CatsUtil.urlEncodePathSegment(valueToReplace));
+                data.getPathParams().add(pathVar);
             }
-            boolean explicitPathKey = key.startsWith("path#") || key.startsWith("path.");
-            String pathVar = explicitPathKey ? key.substring("path.".length()) : key;
-            if (!explicitPathKey && findExplicitLocationKey(currentPathRefData, "path", pathVar) != null) {
-                continue;
-            }
-            String valueToReplace = DynamicValueResolver.resolve(String.valueOf(entry.getValue()), authArguments.getDynamicVariablesContext());
-            updatedUrl = updatedUrl.replace("{" + pathVar + "}", CatsUtil.urlEncodePathSegment(valueToReplace));
-            data.getPathParams().add(pathVar);
         }
         return updatedUrl;
+    }
+
+    private static String resolvePathRefDataVar(String key, Map<String, Object> currentPathRefData) {
+        if (key.startsWith("query#") || key.startsWith("query.")) {
+            return null;
+        }
+        boolean explicitPathKey = key.startsWith("path#") || key.startsWith("path.");
+        String pathVar = explicitPathKey ? key.substring("path.".length()) : key;
+        if (!explicitPathKey && findExplicitLocationKey(currentPathRefData, "path", pathVar) != null) {
+            return null;
+        }
+        return pathVar;
     }
 
     private String replacePathParams(String path, JsonObject parameters, ServiceData data) {

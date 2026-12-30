@@ -67,7 +67,7 @@ public class StringGenerator {
     private static final long REGEX_MATCH_STACK_SIZE = 16L * 1024 * 1024;
     private static final int MAX_CACHED_PATTERNS = 1024;
     /** Text whose only control characters are the ones used by formats with several lines, such as certificates. */
-    private static final Pattern LINE_BREAKS_ONLY = Pattern.compile("(?:[^\\p{Cntrl}]|[\\r\\n\\t])++");
+    private static final Pattern LINE_BREAKS_ONLY = Pattern.compile("[\\P{Cntrl}\\r\\n\\t]++");
     private static final Pattern CONTROL_CHARACTER_ESCAPE = Pattern.compile("(?<!\\\\)((?:\\\\\\\\)*)\\\\([nrtf])");
     private static final Map<String, Character> CONTROL_CHARACTERS = Map.of("n", '\n', "r", '\r', "t", '\t', "f", '\f');
     private static final Map<String, Pattern> PATTERN_CACHE = new ConcurrentHashMap<>();

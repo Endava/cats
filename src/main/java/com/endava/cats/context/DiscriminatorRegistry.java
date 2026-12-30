@@ -26,7 +26,7 @@ final class DiscriminatorRegistry {
     private record SchemaLookup(String propertyName, String schemaName) {
     }
 
-    synchronized Set<Object> record(String path, Discriminator discriminator) {
+    synchronized Set<Object> register(String path, Discriminator discriminator) {
         Set<Object> values = valuesByPath.get(path);
         if (values == null) {
             values = new HashSet<>();

@@ -228,15 +228,22 @@ public class CatsHeader {
             return generateObjectHeaderMap(schema, depth);
         }
         if (CatsModelUtils.isArraySchema(schema) && schema.getItems() != null && depth < 3) {
-            int minItems = schema.getMinItems() != null ? schema.getMinItems() : 1;
-            int count = Math.clamp(minItems, 1, 2);
-            List<Object> items = new ArrayList<>(count);
-            for (int i = 0; i < count; i++) {
-                items.add(generateTypedHeaderValue(schema.getItems(), depth + 1));
-            }
-            return items;
+            return generateTypedArrayHeaderValue(schema, depth);
         }
-        String raw = generateValue(schema, depth);
+        return parseTypedScalarHeaderValue(schema, generateValue(schema, depth));
+    }
+
+    private List<Object> generateTypedArrayHeaderValue(Schema<?> schema, int depth) {
+        int minItems = schema.getMinItems() != null ? schema.getMinItems() : 1;
+        int count = Math.clamp(minItems, 1, 2);
+        List<Object> items = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            items.add(generateTypedHeaderValue(schema.getItems(), depth + 1));
+        }
+        return items;
+    }
+
+    private static Object parseTypedScalarHeaderValue(Schema<?> schema, String raw) {
         if (CatsModelUtils.isBooleanSchema(schema)) {
             return Boolean.parseBoolean(raw);
         }

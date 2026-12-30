@@ -731,13 +731,16 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
                     // its values are not saved yet, so the recorded ones are kept
                     continue;
                 }
-                if (!saves.containsKey(key)) {
-                    saves.put(key, new LinkedHashMap<>());
+                Map<String, String> producerSaves = new LinkedHashMap<>();
+                Map<String, String> existing = saves.putIfAbsent(key, producerSaves);
+                if (existing == null) {
                     unfinished.add(key);
-                    addProducer(link.producerTest(), bind(link.producerTest(), report, linksOf), saves.get(key));
+                    addProducer(link.producerTest(), bind(link.producerTest(), report, linksOf), producerSaves);
                     unfinished.remove(key);
+                } else {
+                    producerSaves = existing;
                 }
-                bindings.put(link, saves.get(key).computeIfAbsent(link.sourceSelector(), _ -> uniqueName(link.variableName())));
+                bindings.put(link, producerSaves.computeIfAbsent(link.sourceSelector(), _ -> uniqueName(link.variableName())));
             }
             return bindings;
         }
@@ -762,83 +765,83 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
             steps.forEach(step -> step.accept(sb));
             return sb.toString();
         }
-    }
 
-    /** The path and payload of a step, using the variables saved by previous steps. */
-    private record FlowRequest(String path, String payload) {
-        private static FlowRequest of(CatsRequest request, String path, Map<ProducerLink, String> bindings) {
-            FlowRequest current = new FlowRequest(path, Optional.ofNullable(request.getPayload()).orElse(""));
-            for (var binding : bindings.entrySet()) {
-                ReplaySubstitution substitution = binding.getKey().substitution();
-                String placeholder = "${" + binding.getValue() + "}";
-                current = new FlowRequest(substitution.url(current.path(), placeholder), substitution.payload(current.payload(), placeholder));
+        private static void appendProducerRequest(StringBuilder sb, CatsTestCase prod, Map<ProducerLink, String> bindings) {
+            String method = StringUtils.defaultIfBlank(prod.getRequest().getHttpMethod(), "POST").toUpperCase(Locale.ROOT);
+            FlowRequest request = FlowRequest.of(prod.getRequest(), extractPathFromUrl(prod.getRequest().getUrl()), bindings);
+            String stepId = sanitizeVarName(StringUtils.defaultIfBlank(prod.getTestId(), "seedResource"));
+            sb.append("  - name: \"").append(escapeYaml(stepId)).append("\"\n");
+            sb.append("    description: \"Prerequisite producer from ").append(escapeYaml(StringUtils.defaultIfBlank(prod.getTestId(), "report"))).append("\"\n");
+            sb.append("    ").append(method).append(": \"").append(escapeYaml(request.path())).append("\"\n");
+            sb.append("    base: empty\n");
+            appendCorrelatedHeaders(sb, bindings);
+            appendStepBodyIfPresent(sb, prod.getRequest(), request.payload());
+        }
+
+        private static void appendSavedFields(StringBuilder sb, Map<String, String> selectors) {
+            sb.append("    save:\n");
+            selectors.forEach((selector, name) ->
+                    sb.append("      ").append(name).append(": \"").append(escapeYaml(selector)).append("\"\n"));
+            sb.append("    expect:\n");
+            sb.append("      status: 2XX\n\n");
+        }
+
+        private static void appendTargetFlowStep(StringBuilder sb, CatsTestCase target, Map<ProducerLink, String> bindings) {
+            String method = StringUtils.defaultIfBlank(target.getRequest().getHttpMethod(), "GET").toUpperCase(Locale.ROOT);
+            String urlPath = StringUtils.isNotBlank(target.getRequest().getRawRequestTarget())
+                    ? target.getRequest().getRawRequestTarget()
+                    : extractPathFromUrl(target.getRequest().getUrl());
+            FlowRequest request = FlowRequest.of(target.getRequest(), urlPath, bindings);
+            String testId = StringUtils.defaultIfBlank(target.getTestId(), "reproducer");
+            String desc = StringUtils.defaultIfBlank(target.getScenario(), "Reproduce " + testId);
+            sb.append("  - name: \"").append(escapeYaml(sanitizeVarName(testId))).append("\"\n");
+            sb.append("    description: \"").append(escapeYaml(desc)).append("\"\n");
+            sb.append("    ").append(method).append(": \"").append(escapeYaml(request.path())).append("\"\n");
+            sb.append("    base: empty\n");
+            appendCorrelatedHeaders(sb, bindings);
+            appendStepBodyIfPresent(sb, target.getRequest(), request.payload());
+            sb.append("    expect:\n");
+            appendTargetExpectation(sb, target);
+        }
+
+        private static void appendTargetExpectation(StringBuilder sb, CatsTestCase target) {
+            int origCode = target.getResponse() != null ? target.getResponse().getResponseCode() : 200;
+            if (ResponseCodeFamily.is5xxCode(origCode)) {
+                sb.append("      status: [200, 201, 400, 422]\n");
+                sb.append("      that:\n");
+                sb.append("        - \"status < 500\"\n");
+            } else {
+                sb.append("      status: ").append(origCode > 0 ? origCode : "2XX").append("\n");
             }
-            return current;
         }
-    }
 
-    private static void appendProducerRequest(StringBuilder sb, CatsTestCase prod, Map<ProducerLink, String> bindings) {
-        String method = StringUtils.defaultIfBlank(prod.getRequest().getHttpMethod(), "POST").toUpperCase(Locale.ROOT);
-        FlowRequest request = FlowRequest.of(prod.getRequest(), extractPathFromUrl(prod.getRequest().getUrl()), bindings);
-        String stepId = sanitizeVarName(StringUtils.defaultIfBlank(prod.getTestId(), "seedResource"));
-        sb.append("  - name: \"").append(escapeYaml(stepId)).append("\"\n");
-        sb.append("    description: \"Prerequisite producer from ").append(escapeYaml(StringUtils.defaultIfBlank(prod.getTestId(), "report"))).append("\"\n");
-        sb.append("    ").append(method).append(": \"").append(escapeYaml(request.path())).append("\"\n");
-        sb.append("    base: empty\n");
-        appendCorrelatedHeaders(sb, bindings);
-        appendStepBodyIfPresent(sb, prod.getRequest(), request.payload());
-    }
-
-    private static void appendSavedFields(StringBuilder sb, Map<String, String> selectors) {
-        sb.append("    save:\n");
-        selectors.forEach((selector, name) ->
-                sb.append("      ").append(name).append(": \"").append(escapeYaml(selector)).append("\"\n"));
-        sb.append("    expect:\n");
-        sb.append("      status: 2XX\n\n");
-    }
-
-    private static void appendTargetFlowStep(StringBuilder sb, CatsTestCase target, Map<ProducerLink, String> bindings) {
-        String method = StringUtils.defaultIfBlank(target.getRequest().getHttpMethod(), "GET").toUpperCase(Locale.ROOT);
-        String urlPath = StringUtils.isNotBlank(target.getRequest().getRawRequestTarget())
-                ? target.getRequest().getRawRequestTarget()
-                : extractPathFromUrl(target.getRequest().getUrl());
-        FlowRequest request = FlowRequest.of(target.getRequest(), urlPath, bindings);
-        String testId = StringUtils.defaultIfBlank(target.getTestId(), "reproducer");
-        String desc = StringUtils.defaultIfBlank(target.getScenario(), "Reproduce " + testId);
-        sb.append("  - name: \"").append(escapeYaml(sanitizeVarName(testId))).append("\"\n");
-        sb.append("    description: \"").append(escapeYaml(desc)).append("\"\n");
-        sb.append("    ").append(method).append(": \"").append(escapeYaml(request.path())).append("\"\n");
-        sb.append("    base: empty\n");
-        appendCorrelatedHeaders(sb, bindings);
-        appendStepBodyIfPresent(sb, target.getRequest(), request.payload());
-        sb.append("    expect:\n");
-        appendTargetExpectation(sb, target);
-    }
-
-    private static void appendTargetExpectation(StringBuilder sb, CatsTestCase target) {
-        int origCode = target.getResponse() != null ? target.getResponse().getResponseCode() : 200;
-        if (ResponseCodeFamily.is5xxCode(origCode)) {
-            sb.append("      status: [200, 201, 400, 422]\n");
-            sb.append("      that:\n");
-            sb.append("        - \"status < 500\"\n");
-        } else {
-            sb.append("      status: ").append(origCode > 0 ? origCode : "2XX").append("\n");
+        private static void appendCorrelatedHeaders(StringBuilder sb, Map<ProducerLink, String> bindings) {
+            String headers = bindings.entrySet().stream()
+                    .filter(binding -> binding.getKey().substitution().target().location() == RequestTarget.Location.HEADER)
+                    .map(binding -> "      \"%s\": \"${%s}\"".formatted(escapeYaml(binding.getKey().substitution().target().name()), binding.getValue()) + "\n")
+                    .collect(Collectors.joining());
+            if (!headers.isEmpty()) {
+                sb.append("    headers:\n").append(headers);
+            }
         }
-    }
 
-    private static void appendCorrelatedHeaders(StringBuilder sb, Map<ProducerLink, String> bindings) {
-        String headers = bindings.entrySet().stream()
-                .filter(binding -> binding.getKey().substitution().target().location() == RequestTarget.Location.HEADER)
-                .map(binding -> "      \"%s\": \"${%s}\"\n".formatted(escapeYaml(binding.getKey().substitution().target().name()), binding.getValue()))
-                .collect(Collectors.joining());
-        if (!headers.isEmpty()) {
-            sb.append("    headers:\n").append(headers);
+        private static void appendStepBodyIfPresent(StringBuilder sb, CatsRequest request, String payload) {
+            if (request.sendsBody() && StringUtils.isNotBlank(payload) && !"{}".equals(payload.trim())) {
+                sb.append("    body: \"").append(escapeYaml(payload)).append("\"\n");
+            }
         }
-    }
 
-    private static void appendStepBodyIfPresent(StringBuilder sb, CatsRequest request, String payload) {
-        if (request.sendsBody() && StringUtils.isNotBlank(payload) && !"{}".equals(payload.trim())) {
-            sb.append("    body: \"").append(escapeYaml(payload)).append("\"\n");
+        /** The path and payload of a step, using the variables saved by previous steps. */
+        private record FlowRequest(String path, String payload) {
+            private static FlowRequest of(CatsRequest request, String path, Map<ProducerLink, String> bindings) {
+                FlowRequest current = new FlowRequest(path, Optional.ofNullable(request.getPayload()).orElse(""));
+                for (var binding : bindings.entrySet()) {
+                    ReplaySubstitution substitution = binding.getKey().substitution();
+                    String placeholder = "${" + binding.getValue() + "}";
+                    current = new FlowRequest(substitution.url(current.path(), placeholder), substitution.payload(current.payload(), placeholder));
+                }
+                return current;
+            }
         }
     }
 

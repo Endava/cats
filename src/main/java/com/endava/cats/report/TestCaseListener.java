@@ -84,6 +84,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
@@ -129,7 +130,7 @@ public class TestCaseListener {
     private final ExecutionStopController executionStopController;
     private final ExecutionSummaryProvider executionSummaryProvider;
     private final ResponseSchemaValidator responseSchemaValidator;
-    private volatile PreparedDiscriminatorPaths preparedDiscriminatorPaths;
+    private final AtomicReference<PreparedDiscriminatorPaths> preparedDiscriminatorPaths = new AtomicReference<>();
     @Inject
     NamingArguments namingArguments;
     final BaselineFailureRegistry baselineFailureRegistry = new BaselineFailureRegistry();
@@ -731,10 +732,10 @@ public class TestCaseListener {
 
     private RequestShape.DiscriminatorPaths discriminatorPaths() {
         long version = globalContext.getDiscriminatorPathsVersion();
-        PreparedDiscriminatorPaths prepared = preparedDiscriminatorPaths;
+        PreparedDiscriminatorPaths prepared = preparedDiscriminatorPaths.get();
         if (prepared == null || prepared.version() != version) {
             prepared = new PreparedDiscriminatorPaths(version, RequestShape.DiscriminatorPaths.of(globalContext.getDiscriminatorPaths()));
-            preparedDiscriminatorPaths = prepared;
+            preparedDiscriminatorPaths.set(prepared);
         }
         return prepared.paths();
     }
@@ -1453,22 +1454,41 @@ public class TestCaseListener {
     public void reportResult(PrettyLogger logger, FuzzingData data, CatsResponse response, ResponseCodeFamily expectedResultCode, boolean shouldMatchToResponseSchema, boolean shouldMatchContentType) {
         expectedResultCode = resolveEffectiveExpectedResponseCode(data, expectedResultCode);
         recordExpectedResponse(expectedResultCode);
-        boolean isHead = data.getMethod() == HttpMethod.HEAD;
-        boolean inferred = data.isInferredPath();
-        ResponseSchemaValidator.ValidationResult schemaValidation = shouldMatchToResponseSchema && !isHead && !inferred && !ignoreArguments.isIgnoreResponseBodyCheck()
-                ? this.validateResponseSchema(response, data) : ResponseSchemaValidator.ValidationResult.valid();
+        ResponseSchemaValidator.ValidationResult schemaValidation = validateSchemaForReport(data, response, shouldMatchToResponseSchema);
+        ResponseAssertions assertions = buildResponseAssertions(data, response, expectedResultCode, schemaValidation, shouldMatchContentType);
+
+        if (!reportNonContractOutcome(logger, data, response, expectedResultCode, assertions)) {
+            reportContractResult(logger, data, response, expectedResultCode, assertions, schemaValidation);
+        }
+    }
+
+    private ResponseSchemaValidator.ValidationResult validateSchemaForReport(FuzzingData data, CatsResponse response, boolean shouldMatchToResponseSchema) {
+        boolean skipSchemaCheck = !shouldMatchToResponseSchema
+                || data.getMethod() == HttpMethod.HEAD
+                || data.isInferredPath()
+                || ignoreArguments.isIgnoreResponseBodyCheck();
+        return skipSchemaCheck ? ResponseSchemaValidator.ValidationResult.valid() : this.validateResponseSchema(response, data);
+    }
+
+    private ResponseAssertions buildResponseAssertions(FuzzingData data, CatsResponse response, ResponseCodeFamily expectedResultCode,
+                                                       ResponseSchemaValidator.ValidationResult schemaValidation, boolean shouldMatchContentType) {
         boolean matchesResponseSchema = schemaValidation.isValid();
         boolean responseCodeExpected = this.isResponseCodeExpected(response, expectedResultCode);
+        boolean inferred = data.isInferredPath();
         boolean responseCodeDocumented = inferred || this.isResponseCodeDocumented(data, response);
-        boolean isResponseContentTypeMatching = isHead || inferred || !shouldMatchContentType || this.isResponseContentTypeMatching(response, data);
+        boolean isResponseContentTypeMatching = data.getMethod() == HttpMethod.HEAD || inferred || !shouldMatchContentType
+                || this.isResponseContentTypeMatching(response, data);
 
         this.logger.debug("matchesResponseSchema {}, responseCodeExpected {}, responseCodeDocumented {}, schemaValidationErrors {}",
                 matchesResponseSchema, responseCodeExpected, responseCodeDocumented, schemaValidation.errors());
-        ResponseAssertions assertions = ResponseAssertions.builder().matchesResponseSchema(matchesResponseSchema)
-                .responseCodeDocumented(responseCodeDocumented).responseCodeExpected(responseCodeExpected).
-                responseCodeUnimplemented(ResponseCodeFamily.isUnimplemented(response.getResponseCode()))
+        return ResponseAssertions.builder().matchesResponseSchema(matchesResponseSchema)
+                .responseCodeDocumented(responseCodeDocumented).responseCodeExpected(responseCodeExpected)
+                .responseCodeUnimplemented(ResponseCodeFamily.isUnimplemented(response.getResponseCode()))
                 .matchesContentType(isResponseContentTypeMatching).build();
+    }
 
+    private boolean reportNonContractOutcome(PrettyLogger logger, FuzzingData data, CatsResponse response,
+                                             ResponseCodeFamily expectedResultCode, ResponseAssertions assertions) {
         Optional<CatsResponse.ExceptionalResponse> exceptionalResponse =
                 CatsResponse.ExceptionalResponse.fromResponseCode(response.getResponseCode());
         if (response.getResponseCode() == CatsResponse.ExceptionalResponse.CALL_TIMEOUT.responseCode()) {
@@ -1479,19 +1499,20 @@ public class TestCaseListener {
             this.reportRateLimitedResponse(logger, data, response);
         } else if (response.isRedirectLimitOrLoop()) {
             this.reportRedirectLimitOrLoopResponse(logger, data, response);
-        } else if (response.isEffectiveStatusUnknown() && !responseCodeExpected) {
+        } else if (response.isEffectiveStatusUnknown() && !assertions.responseCodeExpected) {
             this.reportResultInfo(logger, data, CatsResultFactory.UNKNOWN_EFFECTIVE_STATUS, response.getResponseCode());
-        } else if (response.isBodyTruncated() && !responseCodeExpected) {
+        } else if (response.isBodyTruncated() && !assertions.responseCodeExpected) {
             reportUnexpectedResponseCode(logger, response, expectedResultCode, assertions);
         } else if (response.isBodyTruncated()) {
             reportTruncatedResponse(logger, data, response);
-        } else if (responseCodeExpected && hasForbiddenNoContentPayload(response)) {
+        } else if (assertions.responseCodeExpected && hasForbiddenNoContentPayload(response)) {
             CatsResultFactory.CatsResult noContentViolation = CatsResultFactory.createNoContentResponseWithBody(
                     CatsResponse.wireCode(response), response.getDeclaredContentLength(), response.getCapturedBodyBytes());
             this.reportResultWarn(logger, data, noContentViolation.reason(), noContentViolation.message());
         } else {
-            reportContractResult(logger, data, response, expectedResultCode, assertions, schemaValidation);
+            return false;
         }
+        return true;
     }
 
     private void reportContractResult(PrettyLogger logger, FuzzingData data, CatsResponse response,
@@ -1581,7 +1602,7 @@ public class TestCaseListener {
 
     private static boolean hasForbiddenNoContentPayload(CatsResponse response) {
         int code = CatsResponse.wireCode(response);
-        if (code != ResponseCodeFamily.STATUS_NO_CONTENT && code != ResponseCodeFamily.STATUS_RESET_CONTENT) {
+        if (response == null || (code != ResponseCodeFamily.STATUS_NO_CONTENT && code != ResponseCodeFamily.STATUS_RESET_CONTENT)) {
             return false;
         }
         return response.getDeclaredContentLength() > 0
@@ -1631,7 +1652,7 @@ public class TestCaseListener {
     }
 
     private boolean isNotFound(CatsResponse response) {
-        return response.getResponseCode() == 404;
+        return response != null && response.getResponseCode() == 404;
     }
 
     private boolean isResponseCodeDocumented(FuzzingData data, CatsResponse response) {
@@ -1813,13 +1834,14 @@ public class TestCaseListener {
     private List<String> getExpectedResponsesByResponseCode(String lookupCode, String lookupRange, FuzzingData data) {
         Map<String, List<String>> responsesMap = Optional.ofNullable(data.getResponses()).orElse(Collections.emptyMap());
         if (responsesMap.containsKey(lookupCode)) {
-            return responsesMap.get(lookupCode);
+            return Optional.ofNullable(responsesMap.get(lookupCode)).orElse(List.of());
         }
         if (lookupRange == null) {
-            return null;
+            return List.of();
         }
-        return responsesMap.getOrDefault(lookupRange,
+        List<String> byRange = responsesMap.getOrDefault(lookupRange,
                 responsesMap.get(lookupRange.toLowerCase(Locale.ROOT)));
+        return Optional.ofNullable(byRange).orElse(List.of());
     }
 
     private boolean isActualResponseMatchingDocumentedResponses(CatsResponse response, List<String> responses) {

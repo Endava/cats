@@ -41,8 +41,15 @@ final class ReportFileWriter {
             }
             throw e;
         } finally {
+            deleteTemporaryFile(temporary);
+        }
+    }
+
+    private static void deleteTemporaryFile(Path temporary) {
+        try {
+            Files.deleteIfExists(temporary);
+        } catch (IOException _) {
             // best effort, so that a failed removal does not hide the original error
-            boolean _ = temporary.toFile().delete();
         }
     }
 

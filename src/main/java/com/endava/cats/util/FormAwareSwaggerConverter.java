@@ -285,21 +285,24 @@ final class FormAwareSwaggerConverter extends SwaggerConverter {
         for (Map.Entry<String, JsonNode> pathEntry : rawPaths.properties()) {
             PathItem pathItem = openAPI.getPaths().get(pathEntry.getKey());
             JsonNode rawPathNode = pathEntry.getValue();
-            if (pathItem == null || rawPathNode == null || !rawPathNode.isObject()) {
-                continue;
+            if (pathItem != null && rawPathNode != null && rawPathNode.isObject()) {
+                restorePathItemParameterSchemas(rawPathNode, pathItem, openAPI);
             }
-            if (rawPathNode.get("parameters") instanceof ArrayNode pathParams && pathItem.getParameters() != null) {
-                for (var param : pathItem.getParameters()) {
-                    restoreMatchingNonBodyParam(pathParams, new NonBodyParam(param.getName(), param.getIn(), param.getSchema()), openAPI);
-                }
-            }
-            pathItem.readOperationsMap().forEach((method, operation) -> {
-                JsonNode rawOp = rawPathNode.get(method.name().toLowerCase(Locale.ROOT));
-                if (rawOp != null && rawOp.get("parameters") instanceof ArrayNode rawParams) {
-                    restoreOperationParameterSchemas(rawParams, operation, openAPI);
-                }
-            });
         }
+    }
+
+    private static void restorePathItemParameterSchemas(JsonNode rawPathNode, PathItem pathItem, OpenAPI openAPI) {
+        if (rawPathNode.get("parameters") instanceof ArrayNode pathParams && pathItem.getParameters() != null) {
+            for (var param : pathItem.getParameters()) {
+                restoreMatchingNonBodyParam(pathParams, new NonBodyParam(param.getName(), param.getIn(), param.getSchema()), openAPI);
+            }
+        }
+        pathItem.readOperationsMap().forEach((method, operation) -> {
+            JsonNode rawOp = rawPathNode.get(method.name().toLowerCase(Locale.ROOT));
+            if (rawOp != null && rawOp.get("parameters") instanceof ArrayNode rawParams) {
+                restoreOperationParameterSchemas(rawParams, operation, openAPI);
+            }
+        });
     }
 
     private record NonBodyParam(String name, String in, Schema<?> schema) {
@@ -392,7 +395,7 @@ final class FormAwareSwaggerConverter extends SwaggerConverter {
         if (parsed == null || CatsUtil.isEmpty(parsed.getProperties())) {
             return;
         }
-        convertedSchema.setProperties((Map<String, Schema>) parsed.getProperties());
+        convertedSchema.setProperties(parsed.getProperties());
         if (!CatsUtil.isEmpty(parsed.getRequired()) && CatsUtil.isEmpty(convertedSchema.getRequired())) {
             convertedSchema.setRequired(new ArrayList<>(parsed.getRequired()));
         }

@@ -273,8 +273,10 @@ class CatsGlobalContextTest {
         Assertions.assertThat(context.getDiscriminatorPathsVersion()).isEqualTo(firstVersion);
         Assertions.assertThat(context.getDiscriminatorPaths()).isSameAs(firstSnapshot).containsExactly("payload#type");
         Assertions.assertThat(context.getDiscriminatorValues().get("payload#type")).containsExactlyInAnyOrder("CARD", "BANK");
-        Assertions.assertThatThrownBy(() -> context.getDiscriminators().clear()).isInstanceOf(UnsupportedOperationException.class);
-        Assertions.assertThatThrownBy(() -> context.getDiscriminatorValues().clear()).isInstanceOf(UnsupportedOperationException.class);
+        var discriminators = context.getDiscriminators();
+        var discriminatorValues = context.getDiscriminatorValues();
+        Assertions.assertThatThrownBy(discriminators::clear).isInstanceOf(UnsupportedOperationException.class);
+        Assertions.assertThatThrownBy(discriminatorValues::clear).isInstanceOf(UnsupportedOperationException.class);
         Assertions.assertThatThrownBy(() -> firstSnapshot.add("other")).isInstanceOf(UnsupportedOperationException.class);
 
         context.recordDiscriminator("", discriminator("kind", null), List.of());

@@ -360,7 +360,7 @@ class CatsModelUtilsTest {
                 new Schema<>().required(List.of("a")).additionalProperties(false),
                 new Schema<>().required(List.of("a")).allOf(List.of(new Schema<>().required(List.of("b")))));
 
-        Assertions.assertThat(others).allSatisfy(other -> Assertions.assertThat(CatsModelUtils.hasOnlyRequiredOptions(
+        Assertions.assertThat(others).isNotEmpty().allSatisfy(other -> Assertions.assertThat(CatsModelUtils.hasOnlyRequiredOptions(
                 new Schema<>().anyOf(List.of(new Schema<>().required(List.of("a")), other)))).isFalse());
     }
 

@@ -216,16 +216,11 @@ public class TemplateFuzzCommand implements Runnable, CommandLine.IExitCodeGener
         boolean fuzzerStarted = false;
         boolean parameterError = false;
         String fuzzingPath = null;
-        String previousResponseStatusField = processingArguments != null ? processingArguments.getResponseStatusField() : null;
+        String previousResponseStatusField = applyResponseStatusFieldOverride();
         try {
-            if (processingArguments != null && responseStatusField != null) {
-                processingArguments.setResponseStatusField(responseStatusField);
-            }
             testCaseListener.startSession();
             sessionStarted = true;
-            if (executionStopController != null) {
-                executionStopController.startSession();
-            }
+            startExecutionStopController();
             this.init();
             FuzzingData fuzzingData = buildFuzzingData();
             templateFuzzer.setRandom(random);
@@ -241,31 +236,64 @@ public class TemplateFuzzCommand implements Runnable, CommandLine.IExitCodeGener
         } catch (CatsExecutionCancelledException _) {
             Thread.currentThread().interrupt();
         } catch (IOException e) {
-            if (!ExecutionCancellation.isRequested()) {
-                executionStatisticsListener.markFailed(e.toString());
-                exitCode = CatsExitCode.RUNTIME_ERROR;
-                logger.debug("Exception while fuzzing given data!", e);
-                logger.error("Something went wrong while fuzzing. The data file does not exist or is not reachable: {}. Error message: {}", data, e.getMessage());
-            }
+            handleTemplateIoFailure(e);
         } catch (CommandLine.ParameterException e) {
             parameterError = true;
             exitCode = CatsExitCode.USAGE;
             throw e;
         } catch (RuntimeException e) {
-            if (!ExecutionCancellation.isRequested()) {
-                executionStatisticsListener.markFailed(e.toString());
-                exitCode = CatsExitCode.RUNTIME_ERROR;
-                throw e;
-            }
+            handleTemplateRuntimeFailure(e);
         } finally {
-            if (processingArguments != null && responseStatusField != null) {
-                processingArguments.setResponseStatusField(previousResponseStatusField);
-            }
-            if (ExecutionCancellation.finish()) {
-                executionStatisticsListener.markCancelled("Execution cancelled by user");
-                exitCode = CatsExitCode.CANCELLED;
-            }
+            restoreResponseStatusField(previousResponseStatusField);
+            finalizeCancellationState();
             finishTemplateSession(sessionStarted, fuzzingPath, fuzzerStarted, parameterError);
+        }
+    }
+
+    private String applyResponseStatusFieldOverride() {
+        if (processingArguments == null) {
+            return null;
+        }
+        String previous = processingArguments.getResponseStatusField();
+        if (responseStatusField != null) {
+            processingArguments.setResponseStatusField(responseStatusField);
+        }
+        return previous;
+    }
+
+    private void restoreResponseStatusField(String previous) {
+        if (processingArguments != null && responseStatusField != null) {
+            processingArguments.setResponseStatusField(previous);
+        }
+    }
+
+    private void startExecutionStopController() {
+        if (executionStopController != null) {
+            executionStopController.startSession();
+        }
+    }
+
+    private void handleTemplateIoFailure(IOException e) {
+        if (!ExecutionCancellation.isRequested()) {
+            executionStatisticsListener.markFailed(e.toString());
+            exitCode = CatsExitCode.RUNTIME_ERROR;
+            logger.debug("Exception while fuzzing given data!", e);
+            logger.error("Something went wrong while fuzzing. The data file does not exist or is not reachable: {}. Error message: {}", data, e.getMessage());
+        }
+    }
+
+    private void handleTemplateRuntimeFailure(RuntimeException e) {
+        if (!ExecutionCancellation.isRequested()) {
+            executionStatisticsListener.markFailed(e.toString());
+            exitCode = CatsExitCode.RUNTIME_ERROR;
+            throw e;
+        }
+    }
+
+    private void finalizeCancellationState() {
+        if (ExecutionCancellation.finish()) {
+            executionStatisticsListener.markCancelled("Execution cancelled by user");
+            exitCode = CatsExitCode.CANCELLED;
         }
     }
 

@@ -288,7 +288,7 @@ final class LiveClusterVerifier {
 
     private CatsResponse buildLiveCatsResponse(Response response, CatsResponse savedResponse, boolean authGap) {
         int wireStatus = response.code();
-        if (response.body() == null || (isAuthenticationRejection(wireStatus) && !authGap) || isNewNotFoundResponse(wireStatus, savedResponse)
+        if ((isAuthenticationRejection(wireStatus) && !authGap) || isNewNotFoundResponse(wireStatus, savedResponse)
                 || !ResponseStatusMapper.needsLiveBody(savedResponse, responseStatusMapping, wireStatus)) {
             return CatsResponse.builder().responseCode(wireStatus).build();
         }

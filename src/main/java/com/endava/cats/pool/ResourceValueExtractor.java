@@ -586,6 +586,78 @@ final class ResourceValueExtractor {
         return true;
     }
 
+    static boolean collectRootObjectPrimitives(String body, Map<String, StoredValue> values) {
+        if (!JsonUtils.isValidJson(body)) {
+            return false;
+        }
+        try {
+            JsonElement root = JsonUtils.parseAsJsonElement(body);
+            if (root != null && root.isJsonObject()) {
+                collectPrimitiveValues(root.getAsJsonObject(), "$.", "response.body.", values);
+                return true;
+            }
+        } catch (RuntimeException _) {
+            // ignore invalid json
+        }
+        return false;
+    }
+
+    static void populateFallbackBodyIdentifier(String relativePath, boolean isPost, boolean collectionGet,
+                                               String body, Map<String, StoredValue> values) {
+        if (isPost && body != null) {
+            String trimmedBody = body.trim().replace("\"", "");
+            if (isScalarIdentifierBody(trimmedBody)) {
+                values.put("id", new StoredValue(trimmedBody, "response.body.$", Set.of("id")));
+                return;
+            }
+        }
+        if (collectionGet && JsonUtils.isValidJson(body)) {
+            JsonElement root = JsonUtils.parseAsJsonElement(body);
+            if (isPrimitiveArray(root)) {
+                Object val = ResourceSemanticNaming.primitiveValue(root.getAsJsonArray().get(0).getAsJsonPrimitive());
+                String resource = ResourceSemanticNaming.resourceName(relativePath);
+                Set<String> aliases = new LinkedHashSet<>(List.of(resource, resource + "id"));
+                for (String form : WordUtils.nounForms(resource)) {
+                    aliases.add(form);
+                    aliases.add(form + "id");
+                }
+                values.put("$[]", new StoredValue(val, "response.body.$[]", Set.copyOf(aliases)));
+                return;
+            }
+        }
+        if (isPost || collectionGet) {
+            extractXmlIdentifier(body).ifPresent(parsedXmlId -> {
+                Set<String> aliases = new LinkedHashSet<>(Set.of("id"));
+                aliases.addAll(ResourceSemanticNaming.primaryResourceIdentifierAliases(relativePath));
+                StoredValue storedXmlId = new StoredValue(parsedXmlId, "response.body.xml.id", Set.copyOf(aliases));
+                values.put("id", storedXmlId);
+                values.put("$.id", storedXmlId);
+            });
+        }
+    }
+
+    static String effectiveJsonPayload(String requestPayload, String resolvedPayload) {
+        if (JsonUtils.isValidJson(requestPayload)) {
+            return requestPayload;
+        }
+        if (resolvedPayload != null && JsonUtils.isValidJson(resolvedPayload)) {
+            return resolvedPayload;
+        }
+        return requestPayload;
+    }
+
+    static boolean isSingleInputRequest(ServiceData data) {
+        if (data.hasRequestBody() && StringUtils.isNotBlank(data.getPathParamsPayload()) &&
+                !JsonUtils.isEmptyPayload(data.getPayload())) {
+            return false;
+        }
+        if (!JsonUtils.isValidJson(data.getPayload())) {
+            return false;
+        }
+        JsonElement el = JsonUtils.parseAsJsonElement(data.getPayload());
+        return el.isJsonObject() && el.getAsJsonObject().size() == 1;
+    }
+
     static boolean isFuzzedRequest(ServiceData data) {
         if (StringUtils.isNotBlank(data.getContractPath()) &&
                 StringUtils.isNotBlank(data.getRelativePath()) &&

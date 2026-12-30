@@ -63,8 +63,8 @@ public record SchemaPathResolver(Map<String, Schema> schemaMap) {
      * @param schema the schema, possibly null
      * @return the resolved schema which is not an array with declared items, or null when it cannot be resolved
      */
-    public Schema<?> unwrapArrayItems(Schema<?> schema) {
-        Schema<?> current = CatsModelUtils.resolveSchema(schema, schemaMap);
+    public Schema unwrapArrayItems(Schema<?> schema) {
+        Schema current = CatsModelUtils.resolveSchema(schema, schemaMap);
         Set<Schema<?>> visited = Collections.newSetFromMap(new IdentityHashMap<>());
         while (current != null && visited.add(current) && CatsModelUtils.isArraySchema(current) && current.getItems() != null) {
             current = CatsModelUtils.resolveSchema(current.getItems(), schemaMap);

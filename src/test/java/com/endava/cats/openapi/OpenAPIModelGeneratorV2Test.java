@@ -1246,6 +1246,12 @@ class OpenAPIModelGeneratorV2Test {
         globalContext.getSchemaMap().put("PagingParams", pagingSchema);
         JsonObject pagingJson = JsonUtils.parseAsJsonElement(generator.generate("PagingParams").getFirst()).getAsJsonObject();
         Assertions.assertThat(pagingJson.get("per_page").getAsInt()).isIn(10, 20, 50);
+    }
+
+    @Test
+    void shouldHandleTypelessByteFalsePropExclusiveMinBadPatternAndNullEnum() {
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(globalContext, validDataFormat,
+                new ProcessingArguments.ExamplesFlags(false, false, false, false), 2, true, 2);
 
         Schema<?> typelessByte = new Schema<>().type("object")
                 .addProperty("pubKey", new Schema<>().format("byte"));
@@ -3352,7 +3358,7 @@ class OpenAPIModelGeneratorV2Test {
         Assertions.assertThat(wideJson.has("p7")).isTrue();
 
         List<String> stylePayloads = generator.generate("StyleColorRef");
-        Assertions.assertThat(stylePayloads).allSatisfy(p ->
+        Assertions.assertThat(stylePayloads).isNotEmpty().allSatisfy(p ->
                 Assertions.assertThat(JsonParser.parseString(p).getAsJsonObject().get("color").isJsonPrimitive()).isTrue());
 
         // 8. String schema with stray properties stays a string (jobadder date-time pattern)
@@ -3457,7 +3463,9 @@ class OpenAPIModelGeneratorV2Test {
                 globalContext, validDataFormat, new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
         generator.generate("InlineScalarAllOf");
 
-        Assertions.assertThat(generator.getRequestDataTypes().get("field")).satisfies(expected::accept);
+        Schema<?> recorded = generator.getRequestDataTypes().get("field");
+        Assertions.assertThat(recorded).isNotNull();
+        expected.accept(recorded);
     }
 
     @Test
@@ -4027,8 +4035,9 @@ class OpenAPIModelGeneratorV2Test {
                 globalContext, validDataFormat, new ProcessingArguments.ExamplesFlags(true, true, true, true), 5, true, 2);
 
         List<String> examples = generator.generate("AuthorisationBody");
-        Assertions.assertThat(examples).hasSize(2);
-        Assertions.assertThat(examples).noneMatch(json -> "{}".equals(json.trim()));
+        Assertions.assertThat(examples)
+                .hasSize(2)
+                .noneMatch(json -> "{}".equals(json.trim()));
     }
 
     @Test

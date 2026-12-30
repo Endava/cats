@@ -396,8 +396,8 @@ class LiveClusterVerifierTest {
             while ((header = request.readLine()) != null && !header.isEmpty()) {
                 // Consume request headers before sending the deliberately incomplete response.
             }
-            String response = "HTTP/1.1 %d Test\r\nConnection: close\r\nContent-Type: application/json\r\n"
-                    .formatted(wireCode) + "Content-Length: 100\r\n\r\n{\"status\":200}";
+            String response = "HTTP/1.1 " + wireCode + " Test\r\nConnection: close\r\nContent-Type: application/json\r\n"
+                    + "Content-Length: 100\r\n\r\n{\"status\":200}";
             socket.getOutputStream().write(response.getBytes(StandardCharsets.US_ASCII));
             socket.shutdownOutput();
             return null;

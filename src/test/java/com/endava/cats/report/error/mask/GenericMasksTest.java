@@ -1,6 +1,7 @@
 package com.endava.cats.report.error.mask;
 
 import io.quarkus.test.junit.QuarkusTest;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -120,5 +121,11 @@ class GenericMasksTest {
             "urn:problem:out-of-stock, urn:problem:out-of-stock"})
     void shouldMaskOnlyPerOccurrenceSegmentsOfProblemTypes(String uri, String expected) {
         assertThat(GenericMasks.stableTypeUri(uri)).isEqualTo(expected);
+    }
+
+    @Test
+    void shouldMaskLabelledReferencesEvenWhenPrecededByWords() {
+        assertThat(GenericMasks.normalizeErrorMessage("failed job: abc-123 and txid=99ab12"))
+                .isEqualTo("failed job: HASH and txid=HASH");
     }
 }

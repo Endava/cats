@@ -5,14 +5,12 @@ import org.apache.commons.text.StringEscapeUtils;
 
 import java.util.Arrays;
 import java.util.List;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /** Escapes literal whitespace in refData field names before they reach the shared JSONPath helpers. */
 final class RefDataPath {
     static final Pattern ARRAY_SELECTOR = Pattern.compile("\\[(?:\\d+|\\*)]");
-    private static final Pattern ARRAY_SUFFIX = Pattern.compile("(?:\\[(?:\\d+|\\*)])+$");
 
     private RefDataPath() {
     }
@@ -42,8 +40,37 @@ final class RefDataPath {
         if (segment.chars().noneMatch(Character::isWhitespace)) {
             return segment;
         }
-        Matcher suffix = ARRAY_SUFFIX.matcher(segment);
-        return suffix.find() ? quoteKey(segment.substring(0, suffix.start())) + suffix.group() : quoteKey(segment);
+        int suffixStart = arraySuffixStart(segment);
+        return suffixStart < segment.length()
+                ? quoteKey(segment.substring(0, suffixStart)) + segment.substring(suffixStart)
+                : quoteKey(segment);
+    }
+
+    private static int arraySuffixStart(String segment) {
+        int pos = segment.length();
+        while (pos >= 3 && segment.charAt(pos - 1) == ']') {
+            int open = findMatchingSelectorStart(segment, pos - 2);
+            if (open < 0) {
+                break;
+            }
+            pos = open;
+        }
+        return pos;
+    }
+
+    private static int findMatchingSelectorStart(String segment, int lastContentIndex) {
+        if (segment.charAt(lastContentIndex) == '*') {
+            return lastContentIndex > 0 && segment.charAt(lastContentIndex - 1) == '[' ? lastContentIndex - 1 : -1;
+        }
+        int cursor = lastContentIndex;
+        while (cursor >= 0 && isAsciiDigit(segment.charAt(cursor))) {
+            cursor--;
+        }
+        return cursor < lastContentIndex && cursor >= 0 && segment.charAt(cursor) == '[' ? cursor : -1;
+    }
+
+    private static boolean isAsciiDigit(char ch) {
+        return ch >= '0' && ch <= '9';
     }
 
     private static String quoteKey(String key) {

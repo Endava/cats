@@ -9,6 +9,7 @@ import io.swagger.parser.util.SwaggerDeserializationResult;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.Operation;
 import io.swagger.v3.oas.models.media.Schema;
+import io.swagger.v3.oas.models.parameters.Parameter;
 import io.swagger.v3.parser.core.models.ParseOptions;
 import io.swagger.v3.parser.core.models.SwaggerParseResult;
 import org.assertj.core.api.Assertions;
@@ -18,7 +19,6 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 
 import org.springframework.test.util.ReflectionTestUtils;
@@ -29,7 +29,6 @@ import java.nio.file.Path;
 import java.util.Map;
 import java.util.List;
 import java.util.Objects;
-import java.util.stream.Stream;
 
 @QuarkusTest
 class FormAwareSwaggerConverterTest {
@@ -171,14 +170,14 @@ class FormAwareSwaggerConverterTest {
 
         OpenAPI openAPI = result.getOpenAPI();
         Operation post = openAPI.getPaths().get("/items").getPost();
-        Stream<Schema<?>> schemas = Stream.of(
+        List<Schema<?>> schemas = List.of(
                 openAPI.getComponents().getSchemas().get("Code"),
                 (Schema<?>) openAPI.getComponents().getSchemas().get("Composed").getAllOf().getFirst(),
                 openAPI.getComponents().getParameters().get("Shared").getSchema(),
                 openAPI.getPaths().get("/items").getParameters().getFirst().getSchema(),
                 post.getParameters().getFirst().getSchema(),
                 post.getRequestBody().getContent().values().iterator().next().getSchema());
-        Assertions.assertThat(schemas).allSatisfy(converted -> {
+        Assertions.assertThat(schemas).isNotEmpty().allSatisfy(converted -> {
             Assertions.assertThat(converted.getType()).isEqualTo(type);
             Assertions.assertThat(converted.getEnum() == null ? null : String.valueOf(converted.getEnum())).isEqualTo(expected);
         });
@@ -556,7 +555,7 @@ class FormAwareSwaggerConverterTest {
 
         var parameters = OpenApiUtils.readOpenApi(contract.toString()).getPaths().get("/target").getGet().getParameters();
 
-        Assertions.assertThat(parameters).extracting(parameter -> parameter.getName()).containsExactly(expected);
+        Assertions.assertThat(parameters).extracting(Parameter::getName).containsExactly(expected);
     }
 
     @Test

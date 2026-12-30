@@ -234,15 +234,15 @@ public class ServiceData {
         return allowed;
     }
 
-    static Schema<?> resolveLeafSchema(Schema<?> rawSchema, Map<String, Schema> schemas) {
-        Schema<?> resolved = CatsModelUtils.resolveSchema(rawSchema, schemas);
+    static Schema resolveLeafSchema(Schema<?> rawSchema, Map<String, Schema> schemas) {
+        Schema resolved = CatsModelUtils.resolveSchema(rawSchema, schemas);
         if (resolved != null && CatsModelUtils.isArraySchema(resolved) && resolved.getItems() != null) {
             return CatsModelUtils.resolveSchema(resolved.getItems(), schemas);
         }
         return resolved;
     }
 
-    Schema<?> lookupFieldSchema(String fieldPath, RequestTarget.Location location) {
+    Schema lookupFieldSchema(String fieldPath, RequestTarget.Location location) {
         if (fieldPath == null) {
             return null;
         }
@@ -631,7 +631,7 @@ public class ServiceData {
     }
 
     boolean declaresQueryParam(String name) {
-        return declaredQueryParams().contains(name) || (queryParams != null && queryParams.contains(name));
+        return declaredQueryParams().contains(name) || Objects.requireNonNullElse(queryParams, Set.of()).contains(name);
     }
 
     public boolean isAliasedQueryParam(String field) {

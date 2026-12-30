@@ -121,14 +121,14 @@ class CreatedResourceLocationFuzzerTest {
 
     @Test
     void validatesHostPortPrefixAndTemplate() {
-        ApiArguments args = new ApiArguments();
-        args.setServer("https://api.example.com/v1");
-        Assertions.assertThat(ObservedHttpTarget.relativePath(args, "https://api.example.com/v1/users/2"))
+        ApiArguments apiArguments = new ApiArguments();
+        apiArguments.setServer("https://api.example.com/v1");
+        Assertions.assertThat(ObservedHttpTarget.relativePath(apiArguments, "https://api.example.com/v1/users/2"))
                 .contains("/users/2");
         for (String unsafe : List.of("https://api.example.com.evil/v1/users/2", "https://api.example.com:444/v1/users/2",
                 "http://api.example.com/v1/users/2", "https://api.example.com/v11/users/2", "https://api.example.com/v1/users%2F2",
                 "https://api.example.com/v1/users/2?token=x")) {
-            Assertions.assertThat(ObservedHttpTarget.relativePath(args, unsafe)).isEmpty();
+            Assertions.assertThat(ObservedHttpTarget.relativePath(apiArguments, unsafe)).isEmpty();
         }
         Assertions.assertThat(ObservedHttpTarget.matchesTemplate("/users/{id}", "/users/2")).isTrue();
         Assertions.assertThat(ObservedHttpTarget.matchesTemplate("/users/{id}", "/users/2/nested")).isFalse();
@@ -147,9 +147,9 @@ class CreatedResourceLocationFuzzerTest {
 
         FilterArguments noGetFilters = Mockito.mock(FilterArguments.class);
         Mockito.when(noGetFilters.isHttpMethodSupplied(HttpMethod.GET)).thenReturn(false);
-        ApiArguments args = new ApiArguments();
-        args.setServer("http://api.example.com/v1/");
-        new CreatedResourceLocationFuzzer(executor, pool, args, noGetFilters, listener).fuzz(data);
+        ApiArguments apiArguments = new ApiArguments();
+        apiArguments.setServer("http://api.example.com/v1/");
+        new CreatedResourceLocationFuzzer(executor, pool, apiArguments, noGetFilters, listener).fuzz(data);
         Mockito.verifyNoInteractions(executor);
 
         Mockito.when(pool.successfulExchanges("/users", HttpMethod.POST)).thenReturn(List.of(
@@ -166,19 +166,19 @@ class CreatedResourceLocationFuzzerTest {
 
         ApiArguments blankArgs = new ApiArguments();
         Assertions.assertThat(ObservedHttpTarget.relativePath(blankArgs, "http://api.example.com/v1/users/1")).isEmpty();
-        Assertions.assertThat(ObservedHttpTarget.relativePath(args, "")).isEmpty();
-        Assertions.assertThat(ObservedHttpTarget.relativePath(args, "http://[::1")).isEmpty();
-        Assertions.assertThat(ObservedHttpTarget.relativePath(args, "ftp://api.example.com/v1/users/1")).isEmpty();
-        Assertions.assertThat(ObservedHttpTarget.relativePath(args, "http://user@api.example.com/v1/users/1")).isEmpty();
-        Assertions.assertThat(ObservedHttpTarget.relativePath(args, "http://api.example.com/v1/users/1#frag")).isEmpty();
-        Assertions.assertThat(ObservedHttpTarget.relativePath(args, "http://api.example.com/v1/users%5c1")).isEmpty();
-        Assertions.assertThat(ObservedHttpTarget.relativePath(args, "http://api.example.com/v1/users%2e1")).isEmpty();
-        Assertions.assertThat(ObservedHttpTarget.relativePath(args, "http://api.example.com:80/v1/users/1")).contains("/users/1");
-        Assertions.assertThat(ObservedHttpTarget.relativeRequestPath(args, null)).isEmpty();
+        Assertions.assertThat(ObservedHttpTarget.relativePath(apiArguments, "")).isEmpty();
+        Assertions.assertThat(ObservedHttpTarget.relativePath(apiArguments, "http://[::1")).isEmpty();
+        Assertions.assertThat(ObservedHttpTarget.relativePath(apiArguments, "ftp://api.example.com/v1/users/1")).isEmpty();
+        Assertions.assertThat(ObservedHttpTarget.relativePath(apiArguments, "http://user@api.example.com/v1/users/1")).isEmpty();
+        Assertions.assertThat(ObservedHttpTarget.relativePath(apiArguments, "http://api.example.com/v1/users/1#frag")).isEmpty();
+        Assertions.assertThat(ObservedHttpTarget.relativePath(apiArguments, "http://api.example.com/v1/users%5c1")).isEmpty();
+        Assertions.assertThat(ObservedHttpTarget.relativePath(apiArguments, "http://api.example.com/v1/users%2e1")).isEmpty();
+        Assertions.assertThat(ObservedHttpTarget.relativePath(apiArguments, "http://api.example.com:80/v1/users/1")).contains("/users/1");
+        Assertions.assertThat(ObservedHttpTarget.relativeRequestPath(apiArguments, null)).isEmpty();
         Assertions.assertThat(ObservedHttpTarget.resolvedLocation("http://api.example.com/v1/users", "://bad")).isEmpty();
-        Assertions.assertThat(ObservedHttpTarget.ownedPath(pool, args, "users", "http://api.example.com/v1/users/1")).isEmpty();
-        Assertions.assertThat(ObservedHttpTarget.ownedPath(pool, args, "/users/{id}/sub", "http://api.example.com/v1/users/1")).isEmpty();
-        Assertions.assertThat(ObservedHttpTarget.ownedPath(pool, args, "/users/{id}", "http://evil.example.com/v1/users/1")).isEmpty();
+        Assertions.assertThat(ObservedHttpTarget.ownedPath(pool, apiArguments, "users", "http://api.example.com/v1/users/1")).isEmpty();
+        Assertions.assertThat(ObservedHttpTarget.ownedPath(pool, apiArguments, "/users/{id}/sub", "http://api.example.com/v1/users/1")).isEmpty();
+        Assertions.assertThat(ObservedHttpTarget.ownedPath(pool, apiArguments, "/users/{id}", "http://evil.example.com/v1/users/1")).isEmpty();
 
         Mockito.when(pool.successfulExchanges("/categories", HttpMethod.POST)).thenReturn(List.of(
                 new RuntimeResourcePool.SuccessfulExchange("/categories", HttpMethod.POST,
@@ -193,7 +193,7 @@ class CreatedResourceLocationFuzzerTest {
                         "http://api.example.com/v1/categories/", "{}", 200, "{\"categoryId\":\"a/b\",\"other\":\"x\"}", null, null),
                 new RuntimeResourcePool.SuccessfulExchange("/categories", HttpMethod.POST,
                         "http://api.example.com/v1/categories/", "{}", 201, "{\"categoryId\":\"cat-9\"}", null, null)));
-        Assertions.assertThat(ObservedHttpTarget.ownedPath(pool, args, "/categories/{id}",
+        Assertions.assertThat(ObservedHttpTarget.ownedPath(pool, apiArguments, "/categories/{id}",
                 "http://api.example.com/v1/categories/cat-9")).contains("/categories/cat-9");
     }
 

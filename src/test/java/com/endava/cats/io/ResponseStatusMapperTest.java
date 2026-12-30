@@ -364,6 +364,10 @@ class ResponseStatusMapperTest {
         Assertions.assertThat(stats.getErrors()).isEqualTo(1);
 
         // 7. HTML report shows wire status label; JSON preserves clean resultReason; HAR preserves wire HTTP 200; TUI snapshot preserves label
+        assertReportHarAndSnapshotArtifacts(reportArgs, capturedBad[0]);
+    }
+
+    private void assertReportHarAndSnapshotArtifacts(ReportingArguments reportArgs, CatsResponse capturedBad) throws IOException {
         String htmlTest1 = Files.readString(tempDir.resolve("Test1.html"));
         String htmlTest2 = Files.readString(tempDir.resolve("Test2.html"));
         String jsonTest2 = Files.readString(tempDir.resolve("Test2.json"));
@@ -380,7 +384,7 @@ class ResponseStatusMapperTest {
         tc.setResult("success");
         tc.setRequest(CatsRequest.builder().httpMethod("POST")
                 .url(wireMockServer.baseUrl() + "/orders/invalid").payload("{}").build());
-        tc.setResponse(capturedBad[0]);
+        tc.setResponse(capturedBad);
 
         HarModels.HarArchive har = HarArchiveBuilder.build(List.of(tc), "test", reportArgs);
         Assertions.assertThat(har.log().entries().getFirst().response().status()).isEqualTo(200);

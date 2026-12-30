@@ -256,13 +256,13 @@ class SchemaTreeNormalizerTest {
             "{type: string, format: date, enum: [a, b]}|[a, b]", "{type: string, format: email, enum: [a, b]}|[a, b]"})
     void shouldKeepEnumsWhichDoNotMatchTheFormat(String declared, String expected) throws IOException {
         for (String version : List.of("openapi: 3.0.3", "openapi: 3.1.0")) {
-            OpenAPI openAPI = read("enums.yaml", version + "\ninfo: {title: t, version: '1'}\npaths: {}\ncomponents: {schemas: {Holder: {type: object, properties: {field: %s}}}}".formatted(declared));
+            OpenAPI openAPI = read("enums.yaml", version + "%ninfo: {title: t, version: '1'}%npaths: {}%ncomponents: {schemas: {Holder: {type: object, properties: {field: %s}}}}".formatted(declared));
 
             Schema<?> field = (Schema<?>) openAPI.getComponents().getSchemas().get("Holder").getProperties().get("field");
 
             Assertions.assertThat(String.valueOf(field.getEnum())).as(version).isEqualTo(expected);
         }
-        OpenAPI swagger = read("enums2.yaml", "swagger: '2.0'\ninfo: {title: t, version: '1'}\npaths: {}\ndefinitions: {Holder: {type: object, properties: {field: %s}}}".formatted(declared));
+        OpenAPI swagger = read("enums2.yaml", "swagger: '2.0'%ninfo: {title: t, version: '1'}%npaths: {}%ndefinitions: {Holder: {type: object, properties: {field: %s}}}".formatted(declared));
         Schema<?> field = (Schema<?>) swagger.getComponents().getSchemas().get("Holder").getProperties().get("field");
         Assertions.assertThat(String.valueOf(field.getEnum())).as("swagger 2.0").isEqualTo(expected);
     }

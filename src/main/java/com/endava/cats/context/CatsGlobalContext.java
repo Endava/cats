@@ -246,7 +246,7 @@ public class CatsGlobalContext {
      */
     public void recordDiscriminator(String currentProperty, Discriminator discriminator, List<Object> examples) {
         String discriminatorKey = (StringUtils.isBlank(currentProperty) ? "" : currentProperty + "#") + discriminator.getPropertyName();
-        Set<Object> discriminatorValuesSet = discriminatorRegistry.record(discriminatorKey, discriminator);
+        Set<Object> discriminatorValuesSet = discriminatorRegistry.register(discriminatorKey, discriminator);
         if (CatsUtil.isNotEmpty(examples)) {
             discriminatorValuesSet.addAll(examples);
         } else {

@@ -17,7 +17,6 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -28,10 +27,8 @@ import java.util.stream.Stream;
  * In structured examples it quotes names, times, which are never meant as numbers, and the values which their schemas declare as text.
  */
 final class YamlTextScalars {
-    private static final String TEXT = "(?:yes|Yes|YES|no|No|NO|on|On|ON|off|Off|OFF|[-+]?\\d[\\d_]*(?::[0-5]?\\d)+(?:\\.\\d*)?|[-+]?\\d+(?:_\\d+)+)";
-    private static final Pattern TEXT_SCALAR = Pattern.compile(TEXT);
-    private static final Pattern TIME = Pattern.compile("\\d+(?::[0-5]?\\d)+");
-    private static final Pattern MAY_CONTAIN_TEXT_SCALAR = Pattern.compile("(?m)(?:^|[\\s\\[{,])" + TEXT + "\\s*(?:$|[,\\]}:#])");
+    private static final Set<String> BOOLEAN_TEXT_SCALARS = Set.of(
+            "yes", "Yes", "YES", "no", "No", "NO", "on", "On", "ON", "off", "Off", "OFF");
     private static final int MAX_NESTING_DEPTH = 1_000;
     private static final Set<String> STRING_SCHEMA_VALUES = Set.of("default", "example", "x-example", "const");
     private static final Set<String> MAPS_BY_NAME = Set.of("properties", "headers", "schemas", "definitions", "parameters", "responses",
@@ -57,7 +54,7 @@ final class YamlTextScalars {
      * @return the contract with the affected scalars quoted, or the same contents when there are none
      */
     static String quote(String contents) {
-        if (StringUtils.isBlank(contents) || contents.stripLeading().startsWith("{") || !MAY_CONTAIN_TEXT_SCALAR.matcher(contents).find()) {
+        if (StringUtils.isBlank(contents) || contents.stripLeading().startsWith("{") || !mayContainTextScalar(contents)) {
             return contents;
         }
         try {
@@ -130,7 +127,7 @@ final class YamlTextScalars {
         } else if (node instanceof MappingNode mapping) {
             collectKeys(mapping);
             mapping.getValue().stream().map(NodeTuple::getValueNode).forEach(this::collectNamesAndTimes);
-        } else if (node instanceof ScalarNode scalar && TIME.matcher(scalar.getValue()).matches()) {
+        } else if (node instanceof ScalarNode scalar && isTimeScalar(scalar.getValue())) {
             collect(scalar);
         }
     }
@@ -174,7 +171,155 @@ final class YamlTextScalars {
 
     private static boolean isTextScalar(Node node) {
         return node instanceof ScalarNode scalar && scalar.getScalarStyle() == DumperOptions.ScalarStyle.PLAIN
-                && TEXT_SCALAR.matcher(scalar.getValue()).matches();
+                && isTextScalarValue(scalar.getValue());
+    }
+
+    private static boolean mayContainTextScalar(String contents) {
+        int len = contents.length();
+        int i = 0;
+        while (i < len) {
+            if (!isTokenStart(contents, i)) {
+                i++;
+                continue;
+            }
+            int end = scanScalarTokenEnd(contents, i);
+            if (end > i && hasTextScalarAt(contents, i, end)) {
+                return true;
+            }
+            i = Math.max(end, i + 1);
+        }
+        return false;
+    }
+
+    private static boolean isTokenStart(String text, int index) {
+        return index == 0 || isLeadDelimiter(text.charAt(index - 1));
+    }
+
+    private static boolean isLeadDelimiter(char ch) {
+        return Character.isWhitespace(ch) || ch == '[' || ch == '{' || ch == ',';
+    }
+
+    private static boolean isTrailDelimiter(char ch) {
+        return ch == ',' || ch == ']' || ch == '}' || ch == ':' || ch == '#' || ch == '\n' || ch == '\r';
+    }
+
+    private static int scanScalarTokenEnd(String text, int start) {
+        int pos = start;
+        while (pos < text.length() && isScalarCandidateChar(text.charAt(pos))) {
+            pos++;
+        }
+        return pos;
+    }
+
+    private static boolean isScalarCandidateChar(char ch) {
+        return isAsciiDigit(ch) || (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')
+                || ch == '+' || ch == '-' || ch == '_' || ch == '.' || ch == ':';
+    }
+
+    private static boolean hasTextScalarAt(String text, int start, int rawEnd) {
+        for (int colon = text.indexOf(':', start); colon >= 0 && colon < rawEnd; colon = text.indexOf(':', colon + 1)) {
+            if (colon > start && isTextScalarValue(text.substring(start, colon))) {
+                return true;
+            }
+        }
+        int end = rawEnd;
+        while (end > start && text.charAt(end - 1) == ':') {
+            end--;
+        }
+        if (end == start) {
+            return false;
+        }
+        int afterWs = end;
+        while (afterWs < text.length() && Character.isWhitespace(text.charAt(afterWs))
+                && text.charAt(afterWs) != '\n' && text.charAt(afterWs) != '\r') {
+            afterWs++;
+        }
+        boolean validBoundary = afterWs == text.length() || isTrailDelimiter(text.charAt(afterWs));
+        return validBoundary && isTextScalarValue(text.substring(start, end));
+    }
+
+    private static boolean isTextScalarValue(String value) {
+        return BOOLEAN_TEXT_SCALARS.contains(value)
+                || isSexagesimalScalar(value)
+                || isUnderscoreIntegerScalar(value);
+    }
+
+    private static boolean isTimeScalar(String value) {
+        int pos = skipAsciiDigits(value, 0);
+        return pos > 0 && consumeSexagesimalSegments(value, pos) == value.length();
+    }
+
+    private static boolean isSexagesimalScalar(String value) {
+        int len = value.length();
+        int pos = skipOptionalSign(value);
+        if (pos >= len || !isAsciiDigit(value.charAt(pos))) {
+            return false;
+        }
+        pos++;
+        while (pos < len && (isAsciiDigit(value.charAt(pos)) || value.charAt(pos) == '_')) {
+            pos++;
+        }
+        int afterSegments = consumeSexagesimalSegments(value, pos);
+        if (afterSegments <= pos) {
+            return false;
+        }
+        pos = afterSegments;
+        if (pos < len && value.charAt(pos) == '.') {
+            pos = skipAsciiDigits(value, pos + 1);
+        }
+        return pos == len;
+    }
+
+    private static int consumeSexagesimalSegments(String value, int start) {
+        int len = value.length();
+        int pos = start;
+        int segments = 0;
+        while (pos < len && value.charAt(pos) == ':') {
+            int digitStart = pos + 1;
+            int digitEnd = skipAsciiDigits(value, digitStart);
+            int digitCount = digitEnd - digitStart;
+            boolean validPart = digitCount == 1 || (digitCount == 2 && value.charAt(digitStart) <= '5');
+            if (!validPart) {
+                return -1;
+            }
+            pos = digitEnd;
+            segments++;
+        }
+        return segments > 0 ? pos : -1;
+    }
+
+    private static boolean isUnderscoreIntegerScalar(String value) {
+        int len = value.length();
+        int pos = skipOptionalSign(value);
+        int afterFirst = skipAsciiDigits(value, pos);
+        if (afterFirst == pos || afterFirst >= len || value.charAt(afterFirst) != '_') {
+            return false;
+        }
+        pos = afterFirst;
+        while (pos < len && value.charAt(pos) == '_') {
+            int next = skipAsciiDigits(value, pos + 1);
+            if (next == pos + 1) {
+                return false;
+            }
+            pos = next;
+        }
+        return pos == len;
+    }
+
+    private static int skipOptionalSign(String value) {
+        return !value.isEmpty() && (value.charAt(0) == '+' || value.charAt(0) == '-') ? 1 : 0;
+    }
+
+    private static int skipAsciiDigits(String value, int start) {
+        int pos = start;
+        while (pos < value.length() && isAsciiDigit(value.charAt(pos))) {
+            pos++;
+        }
+        return pos;
+    }
+
+    private static boolean isAsciiDigit(char ch) {
+        return ch >= '0' && ch <= '9';
     }
 
     private String quoteIn(String contents) {

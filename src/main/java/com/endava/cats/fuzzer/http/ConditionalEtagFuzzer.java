@@ -192,10 +192,10 @@ public class ConditionalEtagFuzzer implements Fuzzer {
         int wireCode = CatsResponse.wireCode(response);
         if (wireCode == 304) {
             listener.reportResultInfo(logger, data, "If-None-Match returned 304 for an unchanged ETag");
-        } else if (ResponseCodeFamily.is5xxCode(response.getResponseCode())) {
+        } else if (response != null && ResponseCodeFamily.is5xxCode(response.getResponseCode())) {
             listener.reportResultError(logger, data, Reason.CONDITIONAL_GET_SERVER_ERROR.value(),
                     "A GET with If-None-Match returned {}", CatsResponse.displayCode(response));
-        } else if (wireCode == 200 && response.getHeader("ETag") != null &&
+        } else if (wireCode == 200 && response != null && response.getHeader("ETag") != null &&
                 sentTag.equals(response.getHeader("ETag").getValue())) {
             listener.reportResultWarn(logger, data, Reason.CONDITIONAL_GET_IGNORED.value(),
                     "A GET with If-None-Match returned 200 with the same ETag");

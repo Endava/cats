@@ -181,6 +181,13 @@ public final class RequestShape {
             return new DiscriminatorPaths(paths, paths.stream().filter(path -> path.contains(".")).map(path -> "." + path).toList());
         }
 
+        private static Set<String> normalizeDiscriminators(Collection<String> keys) {
+            return Optional.ofNullable(keys).orElse(List.of()).stream()
+                    .filter(StringUtils::isNotBlank)
+                    .map(key -> key.replace('#', '.').toLowerCase(Locale.ROOT))
+                    .collect(Collectors.toUnmodifiableSet());
+        }
+
         boolean matches(String plainPath) {
             if (paths.isEmpty() || plainPath.isEmpty()) {
                 return false;
@@ -188,13 +195,6 @@ public final class RequestShape {
             String lower = plainPath.toLowerCase(Locale.ROOT);
             return paths.contains(lower) || nestedSuffixes.stream().anyMatch(lower::endsWith);
         }
-    }
-
-    private static Set<String> normalizeDiscriminators(Collection<String> keys) {
-        return Optional.ofNullable(keys).orElse(List.of()).stream()
-                .filter(StringUtils::isNotBlank)
-                .map(key -> key.replace('#', '.').toLowerCase(Locale.ROOT))
-                .collect(Collectors.toUnmodifiableSet());
     }
 
     private static String contentType(CatsRequest request) {

@@ -1530,7 +1530,7 @@ class FunctionalFlowFuzzerTest {
         String path = declaredBody ? "/c/{id}" : "/act/{id}";
         fuzzer.fuzz(FuzzingData.builder().method(HttpMethod.valueOf(method)).path(path).contractPath(path).hasRequestBody(declaredBody)
                 .payload(declaredBody ? "{\"name\":\"N\"}" : "{\"id\":\"generated\",\"q\":\"generated\"}").pathParamsPayload(declaredBody ? "{\"id\":\"generated\",\"filter\":{\"kind\":\"K\"}}" : null)
-                .queryParams(declaredBody ? Set.of("filter") : Set.of("q"))
+                .queryParams(Set.of(declaredBody ? "filter" : "q"))
                 .queryParameterSerializations(Map.of("filter", new QueryParameterSerialization("deepObject", true), "mode", new QueryParameterSerialization("form", true),
                         "tags", new QueryParameterSerialization("form", true)))
                 .allRequiredFields(List.of()).reqSchema(new ObjectSchema()).schemaMap(Map.of()).headers(Set.of())
@@ -1573,8 +1573,10 @@ class FunctionalFlowFuzzerTest {
 
         fuzzer.executeFlows();
 
-        Assertions.assertThat(calls).isNotEmpty().allSatisfy(call -> Assertions.assertThat(call.hasRequestBody()).isEqualTo(sendsBody));
-        Assertions.assertThat(calls).anySatisfy(call -> Assertions.assertThat(JsonParser.parseString(call.getPayload())).isEqualTo(JsonParser.parseString(expected)));
+        Assertions.assertThat(calls)
+                .isNotEmpty()
+                .allSatisfy(call -> Assertions.assertThat(call.hasRequestBody()).isEqualTo(sendsBody))
+                .anySatisfy(call -> Assertions.assertThat(JsonParser.parseString(call.getPayload())).isEqualTo(JsonParser.parseString(expected)));
     }
 
     @ParameterizedTest
@@ -1605,7 +1607,7 @@ class FunctionalFlowFuzzerTest {
     }
 
     private List<ServiceData> runStepOnPlans(String step, Map<String, Object> refData, Path tempDir) throws Exception {
-        filesArguments.setFunctionalFlowFile(Files.writeString(tempDir.resolve("flow.yml"), "steps:\n  - {name: step, %s, expect: {status: 200}}\n".formatted(step)).toFile());
+        filesArguments.setFunctionalFlowFile(Files.writeString(tempDir.resolve("flow.yml"), "steps:%n  - {name: step, %s, expect: {status: 200}}%n".formatted(step)).toFile());
         ReflectionTestUtils.setField(filesArguments, "refData", Map.of("/plans/{id}", refData));
         fuzzer.fuzz(FuzzingData.builder().method(HttpMethod.PUT).path("/plans/{id}").contractPath("/plans/{id}").hasRequestBody(true)
                 .payload("{\"name\":\"N\"}").pathParamsPayload("{\"id\":\"generated\"}").queryParams(Set.of())

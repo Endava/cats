@@ -44,9 +44,11 @@ public final class GenericMasks {
     private static final Pattern IPV6 = Pattern.compile("(?i)(?<![\\w:])[0-9a-f:]+(?:\\.\\d{1,3}){0,3}(?![\\w:])");
     private static final Pattern POD = Pattern.compile("\\b([a-z0-9](?:[a-z0-9-]{0,40}[a-z0-9])?)-(?=[^-\\s]{0,9}\\d)"
             + "[bcdfghjklmnpqrstvwxz2456789]{6,10}-[a-z0-9]{5}\\b");
-    private static final Pattern LABELLED_REFERENCE = Pattern.compile(
-            "(?i)\\b((?:txn|transaction|tx|session|handle|lock|ref|reference|job|task|execution)"
-                    + "(?:[-_ ]?(?:id|no))?[ :=#]{1,4}['\"(]?)([a-z0-9_-]+)");
+    private static final Pattern REFERENCE_LABEL = Pattern.compile(
+            "\\b(?:txn|transaction|tx|session|handle|lock|ref|reference|job|task|execution)(?:[-_ ]?(?:id|no))?\\b",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern REFERENCE_VALUE = Pattern.compile(
+            "[ :=#]{1,4}['\"(]?([a-z0-9_-]+)", Pattern.CASE_INSENSITIVE);
     private static final Pattern RANDOM_TOKEN = Pattern.compile("(?<![\\w-])(?=[A-Za-z0-9]*[g-zG-Z])[A-Za-z0-9]{8,64}(?![\\w-])");
     private static final Pattern PREFIXED_TOKEN = Pattern.compile("(?<![\\w-])([a-z]{2,12}[_-])([A-Za-z0-9]{8,48})(?![\\w-])");
     private static final int RANDOM_TOKEN_TRANSITIONS = 3;
@@ -109,12 +111,34 @@ public final class GenericMasks {
         normalized = POINTER.matcher(normalized).replaceAll("${context}0xHASH");
         normalized = HEX_POINTER.matcher(normalized).replaceAll("0xHASH");
         normalized = POD.matcher(normalized).replaceAll("$1-HASH");
-        normalized = replaceIf(normalized, LABELLED_REFERENCE, match -> isLabelledReferenceValue(match.group(2)), match -> match.group(1) + "HASH");
+        normalized = maskLabelledReferences(normalized);
         normalized = PREFIXED_OBJECT_ID.matcher(normalized).replaceAll("$1HASH");
         normalized = RANDOM_TOKEN.matcher(normalized).replaceAll(GenericMasks::randomToken);
         normalized = PREFIXED_TOKEN.matcher(normalized).replaceAll(GenericMasks::prefixedToken);
         normalized = replaceIf(normalized, MEASUREMENT, match -> MEASUREMENT_UNITS.contains(match.group(2)), match -> "NUM" + match.group(2));
         return QuotedFragments.maskEmbeddedReferences(normalized);
+    }
+
+    private static String maskLabelledReferences(String text) {
+        Matcher label = REFERENCE_LABEL.matcher(text);
+        Matcher value = REFERENCE_VALUE.matcher(text);
+        StringBuilder out = null;
+        int copied = 0;
+        int cursor = 0;
+        while (cursor <= text.length() && label.find(cursor)) {
+            value.region(label.end(), text.length());
+            if (value.lookingAt() && isLabelledReferenceValue(value.group(1))) {
+                if (out == null) {
+                    out = new StringBuilder(text.length());
+                }
+                out.append(text, copied, value.start(1)).append("HASH");
+                copied = value.end();
+                cursor = value.end();
+            } else {
+                cursor = label.end();
+            }
+        }
+        return out == null ? text : out.append(text, copied, text.length()).toString();
     }
 
     private static String replaceIf(String text, Pattern pattern, Predicate<MatchResult> predicate,

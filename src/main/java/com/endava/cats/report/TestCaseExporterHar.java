@@ -48,19 +48,24 @@ public class TestCaseExporterHar extends TestCaseExporter {
     @Override
     public void writeSummary(List<CatsTestCaseSummary> summaries, ExecutionSummary executionSummary, List<Problem> problems) {
         Path reportDir = getReportingPath();
-        Stream<CatsTestCase> testCaseStream = Optional.ofNullable(summaries).orElse(List.of()).stream()
+        try {
+            ReportFileWriter.write(reportDir.resolve(HAR_REPORT_FILE), writer -> {
+                try (Stream<CatsTestCase> testCaseStream = streamTestCases(reportDir, summaries)) {
+                    HarArchiveBuilder.writeStreaming(writer, testCaseStream, getAppVersion(), reportingArguments);
+                }
+            });
+        } catch (IOException e) {
+            throw reportFailure("Unable to write HAR " + HAR_REPORT_FILE, e);
+        }
+    }
+
+    private static Stream<CatsTestCase> streamTestCases(Path reportDir, List<CatsTestCaseSummary> summaries) {
+        return Optional.ofNullable(summaries).orElse(List.of()).stream()
                 .filter(Objects::nonNull)
                 .sorted()
                 .map(summary -> reportDir.resolve(summary.getKey() + ".json"))
                 .map(CatsTestCase::readTestCaseFile)
                 .flatMap(Optional::stream);
-
-        try {
-            ReportFileWriter.write(reportDir.resolve(HAR_REPORT_FILE),
-                    writer -> HarArchiveBuilder.writeStreaming(writer, testCaseStream, getAppVersion(), reportingArguments));
-        } catch (IOException e) {
-            throw reportFailure("Unable to write HAR " + HAR_REPORT_FILE, e);
-        }
     }
 
     @Override

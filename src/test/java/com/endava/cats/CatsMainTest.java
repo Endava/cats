@@ -343,8 +343,8 @@ class CatsMainTest {
         RecordingHandler logs = new RecordingHandler();
         Logger logger = Logger.getLogger("com.endava.cats");
         logger.addHandler(logs);
-        try {
-            System.setOut(new PrintStream(out, true, StandardCharsets.UTF_8));
+        try (PrintStream ps = new PrintStream(out, true, StandardCharsets.UTF_8)) {
+            System.setOut(ps);
 
             Assertions.assertThat(catsMain.run(args.toArray(String[]::new))).isEqualTo(expectedExitCode);
 
@@ -367,8 +367,8 @@ class CatsMainTest {
                 """);
         PrintStream originalOut = System.out;
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        try {
-            System.setOut(new PrintStream(out, true, StandardCharsets.UTF_8));
+        try (PrintStream ps = new PrintStream(out, true, StandardCharsets.UTF_8)) {
+            System.setOut(ps);
 
             Assertions.assertThat(catsMain.run("-c", contract.toString(), "--dryRun")).isEqualTo(CatsExitCode.USAGE);
 
@@ -1174,7 +1174,7 @@ class CatsMainTest {
     @CsvSource({"true,lintout", "false,rootout"})
     void shouldPreferTheSectionOfTheCommandOverRootOptions(boolean section, String expected) throws IOException {
         Path contract = smokeContract();
-        Files.writeString(tempDir.resolve("cats.yml"), "options: {output: %1$s/rootout, maxHtmlPerProblem: 3}\n%2$s".formatted(
+        Files.writeString(tempDir.resolve("cats.yml"), "options: {output: %1$s/rootout, maxHtmlPerProblem: 3}%n%2$s".formatted(
                 tempDir, section ? "lint: {output: %s/lintout, maxHtmlPerProblem: 1}".formatted(tempDir) : ""));
         try {
             catsMain.run("lint", "-c", contract.toString());
@@ -1402,9 +1402,9 @@ class CatsMainTest {
 
         PrintStream originalOut = System.out;
         ByteArrayOutputStream captured = new ByteArrayOutputStream();
-        try {
+        try (PrintStream ps = new PrintStream(captured, true, StandardCharsets.UTF_8)) {
             Assertions.assertThat(catsMain.run("validate", "-c", contract.toString())).isEqualTo(CatsExitCode.OK);
-            System.setOut(new PrintStream(captured, true, StandardCharsets.UTF_8));
+            System.setOut(ps);
 
             int exit = catsMain.run("lint", "-j", "-c", contract.toString(), "-o", report.toString());
             JsonObject summary = JsonParser.parseString(captured.toString(StandardCharsets.UTF_8)).getAsJsonObject();

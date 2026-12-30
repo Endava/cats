@@ -44,8 +44,10 @@ class FlowOperationsValidatorTest {
             "GET: '/pets/${saved}/toys'", "POST: '/plans/${saved}/x'", "POST: '/plans/x-${saved}'", "POST: '/api${saved}/plans'", "GET: '/files/a?op=LSIT&$top=5'"})
     void shouldRejectStepsWithAnUnknownOperation(String target) {
         FunctionalFlowDocument document = flow(target);
+        var steps = document.steps();
+        Map<String, String> variables = Map.of("env", "petz");
 
-        Assertions.assertThatThrownBy(() -> FlowOperationsValidator.validate(document, document.steps(), Map.of("env", "petz"), OPEN_API))
+        Assertions.assertThatThrownBy(() -> FlowOperationsValidator.validate(document, steps, variables, OPEN_API))
                 .isInstanceOf(CatsUsageException.class).hasMessageContaining("my step").hasMessageContaining(target.replace("'", "").substring(target.replace("'", "").indexOf('/')));
     }
 

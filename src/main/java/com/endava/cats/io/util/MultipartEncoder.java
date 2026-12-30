@@ -144,21 +144,23 @@ public final class MultipartEncoder {
 
     private static void appendObjectParts(Map<String, Object> fields, PartCollector collector) {
         for (Map.Entry<String, Object> entry : fields.entrySet()) {
-            String key = entry.getKey();
-            Object value = entry.getValue();
-            if (value == null) {
-                continue;
-            }
-            if (value instanceof Map<?, ?> map && map.isEmpty()) {
-                collector.parts().add(new Part(key, null, APPLICATION_JSON, "{}".getBytes(StandardCharsets.UTF_8)));
-                continue;
-            }
-            if (value instanceof Collection<?> col && col.isEmpty()) {
-                collector.parts().add(new Part(key, null, APPLICATION_JSON, "[]".getBytes(StandardCharsets.UTF_8)));
-                continue;
-            }
-            appendFlattenedFields(FormEncoder.flattenParams(Map.of(key, value)), collector);
+            appendObjectEntry(entry.getKey(), entry.getValue(), collector);
         }
+    }
+
+    private static void appendObjectEntry(String key, Object value, PartCollector collector) {
+        if (value == null) {
+            return;
+        }
+        if (value instanceof Map<?, ?> map && map.isEmpty()) {
+            collector.parts().add(new Part(key, null, APPLICATION_JSON, "{}".getBytes(StandardCharsets.UTF_8)));
+            return;
+        }
+        if (value instanceof Collection<?> col && col.isEmpty()) {
+            collector.parts().add(new Part(key, null, APPLICATION_JSON, "[]".getBytes(StandardCharsets.UTF_8)));
+            return;
+        }
+        appendFlattenedFields(FormEncoder.flattenParams(Map.of(key, value)), collector);
     }
 
     private static void appendFlattenedFields(List<KeyValuePair<String, Object>> flattened, PartCollector collector) {

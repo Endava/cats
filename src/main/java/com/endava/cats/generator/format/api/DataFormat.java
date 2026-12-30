@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.PatternSyntaxException;
 
 /**
@@ -25,7 +26,7 @@ public abstract class DataFormat<T extends DataFormatGenerator> {
     }
 
     final Instance<T> generators;
-    private volatile List<T> orderedGenerators;
+    private final AtomicReference<List<T>> orderedGenerators = new AtomicReference<>();
     private final Map<LookupKey, List<T>> generatorLookupCache = new ConcurrentHashMap<>();
 
     /**
@@ -81,10 +82,11 @@ public abstract class DataFormat<T extends DataFormatGenerator> {
      * @return the generators sorted by class name
      */
     List<T> orderedGenerators() {
-        List<T> ordered = orderedGenerators;
+        List<T> ordered = orderedGenerators.get();
         if (ordered == null) {
             ordered = generators == null ? List.of() : generators.stream().sorted(GENERATOR_ORDER).toList();
-            orderedGenerators = ordered;
+            orderedGenerators.compareAndSet(null, ordered);
+            return orderedGenerators.get();
         }
         return ordered;
     }

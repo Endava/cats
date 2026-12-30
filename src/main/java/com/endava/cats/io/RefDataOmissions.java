@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.BiConsumer;
 import java.util.function.BiPredicate;
 
@@ -23,15 +24,23 @@ final class RefDataOmissions {
     }
 
     private record ArrayRemoval(List<Object> path, int remainingSize, List<Integer> indices) {
-        private List<?> resolve(Object root, BiPredicate<Object, Object> isNewSlot) {
+        private Optional<List<?>> resolve(Object root, BiPredicate<Object, Object> isNewSlot) {
             Object value = root;
             for (Object key : path) {
                 if (isNewSlot.test(value, key)) {
-                    return null;
+                    return Optional.empty();
                 }
                 value = childAt(value, key);
             }
-            return value instanceof List<?> list && list.size() == remainingSize ? list : null;
+            return value instanceof List<?> list && list.size() == remainingSize ? Optional.of(list) : Optional.empty();
+        }
+
+        private static Object childAt(Object container, Object key) {
+            if (container instanceof Map<?, ?> map) {
+                return map.get(key);
+            }
+            return container instanceof List<?> list && key instanceof Integer index && index < list.size()
+                    ? list.get(index) : null;
         }
     }
 
@@ -84,7 +93,9 @@ final class RefDataOmissions {
                 collectSlots(document, omission.field());
             }
         } finally {
-            rewinds.reversed().forEach(ArrayRewind::undo);
+            for (ArrayRewind rewind : rewinds.reversed()) {
+                rewind.undo();
+            }
         }
     }
 
@@ -92,10 +103,7 @@ final class RefDataOmissions {
         // Resolve every array against the same post-omission shape before shifting any parent array.
         List<ArrayRewind> step = new ArrayList<>();
         for (ArrayRemoval removal : omission.removals()) {
-            List<?> array = removal.resolve(root, isNewSlot);
-            if (array != null) {
-                step.add(new ArrayRewind(array, removal.indices()));
-            }
+            removal.resolve(root, isNewSlot).ifPresent(array -> step.add(new ArrayRewind(array, removal.indices())));
         }
         step.forEach(ArrayRewind::restorePositions);
         rewinds.addAll(step);
@@ -107,14 +115,6 @@ final class RefDataOmissions {
         } catch (JsonPathException _) {
             // An invalid selector has no matching slots.
         }
-    }
-
-    private static Object childAt(Object container, Object key) {
-        if (container instanceof Map<?, ?> map) {
-            return map.get(key);
-        }
-        return container instanceof List<?> list && key instanceof Integer index && index < list.size()
-                ? list.get(index) : null;
     }
 
     private static final class ArrayRemovalProvider extends JsonSmartJsonProvider {
@@ -147,7 +147,9 @@ final class RefDataOmissions {
                     }
                 }
                 case Map<?, ?> object -> object.forEach((key, child) -> collectChild(child, key, path, removals));
-                case null, default -> { }
+                case null, default -> {
+                    // Primitives and null cannot contain removed array elements.
+                }
             }
         }
 

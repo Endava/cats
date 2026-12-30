@@ -117,20 +117,6 @@ final class AliasMatcherIndex {
         return keys;
     }
 
-    private static Set<NameKey> targetKeys(ResourceSemanticNaming.TargetMatchContext context) {
-        Set<NameKey> keys = new HashSet<>();
-        context.targetAliases().forEach(alias -> keys.add(new NameKey(KeyType.NAME, alias)));
-        context.primaryResourceAliases().forEach(alias -> keys.add(new NameKey(KeyType.NAME, alias)));
-        context.targetSingulars().forEach(form -> addNounKeys(form, keys));
-        if (context.digitMatchResource() != null) {
-            keys.add(beforeNumberKey(context.digitMatchResource(), lengthWithoutTrailingDigits(context.digitMatchResource())));
-        }
-        if (context.singleWordTargetPrefix() != null) {
-            addHeadWordKey(context.singleWordTargetPrefix(), keys);
-        }
-        return keys;
-    }
-
     private static void addNounKeys(String form, Set<NameKey> keys) {
         keys.add(new NameKey(KeyType.NOUN_FORM, form));
         if (form.length() >= MIN_MIDDLE_QUALIFIER_LENGTH) {
@@ -140,14 +126,6 @@ final class AliasMatcherIndex {
 
     private static boolean startsNumber(String text, int position) {
         return Character.isDigit(text.charAt(position)) && (position == 0 || !Character.isDigit(text.charAt(position - 1)));
-    }
-
-    private static int lengthWithoutTrailingDigits(String text) {
-        int length = text.length();
-        while (length > 0 && Character.isDigit(text.charAt(length - 1))) {
-            length--;
-        }
-        return length;
     }
 
     /**
@@ -176,6 +154,28 @@ final class AliasMatcherIndex {
         private Matcher(ResourceSemanticNaming.TargetMatchContext context) {
             this.context = context;
             this.keys = targetKeys(context);
+        }
+
+        private static Set<NameKey> targetKeys(ResourceSemanticNaming.TargetMatchContext context) {
+            Set<NameKey> keys = new HashSet<>();
+            context.targetAliases().forEach(alias -> keys.add(new NameKey(KeyType.NAME, alias)));
+            context.primaryResourceAliases().forEach(alias -> keys.add(new NameKey(KeyType.NAME, alias)));
+            context.targetSingulars().forEach(form -> addNounKeys(form, keys));
+            if (context.digitMatchResource() != null) {
+                keys.add(beforeNumberKey(context.digitMatchResource(), lengthWithoutTrailingDigits(context.digitMatchResource())));
+            }
+            if (context.singleWordTargetPrefix() != null) {
+                addHeadWordKey(context.singleWordTargetPrefix(), keys);
+            }
+            return keys;
+        }
+
+        private static int lengthWithoutTrailingDigits(String text) {
+            int length = text.length();
+            while (length > 0 && Character.isDigit(text.charAt(length - 1))) {
+                length--;
+            }
+            return length;
         }
 
         ResourceSemanticNaming.TargetMatchContext context() {
