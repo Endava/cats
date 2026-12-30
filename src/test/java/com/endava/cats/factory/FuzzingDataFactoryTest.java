@@ -61,6 +61,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.HashSet;
 import java.util.Properties;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -68,6 +69,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.stream.Stream;
 
 @QuarkusTest
 class FuzzingDataFactoryTest {
@@ -477,6 +479,36 @@ class FuzzingDataFactoryTest {
         Assertions.assertThat(data).hasSize(1);
         Assertions.assertThat(data.getFirst().getMethod()).isEqualByComparingTo(HttpMethod.PUT);
         assertPropertiesExistInRequestPropertyTypes(data.getFirst());
+    }
+
+    @ParameterizedTest
+    @CsvSource(nullValues = "null", value = {
+            "null, first, second, first",
+            "null, ref, second, shared",
+            "null, too long for it, second, second",
+            "null, null, second, second",
+            "single, first, second, single",
+            "null, too long for it, also too long, null"
+    })
+    void shouldUseNamedExamplesOfParameters(String example, String first, String second, String expected) throws Exception {
+        Mockito.when(processingArguments.examplesFlags()).thenReturn(new ProcessingArguments.ExamplesFlags(true, true, true, true));
+        Map<String, Example> examples = new LinkedHashMap<>();
+        examples.put("first", "ref".equals(first) ? new Example().$ref("#/components/examples/Shared") : new Example().value(first));
+        examples.put("second", new Example().value(second));
+
+        FuzzingData data = setupFuzzingData("/pets/{id}", "src/test/resources/petstore.yml", true, openAPI -> {
+            openAPI.getComponents().addExamples("Shared", new Example().value("shared"));
+            Stream.of("query", "header").forEach(in -> openAPI.getPaths().get("/pets/{id}").getGet().addParametersItem(new Parameter()
+                    .name("X-Named").in(in).required(true).example(example).examples(examples).schema(new Schema<>().type("string").maxLength(9))));
+        }).stream().filter(item -> item.getMethod() == HttpMethod.GET).findFirst().orElseThrow();
+
+        String header = data.getHeaders().stream().filter(item -> "X-Named".equals(item.getName())).findFirst().orElseThrow().getValue();
+        Object query = JsonUtils.getVariableFromJson(data.getPayload(), "X-Named");
+        if (expected == null) {
+            Assertions.assertThat(List.of(header, String.valueOf(query))).doesNotContain(first, second);
+        } else {
+            Assertions.assertThat(List.of(header, String.valueOf(query))).containsOnly(expected);
+        }
     }
 
     @Test

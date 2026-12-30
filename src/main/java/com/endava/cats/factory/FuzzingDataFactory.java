@@ -328,10 +328,27 @@ public class FuzzingDataFactory {
             schemaCopy.setType("string");
         }
         schemaCopy.setName(parameter.getName() + "|" + parameter.getIn());
-        if (schemaCopy.getExample() == null && parameter.getExample() != null) {
-            schemaCopy.setExample(parameter.getExample());
+        if (schemaCopy.getExample() == null) {
+            schemaCopy.setExample(getParameterExample(parameter));
         }
         return schemaCopy;
+    }
+
+    /**
+     * Gets the {@code example} of a parameter, or its first named example which is valid.
+     */
+    private Object getParameterExample(Parameter parameter) {
+        if (parameter.getExample() != null || parameter.getExamples() == null) {
+            return parameter.getExample();
+        }
+        ExampleValueValidator validator = ExampleValueValidator.strict(globalContext.getSchemaMap(), globalContext::getSchemaFromReference);
+        return parameter.getExamples().values().stream()
+                .filter(Objects::nonNull)
+                .map(example -> example.get$ref() != null ? resolveExampleReference(example.get$ref()) : example.getValue())
+                .filter(Objects::nonNull)
+                .filter(value -> parameter.getSchema() == null || validator.acceptsExample(Json.mapper().valueToTree(value), parameter.getSchema(), ExampleValueValidator.Direction.REQUEST))
+                .findFirst()
+                .orElse(null);
     }
 
     private static Schema<Object> copyUntypedParameterAsString(Schema<?> originalSchema) {
@@ -1541,7 +1558,7 @@ public class FuzzingDataFactory {
         for (Parameter param : mergedParameters) {
             if ("header".equalsIgnoreCase(param.getIn())) {
                 this.inlineSchemaIfNeeded(param);
-                Schema<?> resolvedHeaderSchema = resolveHeaderSchema(param.getSchema(), param.getExample(), 0);
+                Schema<?> resolvedHeaderSchema = resolveHeaderSchema(param.getSchema(), getParameterExample(param), 0);
                 try {
                     headers.add(CatsHeader.fromHeaderParameter(param, resolvedHeaderSchema));
                 } catch (IllegalArgumentException _) {
