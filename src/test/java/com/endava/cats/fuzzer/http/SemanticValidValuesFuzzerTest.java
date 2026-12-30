@@ -2,6 +2,7 @@ package com.endava.cats.fuzzer.http;
 
 import com.endava.cats.args.FilesArguments;
 import com.endava.cats.args.ProcessingArguments;
+import com.endava.cats.context.CatsGlobalContext;
 import com.endava.cats.fuzzer.executor.SimpleExecutor;
 import com.endava.cats.fuzzer.executor.SimpleExecutorContext;
 import com.endava.cats.http.HttpMethod;
@@ -10,6 +11,7 @@ import com.endava.cats.io.ServiceData;
 import com.endava.cats.model.CatsRequest;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.FuzzingData;
+import com.endava.cats.model.RequestTarget;
 import com.endava.cats.pool.RuntimeResourcePool;
 import com.endava.cats.util.JsonUtils;
 import io.quarkus.test.junit.QuarkusTest;
@@ -17,6 +19,9 @@ import io.swagger.v3.oas.models.media.Schema;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
@@ -31,11 +36,13 @@ class SemanticValidValuesFuzzerTest {
 
     private SimpleExecutor simpleExecutor;
     private RuntimeResourcePool resourcePool;
+    private CatsGlobalContext catsGlobalContext;
     private SemanticValidValuesFuzzer fuzzer;
 
     @BeforeEach
     void setup() throws Exception {
         simpleExecutor = Mockito.mock(SimpleExecutor.class);
+        catsGlobalContext = Mockito.mock(CatsGlobalContext.class);
         ProcessingArguments processingArguments = new ProcessingArguments();
         FilesArguments filesArguments = new FilesArguments();
         filesArguments.loadRefData();
@@ -43,7 +50,7 @@ class SemanticValidValuesFuzzerTest {
         filesArguments.loadURLParams();
         filesArguments.loadHeaders();
         resourcePool = new RuntimeResourcePool(processingArguments, filesArguments);
-        fuzzer = new SemanticValidValuesFuzzer(simpleExecutor, resourcePool);
+        fuzzer = new SemanticValidValuesFuzzer(simpleExecutor, resourcePool, catsGlobalContext);
     }
 
     @Test
@@ -170,7 +177,7 @@ class SemanticValidValuesFuzzerTest {
 
         Assertions.assertThat(fuzzer.isApplicableTo(empty)).isFalse();
         Assertions.assertThat(fuzzer.isApplicableTo(onlyUuid)).isFalse();
-        Assertions.assertThat(fuzzer.skipForHttpMethods()).isEmpty();
+        Assertions.assertThat(fuzzer.skipForHttpMethods()).containsExactly(HttpMethod.DELETE);
         Assertions.assertThat(fuzzer.description()).isNotBlank();
     }
 
@@ -212,6 +219,120 @@ class SemanticValidValuesFuzzerTest {
         Assertions.assertThat(sentLanguages).contains("lang-00", "lang-39");
     }
 
+    @ParameterizedTest
+    @CsvSource({"boolean,", "integer,", "array,", "string,enum"})
+    void shouldNotSendProseToQueryParamsOfBodyMethodsWhenTheirSchemaIsNotFreeText(String type, String constraint) {
+        Schema<Object> paramSchema = new Schema<>();
+        paramSchema.setType(type);
+        paramSchema.setEnum(constraint == null ? null : List.of("on", "off"));
+        FuzzingData data = bodyAndQueryData(Map.of("spellcheck_query", paramSchema), "spellcheck_query").build();
+
+        Assertions.assertThat(fuzzer.isApplicableTo(data)).isFalse();
+        fuzzer.fuzz(data);
+
+        Mockito.verifyNoInteractions(simpleExecutor);
+    }
+
+    @Test
+    void shouldRespectLimitsOfFreeTextQueryParamsOfBodyMethods() {
+        FuzzingData data = bodyAndQueryData(Map.of("search_text", stringSchema(null, 20, null, null)), "search_text").build();
+
+        fuzzer.fuzz(data);
+
+        Assertions.assertThat(executedContexts()).isNotEmpty().allSatisfy(ctx -> {
+            Assertions.assertThat(String.valueOf(JsonUtils.getVariableFromJson(ctx.getPathParamsPayload(), "search_text"))).hasSizeLessThanOrEqualTo(20);
+            Assertions.assertThat(ctx.getMutationTargets()).containsExactly(RequestTarget.query("search_text"));
+        });
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = HttpMethod.class, names = {"POST", "DELETE"})
+    void shouldUseTheSchemaOfTheChangedContainerWhenBodyFieldAndQueryParamHaveTheSameName(HttpMethod method) {
+        FuzzingData data = bodyAndQueryData(Map.of("text", new Schema<>().type("boolean")), "text")
+                .method(method)
+                .hasRequestBody(true)
+                .payload("{\"text\":\"abc\"}")
+                .requestPropertyTypes(Map.of("text", stringSchema(null, null, null, null)))
+                .build();
+
+        fuzzer.fuzz(data);
+
+        Assertions.assertThat(executedContexts()).isNotEmpty().allSatisfy(ctx -> {
+            Assertions.assertThat(ctx.getPayload()).isNotEqualTo(data.getPayload());
+            Assertions.assertThat(ctx.getPathParamsPayload()).isNull();
+            Assertions.assertThat(ctx.getMutationTargets()).containsExactly(RequestTarget.body("text"));
+        });
+    }
+
+    @Test
+    void shouldNotLeakSchemasAcrossContainersOrSendProseToUntypedNonStringFields() {
+        resourcePool.observe(
+                ServiceData.builder().relativePath("/v2/languages").httpMethod(HttpMethod.GET).payload("{}").build(),
+                CatsRequest.builder().httpMethod("GET").url("http://localhost/v2/languages").payload("{}").build(),
+                CatsResponse.builder().responseCode(200).body("[{\"code\":\"en-US\"}]").build());
+
+        FuzzingData data = FuzzingData.builder()
+                .path("/v2/search")
+                .method(HttpMethod.POST)
+                .hasRequestBody(true)
+                .payload("{\"query\":true,\"language\":42}")
+                .pathParamsPayload("{\"query\":true,\"other\":1}")
+                .queryParams(Set.of("query", "other"))
+                .requestPropertyTypes(Map.of())
+                .parameterPropertyTypes(Map.of("other", numericSchema("integer", BigDecimal.ONE, BigDecimal.TEN)))
+                .headers(Set.of())
+                .build();
+
+        Assertions.assertThat(fuzzer.isApplicableTo(data)).isFalse();
+        fuzzer.fuzz(data);
+
+        Mockito.verifyNoInteractions(simpleExecutor);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"undeclared, false", "enumText, false", "shortText, true", "nested#shortText, true"})
+    void shouldFindTheSchemaOfFieldsWithoutKnownTypes(String field, boolean applicable) {
+        Schema<?> nested = new Schema<>().type("object").addProperty("shortText", stringSchema(null, 20, null, null));
+        Schema<?> body = new Schema<>().type("object")
+                .addProperty("enumText", enumSchema(List.of("OPEN", "CLOSED")))
+                .addProperty("shortText", new Schema<>().$ref("#/components/schemas/Short"))
+                .addProperty("nested", nested);
+        String payload = field.contains("#") ? "{\"nested\":{\"shortText\":\"OPEN\"}}" : "{\"%s\":\"OPEN\"}".formatted(field.replace("undeclared", "text"));
+        FuzzingData data = FuzzingData.builder()
+                .path("/items").method(HttpMethod.POST).hasRequestBody(true).payload(payload)
+                .requestPropertyTypes(Map.of())
+                .requestBodySchema(body).reqSchema(body)
+                .schemaMap(Map.of("Short", stringSchema(null, 20, null, null)))
+                .headers(Set.of())
+                .build();
+
+        Assertions.assertThat(fuzzer.isApplicableTo(data)).isEqualTo(applicable);
+        if (applicable) {
+            fuzzer.fuzz(data);
+            Assertions.assertThat(executedContexts()).allSatisfy(ctx ->
+                    Assertions.assertThat(String.valueOf(JsonUtils.getVariableFromJson(ctx.getPayload(), field))).hasSizeLessThanOrEqualTo(20).contains(" "));
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"kind", "title"})
+    void shouldNotReplaceDiscriminators(String field) {
+        resourcePool.observe(
+                ServiceData.builder().relativePath("/pets").httpMethod(HttpMethod.GET).payload("{}").build(),
+                CatsRequest.builder().httpMethod("GET").url("http://localhost/pets").payload("{}").build(),
+                CatsResponse.builder().responseCode(200).body("[{\"kind\":\"hamster\"}]").build());
+        FuzzingData data = FuzzingData.builder()
+                .path("/pets").method(HttpMethod.POST).hasRequestBody(true)
+                .payload("{\"%s\":\"cat\"}".formatted(field))
+                .requestPropertyTypes(Map.of(field, stringSchema(null, null, null, null)))
+                .headers(Set.of())
+                .build();
+
+        Assertions.assertThat(fuzzer.isApplicableTo(data)).isTrue();
+        Mockito.when(catsGlobalContext.isDiscriminator(field)).thenReturn(true);
+        Assertions.assertThat(fuzzer.isApplicableTo(data)).isFalse();
+    }
+
     @Test
     void shouldHonorExactMinEqualsMaxLengthProseBounds() {
         Map<String, Schema> types = Map.of("comment", stringSchema(12, 12, null, null));
@@ -232,6 +353,24 @@ class SemanticValidValuesFuzzerTest {
             String comment = String.valueOf(JsonUtils.getVariableFromJson(ctx.getPayload(), "comment"));
             Assertions.assertThat(comment).hasSize(12);
         }
+    }
+
+    private List<SimpleExecutorContext> executedContexts() {
+        ArgumentCaptor<SimpleExecutorContext> captor = ArgumentCaptor.forClass(SimpleExecutorContext.class);
+        Mockito.verify(simpleExecutor, Mockito.atLeastOnce()).execute(captor.capture());
+        return captor.getAllValues();
+    }
+
+    private static FuzzingData.FuzzingDataBuilder bodyAndQueryData(Map<String, Schema> parameterTypes, String queryParam) {
+        return FuzzingData.builder()
+                .path("/v2/search")
+                .method(HttpMethod.POST)
+                .payload("[{\"id\":\"1\"}]")
+                .pathParamsPayload("{\"%s\":true}".formatted(queryParam))
+                .queryParams(Set.of(queryParam))
+                .requestPropertyTypes(Map.of())
+                .parameterPropertyTypes(parameterTypes)
+                .headers(Set.of());
     }
 
     private static Schema<String> stringSchema(Integer minLength, Integer maxLength, String format, String pattern) {

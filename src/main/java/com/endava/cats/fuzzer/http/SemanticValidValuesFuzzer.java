@@ -1,6 +1,7 @@
 package com.endava.cats.fuzzer.http;
 
 import com.endava.cats.annotations.HttpFuzzer;
+import com.endava.cats.context.CatsGlobalContext;
 import com.endava.cats.fuzzer.api.Fuzzer;
 import com.endava.cats.fuzzer.executor.SimpleExecutor;
 import com.endava.cats.fuzzer.executor.SimpleExecutorContext;
@@ -17,6 +18,7 @@ import com.endava.cats.util.CatsUtil;
 import com.endava.cats.util.ConsoleUtils;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.OpenApiUtils;
+import com.endava.cats.util.SchemaPathResolver;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import io.swagger.v3.oas.models.media.Schema;
@@ -29,6 +31,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -48,11 +51,13 @@ public class SemanticValidValuesFuzzer implements Fuzzer {
     private final PrettyLogger logger = PrettyLoggerFactory.getLogger(getClass());
     private final SimpleExecutor simpleExecutor;
     private final RuntimeResourcePool runtimeResourcePool;
+    private final CatsGlobalContext catsGlobalContext;
 
     @Inject
-    public SemanticValidValuesFuzzer(SimpleExecutor simpleExecutor, RuntimeResourcePool runtimeResourcePool) {
+    public SemanticValidValuesFuzzer(SimpleExecutor simpleExecutor, RuntimeResourcePool runtimeResourcePool, CatsGlobalContext catsGlobalContext) {
         this.simpleExecutor = simpleExecutor;
         this.runtimeResourcePool = runtimeResourcePool;
+        this.catsGlobalContext = catsGlobalContext;
     }
 
     @Override
@@ -61,10 +66,10 @@ public class SemanticValidValuesFuzzer implements Fuzzer {
             return;
         }
         if (isNonEmptyJsonObject(data.getPayload())) {
-            fuzzPayloadContainer(data, data.getPayload(), false);
+            fuzzPayloadContainer(new ContainerContext(data, data.getPayload(), false));
         }
         if (isNonEmptyJsonObject(data.getPathParamsPayload())) {
-            fuzzPayloadContainer(data, data.getPathParamsPayload(), true);
+            fuzzPayloadContainer(new ContainerContext(data, data.getPathParamsPayload(), true));
         }
     }
 
@@ -73,38 +78,38 @@ public class SemanticValidValuesFuzzer implements Fuzzer {
         if (data == null) {
             return false;
         }
-        return hasEligibleProbes(data, data.getPayload())
-                || hasEligibleProbes(data, data.getPathParamsPayload());
+        return hasEligibleProbes(new ContainerContext(data, data.getPayload(), false))
+                || hasEligibleProbes(new ContainerContext(data, data.getPathParamsPayload(), true));
     }
 
-    private boolean hasEligibleProbes(FuzzingData data, String containerJson) {
-        if (!isNonEmptyJsonObject(containerJson)) {
+    private boolean hasEligibleProbes(ContainerContext ctx) {
+        if (!isNonEmptyJsonObject(ctx.baseJson())) {
             return false;
         }
-        List<String> fields = eligibleFields(data, containerJson);
+        List<String> fields = eligibleFields(ctx);
         if (fields.isEmpty()) {
             return false;
         }
-        return !selectVocabularyFields(data, fields).isEmpty()
-                || !selectProseFields(data, fields).isEmpty()
-                || selectNumericFields(data, fields).size() >= 2;
+        return !selectVocabularyFields(ctx, fields).isEmpty()
+                || !selectProseFields(ctx, fields).isEmpty()
+                || selectNumericFields(ctx, fields).size() >= 2;
     }
 
-    private void fuzzPayloadContainer(FuzzingData data, String containerJson, boolean pathParamsContainer) {
-        ContainerContext ctx = new ContainerContext(data, containerJson, pathParamsContainer);
-        List<String> fields = eligibleFields(data, containerJson);
-        List<String> proseFields = selectProseFields(data, fields);
-        Map<String, List<Object>> vocabularyByField = selectVocabularyFields(data, fields);
-        List<String> numericFields = selectNumericFields(data, fields);
+    private void fuzzPayloadContainer(ContainerContext ctx) {
+        List<String> fields = eligibleFields(ctx);
+        List<String> proseFields = selectProseFields(ctx, fields);
+        Map<String, List<Object>> vocabularyByField = selectVocabularyFields(ctx, fields);
+        List<String> numericFields = selectNumericFields(ctx, fields);
 
         executeVocabularyProbes(ctx, vocabularyByField, proseFields);
         executeProseProbes(ctx, proseFields, !vocabularyByField.isEmpty());
         executeNumericTupleProbes(ctx, numericFields);
     }
 
+    /** Known values include identifiers of existing resources, which must not be deleted. */
     @Override
     public List<HttpMethod> skipForHttpMethods() {
-        return List.of();
+        return List.of(HttpMethod.DELETE);
     }
 
     private void executeVocabularyProbes(ContainerContext ctx,
@@ -112,7 +117,7 @@ public class SemanticValidValuesFuzzer implements Fuzzer {
         String primaryProseField = proseFields.isEmpty() ? null : proseFields.getFirst();
         List<String> proseSamples = primaryProseField == null
                 ? List.of()
-                : SemanticValidValueGenerator.proseSamplesFor(schemaFor(ctx.data(), primaryProseField));
+                : SemanticValidValueGenerator.proseSamplesFor(schemaFor(ctx, primaryProseField));
 
         for (Map.Entry<String, List<Object>> entry : vocabularyByField.entrySet()) {
             String field = entry.getKey();
@@ -121,11 +126,11 @@ public class SemanticValidValuesFuzzer implements Fuzzer {
                 Object vocabValue = values.get(i);
                 String mutated = CatsUtil.justReplaceField(ctx.baseJson(), field, vocabValue).json();
                 Set<RequestTarget> targets = new LinkedHashSet<>();
-                targets.add(targetForField(ctx.data(), field));
+                targets.add(targetForField(ctx, field));
                 if (primaryProseField != null && !proseSamples.isEmpty() && !primaryProseField.equals(field)) {
                     String prose = proseSamples.get(i % proseSamples.size());
                     mutated = CatsUtil.justReplaceField(mutated, primaryProseField, prose).json();
-                    targets.add(targetForField(ctx.data(), primaryProseField));
+                    targets.add(targetForField(ctx, primaryProseField));
                 }
                 executeProbe(ctx, mutated, targets,
                         "Send mined response vocabulary value [%s] for field [%s]".formatted(vocabValue, field));
@@ -137,10 +142,10 @@ public class SemanticValidValuesFuzzer implements Fuzzer {
         int startIndex = alreadyPairedPrimaryWithVocab ? 1 : 0;
         for (int f = startIndex; f < proseFields.size(); f++) {
             String field = proseFields.get(f);
-            List<String> samples = SemanticValidValueGenerator.proseSamplesFor(schemaFor(ctx.data(), field));
+            List<String> samples = SemanticValidValueGenerator.proseSamplesFor(schemaFor(ctx, field));
             for (int i = 0; i < samples.size(); i++) {
                 String mutated = CatsUtil.justReplaceField(ctx.baseJson(), field, samples.get(i)).json();
-                executeProbe(ctx, mutated, Set.of(targetForField(ctx.data(), field)),
+                executeProbe(ctx, mutated, Set.of(targetForField(ctx, field)),
                         "Send realistic multi-sentence prose sample #%d for field [%s]".formatted(i + 1, field));
             }
         }
@@ -150,7 +155,7 @@ public class SemanticValidValuesFuzzer implements Fuzzer {
         if (numericFields.size() < 2) {
             return;
         }
-        List<Schema<?>> schemas = numericFields.stream().<Schema<?>>map(field -> schemaFor(ctx.data(), field)).toList();
+        List<Schema<?>> schemas = numericFields.stream().<Schema<?>>map(field -> schemaFor(ctx, field)).toList();
         List<List<Number>> tuples = SemanticValidValueGenerator.coVaryingNumericTuples(schemas);
         for (List<Number> tuple : tuples) {
             String mutated = ctx.baseJson();
@@ -158,7 +163,7 @@ public class SemanticValidValuesFuzzer implements Fuzzer {
             for (int i = 0; i < numericFields.size(); i++) {
                 String field = numericFields.get(i);
                 mutated = CatsUtil.justReplaceField(mutated, field, tuple.get(i)).json();
-                targets.add(targetForField(ctx.data(), field));
+                targets.add(targetForField(ctx, field));
             }
             executeProbe(ctx, mutated, targets,
                     "Send co-varying numeric boundary tuple %s across fields %s".formatted(tuple, numericFields));
@@ -185,20 +190,14 @@ public class SemanticValidValuesFuzzer implements Fuzzer {
     private record ContainerContext(FuzzingData data, String baseJson, boolean pathParamsContainer) {
     }
 
-    private List<String> eligibleFields(FuzzingData data, String containerJson) {
-        LinkedHashSet<String> candidates = new LinkedHashSet<>();
-        Set<String> schemaFields = data.getAllFieldsByHttpMethod();
-        if (schemaFields != null) {
-            candidates.addAll(schemaFields);
-        }
-        candidates.addAll(extractJsonPrimitiveFields(containerJson));
-        List<String> fields = new ArrayList<>();
-        for (String field : candidates) {
-            if (StringUtils.isNotBlank(field) && JsonUtils.isFieldInJson(containerJson, field)) {
-                fields.add(field);
-            }
-        }
-        return fields;
+    private List<String> eligibleFields(ContainerContext ctx) {
+        Set<String> candidates = new LinkedHashSet<>(Optional.ofNullable(ctx.data().getAllFieldsByHttpMethod()).orElseGet(Set::of));
+        candidates.addAll(extractJsonPrimitiveFields(ctx.baseJson()));
+        return candidates.stream()
+                .filter(StringUtils::isNotBlank)
+                .filter(field -> ctx.pathParamsContainer() || !catsGlobalContext.isDiscriminator(field))
+                .filter(field -> JsonUtils.isFieldInJson(ctx.baseJson(), field))
+                .toList();
     }
 
     private static Set<String> extractJsonPrimitiveFields(String payload) {
@@ -228,14 +227,14 @@ public class SemanticValidValuesFuzzer implements Fuzzer {
         }
     }
 
-    private List<String> selectProseFields(FuzzingData data, List<String> fields) {
+    private List<String> selectProseFields(ContainerContext ctx, List<String> fields) {
         List<String> selected = new ArrayList<>();
         for (String field : fields) {
             if (selected.size() >= MAX_PROSE_FIELDS) {
                 break;
             }
-            Schema<?> schema = schemaFor(data, field);
-            if (SemanticValidValueGenerator.isProseField(field, schema)
+            Schema<?> schema = schemaFor(ctx, field);
+            if (schema != null && SemanticValidValueGenerator.isProseField(field, schema)
                     && !SemanticValidValueGenerator.proseSamplesFor(schema).isEmpty()) {
                 selected.add(field);
             }
@@ -243,13 +242,13 @@ public class SemanticValidValuesFuzzer implements Fuzzer {
         return selected;
     }
 
-    private Map<String, List<Object>> selectVocabularyFields(FuzzingData data, List<String> fields) {
+    private Map<String, List<Object>> selectVocabularyFields(ContainerContext ctx, List<String> fields) {
         Map<String, List<Object>> selected = new LinkedHashMap<>();
         for (String field : fields) {
             if (selected.size() >= MAX_VOCABULARY_FIELDS) {
                 break;
             }
-            Schema<?> schema = schemaFor(data, field);
+            Schema<?> schema = schemaFor(ctx, field);
             if (!isEligibleForVocabulary(schema)) {
                 continue;
             }
@@ -263,13 +262,13 @@ public class SemanticValidValuesFuzzer implements Fuzzer {
         return selected;
     }
 
-    private List<String> selectNumericFields(FuzzingData data, List<String> fields) {
+    private List<String> selectNumericFields(ContainerContext ctx, List<String> fields) {
         List<String> selected = new ArrayList<>();
         for (String field : fields) {
             if (selected.size() >= MAX_CO_VARYING_NUMERIC_FIELDS) {
                 break;
             }
-            if (SemanticValidValueGenerator.isNumericSchema(schemaFor(data, field))) {
+            if (SemanticValidValueGenerator.isNumericSchema(schemaFor(ctx, field))) {
                 selected.add(field);
             }
         }
@@ -278,9 +277,9 @@ public class SemanticValidValuesFuzzer implements Fuzzer {
 
     private static boolean isEligibleForVocabulary(Schema<?> schema) {
         if (schema == null) {
-            return true;
+            return false;
         }
-        if (schema.getEnum() != null && !schema.getEnum().isEmpty()) {
+        if ((schema.getEnum() != null && !schema.getEnum().isEmpty()) || schema.getConst() != null) {
             return false;
         }
         return CatsModelUtils.isStringSchema(schema)
@@ -294,12 +293,30 @@ public class SemanticValidValuesFuzzer implements Fuzzer {
                 && payload.trim().startsWith("{");
     }
 
-    private static Schema<?> schemaFor(FuzzingData data, String field) {
-        Map<String, Schema> types = data.getRequestPropertyTypes();
-        return types == null ? null : types.get(field);
+    /** Fields without a known schema are not changed, because there is no way to tell which values are valid. */
+    private static Schema<?> schemaFor(ContainerContext ctx, String field) {
+        FuzzingData data = ctx.data();
+        Map<String, Schema> bodyTypes = Optional.ofNullable(data.getRequestPropertyTypes()).orElseGet(Map::of);
+        Map<String, Schema> parameterTypes = Optional.ofNullable(data.getParameterPropertyTypes()).orElseGet(Map::of);
+        if (ctx.pathParamsContainer()) {
+            return parameterTypes.isEmpty() ? bodyTypes.get(field) : parameterTypes.get(field);
+        }
+        return Optional.<Schema<?>>ofNullable(bodyTypes.get(field)).orElseGet(() -> findDeclaredSchema(data, field));
     }
 
-    private static RequestTarget targetForField(FuzzingData data, String field) {
+    private static Schema<?> findDeclaredSchema(FuzzingData data, String field) {
+        Schema<?> root = data.getRequestBodySchema() != null ? data.getRequestBodySchema() : data.getReqSchema();
+        Map<String, Schema> schemas = Optional.ofNullable(data.getSchemaMap()).orElseGet(Map::of);
+        return new SchemaPathResolver(schemas).findUnambiguous(root, field)
+                .<Schema<?>>map(schema -> CatsModelUtils.resolveSchema(schema, schemas))
+                .orElse(null);
+    }
+
+    private static RequestTarget targetForField(ContainerContext ctx, String field) {
+        FuzzingData data = ctx.data();
+        if (!ctx.pathParamsContainer() && FuzzingData.sendsRequestBody(data)) {
+            return RequestTarget.body(field);
+        }
         if (data.getPath() != null && OpenApiUtils.getPathVariables(data.getPath()).contains(field)) {
             return RequestTarget.path(field);
         }

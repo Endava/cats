@@ -1,6 +1,7 @@
 package com.endava.cats.generator.simple;
 
 import com.endava.cats.util.CatsModelUtils;
+import com.endava.cats.util.NumericBounds;
 import com.endava.cats.util.CatsRandom;
 import io.swagger.v3.oas.models.media.Schema;
 import org.apache.commons.lang3.StringUtils;
@@ -13,6 +14,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
+import java.util.stream.IntStream;
 
 /**
  * Generates domain-rich valid values for free-text prose fields and co-varying multi-parameter
@@ -105,23 +107,19 @@ public final class SemanticValidValueGenerator {
     public static boolean isNumericSchema(Schema<?> schema) {
         return schema != null
                 && (CatsModelUtils.isIntegerSchema(schema) || CatsModelUtils.isNumberSchema(schema))
-                && (schema.getEnum() == null || schema.getEnum().isEmpty());
+                && (schema.getEnum() == null || schema.getEnum().isEmpty())
+                && schema.getConst() == null;
     }
 
     public static List<List<Number>> coVaryingNumericTuples(List<Schema<?>> schemas) {
         if (schemas == null || schemas.size() < 2) {
             return List.of();
         }
-        LinkedHashSet<List<Number>> tuples = new LinkedHashSet<>();
-        for (double[] seed : CO_VARYING_SEEDS) {
-            List<Number> tuple = new ArrayList<>(schemas.size());
-            for (int i = 0; i < schemas.size(); i++) {
-                double raw = seed[i % seed.length];
-                tuple.add(clampToSchema(raw, schemas.get(i)));
-            }
-            tuples.add(List.copyOf(tuple));
-        }
-        return List.copyOf(tuples);
+        return CO_VARYING_SEEDS.stream()
+                .map(seed -> IntStream.range(0, schemas.size()).mapToObj(i -> clampToSchema(seed[i % seed.length], schemas.get(i))).toList())
+                .filter(tuple -> IntStream.range(0, tuple.size()).allMatch(i -> matchesSchema(tuple.get(i), schemas.get(i))))
+                .distinct()
+                .toList();
     }
 
     public static Number randomDomainNumber(Schema<?> schema) {
@@ -136,19 +134,17 @@ public final class SemanticValidValueGenerator {
         if (schema == null) {
             return true;
         }
-        if (schema.getEnum() != null && !schema.getEnum().isEmpty()) {
+        if ((schema.getEnum() != null && !schema.getEnum().isEmpty()) || schema.getConst() != null) {
             return false;
         }
         if (CatsModelUtils.isStringSchema(schema)) {
             return matchesStringSchema(candidate, schema);
         }
         if (CatsModelUtils.isIntegerSchema(schema)) {
-            return (candidate instanceof Integer || candidate instanceof Long)
-                    && withinNumericBounds(((Number) candidate).doubleValue(), schema, true);
+            return (candidate instanceof Integer || candidate instanceof Long) && isWithinLimits((Number) candidate, schema);
         }
         if (CatsModelUtils.isNumberSchema(schema)) {
-            return candidate instanceof Number number
-                    && withinNumericBounds(number.doubleValue(), schema, false);
+            return candidate instanceof Number number && isWithinLimits(number, schema);
         }
         return false;
     }
@@ -193,69 +189,31 @@ public final class SemanticValidValueGenerator {
         return true;
     }
 
-    private static boolean withinNumericBounds(double value, Schema<?> schema, boolean integer) {
-        double min = effectiveLowerBound(schema, integer);
-        double max = effectiveUpperBound(schema, integer);
-        return value >= min && value <= max;
-    }
-
+    /**
+     * Gets a valid number close to the candidate. When there is no valid number, the result does not match the schema.
+     */
     static Number clampToSchema(double candidate, Schema<?> schema) {
-        boolean integer = schema != null && CatsModelUtils.isIntegerSchema(schema);
-        double min = effectiveLowerBound(schema, integer);
-        double max = effectiveUpperBound(schema, integer);
-        double clamped = candidate;
-        if (clamped < min) {
-            clamped = min;
-        }
-        if (clamped > max) {
-            clamped = max;
-        }
-        if (min > max) {
-            clamped = min;
-        }
-        return integer ? Math.round(clamped) : roundToTwoDecimals(clamped);
-    }
-
-    private static double effectiveLowerBound(Schema<?> schema, boolean integer) {
         if (schema == null) {
-            return -Double.MAX_VALUE;
+            return candidate;
         }
-        BigDecimal min = schema.getMinimum();
-        BigDecimal exclusiveMin = schema.getExclusiveMinimumValue();
-        double bound = -Double.MAX_VALUE;
-        if (min != null) {
-            boolean exclusive = Boolean.TRUE.equals(schema.getExclusiveMinimum());
-            bound = min.doubleValue() + (exclusive ? step(integer) : 0.0);
-        }
-        if (exclusiveMin != null) {
-            bound = Math.max(bound, exclusiveMin.doubleValue() + step(integer));
-        }
-        return bound;
+        NumericBounds bounds = NumericBounds.of(schema);
+        BigDecimal closest = bounds.closestTo(BigDecimal.valueOf(candidate));
+        BigDecimal value = hasStep(schema) ? bounds.multipleNextTo(closest, schema.getMultipleOf()).orElse(closest) : closest;
+        return CatsModelUtils.isIntegerSchema(schema) ? value.longValue() : (Number) value.doubleValue();
     }
 
-    private static double effectiveUpperBound(Schema<?> schema, boolean integer) {
-        if (schema == null) {
-            return Double.MAX_VALUE;
+    private static boolean isWithinLimits(Number candidate, Schema<?> schema) {
+        if (!Double.isFinite(candidate.doubleValue())) {
+            return false;
         }
-        BigDecimal max = schema.getMaximum();
-        BigDecimal exclusiveMax = schema.getExclusiveMaximumValue();
-        double bound = Double.MAX_VALUE;
-        if (max != null) {
-            boolean exclusive = Boolean.TRUE.equals(schema.getExclusiveMaximum());
-            bound = max.doubleValue() - (exclusive ? step(integer) : 0.0);
-        }
-        if (exclusiveMax != null) {
-            bound = Math.min(bound, exclusiveMax.doubleValue() - step(integer));
-        }
-        return bound;
+        BigDecimal value = new BigDecimal(candidate.toString());
+        boolean fitsFormat = !CatsModelUtils.isIntegerSchema(schema) || !CatsModelUtils.isShortIntegerSchema(schema) || value.longValue() == value.intValue();
+        return fitsFormat && NumericBounds.of(schema).contains(value)
+                && (!hasStep(schema) || value.remainder(schema.getMultipleOf()).signum() == 0);
     }
 
-    private static double step(boolean integer) {
-        return integer ? 1.0 : 0.1;
-    }
-
-    private static double roundToTwoDecimals(double value) {
-        return Math.rint(value * 100.0) / 100.0;
+    private static boolean hasStep(Schema<?> schema) {
+        return schema.getMultipleOf() != null && schema.getMultipleOf().signum() > 0;
     }
 
     private static String fitToLengthBounds(String sample, Integer minLength, Integer maxLength) {
