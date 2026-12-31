@@ -145,5 +145,73 @@ class SemanticValidValueGeneratorTest {
         Schema<?> schema = new Schema<>().type("integer").minimum(BigDecimal.valueOf(6)).maximum(BigDecimal.valueOf(9)).multipleOf(BigDecimal.TEN);
 
         Assertions.assertThat(SemanticValidValueGenerator.coVaryingNumericTuples(List.of(schema, schema))).isEmpty();
+        Assertions.assertThat(SemanticValidValueGenerator.coVaryingNumericTuples(null)).isEmpty();
+        Assertions.assertThat(SemanticValidValueGenerator.coVaryingNumericTuples(List.of(schema))).isEmpty();
+    }
+
+    @Test
+    void shouldCoverProseMatchingLengthBoundsStratifiedSelectionAndSchemaChecks() {
+        Schema<?> str = new Schema<>().type("string");
+        Assertions.assertThat(SemanticValidValueGenerator.isProseField(null, str)).isFalse();
+        Assertions.assertThat(SemanticValidValueGenerator.isProseField("   ", str)).isFalse();
+        Assertions.assertThat(SemanticValidValueGenerator.isProseField("order#summary", str)).isTrue();
+        Assertions.assertThat(SemanticValidValueGenerator.isProseField("user.displayTitle", str)).isTrue();
+        Assertions.assertThat(SemanticValidValueGenerator.isProseField("customSentence", str)).isTrue();
+        Assertions.assertThat(SemanticValidValueGenerator.isProseField("searchQuery", str)).isTrue();
+        Assertions.assertThat(SemanticValidValueGenerator.isProseField("bodyContent", str)).isTrue();
+        Assertions.assertThat(SemanticValidValueGenerator.isProseField("userComment", str)).isTrue();
+        Assertions.assertThat(SemanticValidValueGenerator.isProseField("itemDescription", str)).isTrue();
+        Assertions.assertThat(SemanticValidValueGenerator.isProseField("errorMessage", str)).isTrue();
+        Assertions.assertThat(SemanticValidValueGenerator.isProseField("plainText", str)).isTrue();
+        Assertions.assertThat(SemanticValidValueGenerator.isProseField("id", str)).isFalse();
+
+        Schema<String> enumStr = new Schema<>();
+        enumStr.setType("string");
+        enumStr.setEnum(List.of("A"));
+        Schema<?> patternStr = new Schema<>().type("string").pattern("^[a-z]+$");
+        Schema<?> constStr = new Schema<>().type("string");
+        constStr.setConst("fixed");
+        Schema<?> badRegexStr = new Schema<>().type("string").pattern("[unclosed");
+        Schema<?> markdownStr = new Schema<>().type("string").format("markdown");
+        Schema<?> dateStr = new Schema<>().type("string").format("date");
+        Schema<?> boolSchema = new Schema<>().type("boolean");
+
+        Assertions.assertThat(SemanticValidValueGenerator.isUnconstrainedFreeTextSchema(null)).isTrue();
+        Assertions.assertThat(SemanticValidValueGenerator.isUnconstrainedFreeTextSchema(boolSchema)).isFalse();
+        Assertions.assertThat(SemanticValidValueGenerator.isUnconstrainedFreeTextSchema(enumStr)).isFalse();
+        Assertions.assertThat(SemanticValidValueGenerator.isUnconstrainedFreeTextSchema(patternStr)).isFalse();
+        Assertions.assertThat(SemanticValidValueGenerator.isUnconstrainedFreeTextSchema(constStr)).isFalse();
+        Assertions.assertThat(SemanticValidValueGenerator.isUnconstrainedFreeTextSchema(markdownStr)).isTrue();
+        Assertions.assertThat(SemanticValidValueGenerator.isUnconstrainedFreeTextSchema(dateStr)).isFalse();
+
+        Assertions.assertThat(SemanticValidValueGenerator.proseSamplesFor(null)).isNotEmpty();
+        Assertions.assertThat(SemanticValidValueGenerator.proseSamplesFor(new Schema<>().type("string").maxLength(2))).isEmpty();
+        Assertions.assertThat(SemanticValidValueGenerator.proseSamplesFor(new Schema<>().type("string").minLength(10).maxLength(5))).isEmpty();
+        Assertions.assertThat(SemanticValidValueGenerator.proseSamplesFor(new Schema<>().type("string").maxLength(5)))
+                .isNotEmpty()
+                .allSatisfy(s -> Assertions.assertThat(s.length()).isLessThanOrEqualTo(5));
+        Assertions.assertThat(SemanticValidValueGenerator.proseSamplesFor(new Schema<>().type("string").minLength(44).maxLength(44)))
+                .isNotEmpty()
+                .allSatisfy(s -> Assertions.assertThat(s).hasSize(44));
+
+        Assertions.assertThat(SemanticValidValueGenerator.randomDomainNumber(null)).isNotNull();
+        Assertions.assertThat(SemanticValidValueGenerator.matchesSchema(null, null)).isFalse();
+        Assertions.assertThat(SemanticValidValueGenerator.matchesSchema("x", null)).isTrue();
+        Assertions.assertThat(SemanticValidValueGenerator.matchesSchema("x", boolSchema)).isFalse();
+        Assertions.assertThat(SemanticValidValueGenerator.matchesSchema(123, new Schema<>().type("string"))).isFalse();
+        Assertions.assertThat(SemanticValidValueGenerator.matchesSchema("a", new Schema<>().type("string").minLength(3))).isFalse();
+        Assertions.assertThat(SemanticValidValueGenerator.matchesSchema("abcd", new Schema<>().type("string").maxLength(2))).isFalse();
+        Assertions.assertThat(SemanticValidValueGenerator.matchesSchema("2025-01-01", dateStr)).isFalse();
+        Assertions.assertThat(SemanticValidValueGenerator.matchesSchema("abc", patternStr)).isTrue();
+        Assertions.assertThat(SemanticValidValueGenerator.matchesSchema("abc", badRegexStr)).isFalse();
+        Assertions.assertThat(SemanticValidValueGenerator.matchesSchema(Double.NaN, new Schema<>().type("number"))).isFalse();
+        Assertions.assertThat(SemanticValidValueGenerator.matchesSchema("not-num", new Schema<>().type("number"))).isFalse();
+
+        Assertions.assertThat(SemanticValidValueGenerator.selectStratified(null, 2)).isEmpty();
+        Assertions.assertThat(SemanticValidValueGenerator.selectStratified(List.of(), 2)).isEmpty();
+        Assertions.assertThat(SemanticValidValueGenerator.selectStratified(List.of("a", "b"), 0)).isEmpty();
+        Assertions.assertThat(SemanticValidValueGenerator.selectStratified(List.of("a", "b"), 5)).containsExactly("a", "b");
+        Assertions.assertThat(SemanticValidValueGenerator.selectStratified(List.of("a", "b", "c", "d", "e"), 3))
+                .containsExactly("a", "c", "e");
     }
 }

@@ -14,6 +14,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Map;
+import java.util.stream.Stream;
 
 @QuarkusTest
 class AuthScriptProviderParserTest {
@@ -63,5 +64,18 @@ class AuthScriptProviderParserTest {
         Assertions.assertThat(authScriptProviderParser.parse(null, context)).isNotBlank();
         Mockito.verify(prettyLogger, Mockito.times(1)).debug("Refresh interval passed.");
         Mockito.verify(prettyLogger, Mockito.times(2)).note("Running script {} to get credentials", "hostname");
+    }
+
+    @Test
+    void shouldHandleNullContextAndStopScriptProcessTree() {
+        Assertions.assertThatThrownBy(() -> authScriptProviderParser.parse("expr", null))
+                .isInstanceOf(CatsException.class);
+
+        Process process = Mockito.mock(Process.class);
+        ProcessHandle child = Mockito.mock(ProcessHandle.class);
+        Mockito.when(process.descendants()).thenReturn(Stream.of(child));
+        ReflectionTestUtils.invokeMethod(AuthScriptProviderParser.class, "stopScript", process);
+        Mockito.verify(child).destroyForcibly();
+        Mockito.verify(process).destroyForcibly();
     }
 }

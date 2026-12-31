@@ -201,4 +201,37 @@ class SensitiveDataPolicyTest {
         assertThat(SensitiveDataPolicy.maskResponsePayload(jsonOnlyResp, options)).contains("[REDACTED]");
         assertThat(SensitiveDataPolicy.maskRequestPayload(tc, options)).doesNotContain("s1");
     }
+
+    @Test
+    void shouldOverrideMaskedPayloadFieldsAcrossJsonArraysFormAndMalformedPayloads() {
+        assertThat(SensitiveDataPolicy.overrideMaskedPayloadField("   ", "secret", "val")).isEqualTo("   ");
+        assertThat(SensitiveDataPolicy.overrideMaskedPayloadField("plain text", "secret", "val")).isEqualTo("plain text");
+        assertThat(SensitiveDataPolicy.overrideMaskedPayloadField("{broken", "secret", "val")).isEqualTo("{broken");
+
+        String secretPlaceholder = "$$" + SensitiveDataPolicy.fieldEnvironmentVariable("secret");
+        String tokenPlaceholder = "$$" + SensitiveDataPolicy.fieldEnvironmentVariable("token");
+        String apiKeyPlaceholder = "$$" + SensitiveDataPolicy.fieldEnvironmentVariable("apiKey");
+        String mySecretPlaceholder = "$$" + SensitiveDataPolicy.fieldEnvironmentVariable("my_secret");
+
+        String jsonArrayPayload = "{\"items\":[\"" + secretPlaceholder + "\",{\"secret\":\"old\"},null,42]}";
+        String overriddenJson = SensitiveDataPolicy.overrideMaskedPayloadField(jsonArrayPayload, "secret", "new-val");
+        assertThat(overriddenJson).contains("\"new-val\"");
+
+        String topArray = "[\"" + tokenPlaceholder + "\",\"keep\"]";
+        assertThat(SensitiveDataPolicy.overrideMaskedPayloadField(topArray, "token", "real-tok"))
+                .contains("\"real-tok\"").contains("\"keep\"");
+
+        String formPayload = "apiKey=old&note=prefix+" + apiKeyPlaceholder + "&bad%ZZ=1&bare";
+        String overriddenForm = SensitiveDataPolicy.overrideMaskedPayloadField(formPayload, "apiKey", "fresh");
+        assertThat(overriddenForm).contains("apiKey=fresh").contains("bad%ZZ=1").contains("bare");
+
+        String placeholderOnlyForm = "note=" + mySecretPlaceholder;
+        assertThat(SensitiveDataPolicy.overrideMaskedPayloadField(placeholderOnlyForm, "my_secret", "revealed"))
+                .contains("note=revealed");
+        assertThat(SensitiveDataPolicy.overrideMaskedPayloadField("a=1", "unmatched", "x")).isEqualTo("a=1");
+
+        ReportingArguments args = new ReportingArguments();
+        assertThat(SensitiveDataPolicy.maskUrlForDisplay("http://localhost/items?q=1", args))
+                .isEqualTo("http://localhost/items?q=1");
+    }
 }

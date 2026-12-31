@@ -1257,6 +1257,70 @@ class RefDataPayloadRewriterTest {
         Assertions.assertThat(rewritten).hasToString("{\"configId\":\"pinned\",\"mode\":{\"level\":\"high\"}}");
     }
 
+    @Test
+    void shouldHandleCollidingQueryEdgeCasesPrefixItemsAndOneOfMapSchemas() {
+        Schema<?> objSchema = schemaOfType("object").additionalProperties(true);
+        ServiceData objCollision = ServiceData.builder()
+                .relativePath("/search/{filter}")
+                .httpMethod(HttpMethod.GET)
+                .contentType("application/json")
+                .queryParams(Set.of("filter", "untyped"))
+                .queryParamAliases(Map.of("__cats_query_filter", "filter", "__cats_query_untyped", "untyped"))
+                .reqSchema(schemaOfType("object").properties(Map.of("filter", schemaOfType("string"), "__cats_query_filter", objSchema)))
+                .requestPropertyTypes(Map.of("filter", schemaOfType("string"), "__cats_query_filter", objSchema))
+                .build();
+
+        Map<String, Object> refMap = new LinkedHashMap<>();
+        refMap.put("filter", "cats_remove_field");
+        refMap.put("untyped", "hello");
+        refMap.put("query#filter#nested.leaf", "x");
+        ReflectionTestUtils.setField(filesArguments, "refData", Map.of("/search/{filter}", refMap));
+        String nonJson = rewriter.replacePayloadWithRefData(objCollision, "not-json");
+        Assertions.assertThat(nonJson).isEqualTo("not-json");
+
+        JsonObject collisionJson = rewrite(objCollision, "{\"filter\":\"a\",\"__cats_query_filter\":{\"k\":\"v\"},\"__cats_query_untyped\":\"old\"}");
+        Assertions.assertThat(collisionJson.get("__cats_query_untyped").getAsString()).isEqualTo("hello");
+
+        Schema<?> tupleElem0 = schemaOfType("object").additionalProperties(schemaOfType("string"));
+        Schema<?> tupleArray = schemaOfType("array").prefixItems(List.of(tupleElem0));
+        tupleArray.setUnevaluatedItems(new Schema<>().booleanSchemaValue(false));
+        Schema<?> oneOfMap = new Schema<>().oneOf(List.of(
+                schemaOfType("string"),
+                schemaOfType("object").additionalProperties(schemaOfType("integer"))));
+        Schema<?> parentComponent = schemaOfType("object").properties(Map.of("child", mapOf(schemaOfType("string"))));
+        Schema<?> nestedRefProp = new Schema<>().$ref("#/components/schemas/Parent/properties/child");
+        Schema<?> unresolvedRefProp = new Schema<>().$ref("#/components/schemas/DoesNotExist");
+        Schema<?> rootSchema = schemaOfType("object").properties(Map.of(
+                "tuple", tupleArray,
+                "choice", oneOfMap,
+                "nestedRef", nestedRefProp,
+                "brokenRef", unresolvedRefProp));
+
+        Map<String, Object> schemaRefs = new LinkedHashMap<>();
+        schemaRefs.put("tuple[0].added", "ok");
+        schemaRefs.put("tuple[*].skip", "no");
+        schemaRefs.put("tuple[1].skip", "no");
+        schemaRefs.put("choice.count", "42");
+        schemaRefs.put("nestedRef.tag", "v1");
+        schemaRefs.put("brokenRef.x", "no");
+        ReflectionTestUtils.setField(filesArguments, "refData", Map.of("/complex", schemaRefs));
+
+        ServiceData complexData = ServiceData.builder()
+                .relativePath("/complex")
+                .httpMethod(HttpMethod.POST)
+                .contentType("application/json")
+                .reqSchema(rootSchema)
+                .schemaMap(Map.of("Parent", parentComponent))
+                .build();
+
+        JsonObject complexOut = rewrite(complexData,
+                "{\"tuple\":[{},{}],\"choice\":{},\"nestedRef\":{},\"brokenRef\":{}}");
+        Assertions.assertThat(complexOut.getAsJsonArray("tuple").get(0).getAsJsonObject().get("added").getAsString()).isEqualTo("ok");
+        Assertions.assertThat(complexOut.getAsJsonObject("choice").get("count").getAsInt()).isEqualTo(42);
+        Assertions.assertThat(complexOut.getAsJsonObject("nestedRef").get("tag").getAsString()).isEqualTo("v1");
+        Assertions.assertThat(complexOut.getAsJsonObject("brokenRef").has("x")).isFalse();
+    }
+
     private JsonObject rewrite(ServiceData data, String payload) {
         return JsonParser.parseString(rewriter.replacePayloadWithRefData(data, payload)).getAsJsonObject();
     }

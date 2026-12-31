@@ -93,4 +93,17 @@ class DynamicValueResolverTest {
         Assertions.assertThat(DynamicValueResolver.resolve("#(trim(${response.code}))", ctx)).isEqualTo("ok");
         Assertions.assertThat(DynamicValueResolver.resolveAsTypedValue("#(int(${request.count}))", ctx)).isEqualTo(42L);
     }
+
+    @Test
+    void shouldHandleOverflowNonFiniteAndNonScalarCoercionFallbacks() {
+        Assertions.assertThat(DynamicValueResolver.coerceScalarIfOriginalWasTyped(null, "42")).isEqualTo("42");
+        Assertions.assertThat(DynamicValueResolver.coerceScalarIfOriginalWasTyped("#(x)", "99999999999999999999999999"))
+                .isEqualTo("99999999999999999999999999");
+        Assertions.assertThat(DynamicValueResolver.coerceScalarIfOriginalWasTyped("#(x)", "1e500"))
+                .isEqualTo("1e500");
+        Assertions.assertThat(DynamicValueResolver.coerceScalarIfOriginalWasTyped("#(x)", "1E2"))
+                .isEqualTo(100.0d);
+        Assertions.assertThat(DynamicValueResolver.coerceScalarIfOriginalWasTyped("#(x)", "hello"))
+                .isEqualTo("hello");
+    }
 }

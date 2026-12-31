@@ -516,4 +516,40 @@ class StringGeneratorTest {
 
         Assertions.assertThat(CatsModelUtils.compilePattern(pattern).matcher(generated).matches()).as(generated).isTrue();
     }
+
+    @Test
+    void shouldPatchLookaheadsAndHandleWorkerStackRetryFailures() {
+        String patched = ReflectionTestUtils.invokeMethod(
+                StringGenerator.class, "satisfyPositiveLookaheads", "zzzz", List.of("[0-9]", "[A-Z]", "[unclosed"));
+        Assertions.assertThat(patched).matches("^[0-9][A-Z]zz$");
+        Assertions.assertThat((String) ReflectionTestUtils.invokeMethod(
+                StringGenerator.class, "satisfyPositiveLookaheads", "a", List.of("[0-9]", "[A-Z]"))).isEqualTo("a");
+        Assertions.assertThat((String) ReflectionTestUtils.invokeMethod(
+                StringGenerator.class, "sampleAtomCharacter", "[unclosed")).isNull();
+
+        Boolean overflowResult = ReflectionTestUtils.invokeMethod(
+                StringGenerator.class, "matchWithLargerStack", (BooleanSupplier) () -> {
+                    throw new StackOverflowError("deep");
+                });
+        Assertions.assertThat(overflowResult).isFalse();
+
+        Assertions.assertThatThrownBy(() -> ReflectionTestUtils.invokeMethod(
+                StringGenerator.class, "matchWithLargerStack", (BooleanSupplier) () -> {
+                    throw new IllegalArgumentException("bad regex");
+                })).isInstanceOf(IllegalArgumentException.class);
+
+        Assertions.assertThatThrownBy(() -> ReflectionTestUtils.invokeMethod(
+                StringGenerator.class, "matchWithLargerStack", (BooleanSupplier) () -> {
+                    throw new AssertionError("fatal");
+                })).isInstanceOf(AssertionError.class);
+
+        Thread.currentThread().interrupt();
+        try {
+            Boolean interruptedResult = ReflectionTestUtils.invokeMethod(
+                    StringGenerator.class, "matchWithLargerStack", (BooleanSupplier) () -> true);
+            Assertions.assertThat(interruptedResult).isFalse();
+        } finally {
+            Thread.interrupted();
+        }
+    }
 }

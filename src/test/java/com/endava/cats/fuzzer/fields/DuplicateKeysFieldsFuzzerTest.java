@@ -205,6 +205,29 @@ class DuplicateKeysFieldsFuzzerTest {
         Mockito.verify(simpleExecutor, Mockito.never()).execute(Mockito.any());
     }
 
+    @Test
+    void shouldHandleNestedArraysDeepFieldsInvalidPayloadsAndEmptyKeyEscape() {
+        Assertions.assertThat(DuplicateKeysFieldsFuzzer.escapeFirstCharacterAsUnicode("")).isEmpty();
+        Assertions.assertThat(DuplicateKeysFieldsFuzzer.escapeFirstCharacterAsUnicode("id")).isEqualTo("\\u0069d");
+        Assertions.assertThat(duplicateKeysFieldsFuzzer.createEscapedCollisionPayload("{broken", "id")).isEmpty();
+        Assertions.assertThat(duplicateKeysFieldsFuzzer.createEscapedCollisionPayload("{\"other\":1}", "missing")).isEmpty();
+        Assertions.assertThat(duplicateKeysFieldsFuzzer.createEscapedCollisionPayload(
+                "{\"items\":[{\"code\":\"a\"},123]}", "items#code"))
+                .isPresent()
+                .get().asString().contains("\\u0063ode");
+
+        setupData();
+        Mockito.when(data.getPayload()).thenReturn("{\"nested\":{\"code\":\"a\"}}");
+        Mockito.when(data.getAllFieldsByHttpMethod()).thenReturn(Set.of("nested#code", "a#b#c#d#e#f", "missingField"));
+
+        duplicateKeysFieldsFuzzer.fuzz(data);
+
+        var captor = ArgumentCaptor.forClass(SimpleExecutorContext.class);
+        Mockito.verify(simpleExecutor, Mockito.times(2)).execute(captor.capture());
+        Assertions.assertThat(captor.getAllValues().getFirst().getPayload())
+                .contains("\"code\":\"a\",\"code\":\"catsFuzzyDup\"");
+    }
+
 
     private void setupData() {
         Map<String, List<String>> responses = new HashMap<>();

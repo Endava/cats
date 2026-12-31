@@ -598,4 +598,48 @@ class ExampleValueValidatorTest {
                         creditMemo, Direction.REQUEST, true))
                 .anySatisfy(p -> Assertions.assertThat(p).contains("taxCode"));
     }
+
+    @Test
+    void shouldResolveChainedCustomReferencesNullableRefToOneOfAndUnresolvedRefs() throws Exception {
+        Schema<?> nullableStr = new Schema<>();
+        nullableStr.setTypes(Set.of("string", "null"));
+        Schema<?> nullOnly = new Schema<>();
+        nullOnly.setTypes(Set.of("null"));
+        Schema<?> leaf = new Schema<>().oneOf(List.of(nullableStr, nullOnly));
+        Schema<?> mid = new Schema<>().$ref("ext://leaf");
+        Schema<?> cycleA = new Schema<>().$ref("ext://cycleB");
+        Schema<?> cycleB = new Schema<>().$ref("ext://cycleA");
+        Map<String, Schema<?>> external = Map.of(
+                "ext://mid", mid,
+                "ext://leaf", leaf,
+                "ext://cycleA", cycleA,
+                "ext://cycleB", cycleB);
+
+        ExampleValueValidator strict = ExampleValueValidator.strict(Map.of(), external::get);
+
+        Schema<?> nullableRefToMid = new Schema<>().$ref("ext://mid").nullable(true);
+        Assertions.assertThat(strict.validate(Json.mapper().readTree("null"), nullableRefToMid, Direction.REQUEST, true))
+                .isNotEmpty();
+
+        Schema<String> nullableRefWithEnum = new Schema<>();
+        nullableRefWithEnum.set$ref("ext://leaf");
+        nullableRefWithEnum.setNullable(true);
+        nullableRefWithEnum.setEnum(List.of("only"));
+        Assertions.assertThat(strict.validate(Json.mapper().readTree("null"), nullableRefWithEnum, Direction.REQUEST, true))
+                .isNotEmpty();
+
+        Assertions.assertThat(strict.validate(Json.mapper().readTree("\"ok\""), new Schema<>().$ref("ext://missing"), Direction.REQUEST, true))
+                .isEmpty();
+        Assertions.assertThat(strict.validate(Json.mapper().readTree("\"ok\""), new Schema<>().$ref("ext://cycleA"), Direction.REQUEST, true))
+                .isEmpty();
+
+        Schema<?> boolFalse = new Schema<>();
+        boolFalse.setBooleanSchemaValue(false);
+        Schema<?> boolTrue = new Schema<>();
+        boolTrue.setBooleanSchemaValue(true);
+        Assertions.assertThat(strict.validate(Json.mapper().readTree("\"x\""), boolFalse, Direction.REQUEST, true))
+                .anySatisfy(p -> Assertions.assertThat(p).contains("disallowed by boolean false schema"));
+        Assertions.assertThat(strict.validate(Json.mapper().readTree("\"x\""), boolTrue, Direction.REQUEST, true))
+                .isEmpty();
+    }
 }

@@ -5,6 +5,7 @@ import com.endava.cats.args.AuthArguments;
 import com.endava.cats.args.FilterArguments;
 import com.endava.cats.args.ReportingArguments;
 import com.endava.cats.exception.CatsException;
+import com.endava.cats.http.HttpMethod;
 import picocli.CommandLine;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.WireMock;
@@ -838,6 +839,92 @@ class WfcAuthProviderTest {
         Mockito.when(authArguments.isWfcAuthUsersSupplied()).thenReturn(true);
         Mockito.when(authArguments.getNormalizedWfcAuthUsers()).thenReturn(users);
         Mockito.when(authArguments.isWfcAuthUsersAll()).thenReturn(all);
+    }
+
+    @Test
+    void shouldHandleDisabledAndEdgeCasesForLoginEndpointAndTokenExtraction() throws IOException {
+        Mockito.when(authArguments.isWfcAuthSupplied()).thenReturn(false);
+        Assertions.assertThat(provider.getActiveIdentityNames()).isEmpty();
+        Assertions.assertThat(provider.getSecondaryIdentityNames()).isEmpty();
+        Assertions.assertThat(provider.isLoginEndpoint("/login", HttpMethod.POST)).isFalse();
+        Assertions.assertThat(provider.headersFor("alice", null)).isEmpty();
+
+        File cfg = config("""
+                auth:
+                  - name: user1
+                    loginEndpointAuth:
+                      endpoint: api/auth/login
+                      verb: POST
+                      contentType: text/plain
+                      payloadUserPwd:
+                        username: u1
+                        password: p1
+                        usernameField: login
+                        passwordField: secret
+                      token:
+                        extractFrom: header
+                        extractSelector: X-Missing
+                        sendIn: header
+                        sendName: Authorization
+                  - name: cookieUser
+                    loginEndpointAuth:
+                      externalEndpointURL: https://login.example.com/cookies
+                      verb: POST
+                      expectCookies: true
+                """);
+        enable(cfg, null);
+        Assertions.assertThat(provider.isLoginEndpoint("", HttpMethod.POST)).isFalse();
+        Assertions.assertThat(provider.isLoginEndpoint("/api/auth/login", null)).isFalse();
+        Assertions.assertThat(provider.isLoginEndpoint("/api/auth/login", HttpMethod.GET)).isFalse();
+        Assertions.assertThat(provider.isLoginEndpoint("/v1/api/auth/login", HttpMethod.POST)).isTrue();
+        Assertions.assertThat(provider.getSecondaryIdentityNames()).isEmpty();
+
+        Mockito.when(apiArguments.getServer()).thenReturn("http://localhost:8080");
+        Assertions.assertThatThrownBy(() -> provider.headersFor("user1", Mockito.mock(OkHttpClient.class)))
+                .isInstanceOf(CatsException.class)
+                .hasMessageContaining("Unsupported WFC payloadUserPwd content type");
+
+        OkHttpClient missingCookieClient = successfulClient("{}", Map.of());
+        OkHttpClient.Builder noRedirectBuilder = Mockito.mock(OkHttpClient.Builder.class);
+        Mockito.when(missingCookieClient.newBuilder()).thenReturn(noRedirectBuilder);
+        Mockito.when(noRedirectBuilder.followRedirects(false)).thenReturn(noRedirectBuilder);
+        Mockito.when(noRedirectBuilder.followSslRedirects(false)).thenReturn(noRedirectBuilder);
+        Mockito.when(noRedirectBuilder.build()).thenReturn(missingCookieClient);
+        Assertions.assertThatThrownBy(() -> provider.headersFor("cookieUser", missingCookieClient))
+                .isInstanceOf(CatsException.class)
+                .hasMessageContaining("Set-Cookie");
+        Assertions.assertThat(provider.isEntryDead("cookieUser")).isTrue();
+
+        File headerTokenCfg = config("""
+                auth:
+                  - name: hdr
+                    loginEndpointAuth:
+                      externalEndpointURL: https://login.example.com/hdr
+                      verb: GET
+                      token:
+                        extractFrom: header
+                        extractSelector: X-Missing
+                        sendIn: header
+                        sendName: Authorization
+                  - name: bodyTok
+                    loginEndpointAuth:
+                      externalEndpointURL: https://login.example.com/body
+                      verb: GET
+                      token:
+                        extractFrom: body
+                        extractSelector: /nope
+                        sendIn: header
+                        sendName: Authorization
+                """);
+        enable(headerTokenCfg, "hdr");
+        Assertions.assertThatThrownBy(() -> provider.headersFor("", successfulClient("{}", Map.of())))
+                .isInstanceOf(CatsException.class)
+                .hasMessageContaining("token header not found");
+
+        enable(headerTokenCfg, "bodyTok");
+        Assertions.assertThatThrownBy(() -> provider.getHeaders(successfulClient("{}", Map.of())))
+                .isInstanceOf(CatsException.class)
+                .hasMessageContaining("token selector not found");
     }
 
     private File multiUserConfig() throws IOException {

@@ -126,4 +126,30 @@ class ArithmeticTotalMismatchFieldsFuzzerTest {
                 .containsExactly(HttpMethod.GET, HttpMethod.DELETE, HttpMethod.HEAD, HttpMethod.TRACE);
         Assertions.assertThat(fuzzer).hasToString("ArithmeticTotalMismatchFieldsFuzzer");
     }
+
+    @Test
+    void shouldHandle5xxErrorsNestedTriplesAndBlankReflectionBodies() {
+        Assertions.assertThat(ArithmeticTotalMismatchFieldsFuzzer.isTotalCanaryReflected(null, "total")).isFalse();
+        Assertions.assertThat(ArithmeticTotalMismatchFieldsFuzzer.isTotalCanaryReflected("  ", "total")).isFalse();
+
+        FuzzingData nested = FuzzingData.builder()
+                .path("/orders")
+                .method(HttpMethod.POST)
+                .payload("{\"line\":{\"unitPrice\":\"10\",\"quantity\":2,\"totalAmount\":20},\"other\":{\"totalAmount\":99}}")
+                .allFieldsByHttpMethod(Set.of("line#unitPrice", "line#quantity", "line#totalAmount", "other#totalAmount"))
+                .requestPropertyTypes(Map.of("line#unitPrice", new NumberSchema()))
+                .build();
+
+        fuzzer.fuzz(nested);
+        ArgumentCaptor<SimpleExecutorContext> captor = ArgumentCaptor.forClass(SimpleExecutorContext.class);
+        Mockito.verify(simpleExecutor).execute(captor.capture());
+
+        captor.getValue().getResponseProcessor().accept(CatsResponse.builder().responseCode(500).body("boom").build(), nested);
+        Mockito.verify(testCaseListener).reportResultError(Mockito.any(), Mockito.eq(nested),
+                Mockito.eq(CatsResultFactory.Reason.SERVER_ERROR.value()), Mockito.contains("500"));
+
+        captor.getValue().getResponseProcessor().accept(CatsResponse.builder().responseCode(302).body("").build(), nested);
+        Mockito.verify(testCaseListener).reportResultInfo(Mockito.any(), Mockito.eq(nested),
+                Mockito.contains("ignored or recomputed"), Mockito.contains("302"));
+    }
 }

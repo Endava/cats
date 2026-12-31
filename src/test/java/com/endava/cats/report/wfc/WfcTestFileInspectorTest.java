@@ -21,6 +21,8 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
+import java.io.Reader;
+import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -219,5 +221,26 @@ class WfcTestFileInspectorTest {
 
         assertThat(metadata).extracting(WfcTestFileInspector.TestFileMetadata::lineCount).containsExactly(42, 2, 2);
         assertThat(metadata.getLast().parsedTestCase()).isNotNull();
+    }
+
+    @Test
+    void shouldCountSingleCharReadsAndHandleSinglePassReadIoException(@TempDir Path folder) throws Exception {
+        Class<?> readerClass = Class.forName("com.endava.cats.report.wfc.WfcTestFileInspector$LineCountingReader");
+        var ctor = readerClass.getDeclaredConstructor(Reader.class);
+        ctor.setAccessible(true);
+        try (Reader reader = (Reader) ctor.newInstance(new StringReader("a\nb\n"))) {
+            while (reader.read() != -1) {
+                // exercise single-char read()
+            }
+            var lineCountMethod = readerClass.getDeclaredMethod("lineCount");
+            lineCountMethod.setAccessible(true);
+            assertThat(lineCountMethod.invoke(reader)).isEqualTo(3);
+        }
+
+        Path subDir = Files.createDirectory(folder.resolve("dir-not-file"));
+        var readSinglePass = WfcTestFileInspector.class.getDeclaredMethod("readSinglePass", Path.class);
+        readSinglePass.setAccessible(true);
+        var result = (WfcTestFileInspector.TestFileMetadata) readSinglePass.invoke(null, subDir);
+        assertThat(result).isEqualTo(new WfcTestFileInspector.TestFileMetadata(1, null));
     }
 }

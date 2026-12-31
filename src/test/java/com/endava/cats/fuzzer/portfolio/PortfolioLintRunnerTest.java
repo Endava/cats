@@ -64,6 +64,21 @@ class PortfolioLintRunnerTest {
 
         List<PortfolioLinter> skipped = portfolioLintRunner.selectLinters(List.of(), List.of("NamingConvention", "SecurityScheme"));
         Assertions.assertThat(skipped).hasSize(11);
+        Assertions.assertThat(portfolioLintRunner.selectLinters(null, null)).hasSize(13);
+
+        LinterFilter nullFilter = new LinterFilter(null, null);
+        Assertions.assertThat(nullFilter.includeLinters()).isEmpty();
+        Assertions.assertThat(nullFilter.skipLinters()).isEmpty();
+        CustomRulesOptions nullRules = new CustomRulesOptions(null, false);
+        Assertions.assertThat(nullRules.files()).isEmpty();
+        PortfolioRunRequest nullReq = new PortfolioRunRequest(null, null, (LinterFilter) null, null);
+        Assertions.assertThat(nullReq.inputs()).isEmpty();
+        Assertions.assertThat(nullReq.excludes()).isEmpty();
+        Assertions.assertThat(nullReq.customRules()).isEqualTo(CustomRulesOptions.NONE);
+
+        int rulesOnlyEmptyExit = portfolioLintRunner.run(new PortfolioRunRequest(
+                List.of(), List.of(), new LinterFilter(List.of(), List.of()), new CustomRulesOptions(List.of(), true)));
+        Assertions.assertThat(rulesOnlyEmptyExit).isEqualTo(CatsExitCode.USAGE);
     }
 
     @Test

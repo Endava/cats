@@ -14,6 +14,7 @@ import picocli.CommandLine;
 import java.net.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 @QuarkusTest
 class AuthArgumentsTest {
@@ -227,5 +228,42 @@ class AuthArgumentsTest {
         Assertions.assertThat(args.isWfcAuthSupplied()).isTrue();
         Assertions.assertThat(args.getNormalizedWfcAuthUsers()).containsExactly("alice", "bob");
         Assertions.assertThatCode(() -> args.validateWfcAuth(cmd.getCommandSpec())).doesNotThrowAnyException();
+    }
+
+    @Test
+    void shouldHandleBlankWfcAuthUsersAndInvalidOrMissingDotenvFiles(@TempDir Path tempDir) throws Exception {
+        AuthArguments emptyArgs = new AuthArguments();
+        Assertions.assertThat(emptyArgs.getNormalizedWfcAuthUsers()).isEmpty();
+        Assertions.assertThat(emptyArgs.isWfcAuthUsersAll()).isFalse();
+
+        AuthArguments blankUsers = new AuthArguments();
+        ReflectionTestUtils.setField(blankUsers, "wfcAuthFile", tempDir.resolve("wfc.yml").toFile());
+        ReflectionTestUtils.setField(blankUsers, "wfcAuthUsers", List.of(" ", ""));
+        Assertions.assertThatThrownBy(() -> blankUsers.validateWfcAuth(null))
+                .isInstanceOf(CommandLine.ParameterException.class)
+                .hasMessageContaining("at least one auth entry");
+
+        Path badDotenv = Files.writeString(tempDir.resolve("bad.env"), "# comment\n\nINVALID_LINE\n");
+        AuthArguments badEnvArgs = new AuthArguments();
+        ReflectionTestUtils.setField(badEnvArgs, "envFile", badDotenv.toFile());
+        Assertions.assertThatThrownBy(badEnvArgs::getEnvironmentVariables)
+                .isInstanceOf(CatsException.class)
+                .hasMessageContaining("Invalid dotenv entry");
+
+        AuthArguments missingEnvArgs = new AuthArguments();
+        ReflectionTestUtils.setField(missingEnvArgs, "envFile", tempDir.resolve("missing.env").toFile());
+        Assertions.assertThatThrownBy(missingEnvArgs::getEnvironmentVariables)
+                .isInstanceOf(CatsException.class)
+                .hasMessageContaining("Unable to read --envFile");
+
+        Path quotedDotenv = Files.writeString(tempDir.resolve("quoted.env"),
+                "export SINGLE='v'\nDOUBLE=\"w\"\nSHORT=x\nMISMATCH=\"abc'\n");
+        AuthArguments quotedEnvArgs = new AuthArguments();
+        ReflectionTestUtils.setField(quotedEnvArgs, "envFile", quotedDotenv.toFile());
+        Assertions.assertThat(quotedEnvArgs.getEnvironmentVariables())
+                .containsEntry("SINGLE", "v")
+                .containsEntry("DOUBLE", "w")
+                .containsEntry("SHORT", "x")
+                .containsEntry("MISMATCH", "\"abc'");
     }
 }

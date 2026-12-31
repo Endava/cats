@@ -108,4 +108,30 @@ class ResponseVocabularyAndSemanticMutatorTest {
         Assertions.assertThat(value).isInstanceOf(Number.class);
         Assertions.assertThat(((Number) value).longValue()).isBetween(0L, 10L);
     }
+
+    @Test
+    void shouldHandleBlankInputsBooleanFlipNumericWithoutSchemaAndFallbackProse() {
+        Assertions.assertThat(mutator.mutate("  ", "name")).isEqualTo("  ");
+        Assertions.assertThat(mutator.mutate("{\"name\":\"a\"}", "")).isEqualTo("{\"name\":\"a\"}");
+
+        String flipped = mutator.mutate("{\"active\":true}", "active");
+        Assertions.assertThat(JsonUtils.getVariableFromJson(flipped, "active")).isEqualTo(false);
+
+        String numericNoSchema = mutator.mutate("{\"amount\":999}", "amount");
+        Assertions.assertThat(JsonUtils.getVariableFromJson(numericNoSchema, "amount")).isInstanceOf(Number.class);
+
+        String plainFallback = mutator.mutate("{\"code\":\"abc\"}", "code");
+        Assertions.assertThat(String.valueOf(JsonUtils.getVariableFromJson(plainFallback, "code"))).isNotBlank();
+
+        Schema<String> tinyProseSchema = new Schema<>();
+        tinyProseSchema.setType("string");
+        tinyProseSchema.setMaxLength(1);
+        tinyProseSchema.setMinLength(5);
+        FuzzingData impossibleProse = FuzzingData.builder()
+                .requestPropertyTypes(Map.of("description", tinyProseSchema))
+                .build();
+        String fallbackLiteral = mutator.mutate("{\"description\":\"x\"}", "description", impossibleProse);
+        Assertions.assertThat(String.valueOf(JsonUtils.getVariableFromJson(fallbackLiteral, "description")))
+                .isEqualTo("example value");
+    }
 }

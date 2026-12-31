@@ -191,4 +191,13 @@ class EnumCaseVariantFieldsFuzzerTest {
 
         Mockito.verify(serviceCaller, Mockito.times(2)).call(Mockito.any());
     }
+
+    @Test
+    void shouldProduceCaseVariantsFromDirectFuzzValueProducer() {
+        Schema<String> schema = new Schema<>();
+        schema.setEnum(List.of("alpha", "beta"));
+        List<Object> produced = enumCaseVariantFieldsFuzzer.fuzzValueProducer().apply(schema, "field");
+        Assertions.assertThat(produced).hasSize(2)
+                .allSatisfy(v -> Assertions.assertThat(v.toString()).isNotIn("alpha", "beta"));
+    }
 }

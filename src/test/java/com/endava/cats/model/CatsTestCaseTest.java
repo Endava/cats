@@ -10,10 +10,13 @@ import io.quarkus.test.junit.QuarkusTest;
 import org.apache.commons.lang3.StringUtils;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 import java.io.StringWriter;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 
@@ -252,5 +255,37 @@ class CatsTestCaseTest {
                     "c": 1
                   }
                 }""");
+    }
+
+    @Test
+    void shouldHandleResponseJsonReplayRedirectFlagsFileErrorsAndFallbackServerRewrite(@TempDir Path tempDir) throws Exception {
+        CatsTestCase tc = new CatsTestCase();
+        tc.setTestId("Test 5");
+        tc.setMaskingSerializer(new Gson());
+        tc.setResponse(CatsResponse.builder()
+                .responseCode(302)
+                .body("redirect")
+                .redirectStopReason(RedirectStopReason.REDIRECT_LOOP)
+                .build());
+
+        Assertions.assertThat(tc.getResponseJson()).contains("\"responseCode\":302");
+        Assertions.assertThat(tc.getCatsReplay()).isEqualTo("cats replay Test5 --followRedirects");
+
+        tc.setRequest(CatsRequest.builder().url("http://other.example.com/v1/items").build());
+        tc.setServer("http://recorded.example.com/v1");
+        tc.setFullRequestPath("http://other.example.com/v1/items");
+        tc.updateServer("https://new.example.com/v2");
+        Assertions.assertThat(tc.getRequest().getUrl()).isEqualTo("https://new.example.com/v2/items");
+        Assertions.assertThat(tc.getFullRequestPath()).isEqualTo("https://new.example.com/v2/items");
+
+        CatsTestCase noRequest = new CatsTestCase();
+        noRequest.setFullRequestPath("not-a-url");
+        noRequest.updateServer("https://new.example.com");
+        Assertions.assertThat(noRequest.getFullRequestPath()).isEqualTo("not-a-url");
+
+        Assertions.assertThat(CatsTestCase.readTestCaseFile(null)).isEmpty();
+        Assertions.assertThat(CatsTestCase.readTestCaseFile(tempDir.resolve("missing.json"))).isEmpty();
+        Path badJson = Files.writeString(tempDir.resolve("bad.json"), "{not-valid-json");
+        Assertions.assertThat(CatsTestCase.readTestCaseFile(badJson)).isEmpty();
     }
 }

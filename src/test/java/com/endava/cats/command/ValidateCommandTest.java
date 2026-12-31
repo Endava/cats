@@ -118,4 +118,35 @@ class ValidateCommandTest {
                 !validContractEntry.valid() && validContractEntry.reasons().getFirst().contains("attribute paths.'/pets-batch'(post).operationId is repeated")));
         Mockito.verify(validateCommandSpy, Mockito.times(times)).displayReasonLine(Mockito.any(ValidContractEntry.class));
     }
+
+    @Test
+    void shouldHandleStrictOverlayUsageErrorDetailedValidTextAndSpecificationNames(@TempDir Path tempDir) throws IOException {
+        Path unmatchedOverlay = Files.writeString(tempDir.resolve("strict-overlay.yml"), """
+                overlay: 1.0.0
+                info:
+                  title: Strict unmatched
+                  version: 1.0.0
+                actions:
+                  - target: $.doesNotExist
+                    update:
+                      description: never matches
+                """);
+        int usageExit = new CommandLine(new ValidateCommand()).execute(
+                "--contract", "src/test/resources/openapi.yml",
+                "--overlay", unmatchedOverlay.toString(),
+                "--strictOverlay");
+        Assertions.assertThat(usageExit).isEqualTo(CatsExitCode.USAGE);
+
+        ValidateCommand detailedValid = new ValidateCommand();
+        int okExit = new CommandLine(detailedValid).execute(
+                "--contract", "src/test/resources/issue_180.yml", "--detailed");
+        Assertions.assertThat(okExit).isEqualTo(CatsExitCode.OK);
+        Assertions.assertThat(detailedValid.getExitCode()).isEqualTo(CatsExitCode.OK);
+
+        ValidateCommand v2Text = new ValidateCommand();
+        Assertions.assertThat(new CommandLine(v2Text).execute("--contract", GITEA_CONTRACT.toString())).isEqualTo(CatsExitCode.OK);
+
+        ValidateCommand defaultVersionDisplay = new ValidateCommand();
+        defaultVersionDisplay.displayText(new ValidContractEntry(true, "N/A", List.of("valid")));
+    }
 }

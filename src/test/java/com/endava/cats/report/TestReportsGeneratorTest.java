@@ -1,13 +1,17 @@
 package com.endava.cats.report;
 
 import com.endava.cats.args.ReportingArguments;
+import com.endava.cats.exception.CatsException;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.model.CatsConfiguration;
 import com.endava.cats.model.CatsRequest;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.CatsTestCase;
+import com.endava.cats.model.CatsTestCaseExecutionSummary;
+import com.endava.cats.model.CatsTestCaseSummary;
 import com.endava.cats.model.CatsTestReport;
 import com.endava.cats.model.ExecutionSummary;
+import com.endava.cats.model.ProblemKind;
 import com.endava.cats.model.ProcessingError;
 import com.endava.cats.model.RunOutcome;
 import com.endava.cats.util.KeyValuePair;
@@ -19,6 +23,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import picocli.CommandLine;
 
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
@@ -269,5 +274,100 @@ class TestReportsGeneratorTest {
         Assertions.assertThat(ctx.getSuccessPercentage()).isEqualTo(70.0);
         Assertions.assertThat(ctx.getProblemPage().hasProblems()).isFalse();
         Assertions.assertThat(ctx.getTopFailingPaths()).hasSize(1);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldRejectDuplicateEmptyOrUnknownReportFormats() {
+        TestCaseExporter firstHtml = Mockito.mock(TestCaseExporter.class);
+        TestCaseExporter secondHtml = Mockito.mock(TestCaseExporter.class);
+        Mockito.when(firstHtml.reportFormat()).thenReturn(ReportingArguments.ReportFormat.HTML_ONLY);
+        Mockito.when(secondHtml.reportFormat()).thenReturn(ReportingArguments.ReportFormat.HTML_ONLY);
+        Instance<TestCaseExporter> duplicateInstance = Mockito.mock(Instance.class);
+        Mockito.when(duplicateInstance.stream()).thenReturn(Stream.of(firstHtml, secondHtml));
+        ReportingArguments args = Mockito.mock(ReportingArguments.class);
+        Mockito.when(args.getReportFormat()).thenReturn(List.of(ReportingArguments.ReportFormat.HTML_ONLY));
+
+        Assertions.assertThatThrownBy(() -> new TestReportsGenerator(duplicateInstance, args))
+                .isInstanceOf(CatsException.class)
+                .hasMessageContaining("Multiple report exporters");
+
+        Instance<TestCaseExporter> singleInstance = Mockito.mock(Instance.class);
+        Mockito.when(singleInstance.stream()).thenReturn(Stream.of(firstHtml));
+        Mockito.when(args.getReportFormat()).thenReturn(List.of());
+        Assertions.assertThatThrownBy(() -> new TestReportsGenerator(singleInstance, args))
+                .isInstanceOf(CatsException.class)
+                .hasMessageContaining("At least one report format");
+
+        Mockito.when(singleInstance.stream()).thenReturn(Stream.of(firstHtml));
+        Mockito.when(args.getReportFormat()).thenReturn(List.of(ReportingArguments.ReportFormat.SARIF));
+        Assertions.assertThatThrownBy(() -> new TestReportsGenerator(singleInstance, args))
+                .isInstanceOf(CatsException.class)
+                .hasMessageContaining("No report exporter registered");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldDelegateLifecycleHelperAndReportingOperationsAcrossSelectedExporters() throws Exception {
+        TestCaseExporter primary = Mockito.mock(TestCaseExporter.class);
+        TestCaseExporter secondary = Mockito.mock(TestCaseExporter.class);
+        Instance<TestCaseExporter> exporters = Mockito.mock(Instance.class);
+        ReportingArguments reportingArguments = new ReportingArguments();
+        CommandLine.populateCommand(reportingArguments, "--reportFormat", "JUNIT,SARIF");
+
+        Mockito.when(exporters.stream()).thenReturn(Stream.of(primary, secondary));
+        Mockito.when(primary.reportFormat()).thenReturn(ReportingArguments.ReportFormat.JUNIT);
+        Mockito.when(secondary.reportFormat()).thenReturn(ReportingArguments.ReportFormat.SARIF);
+        Path sharedPath = Path.of("cats-report");
+        Mockito.when(primary.getReportingPath()).thenReturn(sharedPath);
+        Mockito.when(primary.getT0()).thenReturn(1234L);
+
+        TestReportsGenerator generator = new TestReportsGenerator(exporters, reportingArguments);
+        ReportCleanupProgressObserver observer = Mockito.mock(ReportCleanupProgressObserver.class);
+        generator.setCleanupProgressObserver(observer);
+        generator.initPath("cats-report");
+        Mockito.verify(primary).initPath("cats-report", observer);
+        Mockito.verify(secondary).shareReportingPath(sharedPath, 1234L);
+
+        Mockito.when(primary.getReportingPath()).thenReturn(null);
+        generator.setCleanupProgressObserver(null);
+        generator.initPath("cats-report");
+        Mockito.verify(secondary).initPath("cats-report", ReportCleanupProgressObserver.NOOP);
+
+        generator.awaitPendingCleanup();
+        Mockito.verify(primary).awaitPendingCleanup(ReportCleanupProgressObserver.NOOP);
+
+        CatsTestCase tc = new CatsTestCase();
+        generator.writeTestCase(tc);
+        Mockito.verify(primary).writeTestCase(tc);
+
+        generator.writeHelperFiles();
+        Mockito.verify(primary).writeHelperFiles();
+        Mockito.verify(secondary).writeHelperFiles();
+
+        List<String> added = List.of("GET /new");
+        generator.setAddedOperations(added);
+        Mockito.verify(primary).setAddedOperations(added);
+        Mockito.verify(secondary).setAddedOperations(added);
+
+        List<CatsTestCaseSummary> summaries = List.of();
+        generator.writeErrorsByReason(summaries);
+        Mockito.verify(primary).writeErrorsByReason(summaries);
+
+        List<CatsTestCaseExecutionSummary> perf = List.of();
+        generator.writePerformanceReport(perf);
+        Mockito.verify(primary).writePerformanceReport(perf);
+
+        ExecutionSummary execSummary = new ExecutionSummary(0, 0, 0, 0, 0, 0, 0, 0,
+                Map.of(), Map.of(), true, "ok", RunOutcome.completed());
+        generator.printExecutionDetails(execSummary);
+        Mockito.verify(primary).printExecutionDetails(execSummary);
+
+        generator.writeTopFuzzers(summaries);
+        Mockito.verify(primary).writeTopFuzzers(summaries);
+
+        Mockito.when(primary.getReportingPath()).thenReturn(sharedPath);
+        Assertions.assertThat(generator.getReportingPath()).isEqualTo(sharedPath);
+        Assertions.assertThat(ProblemKind.SERVER_ERROR).isNotNull();
     }
 }

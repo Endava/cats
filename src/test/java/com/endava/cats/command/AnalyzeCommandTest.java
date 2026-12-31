@@ -13,9 +13,12 @@ import io.swagger.v3.oas.models.responses.ApiResponse;
 import io.swagger.v3.oas.models.responses.ApiResponses;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import picocli.CommandLine;
 
 import java.math.BigDecimal;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Map;
 
 @QuarkusTest
@@ -106,5 +109,70 @@ class AnalyzeCommandTest {
 
         Assertions.assertThat(command.getExitCode()).isEqualTo(CatsExitCode.USAGE);
         Assertions.assertThat(command.getLastReport()).isNull();
+    }
+
+    @Test
+    void shouldRenderSpecDiffSectionInTextModeWithAddedModifiedRemovedAndBreakingChanges(@TempDir Path tempDir) throws Exception {
+        Path baseSpec = Files.writeString(tempDir.resolve("base.yml"), """
+                openapi: 3.0.3
+                info: { title: Orders, version: "1.0.0" }
+                paths:
+                  /orders:
+                    post:
+                      responses:
+                        '201': { description: Created }
+                  /orders/{id}:
+                    get:
+                      parameters:
+                        - name: id
+                          in: path
+                          required: true
+                          schema: { type: string }
+                      responses:
+                        '200': { description: OK }
+                  /legacy:
+                    delete:
+                      responses:
+                        '204': { description: Deleted }
+                """);
+        Path currentSpec = Files.writeString(tempDir.resolve("current.yml"), """
+                openapi: 3.0.3
+                info: { title: Orders, version: "2.0.0" }
+                paths:
+                  /orders:
+                    post:
+                      responses:
+                        '201': { description: Created }
+                  /orders/{id}:
+                    get:
+                      parameters:
+                        - name: id
+                          in: path
+                          required: true
+                          schema: { type: integer }
+                      responses:
+                        '200': { description: OK }
+                  /invoices:
+                    get:
+                      responses:
+                        '200': { description: OK }
+                """);
+
+        AnalyzeCommand command = new AnalyzeCommand();
+        command.contract = currentSpec.toString();
+        command.changedSince = baseSpec.toString();
+        command.mermaid = false;
+        command.json = false;
+
+        command.run();
+
+        Assertions.assertThat(command.getExitCode()).isEqualTo(CatsExitCode.OK);
+        AnalyzeCommand.BlueprintReport report = command.getLastReport();
+        Assertions.assertThat(report).isNotNull();
+        Assertions.assertThat(report.specDiff()).isNotNull();
+        Assertions.assertThat(report.specDiff().added()).isNotEmpty();
+        Assertions.assertThat(report.specDiff().modified()).isNotEmpty();
+        Assertions.assertThat(report.specDiff().removed()).isNotEmpty();
+        Assertions.assertThat(report.specDiff().breakingChanges()).isNotEmpty();
     }
 }

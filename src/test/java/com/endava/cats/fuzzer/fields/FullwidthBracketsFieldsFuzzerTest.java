@@ -1,6 +1,7 @@
 package com.endava.cats.fuzzer.fields;
 
 import com.endava.cats.args.FilesArguments;
+import com.endava.cats.http.ResponseCodeFamilyPredefined;
 import com.endava.cats.io.ServiceCaller;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.report.TestCaseListener;
@@ -41,6 +42,8 @@ class FullwidthBracketsFieldsFuzzerTest {
     void shouldHaveAllMethodsOverridden() {
         Assertions.assertThat(fullwidthBracketsFieldsFuzzer.description()).isNotNull();
         Assertions.assertThat(fullwidthBracketsFieldsFuzzer.typeOfDataSentToTheService()).isEqualTo("fullwidth angle bracket characters");
+        Assertions.assertThat(fullwidthBracketsFieldsFuzzer.getExpectedHttpCodeWhenFuzzedValueNotMatchesPattern())
+                .isEqualTo(ResponseCodeFamilyPredefined.FOURXX_TWOXX);
     }
 
     @Test

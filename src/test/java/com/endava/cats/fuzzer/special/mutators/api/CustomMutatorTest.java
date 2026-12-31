@@ -52,4 +52,27 @@ class CustomMutatorTest {
                 .extracting(CatsHeader::getName)
                 .isEqualTo("X-Cats-Custom");
     }
+
+    @Test
+    void shouldSupportAllBodyMutationTypesAndPassThroughNonHeaderMutations() {
+        String json = "{\"name\":\"alice\"}";
+        CustomMutator trail = new CustomMutator(new CustomMutatorConfig("trail", CustomMutatorConfig.Type.TRAIL, List.of("_end")));
+        CustomMutator insert = new CustomMutator(new CustomMutatorConfig("insert", CustomMutatorConfig.Type.INSERT, List.of("X")));
+        CustomMutator prefix = new CustomMutator(new CustomMutatorConfig("prefix", CustomMutatorConfig.Type.PREFIX, List.of("pre_")));
+        CustomMutator replace = new CustomMutator(new CustomMutatorConfig("replace", CustomMutatorConfig.Type.REPLACE, List.of("bob")));
+        CustomMutator replaceBody = new CustomMutator(new CustomMutatorConfig("body", CustomMutatorConfig.Type.REPLACE_BODY, List.of("{\"raw\":true}")));
+        CustomMutator inBody = new CustomMutator(new CustomMutatorConfig("in-body", CustomMutatorConfig.Type.IN_BODY, List.of("\"extra\":1")));
+        CustomMutator dupKey = new CustomMutator(new CustomMutatorConfig("dup", CustomMutatorConfig.Type.DUPLICATE_KEY, List.of("v")));
+        Collection<CatsHeader> headers = Set.of(CatsHeader.from("X-Test", "1", false, null));
+
+        Assertions.assertThat(trail.mutate(json, "name")).contains("\"alice_end\"");
+        Assertions.assertThat(insert.mutate(json, "name")).contains("X");
+        Assertions.assertThat(prefix.mutate(json, "name")).contains("\"pre_alice\"");
+        Assertions.assertThat(replace.mutate(json, "name")).contains("\"bob\"");
+        Assertions.assertThat(replaceBody.mutate(json, "name")).isEqualTo("{\"raw\":true}");
+        Assertions.assertThat(inBody.mutate(json, "name")).isEqualTo("{\"extra\":1,\"name\":\"alice\"}");
+        Assertions.assertThat(dupKey.mutate("[1,2]", "name")).isEqualTo("[1,2]");
+        Assertions.assertThat(dupKey.mutate(json, "name")).startsWith("{\"name\":\"v\",");
+        Assertions.assertThat(trail.mutate(headers)).isSameAs(headers);
+    }
 }

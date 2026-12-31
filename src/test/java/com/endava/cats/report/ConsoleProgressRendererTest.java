@@ -737,6 +737,63 @@ class ConsoleProgressRendererTest {
                 .doesNotContain("....");
     }
 
+    @Test
+    void shouldCoverTickerBeatsNarrowLiveRowsAndFormattingEdgeCases() {
+        ReportingArguments quietArgs = parseArgs("--quiet");
+        ExecutionStatisticsListener emptyStats = new ExecutionStatisticsListener();
+        ConsoleProgressRenderer quietRenderer = new ConsoleProgressRenderer(quietArgs, emptyStats, System::nanoTime);
+        Assertions.assertThat(captureStderr(quietRenderer::renderStandaloneGlobalRow)).isEmpty();
+
+        ReportingArguments args = parseArgs();
+        long[] clock = {1_000_000_000L};
+        ConsoleProgressRenderer renderer = new ConsoleProgressRenderer(args, emptyStats, () -> clock[0]);
+        Assertions.assertThat(captureStderr(renderer::renderStandaloneGlobalRow)).isEmpty();
+
+        String beatOutput = captureStderr(() -> {
+            ReflectionTestUtils.invokeMethod(renderer, "onTickerBeat");
+            renderer.onCleanupStarted("cats-report");
+            ReflectionTestUtils.invokeMethod(renderer, "onTickerBeat");
+            clock[0] += ConsoleProgressRenderer.CLEANUP_DISPLAY_DELAY_NANOS + 50_000_000L;
+            ReflectionTestUtils.invokeMethod(renderer, "onTickerBeat");
+            clock[0] += 150_000_000L;
+            ReflectionTestUtils.invokeMethod(renderer, "onTickerBeat");
+            clock[0] += 150_000_000L;
+            renderer.onCleanupProgress(5_000L);
+            renderer.onCleanupFinished(5_000L);
+        });
+        Assertions.assertThat(ConsoleUtils.stripAnsi(beatOutput)).contains("Cleanup").contains("5000 files");
+
+        Object liveState = ReflectionTestUtils.invokeMethod(renderer, "formatLiveTail", "/a/b/c", "", 0);
+        Assertions.assertThat(liveState).isEqualTo("");
+        Assertions.assertThat((String) ReflectionTestUtils.invokeMethod(renderer, "formatLiveTail", "/a/b/c", "", 10))
+                .contains("/a/b/c");
+        Assertions.assertThat((String) ReflectionTestUtils.invokeMethod(renderer, "truncateToWidth", null, 5))
+                .isEmpty();
+        Assertions.assertThat((String) ReflectionTestUtils.invokeMethod(renderer, "formatCompactCount", 150_000_000L, 4))
+                .isEqualTo("150M");
+        Assertions.assertThat((String) ReflectionTestUtils.invokeMethod(renderer, "truncatePath", "/abcdef", 0))
+                .isEmpty();
+        Assertions.assertThat((String) ReflectionTestUtils.invokeMethod(renderer, "truncatePath", "/abcdef", 3))
+                .isEqualTo("/ab");
+
+        Class<?> liveFrameClass = Arrays.stream(ConsoleProgressRenderer.class.getDeclaredClasses())
+                .filter(c -> c.getSimpleName().equals("LiveFrameState"))
+                .findFirst().orElseThrow();
+        try {
+            var ctor = liveFrameClass.getDeclaredConstructors()[0];
+            ctor.setAccessible(true);
+            Object noWaveState = ctor.newInstance("/items", 1, 10, "HP", null, 1L, 2L, 3L, 1_000_000L);
+            String narrow = ReflectionTestUtils.invokeMethod(renderer, "formatCompactNarrowLiveRow", "━━", noWaveState, 22);
+            String ultraNarrow = ReflectionTestUtils.invokeMethod(renderer, "formatCompactNarrowLiveRow", "━━━━━━━━", noWaveState, 12);
+            String midNarrow = ReflectionTestUtils.invokeMethod(renderer, "formatCompactNarrowLiveRow", "━━━━", noWaveState, 18);
+            Assertions.assertThat(ConsoleUtils.stripAnsi(narrow)).contains("(1/10)");
+            Assertions.assertThat(ConsoleUtils.stripAnsi(ultraNarrow)).contains("(1/10)");
+            Assertions.assertThat(ConsoleUtils.stripAnsi(midNarrow)).contains("(1/10)");
+        } catch (ReflectiveOperationException e) {
+            Assertions.fail(e.getMessage());
+        }
+    }
+
     private static ReportingArguments parseArgs(String... cliArgs) {
         ReportingArguments arguments = new ReportingArguments();
         new CommandLine(arguments).parseArgs(cliArgs);

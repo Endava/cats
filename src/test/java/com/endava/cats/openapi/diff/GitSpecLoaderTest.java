@@ -235,4 +235,47 @@ class GitSpecLoaderTest {
                 .isInstanceOf(CatsUsageException.class)
                 .hasMessageContaining("valid OpenAPI specification");
     }
+
+    @Test
+    void shouldHandleUnparseableLocalFileEscapingRefsAndInterrupts() throws Exception {
+        Path invalidLocal = Files.writeString(tempDir.resolve("bad.yml"), "not: an: openapi: [");
+        Assertions.assertThatThrownBy(() -> GitSpecLoader.load(invalidLocal.toString()))
+                .isInstanceOf(CatsUsageException.class);
+
+        Files.writeString(tempDir.resolve("escape.yml"), """
+                openapi: 3.0.3
+                info: { title: Escape, version: "1.0.0" }
+                paths:
+                  /pets:
+                    get:
+                      responses:
+                        '200':
+                          description: OK
+                          content:
+                            application/json:
+                              schema: { $ref: '../../outside.yml' }
+                """);
+        runGit(tempDir, List.of("init"));
+        runGit(tempDir, List.of("add", "escape.yml"));
+        runGit(tempDir, List.of("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "escape"));
+
+        OpenAPI loaded = GitSpecLoader.load("git:HEAD:escape.yml", tempDir);
+        Assertions.assertThat(loaded.getPaths()).containsKey("/pets");
+
+        Assertions.assertThatThrownBy(() -> GitSpecLoader.parseGitRefSpec("git:main:-bad"))
+                .isInstanceOf(CatsUsageException.class);
+        Assertions.assertThatThrownBy(() -> GitSpecLoader.parseGitRefSpec("git:main:a\0b"))
+                .isInstanceOf(CatsUsageException.class);
+        Assertions.assertThatThrownBy(() -> GitSpecLoader.parseGitRefSpec("git:main:   "))
+                .isInstanceOf(CatsUsageException.class);
+
+        Thread.currentThread().interrupt();
+        try {
+            Assertions.assertThatThrownBy(() -> GitSpecLoader.load("git:HEAD:escape.yml", tempDir))
+                    .isInstanceOf(CatsUsageException.class)
+                    .hasMessageContaining("Interrupted");
+        } finally {
+            Thread.interrupted();
+        }
+    }
 }

@@ -50,6 +50,8 @@ class TestCaseExporterJunitTest {
         exporter.appVersion = "test-version";
         exporter.initPath(reportDirectory.toString());
 
+        Assertions.assertThat(exporter.getSpecificHelperFiles()).isEmpty();
+        Assertions.assertThat(exporter.reportFormat()).isEqualTo(ReportingArguments.ReportFormat.JUNIT);
         ProblemReportFixtures.writeSummary(exporter, List.of(summary()), executionSummary);
 
         Assertions.assertThat(Files.readString(reportDirectory.resolve("junit.xml")))

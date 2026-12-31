@@ -47,6 +47,15 @@ class ExpectedCodesTest {
     @ParameterizedTest
     @CsvSource(nullValues = "NULL", value = {"NULL", "''"})
     void shouldBeEmptyWhenNoCodesArePresent(String expectedResult) {
-        Assertions.assertThat(ExpectedCodes.parse(expectedResult).isEmpty()).isTrue();
+        ExpectedCodes empty = ExpectedCodes.parse(expectedResult);
+        Assertions.assertThat(empty.isEmpty()).isTrue();
+        Assertions.assertThat(empty.expects2xx()).isFalse();
+    }
+
+    @Test
+    void shouldReportWhetherAnyExpectedCodeIs2xx() {
+        Assertions.assertThat(ExpectedCodes.parse("Should return [4XX|2XX]").expects2xx()).isTrue();
+        Assertions.assertThat(ExpectedCodes.parse("Should return [201]").expects2xx()).isTrue();
+        Assertions.assertThat(ExpectedCodes.parse("Should return [400, 422]").expects2xx()).isFalse();
     }
 }

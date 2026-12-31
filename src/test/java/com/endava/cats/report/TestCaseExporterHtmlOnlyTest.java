@@ -8,6 +8,7 @@ import com.endava.cats.context.CatsGlobalContext;
 import com.endava.cats.model.CatsRequest;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.CatsTestCase;
+import com.endava.cats.model.CatsTestCaseExecutionSummary;
 import com.endava.cats.model.CatsTestCaseSummary;
 import com.endava.cats.model.CatsTestReport;
 import com.endava.cats.model.ExecutionSummary;
@@ -62,6 +63,8 @@ class TestCaseExporterHtmlOnlyTest {
         PrettyLogger mockLogger = Mockito.mock(PrettyLogger.class);
         ReflectionTestUtils.setField(exporter, "logger", mockLogger);
 
+        Assertions.assertThat(exporter.getSpecificHelperFiles()).containsExactly("styles.css");
+        Assertions.assertThat(exporter.reportFormat()).isEqualTo(ReportingArguments.ReportFormat.HTML_ONLY);
         CatsTestCaseSummary errorSummary = ProblemReportFixtures.summaries(ProblemReportFixtures.injectionRun()).getFirst();
         exporter.writeTopFuzzers(List.of(errorSummary));
         exporter.writePerformanceReport(List.of());
@@ -475,7 +478,7 @@ class TestCaseExporterHtmlOnlyTest {
                 new CatsGlobalContext(), Mockito.mock(ProcessingArguments.class), Mockito.mock(StopArguments.class));
         exporter.initPath(reportDirectory.toString());
         ReflectionTestUtils.setField(exporter, "t0", System.currentTimeMillis() - 1_134_073L);
-        List<String> lines = new java.util.ArrayList<>();
+        List<String> lines = new ArrayList<>();
         PrettyLogger capturingLogger = new PrettyLogger() {
             @Override
             protected void log(PrettyLevel level, String message, Object... params) {
@@ -484,7 +487,7 @@ class TestCaseExporterHtmlOnlyTest {
         };
         ReflectionTestUtils.setField(exporter, "logger", capturingLogger);
 
-        List<CatsTestCaseSummary> errorSummaries = new java.util.ArrayList<>();
+        List<CatsTestCaseSummary> errorSummaries = new ArrayList<>();
         for (int i = 0; i < 1200; i++) {
             errorSummaries.add(errorSummary("Unexpected behaviour 503"));
         }
@@ -674,6 +677,31 @@ class TestCaseExporterHtmlOnlyTest {
 
         Assertions.assertThat(reportDirectory.resolve("Test3.html")).exists();
         Assertions.assertThat(reportDirectory.resolve("Test3.json")).exists();
+    }
+
+    @Test
+    void shouldWritePerformanceReportWithDetailedStatisticsAndAddedOperations() throws Exception {
+        ReportingArguments perfArgs = CommandLine.populateCommand(
+                new ReportingArguments(), "--printExecutionStatistics", "--printDetailedExecutionStatistics");
+        TestCaseExporterHtmlOnly exporter = new TestCaseExporterHtmlOnly(
+                perfArgs, new CatsGlobalContext(), new ProcessingArguments(), new StopArguments());
+        exporter.setDirectoryCleaner(new ReportDirectoryCleaner());
+        exporter.setAddedOperations(null);
+        exporter.setAddedOperations(List.of("GET /pets"));
+        exporter.initPath(reportDirectory.toString());
+
+        List<CatsTestCaseExecutionSummary> summaries = List.of(
+                new CatsTestCaseExecutionSummary("Test 1", "/pets", "GET", 15L),
+                new CatsTestCaseExecutionSummary("Test 2", "/pets", "GET", 45L),
+                new CatsTestCaseExecutionSummary("Test 3", "/single", "POST", 10L));
+
+        exporter.writePerformanceReport(summaries);
+
+        Path perfFile = reportDirectory.resolve("execution_times.json");
+        Assertions.assertThat(perfFile).exists();
+        Assertions.assertThat(Files.readString(perfFile))
+                .contains("GET /pets", "Test 1", "Test 2")
+                .doesNotContain("/single");
     }
 
     private static CatsTestCase lintCase(String testId) {

@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.IOException;
 import java.nio.file.AccessDeniedException;
@@ -20,11 +21,13 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 @QuarkusTest
 class ReportDirectoryCleanerTest {
@@ -294,6 +297,61 @@ class ReportDirectoryCleanerTest {
         List<Path> staging = listStagingDirs(tempDir);
         Assertions.assertThat(staging).hasSize(1);
         Assertions.assertThat(listTopLevelNames(staging.getFirst())).containsExactlyInAnyOrder("Test0.json", "Test1.json");
+    }
+
+    @Test
+    void shouldHandlePendingWaitProgressInterruptionFailureAndMerging(@TempDir Path tempDir) throws Exception {
+        ReportDirectoryCleaner cleaner = new ReportDirectoryCleaner(1, 2, Files::move);
+        Path report = Files.createDirectory(tempDir.resolve("report-merge"));
+        populateFiles(report, 10);
+
+        CompletableFuture<Void> slowFirst = new CompletableFuture<>();
+        CompletableFuture<Void> slowSecond = new CompletableFuture<>();
+        var progressCalls = new AtomicInteger();
+        ReportCleanupProgressObserver observer = new ReportCleanupProgressObserver() {
+            @Override
+            public void onCleanupStarted(Path reportingPath) {
+            }
+
+            @Override
+            public void onCleanupProgress(Path reportingPath, long removedFiles) {
+                if (progressCalls.incrementAndGet() >= 1) {
+                    slowFirst.complete(null);
+                    slowSecond.complete(null);
+                }
+            }
+
+            @Override
+            public void onCleanupFinished(Path reportingPath, long removedFiles) {
+            }
+        };
+
+        var ctor = Class.forName("com.endava.cats.report.ReportDirectoryCleaner$PendingCleanup").getDeclaredConstructors()[0];
+        ctor.setAccessible(true);
+        Object firstPending = ctor.newInstance(report, new AtomicLong(1), slowFirst);
+        Object secondPending = ctor.newInstance(report, new AtomicLong(2), slowSecond);
+        Object merged = ReflectionTestUtils.invokeMethod(
+                ReportDirectoryCleaner.class, "mergePending", firstPending, secondPending);
+        ((AtomicReference<Object>) ReflectionTestUtils.getField(cleaner, "pendingCleanup"))
+                .set(merged);
+
+        Assertions.assertThat(cleaner.hasPendingCleanup()).isTrue();
+        cleaner.awaitPendingCleanup(observer);
+        Assertions.assertThat(progressCalls.get()).isGreaterThanOrEqualTo(1);
+
+        CompletableFuture<Void> failed = CompletableFuture.failedFuture(new IOException("boom"));
+        Object failedPending = ctor.newInstance(report, new AtomicLong(0), failed);
+        ((AtomicReference<Object>) ReflectionTestUtils.getField(cleaner, "pendingCleanup"))
+                .set(failedPending);
+        Assertions.assertThatCode(() -> cleaner.awaitPendingCleanup(ReportCleanupProgressObserver.NOOP)).doesNotThrowAnyException();
+
+        CompletableFuture<Void> blocked = new CompletableFuture<>();
+        Object blockedPending = ctor.newInstance(report, new AtomicLong(0), blocked);
+        Thread waiter = Thread.ofVirtual().start(() -> ReflectionTestUtils.invokeMethod(
+                cleaner, "waitForCompletion", blockedPending, ReportCleanupProgressObserver.NOOP));
+        waiter.interrupt();
+        waiter.join(2000);
+        Assertions.assertThat(waiter.isAlive()).isFalse();
     }
 
     private static void populateFiles(Path directory, int count) throws IOException {

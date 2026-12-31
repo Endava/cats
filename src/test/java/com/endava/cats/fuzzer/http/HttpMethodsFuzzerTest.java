@@ -2,6 +2,7 @@ package com.endava.cats.fuzzer.http;
 
 import com.endava.cats.args.ProcessingArguments;
 import com.endava.cats.fuzzer.executor.SimpleExecutor;
+import com.endava.cats.http.HttpMethod;
 import com.endava.cats.io.ServiceCaller;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.FuzzingData;
@@ -236,5 +237,49 @@ class HttpMethodsFuzzerTest {
 
         Assertions.assertThat(httpMethodFuzzerUtil.isMethodHandledBySiblingPathTemplate(
                 data, com.endava.cats.http.HttpMethod.valueOf(methodName))).isEqualTo(expected);
+    }
+
+    @Test
+    void shouldCheckAllHttpMethodsQueryFragmentsAndValidAllowHeader() {
+        ReflectionTestUtils.setField(processingArguments, "checkAllowHeader", true);
+        PathItem currentItem = new PathItem().get(new Operation());
+        PathItem allMethodsSibling = new PathItem()
+                .post(new Operation())
+                .put(new Operation())
+                .patch(new Operation())
+                .delete(new Operation())
+                .trace(new Operation())
+                .head(new Operation())
+                .options(new Operation());
+        OpenAPI openAPI = new OpenAPI().paths(new Paths()
+                .addPathItem("/items/special?foo=1#top", currentItem)
+                .addPathItem("/items/{id}", allMethodsSibling));
+        FuzzingData data = FuzzingData.builder()
+                .path("/items/special?foo=1#top")
+                .contractPath("/items/special?foo=1#top")
+                .pathItem(currentItem)
+                .openApi(openAPI)
+                .reqSchema(new StringSchema())
+                .requestContentTypes(List.of("application/json"))
+                .build();
+
+        Assertions.assertThat(httpMethodFuzzerUtil.isMethodHandledBySiblingPathTemplate(data, HttpMethod.POST)).isTrue();
+        Assertions.assertThat(httpMethodFuzzerUtil.isMethodHandledBySiblingPathTemplate(data, HttpMethod.OPTIONS)).isTrue();
+        Assertions.assertThat(httpMethodFuzzerUtil.isMethodHandledBySiblingPathTemplate(data, HttpMethod.HEAD)).isTrue();
+        Assertions.assertThat(httpMethodFuzzerUtil.isMethodHandledBySiblingPathTemplate(data, HttpMethod.PROPFIND)).isFalse();
+        Assertions.assertThat(httpMethodFuzzerUtil.isMethodHandledBySiblingPathTemplate(null, HttpMethod.GET)).isFalse();
+        Assertions.assertThat(httpMethodFuzzerUtil.isMethodHandledBySiblingPathTemplate(
+                FuzzingData.builder().path("/").openApi(openAPI).build(), HttpMethod.POST)).isFalse();
+
+        CatsResponse valid405 = CatsResponse.builder()
+                .body("{}")
+                .responseCode(405)
+                .httpMethod("POST")
+                .headers(List.of(new KeyValuePair<>("Allow", "GET")))
+                .build();
+        Mockito.when(serviceCaller.call(Mockito.any())).thenReturn(valid405);
+        httpMethodFuzzerUtil.process(httpMethodsFuzzer, data, HttpMethod.POST);
+        Mockito.verify(testCaseListener).reportResultInfo(
+                Mockito.any(), Mockito.eq(data), Mockito.contains("Request failed as expected"), Mockito.any(Object[].class));
     }
 }

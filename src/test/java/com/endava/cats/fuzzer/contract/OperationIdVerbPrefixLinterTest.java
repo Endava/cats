@@ -109,4 +109,20 @@ class OperationIdVerbPrefixLinterTest {
         Mockito.verify(testCaseListener, Mockito.times(1)).reportResultInfo(Mockito.any(), Mockito.any(),
                 Mockito.eq("OperationId [{}] uses an allowed prefix"), Mockito.eq("checkResource"));
     }
+
+    @Test
+    void shouldSkipWhenOperationMissingAndHandleNullPrefixMap() {
+        FuzzingData missingOp = FuzzingData.builder().pathItem(new PathItem()).path("/test").method(HttpMethod.GET).build();
+        operationIdVerbPrefixLinterFuzzer.fuzz(missingOp);
+        Mockito.verify(testCaseListener).skipTest(Mockito.any(), Mockito.contains("GET method not present"));
+
+        NamingArguments nullMapArgs = Mockito.mock(NamingArguments.class);
+        Mockito.when(nullMapArgs.getOperationPrefixMappings()).thenReturn(null);
+        OperationIdVerbPrefixLinter linterWithNullMap = new OperationIdVerbPrefixLinter(testCaseListener, nullMapArgs);
+        PathItem pi = new PathItem().get(new Operation().operationId("ab"));
+        FuzzingData shortToken = FuzzingData.builder().pathItem(pi).path("/x-yz").method(HttpMethod.GET).build();
+        linterWithNullMap.fuzz(shortToken);
+        Mockito.verify(testCaseListener).reportResultError(Mockito.any(), Mockito.eq(shortToken),
+                Mockito.eq("OperationId prefix mismatch"), Mockito.anyString(), Mockito.eq("ab"), Mockito.eq(List.of()));
+    }
 }

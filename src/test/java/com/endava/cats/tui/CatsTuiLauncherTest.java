@@ -293,4 +293,46 @@ class CatsTuiLauncherTest {
         Assertions.assertThatCode(() -> CatsTuiLauncher.validateTerminalSize(80, 24)).doesNotThrowAnyException();
         Assertions.assertThatCode(() -> CatsTuiLauncher.validateTerminalSize(120, 50)).doesNotThrowAnyException();
     }
+
+    @Test
+    void shouldSurfaceTerminalRunnerFailuresAndHandleSessionEndedEvent() throws Exception {
+        CatsExecutionEventPublisher events = new CatsExecutionEventPublisher();
+        CatsTuiLauncher launcher = new CatsTuiLauncher(events);
+        ToolkitRunner runner = Mockito.mock(ToolkitRunner.class);
+        ToolkitRunner.Builder builder = Mockito.mock(ToolkitRunner.Builder.class);
+
+        try (MockedStatic<CatsTuiLauncher> launcherMethods = Mockito.mockStatic(
+                CatsTuiLauncher.class, Mockito.CALLS_REAL_METHODS);
+             var _ = Mockito.mockConstruction(JLineBackend.class,
+                     (backend, _) -> Mockito.when(backend.size()).thenReturn(new Size(100, 30)));
+             MockedStatic<ToolkitRunner> toolkit = Mockito.mockStatic(ToolkitRunner.class)) {
+            launcherMethods.when(CatsTuiLauncher::requireInteractiveTerminal).thenAnswer(_ -> null);
+            toolkit.when(ToolkitRunner::builder).thenReturn(builder);
+            Mockito.when(builder.config(Mockito.any())).thenReturn(builder);
+            Mockito.when(builder.tickRate(Mockito.any())).thenReturn(builder);
+            Mockito.when(builder.faultTolerant(true)).thenReturn(builder);
+            Mockito.when(builder.build()).thenReturn(runner);
+
+            Mockito.doAnswer(_ -> {
+                events.publish(new CatsExecutionEvent.SessionEnded(Instant.now(), null));
+                throw new RuntimeException("render crash");
+            }).when(runner).run(Mockito.any());
+
+            Assertions.assertThatThrownBy(() -> launcher.run(() -> {
+            }, 10))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("terminal initialization or rendering failed");
+
+            Mockito.doThrow(new InterruptedException("stop")).when(runner).run(Mockito.any());
+            try {
+                Assertions.assertThatThrownBy(() -> launcher.run(() -> {
+                }, 10))
+                        .isInstanceOf(IllegalStateException.class)
+                        .hasMessageContaining("TUI execution was interrupted");
+                Assertions.assertThat(Thread.currentThread().isInterrupted()).isTrue();
+            } finally {
+                Thread.interrupted();
+            }
+        }
+    }
 }

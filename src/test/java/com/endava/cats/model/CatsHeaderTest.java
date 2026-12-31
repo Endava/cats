@@ -19,8 +19,12 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 @QuarkusTest
@@ -356,5 +360,77 @@ class CatsHeaderTest {
         String value = CatsHeader.fromHeaderParameter(new Parameter().name("X-Since").schema(schema)).getValue();
 
         Assertions.assertThat(CatsModelUtils.isWithinNumericConstraints(schema, new BigDecimal(value))).as(value).isTrue();
+    }
+
+    @Test
+    void shouldCoverArraysNestedObjectsFormatsCopyWithValueAndExampleValidationEdgeCases() {
+        CatsHeader custom = CatsHeader.from("X-Custom", "v1", null, "uuid");
+        custom.withValue("v2");
+        CatsHeader copied = custom.copy();
+        Assertions.assertThat(copied.getName()).isEqualTo("X-Custom");
+        Assertions.assertThat(copied.getValue()).isEqualTo("v2");
+        Assertions.assertThat(copied.isRequired()).isFalse();
+        Assertions.assertThat(copied.getFormat()).isEqualTo("uuid");
+
+        Parameter resolvedParam = new Parameter().name("X-Date").schema(new Schema<>().type("string"));
+        CatsHeader dateHeader = CatsHeader.fromHeaderParameter(resolvedParam, new Schema<>().type("string").format("date"));
+        Assertions.assertThatNoException().isThrownBy(() -> LocalDate.parse(dateHeader.getValue()));
+        Assertions.assertThat(CatsHeader.fromHeaderParameter(resolvedParam, null).getName()).isEqualTo("X-Date");
+
+        CatsHeader emptyItemsArray = CatsHeader.fromHeaderParameter(new Parameter().name("X-Arr")
+                .schema(new Schema<>().type("array")));
+        Assertions.assertThat(emptyItemsArray.getValue()).isEqualTo("X-Arr");
+
+        Schema<?> multiItemsArray = new Schema<>().type("array").items(new Schema<>().type("string")).minItems(2);
+        Assertions.assertThat(CatsHeader.fromHeaderParameter(new Parameter().name("X-Tags").schema(multiItemsArray)).getValue())
+                .contains(",");
+
+        Schema<?> mapExampleObj = new Schema<>().type("object").example(Map.of("k", "v"));
+        Assertions.assertThat(CatsHeader.fromHeaderParameter(new Parameter().name("X-Obj").schema(mapExampleObj)).getValue())
+                .isEqualTo("{\"k\":\"v\"}");
+
+        Schema<?> invalidObjExample = new Schema<>().type("object").example("not-json")
+                .addProperty("nested", new Schema<>().type("object").addProperty("num", new Schema<>().type("number")))
+                .addProperty("ro", new Schema<>().type("string").readOnly(true))
+                .addProperty("arr", new Schema<>().type("array").minItems(2).items(new Schema<>().type("integer")));
+        Map<String, Schema> propsWithNull = new LinkedHashMap<>(invalidObjExample.getProperties());
+        propsWithNull.put("nullProp", null);
+        invalidObjExample.setProperties(propsWithNull);
+        String objJson = CatsHeader.fromHeaderParameter(new Parameter().name("X-Obj2").schema(invalidObjExample)).getValue();
+        Assertions.assertThat(objJson).contains("\"nested\"", "\"num\"", "\"nullProp\":\"X-Obj2\"").doesNotContain("\"ro\"");
+
+        CatsHeader crlfExample = CatsHeader.fromHeaderParameter(new Parameter().name("X-Crlf")
+                .schema(new Schema<>().type("string").example("bad\r\nvalue")));
+        Assertions.assertThat(crlfExample.getValue()).doesNotContain("\r", "\n");
+
+        CatsHeader badBoolExample = CatsHeader.fromHeaderParameter(new Parameter().name("X-Bool")
+                .schema(new Schema<>().type("boolean").example("maybe")));
+        Assertions.assertThat(badBoolExample.getValue()).isIn("true", "false");
+        Assertions.assertThat(CatsHeader.fromHeaderParameter(new Parameter().name("X-Bool2")
+                .schema(new Schema<>().type("boolean").example("true"))).getValue()).isEqualTo("true");
+
+        Assertions.assertThat(CatsHeader.fromHeaderParameter(new Parameter().name("X-ArrEx")
+                .schema(new Schema<>().type("array").items(new Schema<>().type("string")).example("a,b"))).getValue()).isEqualTo("a,b");
+        Assertions.assertThat(CatsHeader.fromHeaderParameter(new Parameter().name("X-ArrEmptyEx")
+                .schema(new Schema<>().type("array").items(new Schema<>().type("string")).example(""))).getValue()).isNotEmpty();
+
+        Assertions.assertThat(CatsHeader.fromHeaderParameter(new Parameter().name("X-MinMax")
+                .schema(new Schema<>().type("string").minLength(4).maxLength(6).example("ab"))).getValue()).hasSizeBetween(4, 6);
+        Assertions.assertThat(CatsHeader.fromHeaderParameter(new Parameter().name("X-Max")
+                .schema(new Schema<>().type("string").minLength(2).maxLength(4).example("toolong"))).getValue()).hasSizeBetween(2, 4);
+
+        Schema<String> nonAsciiEnum = new StringSchema();
+        nonAsciiEnum.setEnum(List.of("ÅÄÖ"));
+        Assertions.assertThat(CatsHeader.fromHeaderParameter(new Parameter().name("X-Enum").schema(nonAsciiEnum)).getValue())
+                .isEqualTo("ÅÄÖ");
+
+        Schema<String> nullOnlyEnum = new StringSchema();
+        nullOnlyEnum.setEnum(Collections.singletonList(null));
+        Assertions.assertThat(CatsHeader.fromHeaderParameter(new Parameter().name("X-NullEnum").schema(nullOnlyEnum)).getValue())
+                .isNotBlank();
+
+        Schema<?> zeroStep = new Schema<>().type("integer").minimum(BigDecimal.ONE).maximum(BigDecimal.TEN).multipleOf(BigDecimal.ZERO);
+        Assertions.assertThat(Long.parseLong(CatsHeader.fromHeaderParameter(new Parameter().name("X-ZeroStep").schema(zeroStep)).getValue()))
+                .isBetween(1L, 10L);
     }
 }

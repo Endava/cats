@@ -3622,6 +3622,40 @@ class OpenAPIModelGeneratorV2Test {
                 .allMatch(JsonElement::isJsonObject).first().isEqualTo(JsonParser.parseString("{\"Me\":\"E\"}"));
     }
 
+    @Test
+    void shouldPropagateSiblingRequiredFieldsOnRefAndSkipUnsatisfiableClosedComposedSchemas() {
+        globalContext.putSchemaReference("BaseProfile", new ObjectSchema()
+                .addProperty("name", new StringSchema())
+                .addProperty("email", new StringSchema()));
+        Schema<?> refWithSiblingRequired = new Schema<>()
+                .$ref("#/components/schemas/BaseProfile")
+                .required(List.of("name", "email"));
+        globalContext.putSchemaReference("ProfileWrapper", new ObjectSchema()
+                .addProperty("profile", refWithSiblingRequired)
+                .required(List.of("profile")));
+
+        Schema<?> closedComposed = new Schema<>()
+                .additionalProperties(false)
+                .allOf(List.of(new ObjectSchema().addProperty("x", new StringSchema()).required(List.of("x"))));
+        Schema<?> unsatisfiablePattern = new StringSchema().pattern(".^");
+        Schema<?> validBranch = new ObjectSchema().addProperty("ok", new StringSchema()).required(List.of("ok"));
+        Schema<?> union = new Schema<>().oneOf(List.of(closedComposed, unsatisfiablePattern, validBranch));
+        globalContext.putSchemaReference("WithUnsatisfiable", union);
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                globalContext, validDataFormat, new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+
+        List<String> profileExamples = generator.generate("ProfileWrapper");
+        Assertions.assertThat(profileExamples).isNotEmpty();
+        JsonObject profileObj = JsonParser.parseString(profileExamples.getFirst()).getAsJsonObject().getAsJsonObject("profile");
+        Assertions.assertThat(profileObj.has("name")).isTrue();
+        Assertions.assertThat(profileObj.has("email")).isTrue();
+
+        List<String> unsatExamples = generator.generate("WithUnsatisfiable");
+        Assertions.assertThat(unsatExamples).isNotEmpty()
+                .allSatisfy(json -> Assertions.assertThat(JsonParser.parseString(json).getAsJsonObject().has("ok")).isTrue());
+    }
+
     private static Stream<Arguments> inlineScalarAllOfVariants() {
         Consumer<Schema<?>> boundedInteger = recorded -> {
             Assertions.assertThat(CatsModelUtils.isIntegerSchema(recorded)).isTrue();
