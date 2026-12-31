@@ -245,6 +245,7 @@ final class InputRepairPlanner {
             case DATE -> attemptIndex == 0 ? LocalDate.now(ZoneOffset.UTC).plusDays(2).toString() : null;
             case DATE_TIME -> attemptIndex == 0 ? LocalDate.now(ZoneOffset.UTC).plusDays(2) + "T10:15:30Z" : null;
             case UUID -> attemptIndex == 0 ? deterministicUuid() : null;
+            case HEX_ADDRESS -> attemptIndex == 0 ? deterministicHexAddress() : null;
             case BOOLEAN -> buildBooleanReplacement(stringTarget, attemptIndex);
             case UNKNOWN -> null;
         };
@@ -286,6 +287,18 @@ final class InputRepairPlanner {
         byte[] bytes = new byte[16];
         CatsRandom.instance().nextBytes(bytes);
         return UUID.nameUUIDFromBytes(bytes).toString();
+    }
+
+    private static String deterministicHexAddress() {
+        byte[] bytes = new byte[20];
+        CatsRandom.instance().nextBytes(bytes);
+        StringBuilder sb = new StringBuilder(42);
+        sb.append("0x");
+        for (byte b : bytes) {
+            sb.append(Character.forDigit((b >>> 4) & 0xF, 16));
+            sb.append(Character.forDigit(b & 0xF, 16));
+        }
+        return sb.toString();
     }
 
     private static List<String> extractTopLevelOptionalFields(JsonObject obj, FuzzingData data) {

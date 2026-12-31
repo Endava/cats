@@ -2,6 +2,7 @@ package com.endava.cats.fuzzer.http;
 
 import com.endava.cats.fuzzer.http.ErrorResponseHintExtractor.RepairHint;
 import com.endava.cats.fuzzer.http.ErrorResponseHintExtractor.ValueDomain;
+import com.endava.cats.model.FuzzingData;
 import io.quarkus.test.junit.QuarkusTest;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -43,6 +44,8 @@ class ErrorResponseHintExtractorTest {
             "Cannot deserialize LocalDateTime for createdAt, createdAt, DATE_TIME",
             "Invalid date format yyyy-MM-dd for startDate, startDate, DATE",
             "Invalid UUID string for accountId, accountId, UUID",
+            "fromAddress must start with 0x, fromAddress, HEX_ADDRESS",
+            "Invalid Ethereum address for recipientAddress, recipientAddress, HEX_ADDRESS",
             "Cannot deserialize Boolean for active, active, BOOLEAN"
     })
     void shouldInferSpecializedDomainsFromErrorBodies(String body, String field, ValueDomain expected) {
@@ -95,5 +98,23 @@ class ErrorResponseHintExtractorTest {
                 Map.of("id", "x"));
         Assertions.assertThat(idField.blamedFields()).containsExactly("id");
         Assertions.assertThat(idField.domain()).isEqualTo(ValueDomain.INTEGER);
+    }
+
+    @Test
+    void shouldRepairBlamedHexAddressFieldToValid0xAddress() {
+        RepairHint hint = ErrorResponseHintExtractor.extract(
+                "fromAddress must start with 0x and contain 40 hex characters",
+                Map.of("fromAddress", "123 Main St"));
+
+        Assertions.assertThat(hint.isActionable()).isTrue();
+        Assertions.assertThat(hint.domain()).isEqualTo(ValueDomain.HEX_ADDRESS);
+
+        String repaired = InputRepairPlanner.applyDomainRepair(
+                "{\"fromAddress\":\"123 Main St\"}",
+                FuzzingData.builder().path("/transfer").build(),
+                "fromAddress",
+                hint,
+                0).orElseThrow();
+        Assertions.assertThat(repaired).matches("\\{\"fromAddress\":\"0x[0-9a-f]{40}\"}");
     }
 }

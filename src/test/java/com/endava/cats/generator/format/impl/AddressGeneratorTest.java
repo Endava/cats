@@ -26,7 +26,8 @@ class AddressGeneratorTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"'',homeAddress", "'',sip_address", "'',DigestTipAddress", "address,ipAddress", "address,macAddress"})
+    @CsvSource({"'',homeAddress", "'',sip_address", "'',DigestTipAddress", "address,ipAddress", "address,macAddress",
+            "'',fromAddress", "'',toAddress", "'',ownerAddress", "'',senderAddress", "'',recipientAddress"})
     void shouldApplyToPostalAddressNamesAndExplicitAddressFormat(String format, String property) {
         Assertions.assertThat(new AddressGenerator().appliesTo(format, property)).isTrue();
     }

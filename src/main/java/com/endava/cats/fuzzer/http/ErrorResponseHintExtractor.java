@@ -29,6 +29,10 @@ final class ErrorResponseHintExtractor {
             "(?i)(localdate|yyyy-mm-dd|invalid date|date format)");
     private static final Pattern UUID_CUE = Pattern.compile(
             "(?i)(invalid uuid|uuid string|java\\.util\\.uuid|must be a valid uuid)");
+    private static final Pattern HEX_ADDRESS_CUE = Pattern.compile(
+            "(?i)(must start with 0x|invalid hex(?:adecimal)?(?: address)?|invalid ethereum address"
+                    + "|invalid evm address|invalid wallet address|invalid contract address"
+                    + "|not a valid (?:ethereum|evm|hex|0x) address|40 hex(?:adecimal)? characters)");
     private static final Pattern BOOLEAN_CUE = Pattern.compile(
             "(?i)(cannot deserialize.*boolean|must be a boolean|expected boolean)");
     private static final Pattern ALLOWED_LIST_CUE = Pattern.compile(
@@ -40,6 +44,7 @@ final class ErrorResponseHintExtractor {
         DATE_TIME,
         DATE,
         UUID,
+        HEX_ADDRESS,
         BOOLEAN,
         ALLOWED_LITERAL,
         UNKNOWN
@@ -138,6 +143,9 @@ final class ErrorResponseHintExtractor {
         }
         if (UUID_CUE.matcher(body).find()) {
             return ValueDomain.UUID;
+        }
+        if (HEX_ADDRESS_CUE.matcher(body).find()) {
+            return ValueDomain.HEX_ADDRESS;
         }
         if (BOOLEAN_CUE.matcher(body).find()) {
             return ValueDomain.BOOLEAN;

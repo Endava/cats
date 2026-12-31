@@ -7,6 +7,7 @@ import com.endava.cats.model.ProcessingError;
 import com.endava.cats.openapi.OpenApiRefSiblingNormalizer;
 import com.endava.cats.openapi.raw.RawOpenApiDocument;
 import com.endava.cats.openapi.raw.RawOpenApiLoader;
+import com.endava.cats.util.AddressDomainClassifier;
 import com.endava.cats.util.AnsiUtils;
 import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.CatsUtil;
@@ -80,6 +81,7 @@ public class CatsGlobalContext {
     private List<File> rawContractOverlays = List.of();
     private RawOpenApiDocument cachedRawDocument;
     private boolean rawDocumentLoaded;
+    private String contractAddressDomain = "";
 
 
     /**
@@ -125,6 +127,7 @@ public class CatsGlobalContext {
         this.rawContractOverlays = List.of();
         this.cachedRawDocument = null;
         this.rawDocumentLoaded = false;
+        this.contractAddressDomain = "";
 
         OpenApiRefSiblingNormalizer.normalize(openAPI);
         Map<String, Schema> allSchemasFromOpenApi = OpenApiUtils.getSchemas(openAPI, contentType);
@@ -138,6 +141,7 @@ public class CatsGlobalContext {
         this.getSchemaMap().remove("");
         this.catsConfiguration = catsConfiguration;
         this.openAPI = openAPI;
+        this.contractAddressDomain = AddressDomainClassifier.classifyOpenApi(openAPI, this.schemaMap);
         this.errorLeaksKeywords.addAll(errorLeaksKeywords.stream().map(String::toLowerCase).collect(Collectors.toSet()));
         this.refs.addAll(refs);
     }

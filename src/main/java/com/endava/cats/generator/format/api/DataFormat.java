@@ -1,5 +1,6 @@
 package com.endava.cats.generator.format.api;
 
+import com.endava.cats.util.AddressDomainClassifier;
 import com.endava.cats.util.CatsModelUtils;
 import io.swagger.v3.oas.models.media.Schema;
 import jakarta.enterprise.inject.Instance;
@@ -22,7 +23,8 @@ public abstract class DataFormat<T extends DataFormatGenerator> {
     private static final int MAX_CACHED_LOOKUPS = 4096;
     private static final Comparator<DataFormatGenerator> GENERATOR_ORDER = Comparator.comparing(generator -> generator.getClass().getName());
 
-    private record LookupKey(String format, String propertyName) {
+    private record LookupKey(String format, String propertyName, String pattern, Integer minLength, Integer maxLength,
+                             String description, String example, String defaultValue, String domainContext) {
     }
 
     final Instance<T> generators;
@@ -46,14 +48,14 @@ public abstract class DataFormat<T extends DataFormatGenerator> {
      * @return An optional containing the data format generator for the property, if it exists
      */
     List<T> getGenerators(Schema<?> schema, String propertyName) {
-        String format = Optional.ofNullable(schema.getFormat()).orElse("");
+        String format = schema == null ? "" : Optional.ofNullable(schema.getFormat()).orElse("");
         String name = Optional.ofNullable(propertyName).orElse("");
-        LookupKey key = new LookupKey(format, name);
+        LookupKey key = buildLookupKey(format, name, schema);
         List<T> cached = generatorLookupCache.get(key);
         if (cached != null) {
             return cached;
         }
-        List<T> resolved = resolveGenerators(format, name);
+        List<T> resolved = resolveGenerators(format, name, schema);
         if (generatorLookupCache.size() >= MAX_CACHED_LOOKUPS) {
             generatorLookupCache.clear();
         }
@@ -61,13 +63,29 @@ public abstract class DataFormat<T extends DataFormatGenerator> {
         return resolved;
     }
 
-    private List<T> resolveGenerators(String format, String name) {
+    private static LookupKey buildLookupKey(String format, String name, Schema<?> schema) {
+        if (schema == null) {
+            return new LookupKey(format, name, "", null, null, "", "", "", "");
+        }
+        return new LookupKey(
+                format,
+                name,
+                Optional.ofNullable(schema.getPattern()).orElse(""),
+                schema.getMinLength(),
+                schema.getMaxLength(),
+                Optional.ofNullable(schema.getDescription()).orElse(""),
+                schema.getExample() == null ? "" : String.valueOf(schema.getExample()),
+                schema.getDefault() == null ? "" : String.valueOf(schema.getDefault()),
+                AddressDomainClassifier.readDomainExtension(schema));
+    }
+
+    private List<T> resolveGenerators(String format, String name, Schema<?> schema) {
         List<T> matching = orderedGenerators().stream()
-                .filter(generator -> generator.appliesTo(format, name))
+                .filter(generator -> generator.appliesTo(format, name, schema))
                 .toList();
         if (!format.isBlank() && matching.size() > 1) {
             List<T> explicitFormatMatches = matching.stream()
-                    .filter(generator -> generator.appliesTo(format, ""))
+                    .filter(generator -> generator.appliesTo(format, "", schema))
                     .toList();
             if (!explicitFormatMatches.isEmpty()) {
                 return explicitFormatMatches;

@@ -4,6 +4,7 @@ import com.endava.cats.args.ProcessingArguments;
 import com.endava.cats.context.CatsGlobalContext;
 import com.endava.cats.generator.format.api.ValidDataFormat;
 import com.endava.cats.generator.simple.StringGenerator;
+import com.endava.cats.util.AddressDomainClassifier;
 import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.CatsRandom;
 import com.endava.cats.util.CatsUtil;
@@ -106,6 +107,7 @@ public class OpenAPIModelGeneratorV2 {
     private final Set<Schema<?>> activeComposedSchemas = Collections.newSetFromMap(new IdentityHashMap<>());
     private final Set<Schema<?>> activeMappingUnions = Collections.newSetFromMap(new IdentityHashMap<>());
     private String currentSchemaName;
+    private String currentAddressDomain = "";
     private DiscriminatorValueInference discriminatorValueInference;
 
     private record ActiveUnionContext(Schema<?> ownerSchema, List<String> siblingNames, String cacheKey) {
@@ -651,11 +653,17 @@ public class OpenAPIModelGeneratorV2 {
 
     private List<GeneratedExample> buildExamplesOfDeclaredSchema(SchemaVisit visit, Schema schema) {
         String previousSchemaName = currentSchemaName;
+        String previousAddressDomain = currentAddressDomain;
         currentSchemaName = visit.schemaName();
+        String siblingDomain = AddressDomainClassifier.classifySiblings(schema.getProperties());
+        if (!siblingDomain.isEmpty()) {
+            currentAddressDomain = siblingDomain;
+        }
         try {
             return buildExamplesForVisit(visit.name(), schema, visit.referencedName(), visit.inherited());
         } finally {
             currentSchemaName = previousSchemaName;
+            currentAddressDomain = previousAddressDomain;
             activeComposedSchemas.remove(schema);
             activeMappingUnions.remove(schema);
         }
@@ -2604,12 +2612,29 @@ public class OpenAPIModelGeneratorV2 {
         }
 
         String propertyForGeneration = currentProperty.endsWith(propertyName) ? currentProperty : currentProperty + "#" + propertyName;
-        Object generated = validDataFormat.generate(propertySchema, propertyForGeneration);
+        Object generated = validDataFormat.generate(withAddressDomainContext(propertySchema, propertyForGeneration), propertyForGeneration);
         if (generated instanceof String str && propertySchema.getFormat() == null
                 && (!isWithinLengthBounds(str, propertySchema) || !matchesDeclaredSchemaPattern(str, propertySchema))) {
             return null;
         }
         return generated;
+    }
+
+    private Schema<?> withAddressDomainContext(Schema<?> propertySchema, String propertyPath) {
+        if (propertySchema == null || propertyPath == null
+                || !propertyPath.toLowerCase(Locale.ROOT).contains("address")
+                || !AddressDomainClassifier.readDomainExtension(propertySchema).isEmpty()) {
+            return propertySchema;
+        }
+        String domain = !currentAddressDomain.isEmpty()
+                ? currentAddressDomain
+                : (globalContext == null ? "" : StringUtils.defaultString(globalContext.getContractAddressDomain()));
+        if (domain.isEmpty()) {
+            return propertySchema;
+        }
+        Schema<?> enriched = CatsModelUtils.copySchema(propertySchema);
+        enriched.addExtension(CatsModelUtils.X_CATS_DOMAIN_CONTEXT, domain);
+        return enriched;
     }
 
     private static boolean matchesDeclaredSchemaPattern(String value, Schema<?> schema) {

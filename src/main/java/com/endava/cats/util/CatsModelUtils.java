@@ -61,6 +61,7 @@ import java.util.stream.Stream;
 @RegisterForReflection
 public abstract class CatsModelUtils {
     public static final String X_CATS_FIELD_NAME = "x-cats-field-name";
+    public static final String X_CATS_DOMAIN_CONTEXT = "x-cats-domain-context";
     public static final String SYNTH_SCHEMA_NAME = "CatsGetSchema";
     public static final String ORIGINAL_SCHEMA_SUFFIX = "Original";
     private static final Pattern GENERATED_PREFIX = Pattern.compile("generated_.*");

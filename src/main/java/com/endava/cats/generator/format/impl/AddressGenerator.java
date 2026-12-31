@@ -18,8 +18,13 @@ public class AddressGenerator implements ValidDataFormatGenerator, OpenAPIFormat
 
     @Override
     public boolean appliesTo(String format, String propertyName) {
+        return appliesTo(format, propertyName, null);
+    }
+
+    @Override
+    public boolean appliesTo(String format, String propertyName, Schema<?> schema) {
         String sanitizedProperty = PropertySanitizer.sanitize(propertyName);
-        if (sanitizedProperty.contains("email") || HexAddressGenerator.isHexAddressName(propertyName)) {
+        if (sanitizedProperty.contains("email") || HexAddressGenerator.isHexAddress(propertyName, schema)) {
             return false;
         }
         return "address".equalsIgnoreCase(PropertySanitizer.sanitize(format)) || isPostalAddressName(propertyName, sanitizedProperty);
