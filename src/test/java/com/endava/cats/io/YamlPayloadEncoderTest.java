@@ -114,10 +114,30 @@ class YamlPayloadEncoderTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"1e400", "1e999999999"})
+    @ValueSource(strings = {"1e400", "1e999999999", "1e-999999999", "-1.5e999999999", "0e-999999999", "1e2147483648"})
     void shouldNotReplaceVeryLargeNumbersWithText(String number) {
+        String encoded = YamlPayloadEncoder.encode("{\"a\":%s}".formatted(number), true);
+        Object parsed = new Yaml().load(encoded);
+
+        Assertions.assertThat(encoded)
+                .doesNotContainIgnoringCase("infinity")
+                .hasSizeLessThan(2000);
+        Assertions.assertThat(parsed).isInstanceOf(Map.class);
+        @SuppressWarnings("unchecked")
+        Map<Object, Object> map = (Map<Object, Object>) parsed;
+        Assertions.assertThat(map.get("a")).isInstanceOf(Number.class);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "1e999999999, 1.0E+999999999",
+            "1e-999999999, 1.0E-999999999",
+            "-1.5e999999999, -1.5E+999999999",
+            "0e-999999999, 0.0E-999999999"
+    })
+    void shouldKeepExtremeExponentsCompactAndYamlFloatCompatible(String number, String expected) {
         Assertions.assertThat(YamlPayloadEncoder.encode("{\"a\":%s}".formatted(number), true))
-                .doesNotContainIgnoringCase("infinity").contains("1").hasSizeLessThan(2000);
+                .isEqualTo("a: " + expected);
     }
 
     @ParameterizedTest
