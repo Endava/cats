@@ -204,6 +204,7 @@ public class SemanticValidValuesFuzzer implements Fuzzer {
                 .filter(StringUtils::isNotBlank)
                 .filter(field -> ctx.pathParamsContainer() || !catsGlobalContext.isDiscriminator(field))
                 .filter(field -> JsonUtils.isFieldInJson(ctx.baseJson(), field))
+                .filter(field -> JsonUtils.isPrimitive(ctx.baseJson(), field))
                 .toList();
     }
 

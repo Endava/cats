@@ -427,6 +427,19 @@ class CatsModelUtilsTest {
         Assertions.assertThat(CatsModelUtils.isValueMatchingPattern(pattern, value)).isEqualTo(expected);
     }
 
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "^(\\+44([[:space:]]?))?(\\d{5,13})$|+442068179729|false",
+            "^(\\+44([[:space:]]?))?(\\d{5,13})$|+44s2068179729|true",
+            "^(\\+44([[:space:]]?))?(\\d{5,13})$|2068179729|true",
+            "^[a-z[0-9]]$|a]|true",
+            "^[a-z[0-9]]$|a|false",
+            "^[\\[]$|[|true"
+    })
+    void shouldMatchCharacterClassesWithLiteralOpenBracketLikeEcma262(String pattern, String value, boolean expected) {
+        Assertions.assertThat(CatsModelUtils.isValueMatchingPattern(pattern, value)).isEqualTo(expected);
+    }
+
     @Test
     void shouldNotChangeTheTextOfEnumsAndDefaultsInCopies() {
         Schema<?> date = new Schema<>().type("string").format("date");

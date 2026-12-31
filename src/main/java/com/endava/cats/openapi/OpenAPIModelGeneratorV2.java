@@ -1390,8 +1390,13 @@ public class OpenAPIModelGeneratorV2 {
         if (!hasNonEmptyMapping(discriminator) || property.get$ref() != null) {
             return property;
         }
+        List<Object> mappingKeys = new ArrayList<>(discriminator.getMapping().keySet());
+        if (!CatsUtil.isEmpty(property.getEnum())
+                && mappingKeys.stream().anyMatch(key -> !isAllowedByDeclaredEnum(Objects.toString(key, ""), property))) {
+            return property;
+        }
         Schema<Object> restricted = (Schema<Object>) CatsModelUtils.copySchema(property);
-        restricted.setEnum(new ArrayList<>(discriminator.getMapping().keySet()));
+        restricted.setEnum(mappingKeys);
         return restricted;
     }
 
@@ -1680,7 +1685,7 @@ public class OpenAPIModelGeneratorV2 {
             List<Schema> schemas = activeMappingUnions.contains(schema) ? nonNullBranches
                     : CatsModelUtils.filterPolymorphicBaseSchemas(nonNullBranches, globalContext::getSchemaFromReference);
             schemas = filterUnsatisfiableUnionBranches(schemas);
-            schemas = filterUnconstrainedEmptyUnionBranches(schemas);
+            schemas = filterUnconstrainedEmptyUnionBranches(schema, schemas);
             if (schemas.isEmpty() && branches.stream().anyMatch(this::isExplicitNullSchema)) {
                 examples.add(namedExample(propertyName, NullNode.getInstance()));
             }
@@ -1736,14 +1741,30 @@ public class OpenAPIModelGeneratorV2 {
         return satisfiable.isEmpty() ? schemas : satisfiable;
     }
 
-    private List<Schema> filterUnconstrainedEmptyUnionBranches(List<Schema> schemas) {
+    private List<Schema> filterUnconstrainedEmptyUnionBranches(Schema<?> parentSchema, List<Schema> schemas) {
         if (schemas.size() <= 1) {
             return schemas;
         }
         List<Schema> constrained = schemas.stream()
                 .filter(branch -> !isUnconstrainedEmptySchema(branch))
                 .toList();
-        return constrained.isEmpty() ? schemas : constrained;
+        List<Schema> candidates = constrained.isEmpty() ? schemas : constrained;
+        return filterEmptyObjectUnionBranches(parentSchema, candidates);
+    }
+
+    private List<Schema> filterEmptyObjectUnionBranches(Schema<?> parentSchema, List<Schema> schemas) {
+        if (schemas.size() <= 1 || parentSchema.getDiscriminator() != null) {
+            return schemas;
+        }
+        List<Schema> populated = schemas.stream()
+                .filter(branch -> !isEmptyObjectSchema(branch))
+                .toList();
+        if (populated.isEmpty() || populated.size() == schemas.size()) {
+            return schemas;
+        }
+        boolean safeToDrop = !CatsModelUtils.hasOneOf(parentSchema)
+                || populated.stream().noneMatch(this::mayMatchObjectValue);
+        return safeToDrop ? populated : schemas;
     }
 
     private boolean isUnconstrainedEmptySchema(Schema<?> schema) {
@@ -1751,7 +1772,29 @@ public class OpenAPIModelGeneratorV2 {
         return resolved != null
                 && resolved.get$ref() == null
                 && CatsModelUtils.getPrimaryType(resolved) == null
-                && CatsUtil.isEmpty(resolved.getProperties())
+                && hasNoSchemaConstraints(resolved);
+    }
+
+    private boolean isEmptyObjectSchema(Schema<?> schema) {
+        Schema<?> resolved = resolveSchemaReference(schema);
+        return resolved != null
+                && resolved.get$ref() == null
+                && "object".equals(CatsModelUtils.getPrimaryType(resolved))
+                && hasNoSchemaConstraints(resolved);
+    }
+
+    private boolean mayMatchObjectValue(Schema<?> schema) {
+        Schema<?> resolved = resolveSchemaReference(schema);
+        if (resolved == null) {
+            return true;
+        }
+        return CatsModelUtils.getPrimaryType(resolved) == null
+                || isObjectLikeSchema(resolved)
+                || CatsModelUtils.isComposedSchema(resolved);
+    }
+
+    private static boolean hasNoSchemaConstraints(Schema<?> resolved) {
+        return CatsUtil.isEmpty(resolved.getProperties())
                 && CatsUtil.isEmpty(resolved.getPatternProperties())
                 && CatsUtil.isEmpty(resolved.getAllOf())
                 && CatsUtil.isEmpty(resolved.getOneOf())
@@ -1765,6 +1808,8 @@ public class OpenAPIModelGeneratorV2 {
                 && resolved.getDefault() == null
                 && resolved.getMinProperties() == null
                 && resolved.getMaxProperties() == null
+                && resolved.getNot() == null
+                && resolved.getIf() == null
                 && CatsUtil.isEmpty(resolved.getRequired());
     }
 
@@ -2577,7 +2622,7 @@ public class OpenAPIModelGeneratorV2 {
         String resultFromMapping = DiscriminatorMappings.valueMappedToSchema(activeCandidates, name)
                 .orElseGet(() -> globalContext.getDiscriminatorValueMappedToSchema(propertyName, name));
 
-        if (!resultFromMapping.isEmpty()) {
+        if (!resultFromMapping.isEmpty() && isAllowedByDeclaredEnum(resultFromMapping, resolveInnerSchema)) {
             return resultFromMapping;
         }
 
@@ -2608,6 +2653,16 @@ public class OpenAPIModelGeneratorV2 {
 
 
         return result;
+    }
+
+    private static boolean isAllowedByDeclaredEnum(String candidate, Schema<?> schema) {
+        if (CatsUtil.isEmpty(schema.getEnum())) {
+            return true;
+        }
+        return schema.getEnum().stream()
+                .filter(Objects::nonNull)
+                .map(Object::toString)
+                .anyMatch(candidate::equals);
     }
 
     private static String matchDirectEnum(String name, Schema<?> resolvedSchema) {

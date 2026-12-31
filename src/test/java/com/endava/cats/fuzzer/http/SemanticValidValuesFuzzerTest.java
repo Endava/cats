@@ -401,6 +401,29 @@ class SemanticValidValuesFuzzerTest {
         Assertions.assertThat(sentQueries.getFirst()).contains("status:active");
     }
 
+    @Test
+    void shouldNotReplaceArrayFieldsWithScalarNumericTuplesWhenPropertyTypesStoreItemSchema() {
+        Map<String, Schema> types = new LinkedHashMap<>();
+        types.put("pow", numericSchema("integer", BigDecimal.ZERO, BigDecimal.valueOf(100)));
+        types.put("nonce", numericSchema("integer", BigDecimal.ZERO, BigDecimal.valueOf(100)));
+        types.put("height", numericSchema("integer", BigDecimal.ONE, BigDecimal.valueOf(100)));
+        FuzzingData data = FuzzingData.builder()
+                .path("/v3/key-blocks")
+                .method(HttpMethod.POST)
+                .payload("{\"pow\":[1,2,3],\"nonce\":5,\"height\":10}")
+                .requestPropertyTypes(types)
+                .headers(Set.of())
+                .build();
+
+        fuzzer.fuzz(data);
+
+        for (SimpleExecutorContext ctx : executedContexts()) {
+            Assertions.assertThat(JsonUtils.isArray(ctx.getPayload(), "pow")).isTrue();
+            Assertions.assertThat(JsonUtils.isPrimitive(ctx.getPayload(), "nonce")).isTrue();
+            Assertions.assertThat(JsonUtils.isPrimitive(ctx.getPayload(), "height")).isTrue();
+        }
+    }
+
     private List<SimpleExecutorContext> executedContexts() {
         ArgumentCaptor<SimpleExecutorContext> captor = ArgumentCaptor.forClass(SimpleExecutorContext.class);
         Mockito.verify(simpleExecutor, Mockito.atLeastOnce()).execute(captor.capture());

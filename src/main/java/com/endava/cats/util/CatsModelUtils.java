@@ -277,9 +277,40 @@ public abstract class CatsModelUtils {
     public static Pattern compilePattern(String pattern) {
         Matcher literal = JAVASCRIPT_LITERAL.matcher(pattern);
         if (!literal.matches()) {
-            return Pattern.compile(pattern);
+            return Pattern.compile(escapeEcmaCharClassOpenBrackets(pattern));
         }
-        return Pattern.compile(literal.group("pattern"), literal.group("flags").contains("i") ? Pattern.CASE_INSENSITIVE : 0);
+        String normalized = escapeEcmaCharClassOpenBrackets(literal.group("pattern"));
+        return Pattern.compile(normalized, literal.group("flags").contains("i") ? Pattern.CASE_INSENSITIVE : 0);
+    }
+
+    private static String escapeEcmaCharClassOpenBrackets(String regex) {
+        if (regex.indexOf('[') < 0) {
+            return regex;
+        }
+        StringBuilder out = new StringBuilder(regex.length() + 4);
+        boolean inCharClass = false;
+        boolean escaped = false;
+        for (int i = 0; i < regex.length(); i++) {
+            char c = regex.charAt(i);
+            if (escaped) {
+                out.append(c);
+                escaped = false;
+            } else if (c == '\\') {
+                out.append(c);
+                escaped = true;
+            } else if (c == '[' && inCharClass) {
+                out.append("\\[");
+            } else if (c == '[') {
+                inCharClass = true;
+                out.append(c);
+            } else if (c == ']' && inCharClass) {
+                inCharClass = false;
+                out.append(c);
+            } else {
+                out.append(c);
+            }
+        }
+        return out.toString();
     }
 
     /**

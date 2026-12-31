@@ -4404,6 +4404,133 @@ class OpenAPIModelGeneratorV2Test {
         }
     }
 
+    @Test
+    void shouldSkipEmptyObjectUnionBranchWhenSafe() {
+        String openApiYaml = """
+                openapi: 3.0.1
+                info:
+                  title: Empty Object Union
+                  version: '1.0'
+                paths: {}
+                components:
+                  schemas:
+                    StripeOptions:
+                      type: object
+                      properties:
+                        konbini:
+                          anyOf:
+                            - type: object
+                              properties: {}
+                            - type: string
+                              enum: [""]
+                        interac:
+                          oneOf:
+                            - type: object
+                              properties: {}
+                            - type: string
+                              enum: [""]
+                        anyOfPopulated:
+                          anyOf:
+                            - type: object
+                              properties: {}
+                            - type: object
+                              properties:
+                                code:
+                                  type: string
+                    OneOfEmptyAndPopulatedObject:
+                      oneOf:
+                        - type: object
+                          properties: {}
+                        - type: object
+                          required: [code]
+                          properties:
+                            code:
+                              type: string
+                """;
+        OpenAPI openAPI = parseOpenApi(openApiYaml);
+        globalContext.getSchemaMap().clear();
+        globalContext.getSchemaMap().putAll(OpenApiUtils.getSchemas(openAPI, List.of("application/json")));
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                globalContext, validDataFormat, new ProcessingArguments.ExamplesFlags(true, true, true, true), 5, true, 2);
+
+        List<String> stripePayloads = generator.generate("StripeOptions");
+        Assertions.assertThat(stripePayloads).isNotEmpty().allSatisfy(payload -> {
+            JsonObject obj = JsonParser.parseString(payload).getAsJsonObject();
+            Assertions.assertThat(obj.get("konbini").isJsonPrimitive()).isTrue();
+            Assertions.assertThat(obj.get("konbini").getAsString()).isEmpty();
+            Assertions.assertThat(obj.get("interac").isJsonPrimitive()).isTrue();
+            Assertions.assertThat(obj.get("interac").getAsString()).isEmpty();
+            Assertions.assertThat(obj.getAsJsonObject("anyOfPopulated").has("code")).isTrue();
+        });
+
+        List<String> oneOfObjectPayloads = generator.generate("OneOfEmptyAndPopulatedObject");
+        Assertions.assertThat(oneOfObjectPayloads)
+                .anyMatch(payload -> JsonParser.parseString(payload).getAsJsonObject().isEmpty());
+    }
+
+    @Test
+    void shouldHonorDeclaredEnumOverContradictingDiscriminatorMappingAndEcma262PhonePattern() {
+        String openApiYaml = """
+                openapi: 3.0.1
+                info:
+                  title: Discriminator Enum and Phone Pattern
+                  version: '1.0'
+                paths: {}
+                components:
+                  schemas:
+                    InvoiceTax:
+                      type: object
+                      discriminator:
+                        propertyName: calculator
+                        mapping:
+                          manual: '#/components/schemas/ManualTax'
+                          rebilly: '#/components/schemas/rebilly-taxjar'
+                      required: [calculator]
+                      properties:
+                        calculator:
+                          type: string
+                          enum: [manual, rebilly-taxjar]
+                    ManualTax:
+                      allOf:
+                        - $ref: '#/components/schemas/InvoiceTax'
+                        - type: object
+                          properties:
+                            note:
+                              type: string
+                    rebilly-taxjar:
+                      allOf:
+                        - $ref: '#/components/schemas/InvoiceTax'
+                        - type: object
+                          properties:
+                            code:
+                              type: string
+                    CustomerContact:
+                      type: object
+                      properties:
+                        tax:
+                          $ref: '#/components/schemas/InvoiceTax'
+                        mobilePhone:
+                          type: string
+                          pattern: '(^$)|^(((\\+|00)(4[987654310]|1)([[:space:]]?))?([\\d]{4}\\d{1,9})$)'
+                """;
+        OpenAPI openAPI = parseOpenApi(openApiYaml);
+        globalContext.getSchemaMap().clear();
+        globalContext.getSchemaMap().putAll(OpenApiUtils.getSchemas(openAPI, List.of("application/json")));
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                globalContext, validDataFormat, new ProcessingArguments.ExamplesFlags(true, true, true, true), 5, true, 4);
+
+        List<String> payloads = generator.generate("CustomerContact");
+        Assertions.assertThat(payloads).isNotEmpty().allSatisfy(payload -> {
+            JsonObject obj = JsonParser.parseString(payload).getAsJsonObject();
+            Assertions.assertThat(obj.getAsJsonObject("tax").get("calculator").getAsString())
+                    .isIn("manual", "rebilly-taxjar");
+            String phone = obj.get("mobilePhone").getAsString();
+            Assertions.assertThat(CatsModelUtils.isValueMatchingPattern(
+                    "(^$)|^(((\\+|00)(4[987654310]|1)([[:space:]]?))?([\\d]{4}\\d{1,9})$)", phone)).isTrue();
+            Assertions.assertThat(phone).doesNotStartWith("+442");
+        });
+    }
+
     private static OpenAPI parseOpenApi(String openApiJson) {
         ParseOptions options = new ParseOptions();
         options.setResolve(true);
