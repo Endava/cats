@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.node.MissingNode;
 import com.fasterxml.jackson.databind.node.NullNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.node.TextNode;
+import io.swagger.v3.core.util.Json31;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.examples.Example;
 import io.swagger.v3.oas.models.links.Link;
@@ -44,6 +45,9 @@ final class SchemaTreeNormalizer {
     private static final String X_CATS_CONST = "x-cats-const";
     private static final String X_CATS_EXCLUSIVE_MINIMUM = "x-cats-exclusive-minimum";
     private static final String X_CATS_EXCLUSIVE_MAXIMUM = "x-cats-exclusive-maximum";
+    private static final String X_CATS_IF = "x-cats-if";
+    private static final String X_CATS_THEN = "x-cats-then";
+    private static final String X_CATS_ELSE = "x-cats-else";
     private static final String X_CATS_FORMAT = "x-cats-format";
     private static final String X_CATS_TYPES = "x-cats-types";
     private static final int MAX_REFERENCE_HOPS = 10;
@@ -218,6 +222,7 @@ final class SchemaTreeNormalizer {
         if (mightBeSchema(object) && !object.has("in")) {
             keepConst(object);
             keepNumericExclusiveBounds(object);
+            keepConditionalSchemas(object);
             replaceTypeList(object);
             moveConstrainedRefIntoAllOf(object);
             removeKeywordsOfOtherTypes(object);
@@ -289,6 +294,24 @@ final class SchemaTreeNormalizer {
         JsonNode value = schema.get(keyword);
         if (value != null && value.isNumber() && !schema.has(extension)) {
             schema.put(extension, value.decimalValue().toString());
+            schema.remove(keyword);
+        }
+    }
+
+    private static void keepConditionalSchemas(ObjectNode schema) {
+        if (!(schema.get("if") instanceof ObjectNode)
+                || (!(schema.get("then") instanceof ObjectNode) && !(schema.get("else") instanceof ObjectNode))) {
+            return;
+        }
+        keepConditionalBranch(schema, "if", X_CATS_IF);
+        keepConditionalBranch(schema, "then", X_CATS_THEN);
+        keepConditionalBranch(schema, "else", X_CATS_ELSE);
+    }
+
+    private static void keepConditionalBranch(ObjectNode schema, String keyword, String extension) {
+        if (schema.get(keyword) instanceof ObjectNode branch && !schema.has(extension)) {
+            visitObjects(branch, SchemaTreeNormalizer::normalizeOpenApi30Schema);
+            schema.set(extension, branch.deepCopy());
             schema.remove(keyword);
         }
     }
@@ -499,6 +522,9 @@ final class SchemaTreeNormalizer {
                 schema.getExclusiveMinimumValue(), schema::setExclusiveMinimumValue);
         restoreExclusiveBound(extensions.remove(X_CATS_EXCLUSIVE_MAXIMUM),
                 schema.getExclusiveMaximumValue(), schema::setExclusiveMaximumValue);
+        restoreConditionalBranch(extensions.remove(X_CATS_IF), schema.getIf(), schema::setIf);
+        restoreConditionalBranch(extensions.remove(X_CATS_THEN), schema.getThen(), schema::setThen);
+        restoreConditionalBranch(extensions.remove(X_CATS_ELSE), schema.getElse(), schema::setElse);
         if (extensions.remove(X_CATS_TYPES) instanceof List<?> types && !types.isEmpty()) {
             schema.setTypes(types.stream().map(String::valueOf).collect(LinkedHashSet::new, Set::add, Set::addAll));
         }
@@ -510,6 +536,21 @@ final class SchemaTreeNormalizer {
     private static void restoreExclusiveBound(Object kept, BigDecimal existing, Consumer<BigDecimal> setter) {
         if (kept != null && existing == null) {
             parseDecimal(kept).ifPresent(setter);
+        }
+    }
+
+    @SuppressWarnings("rawtypes")
+    private static void restoreConditionalBranch(Object kept, Schema<?> existing, Consumer<Schema> setter) {
+        if (kept == null || existing != null) {
+            return;
+        }
+        try {
+            Schema<?> restored = Json31.mapper().convertValue(kept, Schema.class);
+            if (restored != null) {
+                setter.accept(restored);
+            }
+        } catch (IllegalArgumentException _) {
+            // Malformed conditional extension; ignore safely.
         }
     }
 

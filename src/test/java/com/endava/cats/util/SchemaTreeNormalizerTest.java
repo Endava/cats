@@ -521,6 +521,44 @@ class SchemaTreeNormalizerTest {
         Assertions.assertThat(properties.get("allMismatched").getEnum()).hasSize(2);
     }
 
+    @Test
+    void shouldPreserveIfThenElseConditionalSchemasInOpenApi30AndCopySchema() throws IOException {
+        OpenAPI openAPI = read("conditional.yaml", openApi30("""
+                Payment:
+                  type: object
+                  properties:
+                    platform:
+                      type: string
+                      enum: [ach]
+                    account_id:
+                      type: string
+                    ach_info:
+                      type: object
+                  if:
+                    properties:
+                      platform:
+                        const: ach
+                  then:
+                    oneOf:
+                      - required: [account_id]
+                      - required: [ach_info]
+                  else:
+                    required: [account_id]
+                """));
+        Schema<?> payment = openAPI.getComponents().getSchemas().get("Payment");
+        Assertions.assertThat(payment.getIf()).isNotNull();
+        Assertions.assertThat(((Schema<?>) payment.getIf().getProperties().get("platform")).getConst()).isEqualTo("ach");
+        Assertions.assertThat(payment.getThen().getOneOf()).hasSize(2);
+        Assertions.assertThat(payment.getElse().getRequired()).containsExactly("account_id");
+        Assertions.assertThat(payment.getExtensions()).isNull();
+
+        Schema<?> copied = CatsModelUtils.copySchema(payment);
+        Assertions.assertThat(copied.getIf()).isNotNull();
+        Assertions.assertThat(((Schema<?>) copied.getIf().getProperties().get("platform")).getConst()).isEqualTo("ach");
+        Assertions.assertThat(copied.getThen().getOneOf()).hasSize(2);
+        Assertions.assertThat(copied.getElse().getRequired()).containsExactly("account_id");
+    }
+
     private OpenAPI read(String file, String contents) throws IOException {
         return OpenApiUtils.readOpenApi(write(file, contents).toString());
     }

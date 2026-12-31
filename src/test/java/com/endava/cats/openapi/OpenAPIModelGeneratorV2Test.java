@@ -4242,6 +4242,106 @@ class OpenAPIModelGeneratorV2Test {
         }
     }
 
+    @Test
+    void shouldApplyOpenApi31IfThenElseConditionalSchemas() {
+        String openApiYaml = """
+                openapi: 3.1.0
+                info:
+                  title: Conditional Payment
+                  version: '1.0'
+                paths: {}
+                components:
+                  schemas:
+                    ConditionalPayment:
+                      type: object
+                      properties:
+                        user_id:
+                          type: string
+                          format: uuid
+                        customer_id:
+                          type: string
+                          format: uuid
+                        amount:
+                          type: integer
+                          minimum: 1
+                        platform:
+                          type: string
+                          enum: [ach]
+                        account_id:
+                          type: string
+                        ach_info:
+                          type: object
+                          properties:
+                            routing_number:
+                              type: string
+                        metadata:
+                          type: object
+                      required: [amount, platform]
+                      oneOf:
+                        - required: [user_id]
+                        - required: [customer_id]
+                      if:
+                        properties:
+                          platform:
+                            const: ach
+                      then:
+                        oneOf:
+                          - required: [account_id]
+                          - required: [ach_info]
+                    ElseBranchExample:
+                      type: object
+                      properties:
+                        kind:
+                          type: string
+                          enum: [card]
+                        card_token:
+                          type: string
+                        bank_iban:
+                          type: string
+                      required: [kind]
+                      if:
+                        properties:
+                          kind:
+                            const: bank
+                      then:
+                        required: [bank_iban]
+                      else:
+                        required: [card_token]
+                """;
+        OpenAPI openAPI = parseOpenApi(openApiYaml);
+        globalContext.getSchemaMap().clear();
+        globalContext.getSchemaMap().putAll(OpenApiUtils.getSchemas(openAPI, List.of("application/json")));
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                globalContext, validDataFormat, new ProcessingArguments.ExamplesFlags(true, true, true, true), 5, true, 2);
+
+        List<OpenAPIModelGeneratorV2.GeneratedPayload> paymentPayloads = generator.generateWithMetadata("ConditionalPayment");
+        Assertions.assertThat(paymentPayloads).isNotEmpty().allSatisfy(generated -> {
+            JsonObject obj = JsonParser.parseString(generated.payload()).getAsJsonObject();
+            Assertions.assertThat(obj.has("user_id") ^ obj.has("customer_id")).isTrue();
+            Assertions.assertThat(obj.has("account_id") ^ obj.has("ach_info")).isTrue();
+            if (obj.has("account_id")) {
+                Assertions.assertThat(generated.requiredFields()).contains("account_id").doesNotContain("ach_info");
+                Assertions.assertThat(generator.getRequiredFields("ConditionalPayment", generated.payload()))
+                        .contains("amount", "platform", "account_id")
+                        .doesNotContain("ach_info");
+            } else {
+                Assertions.assertThat(generated.requiredFields()).contains("ach_info").doesNotContain("account_id");
+                Assertions.assertThat(generator.getRequiredFields("ConditionalPayment", generated.payload()))
+                        .contains("amount", "platform", "ach_info")
+                        .doesNotContain("account_id");
+            }
+        });
+
+        List<OpenAPIModelGeneratorV2.GeneratedPayload> elsePayloads = generator.generateWithMetadata("ElseBranchExample");
+        Assertions.assertThat(elsePayloads).isNotEmpty().allSatisfy(generated -> {
+            Assertions.assertThat(generated.requiredFields()).contains("kind", "card_token").doesNotContain("bank_iban");
+            Assertions.assertThat(generator.getRequiredFields("ElseBranchExample", generated.payload()))
+                    .contains("kind", "card_token")
+                    .doesNotContain("bank_iban");
+        });
+    }
+
     private static OpenAPI parseOpenApi(String openApiJson) {
         ParseOptions options = new ParseOptions();
         options.setResolve(true);

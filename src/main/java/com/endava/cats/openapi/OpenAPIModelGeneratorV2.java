@@ -13,6 +13,7 @@ import com.endava.cats.util.WordUtils;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
 import com.endava.cats.util.NumericBounds;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.NullNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -736,10 +737,149 @@ public class OpenAPIModelGeneratorV2 {
             examples = List.of(new GeneratedExample(namedExample(name, mapExample.value()).value(), mapExample.requiredFields()));
         }
         List<GeneratedExample> resolved = examples.isEmpty() ? defaultExampleFor(name, schema) : examples;
+        resolved = applyConditionalSchemas(schema, resolved);
         if (inherited) {
             return resolved;
         }
         return enforceMaxProperties(schema, populateMissingUndeclaredRequiredProperties(schema, resolved));
+    }
+
+    private List<GeneratedExample> applyConditionalSchemas(Schema<?> schema, List<GeneratedExample> examples) {
+        if (examples.isEmpty() || schema == null) {
+            return examples;
+        }
+        List<Schema<?>> conditionals = new ArrayList<>();
+        collectConditionalSchemas(schema, conditionals, Collections.newSetFromMap(new IdentityHashMap<>()));
+        if (conditionals.isEmpty()) {
+            return examples;
+        }
+        List<GeneratedExample> current = examples;
+        Set<Schema<?>> activeBranches = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (Schema<?> conditional : conditionals) {
+            current = current.stream()
+                    .flatMap(example -> applyConditionalSchema(schema, conditional, example, activeBranches).stream())
+                    .limit(maxExamples)
+                    .toList();
+        }
+        return current;
+    }
+
+    private void collectConditionalSchemas(Schema<?> schema, List<Schema<?>> out, Set<Schema<?>> visited) {
+        Schema<?> resolved = resolveSchemaReference(schema);
+        if (resolved == null || !visited.add(resolved)) {
+            return;
+        }
+        if (hasConditionalBranch(resolved)) {
+            out.add(resolved);
+        }
+        if (resolved.getAllOf() != null) {
+            resolved.getAllOf().forEach(branch -> collectConditionalSchemas(branch, out, visited));
+        }
+    }
+
+    private static boolean hasConditionalBranch(Schema<?> schema) {
+        return schema != null && schema.getIf() != null && (schema.getThen() != null || schema.getElse() != null);
+    }
+
+    private List<GeneratedExample> applyConditionalSchema(Schema<?> rootSchema, Schema<?> conditional,
+                                                          GeneratedExample example, Set<Schema<?>> activeBranches) {
+        Optional<CarriedObject> carried = CarriedObject.from(example);
+        if (carried.isEmpty()) {
+            return List.of(example);
+        }
+        Optional<JsonNode> node = toJsonNode(carried.get().target());
+        if (node.isEmpty()) {
+            return List.of(example);
+        }
+        boolean matched = exampleValidator.validate(node.get(), conditional.getIf(), ExampleValueValidator.Direction.REQUEST, true).isEmpty();
+        Schema<?> branch = resolveSchemaReference(matched ? conditional.getThen() : conditional.getElse());
+        if (branch == null || !activeBranches.add(branch)) {
+            return List.of(example);
+        }
+        try {
+            return applyConditionalBranch(rootSchema, branch, example, carried.get(), activeBranches);
+        } finally {
+            activeBranches.remove(branch);
+        }
+    }
+
+    private List<GeneratedExample> applyConditionalBranch(Schema<?> rootSchema, Schema<?> branch,
+                                                          GeneratedExample example, CarriedObject obj,
+                                                          Set<Schema<?>> activeBranches) {
+        List<GeneratedExample> updated = CatsModelUtils.hasOnlyRequiredOptions(branch)
+                ? selectRequiredProperties(branch, List.of(example), rootSchema)
+                : List.of(applyConditionalBranchConstraints(rootSchema, branch, example, obj));
+        if (!hasConditionalBranch(branch) && CatsUtil.isEmpty(branch.getAllOf())) {
+            return updated;
+        }
+        List<Schema<?>> nested = new ArrayList<>();
+        collectConditionalSchemas(branch, nested, Collections.newSetFromMap(new IdentityHashMap<>()));
+        List<GeneratedExample> result = updated;
+        for (Schema<?> nestedCond : nested) {
+            result = result.stream()
+                    .flatMap(ex -> applyConditionalSchema(rootSchema, nestedCond, ex, activeBranches).stream())
+                    .limit(maxExamples)
+                    .toList();
+        }
+        return result;
+    }
+
+    private GeneratedExample applyConditionalBranchConstraints(Schema<?> rootSchema, Schema<?> branch,
+                                                               GeneratedExample example, CarriedObject obj) {
+        List<String> branchRequired = Optional.ofNullable(branch.getRequired()).orElse(Collections.emptyList());
+        Map<String, Schema> branchProps = Optional.ofNullable(branch.getProperties()).orElse(Collections.emptyMap());
+        if (branchRequired.isEmpty() && branchProps.isEmpty()) {
+            return example;
+        }
+        Map<String, Object> updatedTarget = copyTargetMap(obj.target());
+        Set<String> updatedRequired = new LinkedHashSet<>(example.requiredFields());
+        for (String req : branchRequired) {
+            updatedRequired.add(appendRequiredProperty(currentRequiredProperty, req));
+            if (!updatedTarget.containsKey(req)) {
+                Schema<?> propSchema = findDeclaredPropertySchema(req, branch, rootSchema);
+                if (propSchema != null) {
+                    updatedTarget.put(req, resolvePropertyToExample(req, propSchema));
+                }
+            }
+        }
+        for (Map.Entry<String, Schema> entry : branchProps.entrySet()) {
+            String key = entry.getKey();
+            Schema<?> propSchema = entry.getValue();
+            if (shouldOverrideConditionalProperty(updatedTarget, key, propSchema)) {
+                updatedTarget.put(key, resolvePropertyToExample(key, propSchema));
+            }
+        }
+        return obj.rewrap(updatedTarget, updatedRequired);
+    }
+
+    private boolean shouldOverrideConditionalProperty(Map<String, Object> target, String key, Schema<?> propSchema) {
+        if (propSchema == null || !target.containsKey(key)) {
+            return false;
+        }
+        return toJsonNode(target.get(key))
+                .map(node -> !exampleValidator.validate(node, propSchema, ExampleValueValidator.Direction.REQUEST, true).isEmpty())
+                .orElse(false);
+    }
+
+    private Schema<?> findDeclaredPropertySchema(String propertyName, Schema<?> primary, Schema<?> fallback) {
+        Schema<?> fromPrimary = lookupPropertySchema(primary, propertyName);
+        return fromPrimary != null ? fromPrimary : lookupPropertySchema(fallback, propertyName);
+    }
+
+    private static Schema<?> lookupPropertySchema(Schema<?> schema, String propertyName) {
+        return schema != null && schema.getProperties() != null ? schema.getProperties().get(propertyName) : null;
+    }
+
+    private static Map<String, Object> copyTargetMap(Map<String, Object> target) {
+        return target instanceof SyntheticWrapper ? new SyntheticWrapper(target) : new LinkedHashMap<>(target);
+    }
+
+    private static Optional<JsonNode> toJsonNode(Object value) {
+        try {
+            return Optional.ofNullable(Json.mapper().valueToTree(value));
+        } catch (IllegalArgumentException _) {
+            return Optional.empty();
+        }
     }
 
     private List<GeneratedExample> populateMissingUndeclaredRequiredProperties(Schema<?> schema, List<GeneratedExample> examples) {
@@ -1029,10 +1169,15 @@ public class OpenAPIModelGeneratorV2 {
      * All parent properties satisfy any {@code anyOf} option, while {@code oneOf} needs the properties of the other options removed.
      */
     private List<GeneratedExample> selectRequiredProperties(Schema<?> schema, List<GeneratedExample> parentExamples) {
+        return selectRequiredProperties(schema, parentExamples, schema);
+    }
+
+    private List<GeneratedExample> selectRequiredProperties(Schema<?> schema, List<GeneratedExample> parentExamples, Schema<?> propertySource) {
         List<Set<String>> options = requiredOptions(schema);
         boolean oneOf = CatsModelUtils.hasOneOf(schema);
         return (oneOf ? options : options.subList(0, 1)).stream()
-                .flatMap(option -> selectOption(parentExamples, option, oneOf ? requiredByOthers(schema, options, option) : Set.of()))
+                .flatMap(option -> selectOption(parentExamples, option,
+                        oneOf ? requiredByOthers(schema, propertySource, options, option) : Set.of(), propertySource))
                 .limit(maxExamples)
                 .toList();
     }
@@ -1049,26 +1194,47 @@ public class OpenAPIModelGeneratorV2 {
         return declared.isEmpty() ? options : declared;
     }
 
-    private static Set<String> requiredByOthers(Schema<?> schema, List<Set<String>> options, Set<String> selected) {
+    private static Set<String> requiredByOthers(Schema<?> schema, Schema<?> parentSchema,
+                                                List<Set<String>> options, Set<String> selected) {
         Set<String> others = options.stream().flatMap(Set::stream).collect(Collectors.toSet());
         others.removeAll(selected);
         Optional.ofNullable(schema.getRequired()).ifPresent(others::removeAll);
+        if (parentSchema != null && parentSchema != schema) {
+            Optional.ofNullable(parentSchema.getRequired()).ifPresent(others::removeAll);
+        }
         return others;
     }
 
-    private Stream<GeneratedExample> selectOption(List<GeneratedExample> parentExamples, Set<String> option, Set<String> excluded) {
+    private Stream<GeneratedExample> selectOption(List<GeneratedExample> parentExamples, Set<String> option,
+                                                  Set<String> excluded, Schema<?> propertySource) {
         Set<String> optionFields = option.stream()
                 .map(required -> appendRequiredProperty(currentRequiredProperty, required))
                 .collect(Collectors.toCollection(LinkedHashSet::new));
-        return parentExamples.stream().map(parent -> withRequiredFields(parent, optionFields, excluded));
+        return parentExamples.stream().map(parent -> withRequiredFields(parent, option, optionFields, excluded, propertySource));
     }
 
-    private GeneratedExample withRequiredFields(GeneratedExample parent, Set<String> optionFields, Set<String> excluded) {
-        Map<String, Object> properties = new HashMap<>(asMap(parent));
+    private GeneratedExample withRequiredFields(GeneratedExample parent, Set<String> optionKeys, Set<String> optionFields,
+                                                Set<String> excluded, Schema<?> propertySource) {
+        Optional<CarriedObject> carried = CarriedObject.from(parent);
+        if (carried.isEmpty()) {
+            return parent;
+        }
+        Map<String, Object> properties = copyTargetMap(carried.get().target());
         properties.keySet().removeAll(excluded);
+        for (String key : optionKeys) {
+            if (!properties.containsKey(key)) {
+                Schema<?> propSchema = lookupPropertySchema(propertySource, key);
+                if (propSchema != null) {
+                    properties.put(key, resolvePropertyToExample(key, propSchema));
+                }
+            }
+        }
         Set<String> requiredFields = new LinkedHashSet<>(parent.requiredFields());
+        excluded.stream()
+                .map(key -> appendRequiredProperty(currentRequiredProperty, key))
+                .forEach(excludedPath -> requiredFields.removeIf(req -> req.equals(excludedPath) || req.startsWith(excludedPath + "#")));
         requiredFields.addAll(optionFields);
-        return new GeneratedExample(properties, requiredFields);
+        return carried.get().rewrap(properties, requiredFields);
     }
 
     private List<GeneratedExample> mergeOneOfWithParentExamples(List<GeneratedExample> oneOfAnyOfExamples,
@@ -4121,8 +4287,25 @@ public class OpenAPIModelGeneratorV2 {
             collectArrayItemsRequiredFields(resolved, exampleNode, parent, walk);
             collectAllOfBranchRequiredFields(resolved, exampleNode, parent, walk);
             collectPolymorphicRequiredFields(resolved, exampleNode, parent, walk);
+            collectConditionalRequiredFields(resolved, exampleNode, parent, walk);
         } finally {
             walk.visited().remove(resolved);
+        }
+    }
+
+    private void collectConditionalRequiredFields(Schema<?> schema, JsonElement exampleNode, String parent, RequiredWalk walk) {
+        if (!hasConditionalBranch(schema) || exampleNode == null || !exampleNode.isJsonObject()) {
+            return;
+        }
+        try {
+            JsonNode node = Json.mapper().readTree(exampleNode.toString());
+            boolean matched = exampleValidator.validate(node, schema.getIf(), ExampleValueValidator.Direction.REQUEST, true).isEmpty();
+            Schema<?> branch = resolveSchemaRef(matched ? schema.getThen() : schema.getElse());
+            if (branch != null) {
+                collectRequiredFields(branch, exampleNode, parent, walk);
+            }
+        } catch (JsonProcessingException _) {
+            // Unparseable example snippet; skip conditional branch evaluation.
         }
     }
 

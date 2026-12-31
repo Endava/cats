@@ -978,6 +978,15 @@ public abstract class CatsModelUtils {
         if (original.getConst() != null && copy.getConst() == null) {
             copy.setConst(original.getConst());
         }
+        if (original.getIf() != null && copy.getIf() == null) {
+            copy.setIf(copySchema(original.getIf()));
+        }
+        if (original.getThen() != null && copy.getThen() == null) {
+            copy.setThen(copySchema(original.getThen()));
+        }
+        if (original.getElse() != null && copy.getElse() == null) {
+            copy.setElse(copySchema(original.getElse()));
+        }
     }
 
     private static void preserveComposedExamplesAndDefaults(List<Schema> originalList, List<Schema> copyList, Set<Schema<?>> visited) {
