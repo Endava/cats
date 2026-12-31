@@ -4219,6 +4219,29 @@ class OpenAPIModelGeneratorV2Test {
         });
     }
 
+    @Test
+    void shouldFilterMixedTypeEnumCandidatesToDeclaredType() {
+        Schema<Object> mixedString = new Schema<>();
+        mixedString.setType("string");
+        mixedString.setEnum(List.of("none", 1, List.of("a", "b"), "latest"));
+        Schema<Object> mixedInt = new Schema<>();
+        mixedInt.setType("integer");
+        mixedInt.setEnum(List.of("bad", 42, 3.5));
+        Schema<?> root = new ObjectSchema()
+                .addProperty("level", mixedString)
+                .addProperty("count", mixedInt);
+        globalContext.putSchemaReference("MixedTypeEnumRef", root);
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                globalContext, validDataFormat, new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+
+        for (int i = 0; i < 15; i++) {
+            JsonObject json = JsonParser.parseString(generator.generate("MixedTypeEnumRef").getFirst()).getAsJsonObject();
+            Assertions.assertThat(json.get("level").getAsString()).isIn("none", "latest");
+            Assertions.assertThat(json.get("count").getAsInt()).isEqualTo(42);
+        }
+    }
+
     private static OpenAPI parseOpenApi(String openApiJson) {
         ParseOptions options = new ParseOptions();
         options.setResolve(true);

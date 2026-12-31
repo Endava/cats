@@ -2748,6 +2748,9 @@ public class OpenAPIModelGeneratorV2 {
     }
 
     private static boolean isEnumCandidateConforming(Schema<?> schema, Object candidate) {
+        if (!matchesDeclaredEnumType(schema, candidate)) {
+            return false;
+        }
         if (candidate instanceof Number num) {
             try {
                 return CatsModelUtils.isWithinNumericConstraints(schema, new BigDecimal(num.toString()));
@@ -2759,6 +2762,45 @@ public class OpenAPIModelGeneratorV2 {
             return isValidDefaultValue(schema, str);
         }
         return true;
+    }
+
+    private static boolean matchesDeclaredEnumType(Schema<?> schema, Object candidate) {
+        Set<String> declaredTypes = declaredEnumTypes(schema);
+        if (declaredTypes.isEmpty()) {
+            return true;
+        }
+        return declaredTypes.stream().anyMatch(type -> matchesJavaEnumType(type, candidate));
+    }
+
+    private static Set<String> declaredEnumTypes(Schema<?> schema) {
+        if (schema.getTypes() != null && !schema.getTypes().isEmpty()) {
+            return schema.getTypes().stream().filter(Objects::nonNull).collect(Collectors.toSet());
+        }
+        String primary = CatsModelUtils.getPrimaryType(schema);
+        return primary != null ? Set.of(primary) : Set.of();
+    }
+
+    private static boolean matchesJavaEnumType(String type, Object candidate) {
+        return switch (type) {
+            case "string" -> candidate instanceof CharSequence;
+            case "integer" -> isIntegralEnumCandidate(candidate);
+            case "number" -> candidate instanceof Number;
+            case "boolean" -> candidate instanceof Boolean;
+            case "array" -> candidate instanceof Collection<?>;
+            case "object" -> candidate instanceof Map<?, ?>;
+            default -> true;
+        };
+    }
+
+    private static boolean isIntegralEnumCandidate(Object candidate) {
+        if (!(candidate instanceof Number num)) {
+            return false;
+        }
+        try {
+            return new BigDecimal(num.toString()).stripTrailingZeros().scale() <= 0;
+        } catch (NumberFormatException _) {
+            return false;
+        }
     }
 
     private <T> Object resolveValidDefaultValue(Schema<T> propertySchema) {

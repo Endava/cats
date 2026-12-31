@@ -488,6 +488,39 @@ class SchemaTreeNormalizerTest {
         Assertions.assertThat(constrainedArray.getItems().getType()).isEqualTo("string");
     }
 
+    @Test
+    void shouldFilterMixedTypeEnumValuesToDeclaredSchemaType() throws IOException {
+        OpenAPI openAPI = read("mixed-enums.yaml", openApi30("""
+                Mixed:
+                  type: object
+                  properties:
+                    projects:
+                      type: string
+                      enum:
+                        - all
+                        - none
+                        - [project1, project2]
+                    typeLevel:
+                      type: string
+                      default: 1
+                      enum:
+                        - none
+                        - 1
+                        - 2
+                        - latest
+                    allMismatched:
+                      type: string
+                      enum:
+                        - 1
+                        - 2
+                """));
+        Map<String, Schema> properties = openAPI.getComponents().getSchemas().get("Mixed").getProperties();
+
+        Assertions.assertThat(properties.get("projects").getEnum()).containsExactly("all", "none");
+        Assertions.assertThat(properties.get("typeLevel").getEnum()).containsExactly("none", "latest");
+        Assertions.assertThat(properties.get("allMismatched").getEnum()).hasSize(2);
+    }
+
     private OpenAPI read(String file, String contents) throws IOException {
         return OpenApiUtils.readOpenApi(write(file, contents).toString());
     }

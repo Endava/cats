@@ -221,6 +221,7 @@ final class SchemaTreeNormalizer {
             replaceTypeList(object);
             moveConstrainedRefIntoAllOf(object);
             removeKeywordsOfOtherTypes(object);
+            filterEnumToDeclaredType(object);
             keepFormatOfConvertedValues(object);
         }
     }
@@ -235,6 +236,7 @@ final class SchemaTreeNormalizer {
             nestedSchemas(object).forEach(SchemaTreeNormalizer::moveObjectKeywordsIntoAllOf);
             Swagger2Keywords.keep(object);
         }
+        filterEnumToDeclaredType(object);
         keepFormatOfConvertedValues(object);
     }
 
@@ -385,6 +387,39 @@ final class SchemaTreeNormalizer {
     private static boolean isSubstantiveChoiceBranch(JsonNode branch) {
         return Stream.of("$ref", "type", "items", "properties", "allOf", "oneOf", "anyOf", "enum", "const")
                 .anyMatch(branch::has);
+    }
+
+    private static void filterEnumToDeclaredType(ObjectNode schema) {
+        if (!(schema.get("enum") instanceof ArrayNode enumNode) || enumNode.isEmpty() || schema.has(X_CATS_TYPES)) {
+            return;
+        }
+        String type = schema.path("type").asText();
+        if (!JSON_SCHEMA_TYPES.contains(type)) {
+            return;
+        }
+        boolean nullable = schema.path("nullable").asBoolean(false);
+        List<JsonNode> matching = StreamSupport.stream(enumNode.spliterator(), false)
+                .filter(value -> matchesDeclaredJsonType(value, type, nullable))
+                .toList();
+        if (!matching.isEmpty() && matching.size() < enumNode.size()) {
+            ArrayNode filtered = schema.putArray("enum");
+            matching.forEach(filtered::add);
+        }
+    }
+
+    private static boolean matchesDeclaredJsonType(JsonNode value, String type, boolean nullable) {
+        if (value.isNull()) {
+            return nullable || "null".equals(type);
+        }
+        return switch (type) {
+            case "string" -> value.isTextual();
+            case "integer" -> value.isIntegralNumber();
+            case "number" -> value.isNumber();
+            case "boolean" -> value.isBoolean();
+            case "array" -> value.isArray();
+            case "object" -> value.isObject();
+            default -> false;
+        };
     }
 
     private static void removeObject(ObjectNode schema, String keyword) {
