@@ -2,7 +2,6 @@ package com.endava.cats.generator.simple;
 
 import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.NumericBounds;
-import com.endava.cats.util.CatsRandom;
 import io.swagger.v3.oas.models.media.Schema;
 import org.apache.commons.lang3.StringUtils;
 
@@ -14,7 +13,6 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
-import java.util.stream.IntStream;
 
 /**
  * Generates domain-rich valid values for free-text prose fields and co-varying multi-parameter
@@ -36,21 +34,6 @@ public final class SemanticValidValueGenerator {
             "Das ist ein kurzer deutscher Beispielsatz mit Zahlen 42 und Sonderzeichen. "
                     + "C'est une phrase en francais avec un accent. Esta es una frase corta en espanol.",
             "search example report status:active created>=2025-01-01 price:10..50");
-
-    private static final List<double[]> CO_VARYING_SEEDS = List.of(
-            new double[]{1, 1, 1, 1},
-            new double[]{1, 2, 3, 4},
-            new double[]{5, 2, 1, 0},
-            new double[]{0, 1, 0.5, 2},
-            new double[]{-1, 2, -0.5, 1},
-            new double[]{2, -3, 1, -2},
-            new double[]{-3, -2, -1, -4},
-            new double[]{3, 3, 3, 3},
-            new double[]{2, 2, 3, 2},
-            new double[]{2, 10, 5, 10});
-
-    private static final List<Double> SINGLE_DOMAIN_NUMBERS = List.of(
-            -2.0, -1.0, 0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 5.0, 10.0);
 
     private SemanticValidValueGenerator() {
     }
@@ -112,19 +95,11 @@ public final class SemanticValidValueGenerator {
     }
 
     public static List<List<Number>> coVaryingNumericTuples(List<Schema<?>> schemas) {
-        if (schemas == null || schemas.size() < 2) {
-            return List.of();
-        }
-        return CO_VARYING_SEEDS.stream()
-                .map(seed -> IntStream.range(0, schemas.size()).mapToObj(i -> clampToSchema(seed[i % seed.length], schemas.get(i))).toList())
-                .filter(tuple -> IntStream.range(0, tuple.size()).allMatch(i -> matchesSchema(tuple.get(i), schemas.get(i))))
-                .distinct()
-                .toList();
+        return NumericOrderTypeGenerator.generateTuples(schemas);
     }
 
     public static Number randomDomainNumber(Schema<?> schema) {
-        double raw = SINGLE_DOMAIN_NUMBERS.get(CatsRandom.instance().nextInt(SINGLE_DOMAIN_NUMBERS.size()));
-        return clampToSchema(raw, schema);
+        return NumericOrderTypeGenerator.randomDomainNumber(schema);
     }
 
     public static boolean matchesSchema(Object candidate, Schema<?> schema) {

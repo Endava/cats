@@ -8,6 +8,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 import java.math.BigDecimal;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -213,5 +214,112 @@ class SemanticValidValueGeneratorTest {
         Assertions.assertThat(SemanticValidValueGenerator.selectStratified(List.of("a", "b"), 5)).containsExactly("a", "b");
         Assertions.assertThat(SemanticValidValueGenerator.selectStratified(List.of("a", "b", "c", "d", "e"), 3))
                 .containsExactly("a", "c", "e");
+    }
+
+    @Test
+    void shouldGenerateSchemaRelativeOrderTypeTuplesForHighBoundedRanges() {
+        Schema<?> minPrice = new Schema<>().type("integer").minimum(BigDecimal.valueOf(100)).maximum(BigDecimal.valueOf(10_000));
+        Schema<?> maxPrice = new Schema<>().type("integer").minimum(BigDecimal.valueOf(100)).maximum(BigDecimal.valueOf(10_000));
+
+        List<List<Number>> tuples = SemanticValidValueGenerator.coVaryingNumericTuples(List.of(minPrice, maxPrice));
+
+        Assertions.assertThat(tuples).hasSizeGreaterThanOrEqualTo(5);
+        Assertions.assertThat(tuples).allSatisfy(tuple -> {
+            Assertions.assertThat(SemanticValidValueGenerator.matchesSchema(tuple.get(0), minPrice)).isTrue();
+            Assertions.assertThat(SemanticValidValueGenerator.matchesSchema(tuple.get(1), maxPrice)).isTrue();
+        });
+        Assertions.assertThat(tuples).anyMatch(t -> t.get(0).longValue() == t.get(1).longValue() && t.get(0).longValue() == 100L);
+        Assertions.assertThat(tuples).anyMatch(t -> t.get(0).longValue() == t.get(1).longValue() && t.get(0).longValue() == 10_000L);
+        Assertions.assertThat(tuples).anyMatch(t -> t.get(0).longValue() == t.get(1).longValue() && t.get(0).longValue() > 100L && t.get(0).longValue() < 10_000L);
+        Assertions.assertThat(tuples).anyMatch(t -> t.get(0).longValue() < t.get(1).longValue());
+        Assertions.assertThat(tuples).anyMatch(t -> t.get(0).longValue() > t.get(1).longValue());
+    }
+
+    @Test
+    void shouldGenerateSignCrossingZeroAndFractionalTuplesForSignedCoordinateRanges() {
+        Schema<?> lat = new Schema<>().type("number").minimum(BigDecimal.valueOf(-90)).maximum(BigDecimal.valueOf(90));
+        Schema<?> lon = new Schema<>().type("number").minimum(BigDecimal.valueOf(-180)).maximum(BigDecimal.valueOf(180));
+
+        List<List<Number>> tuples = SemanticValidValueGenerator.coVaryingNumericTuples(List.of(lat, lon));
+
+        Assertions.assertThat(tuples).hasSizeGreaterThanOrEqualTo(6);
+        Assertions.assertThat(tuples).allSatisfy(tuple -> {
+            Assertions.assertThat(SemanticValidValueGenerator.matchesSchema(tuple.get(0), lat)).isTrue();
+            Assertions.assertThat(SemanticValidValueGenerator.matchesSchema(tuple.get(1), lon)).isTrue();
+        });
+        Assertions.assertThat(tuples).anyMatch(t -> t.get(0).doubleValue() == 0.0 && t.get(1).doubleValue() > 0.0);
+        Assertions.assertThat(tuples).anyMatch(t -> t.get(0).doubleValue() < 0.0 && t.get(1).doubleValue() > 0.0);
+        Assertions.assertThat(tuples).anyMatch(t -> t.get(0).doubleValue() > 0.0 && t.get(1).doubleValue() < 0.0);
+        Assertions.assertThat(tuples).anyMatch(t -> t.get(0).doubleValue() < 0.0 && t.get(1).doubleValue() < 0.0);
+        Assertions.assertThat(tuples).anyMatch(t -> t.get(0).doubleValue() != Math.rint(t.get(0).doubleValue())
+                || t.get(1).doubleValue() != Math.rint(t.get(1).doubleValue()));
+    }
+
+    @Test
+    void shouldGenerateOneSidedBoundedPartialTieAndHighMultipleOfTuples() {
+        Schema<?> minOnly = new Schema<>().type("integer").minimum(BigDecimal.valueOf(500));
+        Schema<?> maxOnly = new Schema<>().type("integer").maximum(BigDecimal.valueOf(-50));
+
+        List<List<Number>> minTuples = SemanticValidValueGenerator.coVaryingNumericTuples(List.of(minOnly, minOnly));
+        Assertions.assertThat(minTuples).hasSizeGreaterThanOrEqualTo(4);
+        Assertions.assertThat(minTuples).anyMatch(t -> t.get(0).longValue() < t.get(1).longValue());
+        Assertions.assertThat(minTuples).anyMatch(t -> t.get(0).longValue() > t.get(1).longValue());
+        Assertions.assertThat(minTuples).allSatisfy(t -> Assertions.assertThat(t.get(0).longValue()).isGreaterThanOrEqualTo(500L));
+
+        List<List<Number>> maxTuples = SemanticValidValueGenerator.coVaryingNumericTuples(List.of(maxOnly, maxOnly));
+        Assertions.assertThat(maxTuples).hasSizeGreaterThanOrEqualTo(4);
+        Assertions.assertThat(maxTuples).anyMatch(t -> t.get(0).longValue() < t.get(1).longValue());
+        Assertions.assertThat(maxTuples).anyMatch(t -> t.get(0).longValue() > t.get(1).longValue());
+        Assertions.assertThat(maxTuples).allSatisfy(t -> Assertions.assertThat(t.get(0).longValue()).isLessThanOrEqualTo(-50L));
+
+        Schema<?> bounded = new Schema<>().type("integer").minimum(BigDecimal.valueOf(100))
+                .maximum(BigDecimal.valueOf(1000)).multipleOf(BigDecimal.valueOf(25));
+        List<List<Number>> triTuples = SemanticValidValueGenerator.coVaryingNumericTuples(List.of(bounded, bounded, bounded));
+        Assertions.assertThat(triTuples).anyMatch(t -> t.get(0).longValue() == t.get(1).longValue() && t.get(1).longValue() < t.get(2).longValue());
+        Assertions.assertThat(triTuples).anyMatch(t -> t.get(0).longValue() < t.get(1).longValue() && t.get(1).longValue() == t.get(2).longValue());
+        Assertions.assertThat(triTuples).allSatisfy(t -> t.forEach(v -> {
+            Assertions.assertThat(v.longValue()).isBetween(100L, 1000L);
+            Assertions.assertThat(v.longValue() % 25L).isZero();
+        }));
+    }
+
+    @Test
+    void shouldPreserveUnboundedOrderTypesAndExploreFullBoundedRangeInRandomDomainNumber() {
+        Schema<?> unboundedInt = new Schema<>().type("integer");
+        List<List<Number>> tuples = SemanticValidValueGenerator.coVaryingNumericTuples(List.of(unboundedInt, unboundedInt, unboundedInt));
+        Assertions.assertThat(tuples).anyMatch(t -> t.get(0).longValue() == t.get(1).longValue() && t.get(1).longValue() == t.get(2).longValue());
+        Assertions.assertThat(tuples).anyMatch(t -> t.get(0).longValue() < t.get(1).longValue() && t.get(1).longValue() < t.get(2).longValue());
+        Assertions.assertThat(tuples).anyMatch(t -> t.get(0).longValue() > t.get(1).longValue() && t.get(1).longValue() > t.get(2).longValue());
+        Assertions.assertThat(tuples).anyMatch(t -> t.get(0).longValue() == t.get(1).longValue() && t.get(1).longValue() < t.get(2).longValue());
+        Assertions.assertThat(tuples).anyMatch(t -> t.get(0).longValue() == 0L);
+        Assertions.assertThat(tuples).anyMatch(t -> t.get(0).longValue() < 0L && t.get(1).longValue() > 0L);
+        Assertions.assertThat(tuples).anyMatch(t -> t.get(0).longValue() < 0L && t.get(1).longValue() < 0L && t.get(2).longValue() < 0L);
+
+        Schema<?> highRange = new Schema<>().type("integer").minimum(BigDecimal.valueOf(2000)).maximum(BigDecimal.valueOf(2030));
+        Set<Long> observed = new HashSet<>();
+        for (int i = 0; i < 40; i++) {
+            Number value = SemanticValidValueGenerator.randomDomainNumber(highRange);
+            Assertions.assertThat(SemanticValidValueGenerator.matchesSchema(value, highRange)).isTrue();
+            observed.add(value.longValue());
+        }
+        Assertions.assertThat(observed).hasSizeGreaterThanOrEqualTo(3);
+    }
+
+    @Test
+    void shouldHandleOpenUnitIntervalAndOverflowingMultipleOfWithoutThrowing() {
+        Schema<?> probability = new Schema<>().type("number")
+                .exclusiveMinimumValue(BigDecimal.ZERO)
+                .exclusiveMaximumValue(BigDecimal.ONE);
+        List<List<Number>> probTuples = SemanticValidValueGenerator.coVaryingNumericTuples(List.of(probability, probability));
+        Assertions.assertThat(probTuples).hasSizeGreaterThanOrEqualTo(4);
+        Assertions.assertThat(probTuples).anyMatch(t -> t.get(0).doubleValue() < t.get(1).doubleValue());
+        Assertions.assertThat(probTuples).anyMatch(t -> t.get(0).doubleValue() > t.get(1).doubleValue());
+        Assertions.assertThat(probTuples).allSatisfy(t -> t.forEach(v ->
+                Assertions.assertThat(v.doubleValue()).isGreaterThan(0.0).isLessThan(1.0)));
+
+        Schema<?> hugeStepInt32 = new Schema<>().type("integer").format("int32")
+                .multipleOf(BigDecimal.valueOf(3_000_000_000L));
+        List<List<Number>> stepTuples = SemanticValidValueGenerator.coVaryingNumericTuples(List.of(hugeStepInt32, hugeStepInt32));
+        Assertions.assertThat(stepTuples).containsExactly(List.of(0L, 0L));
     }
 }
