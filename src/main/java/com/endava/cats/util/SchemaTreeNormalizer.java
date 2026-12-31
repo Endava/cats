@@ -393,8 +393,25 @@ final class SchemaTreeNormalizer {
                 removeObject(schema, "properties");
             }
         } else if (type.isEmpty() && hasSubstantiveChoiceBranches(schema)) {
+            propagateSiblingItemsToUntypedArrayBranches(schema);
             removeObject(schema, "items");
         }
+    }
+
+    private static void propagateSiblingItemsToUntypedArrayBranches(ObjectNode schema) {
+        if (!(schema.get("items") instanceof ObjectNode siblingItems) || siblingItems.isEmpty()) {
+            return;
+        }
+        Stream.of("oneOf", "anyOf")
+                .map(schema::get)
+                .filter(ArrayNode.class::isInstance)
+                .map(ArrayNode.class::cast)
+                .flatMap(branches -> StreamSupport.stream(branches.spliterator(), false))
+                .filter(ObjectNode.class::isInstance)
+                .map(ObjectNode.class::cast)
+                .filter(branch -> "array".equals(branch.path("type").asText())
+                        && (!branch.has("items") || branch.path("items").isEmpty()))
+                .forEach(branch -> branch.set("items", siblingItems.deepCopy()));
     }
 
     private static boolean hasSubstantiveChoiceBranches(ObjectNode schema) {

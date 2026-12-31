@@ -478,14 +478,25 @@ class SchemaTreeNormalizerTest {
                       oneOf:
                         - maxItems: 2
                         - minItems: 4
+                    cmd:
+                      items:
+                        type: string
+                      oneOf:
+                        - type: array
+                          items: {}
+                        - type: string
                 """));
         Map<String, Schema> properties = openAPI.getComponents().getSchemas().get("QueryFilter").getProperties();
         Schema<?> value = properties.get("value");
         Schema<?> constrainedArray = properties.get("constrainedArray");
+        Schema<?> cmd = properties.get("cmd");
 
         Assertions.assertThat(value.getOneOf()).hasSize(2);
+        Assertions.assertThat(((Schema<?>) value.getOneOf().getFirst()).getItems().getType()).isEqualTo("string");
         Assertions.assertThat(constrainedArray.getItems()).isNotNull();
         Assertions.assertThat(constrainedArray.getItems().getType()).isEqualTo("string");
+        Assertions.assertThat(cmd.getOneOf()).hasSize(2);
+        Assertions.assertThat(((Schema<?>) cmd.getOneOf().getFirst()).getItems().getType()).isEqualTo("string");
     }
 
     @Test
