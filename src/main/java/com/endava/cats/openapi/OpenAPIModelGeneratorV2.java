@@ -696,7 +696,7 @@ public class OpenAPIModelGeneratorV2 {
     private boolean isObject(Schema<?> schema) {
         Schema<?> resolved = resolveSchemaReference(schema);
         return isOwnObject(resolved)
-                || (CatsModelUtils.isAllOf(resolved) && resolved.getAllOf().stream().map(this::resolveSchemaReference).anyMatch(this::isOwnObject));
+                || (CatsModelUtils.hasAllOf(resolved) && resolved.getAllOf().stream().map(this::resolveSchemaReference).anyMatch(this::isOwnObject));
     }
 
     private boolean isOwnObject(Schema<?> schema) {
@@ -722,13 +722,13 @@ public class OpenAPIModelGeneratorV2 {
         List<GeneratedExample> examples = hasProperties && !hasOneOfOrAnyOf
                 ? new ArrayList<>(traverseSchemaProperties(schema, name)) : new ArrayList<>();
 
-        if (CatsModelUtils.isAllOf(schema) || CatsModelUtils.isAllOfWithProperties(schema)) {
+        if (CatsModelUtils.hasAllOf(schema)) {
             examples = resolveAllOfExamples(name, schema, examples);
         }
         if (hasOneOfOrAnyOf) {
             examples = handleAnyOrOneOf(name, schema, parentPropertyExamples, examples);
         }
-        if (CatsModelUtils.isArraySchema(schema)) {
+        if (CatsModelUtils.isArraySchema(schema) && (!hasOneOfOrAnyOf || examples.isEmpty())) {
             examples = combineExampleLists(examples, resolveArraySchemaProperties(name, schema));
         }
         if (examples.isEmpty() && !hasProperties && CatsModelUtils.isMapSchema(schema)) {
@@ -1012,8 +1012,10 @@ public class OpenAPIModelGeneratorV2 {
     }
 
     private List<GeneratedExample> handleAnyOrOneOf(String name, Schema schema, List<GeneratedExample> parentPropertyExamples, List<GeneratedExample> examples) {
-        if (!parentPropertyExamples.isEmpty() && CatsModelUtils.hasOnlyRequiredOptions(schema)) {
-            return combineExampleLists(examples, selectRequiredProperties(schema, parentPropertyExamples));
+        List<GeneratedExample> baseExamples = !parentPropertyExamples.isEmpty() ? parentPropertyExamples : examples;
+        if (!baseExamples.isEmpty() && CatsModelUtils.hasOnlyRequiredOptions(schema)) {
+            List<GeneratedExample> selected = selectRequiredProperties(schema, baseExamples);
+            return !parentPropertyExamples.isEmpty() ? combineExampleLists(examples, selected) : selected;
         }
         List<GeneratedExample> oneOfAnyOfExamples = resolveAnyOfOneOfSchemaProperties(name, schema);
         if (parentPropertyExamples.isEmpty()) {
@@ -1036,10 +1038,13 @@ public class OpenAPIModelGeneratorV2 {
     }
 
     private static List<Set<String>> requiredOptions(Schema<?> schema) {
-        List<Set<String>> options = CatsModelUtils.getInterfaces(schema).stream()
+        List<Set<String>> options = CatsModelUtils.getChoiceBranches(schema).stream()
                 .<Schema<?>>map(option -> option)
                 .<Set<String>>map(option -> new LinkedHashSet<>(option.getRequired()))
                 .toList();
+        if (schema.getProperties() == null) {
+            return options;
+        }
         List<Set<String>> declared = options.stream().filter(schema.getProperties().keySet()::containsAll).toList();
         return declared.isEmpty() ? options : declared;
     }
@@ -1477,7 +1482,7 @@ public class OpenAPIModelGeneratorV2 {
 
     private List<GeneratedExample> resolveUnionVariants(String propertyName, Schema<?> schema) {
         logger.trace("resolveAnyOfOneOfSchemaProperties for schema {}", propertyName);
-        IdentityHashMap<Schema<?>, Discriminator> previousDiscriminators = mapDiscriminator(schema, CatsModelUtils.getInterfaces(schema));
+        IdentityHashMap<Schema<?>, Discriminator> previousDiscriminators = mapDiscriminator(schema, CatsModelUtils.getChoiceBranches(schema));
         boolean pushedDiscriminator = schema.getDiscriminator() != null;
         if (pushedDiscriminator) {
             activeDiscriminators.push(schema.getDiscriminator());
@@ -1485,7 +1490,7 @@ public class OpenAPIModelGeneratorV2 {
         List<GeneratedExample> examples = new ArrayList<>();
         boolean pushedUnionContext = false;
         try {
-            List<Schema> branches = CatsModelUtils.getInterfaces(schema);
+            List<Schema> branches = CatsModelUtils.getChoiceBranches(schema);
             List<Schema> nonNullBranches = branches.stream().filter(iteratingSchema -> !isNullSchema(iteratingSchema)).toList();
             List<Schema> schemas = activeMappingUnions.contains(schema) ? nonNullBranches
                     : CatsModelUtils.filterPolymorphicBaseSchemas(nonNullBranches, globalContext::getSchemaFromReference);
@@ -1908,6 +1913,9 @@ public class OpenAPIModelGeneratorV2 {
     }
 
     private void resolveBySchemaType(String propertyName, Schema property, List<GeneratedExample> examples) {
+        if (resolveSubstantiveChoiceProperty(propertyName, property, examples)) {
+            return;
+        }
         if (CatsModelUtils.isArraySchema(property)) {
             createExamplesArray(propertyName, property, examples);
         } else if (!hasNonEmptyProperties(property) && CatsModelUtils.isMapSchema(property)) {
@@ -1917,7 +1925,7 @@ public class OpenAPIModelGeneratorV2 {
         } else if (CatsModelUtils.isObjectSchemaUsingOAT(property) || hasImplicitObjectProperties(property)
                 || (hasNonEmptyProperties(property) && CatsModelUtils.isMapSchema(property))) {
             examples.addAll(generateExamplesForSchema(propertyName, property));
-        } else if ((CatsModelUtils.isAllOf(property) || CatsModelUtils.isAllOfWithProperties(property)) && scalarAllOfConstraints(property).isEmpty()) {
+        } else if (CatsModelUtils.hasAllOf(property) && scalarAllOfConstraints(property).isEmpty()) {
             List<GeneratedExample> allOfExamples = resolveAllOfSchemaProperties(property, propertyName);
             examples.addAll(pruneDisallowedAdditionalProperties(propertyName, property, applySharedAllOfPropertyConstraints(property, allOfExamples)));
         } else if (CatsModelUtils.isOneOf(property) || CatsModelUtils.isAnyOf(property)) {
@@ -1928,6 +1936,37 @@ public class OpenAPIModelGeneratorV2 {
                 examples.add(GeneratedExample.of(example));
             }
         }
+    }
+
+    private boolean resolveSubstantiveChoiceProperty(String propertyName, Schema<?> property, List<GeneratedExample> examples) {
+        if (!StringUtils.isEmpty(property.get$ref())
+                || !(CatsModelUtils.hasOneOf(property) || CatsModelUtils.hasAnyOf(property))
+                || !hasSubstantiveChoiceBranches(property)) {
+            return false;
+        }
+        boolean combinesWithOtherStructure = CatsModelUtils.hasAllOf(property)
+                || hasNonEmptyProperties(property);
+        examples.addAll(combinesWithOtherStructure
+                ? generateExamplesForSchema(propertyName, property)
+                : resolveAnyOfOneOfSchemaProperties(propertyName, property));
+        return true;
+    }
+
+    private static boolean hasSubstantiveChoiceBranches(Schema<?> schema) {
+        return CatsModelUtils.getChoiceBranches(schema).stream()
+                .anyMatch(OpenAPIModelGeneratorV2::isSubstantiveChoiceBranch);
+    }
+
+    private static boolean isSubstantiveChoiceBranch(Schema<?> branch) {
+        return branch != null && (StringUtils.isNotBlank(branch.get$ref())
+                || CatsModelUtils.getPrimaryType(branch) != null
+                || branch.getItems() != null
+                || !CatsUtil.isEmpty(branch.getProperties())
+                || !CatsUtil.isEmpty(branch.getAllOf())
+                || !CatsUtil.isEmpty(branch.getOneOf())
+                || !CatsUtil.isEmpty(branch.getAnyOf())
+                || !CatsUtil.isEmpty(branch.getEnum())
+                || branch.getConst() != null);
     }
 
     private boolean abandonsCompleteGeneration() {
@@ -2109,7 +2148,7 @@ public class OpenAPIModelGeneratorV2 {
     }
 
     private List<GeneratedExample> generateSingleNonRecursiveBranch(String propertyName, Schema<?> unionSchema) {
-        List<Schema> branches = CatsModelUtils.getInterfaces(unionSchema).stream()
+        List<Schema> branches = CatsModelUtils.getChoiceBranches(unionSchema).stream()
                 .filter(branch -> !isNullSchema(branch))
                 .filter(branch -> !referencesActiveComposedSchema(branch, Collections.newSetFromMap(new IdentityHashMap<>())))
                 .toList();
@@ -4115,7 +4154,7 @@ public class OpenAPIModelGeneratorV2 {
             return;
         }
         List<Schema<?>> candidates = CatsModelUtils.filterPolymorphicBaseSchemas(
-                        CatsModelUtils.getInterfaces(schema), globalContext::getSchemaFromReference)
+                        CatsModelUtils.getChoiceBranches(schema), globalContext::getSchemaFromReference)
                 .stream()
                 .<Schema<?>>map(s -> (Schema<?>) s)
                 .filter(candidate -> !isNullSchema(candidate) || isRequiredOnlyChoice(candidate, exampleNode))
@@ -4169,7 +4208,7 @@ public class OpenAPIModelGeneratorV2 {
     }
 
     private Schema<?> lookupImplicitDiscriminatorSchema(Schema<?> schema, String discValue) {
-        for (Schema<?> variant : CatsModelUtils.getInterfaces(schema)) {
+        for (Schema<?> variant : CatsModelUtils.getChoiceBranches(schema)) {
             if (variant.get$ref() != null && CatsModelUtils.getSimpleRef(variant.get$ref()).equalsIgnoreCase(discValue)) {
                 return globalContext.getSchemaFromReference(variant.get$ref());
             }
@@ -4232,14 +4271,14 @@ public class OpenAPIModelGeneratorV2 {
         boolean hasStructure = !CatsUtil.isEmpty(resolved.getProperties())
                 || !CatsUtil.isEmpty(resolved.getRequired())
                 || !CatsUtil.isEmpty(resolved.getAllOf())
-                || !CatsModelUtils.getInterfaces(resolved).isEmpty();
+                || !CatsModelUtils.getChoiceBranches(resolved).isEmpty();
         return hasStructure || (!CatsModelUtils.isPrimitiveSchema(resolved) && !CatsModelUtils.isArraySchema(resolved));
     }
 
     /** Returns 0 when there are no nested variants, and empty when none of them is compatible with the example. */
     private Optional<Integer> bestNestedVariantScore(Schema<?> resolved, JsonObject exampleObj, Set<Schema<?>> visited) {
         List<Schema<?>> nested = CatsModelUtils.filterPolymorphicBaseSchemas(
-                        CatsModelUtils.getInterfaces(resolved), globalContext::getSchemaFromReference)
+                        CatsModelUtils.getChoiceBranches(resolved), globalContext::getSchemaFromReference)
                 .stream()
                 .<Schema<?>>map(s -> (Schema<?>) s)
                 .filter(sub -> !isNullSchema(sub) || isRequiredOnlyChoice(sub, exampleObj))

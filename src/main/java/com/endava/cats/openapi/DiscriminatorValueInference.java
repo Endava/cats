@@ -173,7 +173,7 @@ public final class DiscriminatorValueInference {
         if (parentSchema == null) {
             return;
         }
-        List<Schema> variants = CatsModelUtils.getInterfaces(parentSchema);
+        List<Schema> variants = CatsModelUtils.getChoiceBranches(parentSchema);
         if (CatsUtil.isEmpty(variants)) {
             return;
         }

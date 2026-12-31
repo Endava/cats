@@ -326,7 +326,7 @@ final class VariantPropertyTypeResolver {
                 }
             }
         }
-        for (Schema<?> variant : CatsModelUtils.getInterfaces(schema)) {
+        for (Schema<?> variant : CatsModelUtils.getChoiceBranches(schema)) {
             if (variant.get$ref() != null && CatsModelUtils.getSimpleRef(variant.get$ref()).equalsIgnoreCase(discValue)) {
                 Schema<?> target = schemaResolver.apply(variant.get$ref());
                 if (target != null && target != schema) {

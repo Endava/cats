@@ -367,7 +367,24 @@ final class SchemaTreeNormalizer {
             if (!"object".equals(type) && schema.path("properties").isEmpty()) {
                 removeObject(schema, "properties");
             }
+        } else if (type.isEmpty() && hasSubstantiveChoiceBranches(schema)) {
+            removeObject(schema, "items");
         }
+    }
+
+    private static boolean hasSubstantiveChoiceBranches(ObjectNode schema) {
+        return Stream.of("oneOf", "anyOf")
+                .map(schema::get)
+                .filter(ArrayNode.class::isInstance)
+                .map(ArrayNode.class::cast)
+                .anyMatch(branches -> StreamSupport.stream(branches.spliterator(), false)
+                        .filter(ObjectNode.class::isInstance)
+                        .anyMatch(SchemaTreeNormalizer::isSubstantiveChoiceBranch));
+    }
+
+    private static boolean isSubstantiveChoiceBranch(JsonNode branch) {
+        return Stream.of("$ref", "type", "items", "properties", "allOf", "oneOf", "anyOf", "enum", "const")
+                .anyMatch(branch::has);
     }
 
     private static void removeObject(ObjectNode schema, String keyword) {

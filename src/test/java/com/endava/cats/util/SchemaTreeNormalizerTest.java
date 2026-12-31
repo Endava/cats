@@ -455,6 +455,39 @@ class SchemaTreeNormalizerTest {
         Assertions.assertThat(legacy.getExclusiveMinimumValue()).isNull();
     }
 
+    @Test
+    void shouldKeepOneOfAndAnyOfWhenSiblingItemsIsDeclaredInOpenApi30() throws IOException {
+        OpenAPI openAPI = read("choice-with-items.yaml", openApi30("""
+                QueryFilter:
+                  type: object
+                  properties:
+                    value:
+                      oneOf:
+                        - type: array
+                          items:
+                            type: string
+                        - type: array
+                          items:
+                            type: number
+                      items:
+                        type: object
+                    constrainedArray:
+                      type: array
+                      items:
+                        type: string
+                      oneOf:
+                        - maxItems: 2
+                        - minItems: 4
+                """));
+        Map<String, Schema> properties = openAPI.getComponents().getSchemas().get("QueryFilter").getProperties();
+        Schema<?> value = properties.get("value");
+        Schema<?> constrainedArray = properties.get("constrainedArray");
+
+        Assertions.assertThat(value.getOneOf()).hasSize(2);
+        Assertions.assertThat(constrainedArray.getItems()).isNotNull();
+        Assertions.assertThat(constrainedArray.getItems().getType()).isEqualTo("string");
+    }
+
     private OpenAPI read(String file, String contents) throws IOException {
         return OpenApiUtils.readOpenApi(write(file, contents).toString());
     }

@@ -818,6 +818,10 @@ public abstract class CatsModelUtils {
         return ModelUtils.hasAnyOf(schema);
     }
 
+    public static boolean hasAllOf(Schema schema) {
+        return ModelUtils.hasAllOf(schema);
+    }
+
     public static boolean isAllOf(Schema schema) {
         return ModelUtils.isAllOf(schema);
     }
@@ -828,6 +832,27 @@ public abstract class CatsModelUtils {
 
     public static List<Schema> getInterfaces(Schema schema) {
         return ModelUtils.getInterfaces(schema);
+    }
+
+    /**
+     * Returns only the {@code oneOf} or {@code anyOf} choice branches of {@code schema},
+     * never falling back to {@code allOf} when a schema combines {@code allOf} with {@code oneOf}/{@code anyOf}.
+     *
+     * @param schema the schema to inspect
+     * @return the {@code oneOf} or {@code anyOf} branches, or an empty list when neither is present
+     */
+    @SuppressWarnings("rawtypes")
+    public static List<Schema> getChoiceBranches(Schema<?> schema) {
+        if (schema == null) {
+            return Collections.emptyList();
+        }
+        if (!CatsUtil.isEmpty(schema.getOneOf())) {
+            return schema.getOneOf();
+        }
+        if (!CatsUtil.isEmpty(schema.getAnyOf())) {
+            return schema.getAnyOf();
+        }
+        return Collections.emptyList();
     }
 
     public static boolean isMapSchema(Schema<?> schema) {

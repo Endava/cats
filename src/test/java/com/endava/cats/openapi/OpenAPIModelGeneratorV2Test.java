@@ -8,6 +8,7 @@ import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.CatsRandom;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.OpenApiUtils;
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -4127,6 +4128,95 @@ class OpenAPIModelGeneratorV2Test {
                 .isNotEmpty()
                 .allSatisfy(key -> Assertions.assertThat(key).matches("^[A-Z]{3}-[0-9]{2}$"));
         Assertions.assertThat(obj.get("balance").isJsonObject()).isTrue();
+    }
+
+    @Test
+    void shouldPreferSubstantiveOneOfBranchesOverSiblingItems() {
+        Schema<?> valueWithSiblingItems = new ArraySchema()
+                .items(new ObjectSchema())
+                .oneOf(List.of(
+                        new ArraySchema().items(new StringSchema()),
+                        new ArraySchema().items(new NumberSchema())));
+        Schema<?> filter = new ObjectSchema()
+                .addProperty("filter_on", new StringSchema())
+                .addProperty("value", valueWithSiblingItems)
+                .required(List.of("filter_on", "value"));
+        globalContext.putSchemaReference("FilterWithSiblingItems", filter);
+        globalContext.putSchemaReference("TopLevelArrayChoice", valueWithSiblingItems);
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                globalContext, validDataFormat, new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+
+        List<String> filterPayloads = generator.generate("FilterWithSiblingItems");
+        Assertions.assertThat(filterPayloads).isNotEmpty().allSatisfy(payload -> {
+            JsonArray arr = JsonParser.parseString(payload).getAsJsonObject().getAsJsonArray("value");
+            Assertions.assertThat(arr).isNotEmpty();
+            Assertions.assertThat(arr.get(0).isJsonPrimitive()).isTrue();
+        });
+
+        List<String> topLevelPayloads = generator.generate("TopLevelArrayChoice");
+        Assertions.assertThat(topLevelPayloads).isNotEmpty().allSatisfy(payload -> {
+            JsonArray arr = JsonParser.parseString(payload).getAsJsonArray();
+            Assertions.assertThat(arr).isNotEmpty();
+            Assertions.assertThat(arr.get(0).isJsonPrimitive()).isTrue();
+        });
+    }
+
+    @Test
+    void shouldMergeAllOfWithSiblingOneOfAndAnyOfBranches() {
+        Schema<?> rateOptions = new ObjectSchema()
+                .addProperty("rate_options", new ObjectSchema().addProperty("currency", new StringSchema()))
+                .required(List.of("rate_options"));
+        Schema<?> byShipmentIds = new ObjectSchema()
+                .addProperty("shipment_ids", new ArraySchema().items(new StringSchema()))
+                .required(List.of("shipment_ids"));
+        Schema<?> byShipments = new ObjectSchema()
+                .addProperty("shipments", new ArraySchema().items(new ObjectSchema().addProperty("id", new StringSchema())))
+                .required(List.of("shipments"));
+        globalContext.putSchemaReference("RateOptionsPart", rateOptions);
+        globalContext.putSchemaReference("ByShipmentIdsPart", byShipmentIds);
+        globalContext.putSchemaReference("ByShipmentsPart", byShipments);
+
+        Schema<?> combined = new ObjectSchema();
+        combined.setAllOf(List.of(new Schema<>().$ref("#/components/schemas/RateOptionsPart")));
+        combined.setOneOf(List.of(
+                new Schema<>().$ref("#/components/schemas/ByShipmentIdsPart"),
+                new Schema<>().$ref("#/components/schemas/ByShipmentsPart")));
+        combined.setRequired(List.of("rate_options"));
+        globalContext.putSchemaReference("BulkRatesRequest", combined);
+
+        Schema<?> nestedHolder = new ObjectSchema()
+                .addProperty("request", new Schema<>()
+                        .allOf(List.of(new Schema<>().$ref("#/components/schemas/RateOptionsPart")))
+                        .anyOf(List.of(
+                                new Schema<>().$ref("#/components/schemas/ByShipmentIdsPart"),
+                                new Schema<>().$ref("#/components/schemas/ByShipmentsPart"))));
+        globalContext.putSchemaReference("NestedBulkRatesHolder", nestedHolder);
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                globalContext, validDataFormat, new ProcessingArguments.ExamplesFlags(true, true, true, true), 5, true, 2);
+
+        List<OpenAPIModelGeneratorV2.GeneratedPayload> payloads = generator.generateWithMetadata("BulkRatesRequest");
+        Assertions.assertThat(payloads).hasSize(2);
+        JsonObject first = JsonParser.parseString(payloads.get(0).payload()).getAsJsonObject();
+        JsonObject second = JsonParser.parseString(payloads.get(1).payload()).getAsJsonObject();
+        Assertions.assertThat(first.has("rate_options")).isTrue();
+        Assertions.assertThat(first.has("shipment_ids")).isTrue();
+        Assertions.assertThat(payloads.get(0).requiredFields()).contains("rate_options", "shipment_ids");
+        Assertions.assertThat(second.has("rate_options")).isTrue();
+        Assertions.assertThat(second.has("shipments")).isTrue();
+        Assertions.assertThat(payloads.get(1).requiredFields()).contains("rate_options", "shipments");
+
+        Assertions.assertThat(generator.getRequiredFields("BulkRatesRequest", payloads.get(0).payload()))
+                .contains("rate_options", "shipment_ids")
+                .doesNotContain("shipments");
+
+        List<String> nestedPayloads = generator.generate("NestedBulkRatesHolder");
+        Assertions.assertThat(nestedPayloads).isNotEmpty().anySatisfy(payload -> {
+            JsonObject req = JsonParser.parseString(payload).getAsJsonObject().getAsJsonObject("request");
+            Assertions.assertThat(req.has("rate_options")).isTrue();
+            Assertions.assertThat(req.has("shipment_ids") || req.has("shipments")).isTrue();
+        });
     }
 
     private static OpenAPI parseOpenApi(String openApiJson) {
