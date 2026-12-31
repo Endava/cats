@@ -43,6 +43,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Consumer;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -953,6 +954,9 @@ public abstract class CatsModelUtils {
         preserveComposedExamplesAndDefaults(original.getAllOf(), copy.getAllOf(), visited);
         preserveComposedExamplesAndDefaults(original.getOneOf(), copy.getOneOf(), visited);
         preserveComposedExamplesAndDefaults(original.getAnyOf(), copy.getAnyOf(), visited);
+        preserveConditionalSubSchema(original.getIf(), copy.getIf(), copy::setIf, visited);
+        preserveConditionalSubSchema(original.getThen(), copy.getThen(), copy::setThen, visited);
+        preserveConditionalSubSchema(original.getElse(), copy.getElse(), copy::setElse, visited);
         if (original.getProperties() != null && copy.getProperties() != null) {
             original.getProperties().forEach((name, origProp) -> {
                 Object copyProp = copy.getProperties().get(name);
@@ -978,15 +982,20 @@ public abstract class CatsModelUtils {
         if (original.getConst() != null && copy.getConst() == null) {
             copy.setConst(original.getConst());
         }
-        if (original.getIf() != null && copy.getIf() == null) {
-            copy.setIf(copySchema(original.getIf()));
+    }
+
+    @SuppressWarnings("rawtypes")
+    private static void preserveConditionalSubSchema(Schema<?> originalBranch, Schema<?> copyBranch,
+                                                     Consumer<Schema> setter, Set<Schema<?>> visited) {
+        if (originalBranch == null || visited.contains(originalBranch)) {
+            return;
         }
-        if (original.getThen() != null && copy.getThen() == null) {
-            copy.setThen(copySchema(original.getThen()));
+        if (copyBranch == null) {
+            Schema<?> copied = copySchema(originalBranch);
+            setter.accept(copied);
+            return;
         }
-        if (original.getElse() != null && copy.getElse() == null) {
-            copy.setElse(copySchema(original.getElse()));
-        }
+        preserveDroppedExamplesAndDefaults(originalBranch, copyBranch, visited);
     }
 
     private static void preserveComposedExamplesAndDefaults(List<Schema> originalList, List<Schema> copyList, Set<Schema<?>> visited) {

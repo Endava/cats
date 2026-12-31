@@ -4342,6 +4342,68 @@ class OpenAPIModelGeneratorV2Test {
         });
     }
 
+    @Test
+    void shouldApplyAllOfNestedConditionalSchemasAndPreserveUuidEnumCandidates() {
+        String openApiYaml = """
+                openapi: 3.1.0
+                info:
+                  title: AllOf Conditional
+                  version: '1.0'
+                paths: {}
+                components:
+                  schemas:
+                    BaseTransfer:
+                      type: object
+                      properties:
+                        rail:
+                          type: string
+                          enum: [wire]
+                        swift_code:
+                          type: string
+                        iban:
+                          type: string
+                      required: [rail]
+                    ConditionalTransfer:
+                      allOf:
+                        - $ref: '#/components/schemas/BaseTransfer'
+                        - if:
+                            properties:
+                              rail:
+                                const: wire
+                          then:
+                            oneOf:
+                              - required: [swift_code]
+                              - required: [iban]
+                """;
+        OpenAPI openAPI = parseOpenApi(openApiYaml);
+        globalContext.getSchemaMap().clear();
+        globalContext.getSchemaMap().putAll(OpenApiUtils.getSchemas(openAPI, List.of("application/json")));
+
+        Schema<Object> uuidEnumSchema = new Schema<>();
+        uuidEnumSchema.setType("string");
+        uuidEnumSchema.setFormat("uuid");
+        UUID expectedUuid = UUID.fromString("123e4567-e89b-12d3-a456-426614174000");
+        uuidEnumSchema.setEnum(List.of(expectedUuid, 999));
+        Schema<Object> holder = new Schema<>();
+        holder.setType("object");
+        holder.setProperties(Map.of("id", uuidEnumSchema));
+        globalContext.getSchemaMap().put("UuidEnumHolder", holder);
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                globalContext, validDataFormat, new ProcessingArguments.ExamplesFlags(true, true, true, true), 5, true, 2);
+
+        List<OpenAPIModelGeneratorV2.GeneratedPayload> transferPayloads = generator.generateWithMetadata("ConditionalTransfer");
+        Assertions.assertThat(transferPayloads).isNotEmpty().allSatisfy(generated -> {
+            JsonObject obj = JsonParser.parseString(generated.payload()).getAsJsonObject();
+            Assertions.assertThat(obj.has("swift_code") ^ obj.has("iban")).isTrue();
+        });
+
+        for (int i = 0; i < 10; i++) {
+            JsonObject uuidObj = JsonParser.parseString(generator.generate("UuidEnumHolder").getFirst()).getAsJsonObject();
+            Assertions.assertThat(uuidObj.get("id").getAsString()).isEqualTo(expectedUuid.toString());
+        }
+    }
+
     private static OpenAPI parseOpenApi(String openApiJson) {
         ParseOptions options = new ParseOptions();
         options.setResolve(true);
