@@ -330,7 +330,7 @@ public class RuntimeResourcePool {
                 this::diagnosticTargets);
         updateCorrelationFeedback(data, response, resolvedRequest);
         if (StringUtils.isBlank(data.getRawRequestTarget()) && data.getHttpMethod() != HttpMethod.DELETE) {
-            vocabularyStore.recordObservedOutcome(operationKey(data), effectiveRequestPayload, response.getResponseCode());
+            recordVocabularyOutcomeIfEligible(data, effectiveRequestPayload, response.getResponseCode());
         }
         evictBaselineOnConflict(data, response);
         if (!ResponseCodeFamily.is2xxCode(response.getResponseCode())
@@ -886,6 +886,34 @@ public class RuntimeResourcePool {
 
     public synchronized List<String> observedFreeTextValues() {
         return vocabularyStore.observedFreeTextValues();
+    }
+
+    private void recordVocabularyOutcomeIfEligible(ServiceData data, String effectiveRequestPayload, int responseCode) {
+        boolean fuzzed = ResourceValueExtractor.isFuzzedRequest(data);
+        if (!fuzzed) {
+            vocabularyStore.recordObservedOutcome(operationKey(data), effectiveRequestPayload, responseCode, Set.of());
+            return;
+        }
+        Set<String> mutatedLeaves = data.getAllMutationTargets().stream()
+                .filter(target -> target.location() == RequestTarget.Location.BODY
+                        || target.location() == RequestTarget.Location.QUERY
+                        || target.location() == RequestTarget.Location.PATH)
+                .map(target -> normalizeLeafField(target.name()))
+                .filter(StringUtils::isNotBlank)
+                .collect(Collectors.toSet());
+        if (!mutatedLeaves.isEmpty()) {
+            vocabularyStore.recordObservedOutcome(operationKey(data), effectiveRequestPayload, responseCode, mutatedLeaves);
+        }
+    }
+
+    private static String normalizeLeafField(String targetName) {
+        if (StringUtils.isBlank(targetName)) {
+            return "";
+        }
+        String normalized = normalizeFieldPath(targetName);
+        int dot = normalized.lastIndexOf('.');
+        String leaf = dot >= 0 ? normalized.substring(dot + 1) : normalized;
+        return ResourceSemanticNaming.normalize(leaf);
     }
 
     private static String operationKey(ServiceData data) {

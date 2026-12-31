@@ -103,8 +103,8 @@ public class SemanticValidValuesFuzzer implements Fuzzer {
         Map<String, List<Object>> vocabularyByField = selectVocabularyFields(ctx, fields);
         List<String> numericFields = selectNumericFields(ctx, fields);
 
-        executeVocabularyProbes(ctx, vocabularyByField, proseFields);
-        executeProseProbes(ctx, proseFields, !vocabularyByField.isEmpty());
+        boolean pairedPrimaryProse = executeVocabularyProbes(ctx, vocabularyByField, proseFields);
+        executeProseProbes(ctx, proseFields, pairedPrimaryProse);
         executeNumericTupleProbes(ctx, numericFields);
     }
 
@@ -114,14 +114,15 @@ public class SemanticValidValuesFuzzer implements Fuzzer {
         return List.of(HttpMethod.DELETE);
     }
 
-    private void executeVocabularyProbes(ContainerContext ctx,
-                                         Map<String, List<Object>> vocabularyByField, List<String> proseFields) {
+    private boolean executeVocabularyProbes(ContainerContext ctx,
+                                            Map<String, List<Object>> vocabularyByField, List<String> proseFields) {
         String primaryProseField = proseFields.isEmpty() ? null : proseFields.getFirst();
         List<String> proseSamples = primaryProseField == null
                 ? List.of()
                 : SemanticValidValueGenerator.proseSamplesFor(
                         primaryProseField, schemaFor(ctx, primaryProseField), runtimeResourcePool.observedFreeTextValues());
 
+        boolean pairedPrimary = false;
         for (Map.Entry<String, List<Object>> entry : vocabularyByField.entrySet()) {
             String field = entry.getKey();
             List<Object> values = entry.getValue();
@@ -134,11 +135,13 @@ public class SemanticValidValuesFuzzer implements Fuzzer {
                     String prose = proseSamples.get(i % proseSamples.size());
                     mutated = CatsUtil.justReplaceField(mutated, primaryProseField, prose).json();
                     targets.add(targetForField(ctx, primaryProseField));
+                    pairedPrimary = true;
                 }
                 executeProbe(ctx, mutated, targets,
                         "Send mined response vocabulary value [%s] for field [%s]".formatted(vocabValue, field));
             }
         }
+        return pairedPrimary;
     }
 
     private void executeProseProbes(ContainerContext ctx, List<String> proseFields, boolean alreadyPairedPrimaryWithVocab) {

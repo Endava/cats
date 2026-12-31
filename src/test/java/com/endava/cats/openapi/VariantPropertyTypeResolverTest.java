@@ -114,4 +114,28 @@ class VariantPropertyTypeResolverTest {
         Assertions.assertThat(resolver(Map.of()).resolve(new Schema<>().oneOf(List.of(plain)), "not-json", base)).isSameAs(base);
         Assertions.assertThat(resolver(Map.of()).resolve(null, "{}", base)).isSameAs(base);
     }
+
+    @Test
+    void shouldHandleFreshCopyCyclicRefsAndDisjointAnyOfBranchesWithoutDegenerateBounds() {
+        Schema<?> refSelf = new Schema<>().$ref("#/components/schemas/Loop");
+        VariantPropertyTypeResolver freshCopyResolver = new VariantPropertyTypeResolver(
+                Map.of(),
+                ref -> new Schema<>().type("object").addProperty("next", new Schema<>().$ref("#/components/schemas/Loop")),
+                new ExampleValueValidator(Map.of()));
+        Assertions.assertThat(freshCopyResolver.resolve(refSelf, "{}", Map.of())).isEmpty();
+
+        Schema<?> low = new Schema<>().type("object").addProperty("val",
+                new Schema<>().type("integer").minimum(BigDecimal.ONE).maximum(BigDecimal.valueOf(5)));
+        Schema<?> high = new Schema<>().type("object").addProperty("val",
+                new Schema<>().type("integer").minimum(BigDecimal.TEN).maximum(BigDecimal.valueOf(20)));
+        Schema<?> anyOfRoot = new Schema<>().anyOf(List.of(low, high));
+
+        Map<String, Schema> resolvedHigh = resolver(Map.of()).resolve(anyOfRoot, "{\"val\":15}", Map.of());
+        Assertions.assertThat(resolvedHigh.get("val").getMinimum()).isEqualByComparingTo("10");
+        Assertions.assertThat(resolvedHigh.get("val").getMaximum()).isEqualByComparingTo("20");
+
+        Map<String, Schema> resolvedLow = resolver(Map.of()).resolve(anyOfRoot, "{\"val\":3}", Map.of());
+        Assertions.assertThat(resolvedLow.get("val").getMinimum()).isEqualByComparingTo("1");
+        Assertions.assertThat(resolvedLow.get("val").getMaximum()).isEqualByComparingTo("5");
+    }
 }

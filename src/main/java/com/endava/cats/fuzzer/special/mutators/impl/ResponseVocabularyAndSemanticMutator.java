@@ -70,8 +70,12 @@ public class ResponseVocabularyAndSemanticMutator implements BodyMutator {
         if (SemanticValidValueGenerator.isNumericSchema(schema) || currentValue instanceof Number) {
             return SemanticValidValueGenerator.randomDomainNumber(schema);
         }
-        List<String> fallbackProse = SemanticValidValueGenerator.proseSamplesFor(schema);
-        return fallbackProse.isEmpty() ? "example value" : pickRandom(fallbackProse);
+        if (SemanticValidValueGenerator.isUnconstrainedFreeTextSchema(schema)) {
+            List<String> fallbackProse = SemanticValidValueGenerator.proseSamplesFor(schema);
+            return fallbackProse.isEmpty() ? "example value" : pickRandom(fallbackProse);
+        }
+        return currentValue != null && !(currentValue instanceof String s && JsonUtils.isNotSet(s))
+                ? currentValue : "example value";
     }
 
     private Object pickFeedbackWeighted(String operationKey, String fieldName, List<VocabularyCandidate> ranked) {

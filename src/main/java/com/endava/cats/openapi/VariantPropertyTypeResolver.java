@@ -15,6 +15,7 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -72,36 +73,39 @@ final class VariantPropertyTypeResolver {
     }
 
     private boolean containsPolymorphicChoice(Schema<?> schema) {
-        return containsPolymorphicChoice(schema, Collections.newSetFromMap(new IdentityHashMap<>()));
+        return containsPolymorphicChoice(schema, Collections.newSetFromMap(new IdentityHashMap<>()), new LinkedHashSet<>(), 0);
     }
 
     @SuppressWarnings("unchecked")
-    private boolean containsPolymorphicChoice(Schema<?> schema, Set<Schema<?>> visited) {
-        if (schema == null || !visited.add(schema)) {
+    private boolean containsPolymorphicChoice(Schema<?> schema, Set<Schema<?>> visited, Set<String> visitedRefs, int depth) {
+        if (schema == null || depth > MAX_DEPTH || !visited.add(schema)) {
+            return false;
+        }
+        if (StringUtils.isNotBlank(schema.get$ref()) && !visitedRefs.add(schema.get$ref())) {
             return false;
         }
         if (hasChoices(schema) || schema.getDiscriminator() != null) {
             return true;
         }
         Schema<?> resolved = resolveRef(schema);
-        if (resolved != schema && containsPolymorphicChoice(resolved, visited)) {
+        if (resolved != schema && containsPolymorphicChoice(resolved, visited, visitedRefs, depth + 1)) {
             return true;
         }
-        if (schema.getAllOf() != null && schema.getAllOf().stream().anyMatch(s -> containsPolymorphicChoice(s, visited))) {
+        if (schema.getAllOf() != null && schema.getAllOf().stream().anyMatch(s -> containsPolymorphicChoice(s, visited, visitedRefs, depth + 1))) {
             return true;
         }
-        if (schema.getItems() != null && containsPolymorphicChoice(schema.getItems(), visited)) {
+        if (schema.getItems() != null && containsPolymorphicChoice(schema.getItems(), visited, visitedRefs, depth + 1)) {
             return true;
         }
         if (schema.getProperties() != null) {
             for (Object prop : schema.getProperties().values()) {
-                if (prop instanceof Schema<?> propSchema && containsPolymorphicChoice(propSchema, visited)) {
+                if (prop instanceof Schema<?> propSchema && containsPolymorphicChoice(propSchema, visited, visitedRefs, depth + 1)) {
                     return true;
                 }
             }
         }
         return schema.getAdditionalProperties() instanceof Schema<?> addProps
-                && containsPolymorphicChoice(addProps, visited);
+                && containsPolymorphicChoice(addProps, visited, visitedRefs, depth + 1);
     }
 
     private static boolean hasChoices(Schema<?> schema) {
@@ -115,7 +119,7 @@ final class VariantPropertyTypeResolver {
             return;
         }
         Schema<?> resolved = resolveRef(rawSchema);
-        if (resolved == null || !activeAtNode.add(resolved)) {
+        if (!activeAtNode.add(resolved)) {
             return;
         }
         try {
@@ -220,13 +224,10 @@ final class VariantPropertyTypeResolver {
         if (pool.size() == 1) {
             return pool;
         }
-        if (isOneOf || !node.isObject()) {
-            return pool.stream()
-                    .max(Comparator.comparingInt(branch -> scoreBranch(branch, node)))
-                    .map(branch -> List.<Schema<?>>of(branch))
-                    .orElseGet(List::of);
-        }
-        return pool;
+        return pool.stream()
+                .max(Comparator.comparingInt(branch -> scoreBranch(branch, node)))
+                .map(branch -> List.<Schema<?>>of(branch))
+                .orElseGet(List::of);
     }
 
     private int scoreBranch(Schema<?> branch, JsonNode node) {

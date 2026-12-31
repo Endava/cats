@@ -10,6 +10,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import org.apache.commons.lang3.StringUtils;
 
+import java.math.BigDecimal;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -134,6 +135,7 @@ final class ResponseVocabularyStore {
         }
         FeedbackKey key = new FeedbackKey(operationKey, normalizedField, normalizedSource);
         FeedbackStats updated = feedbackBySource.getOrDefault(key, new FeedbackStats(0, 0)).withOutcome(accepted2xx);
+        feedbackBySource.remove(key);
         feedbackBySource.put(key, updated);
         while (feedbackBySource.size() > MAX_FEEDBACK_ENTRIES) {
             feedbackBySource.remove(feedbackBySource.keySet().iterator().next());
@@ -141,6 +143,10 @@ final class ResponseVocabularyStore {
     }
 
     void recordObservedOutcome(String operationKey, String requestPayload, int responseCode) {
+        recordObservedOutcome(operationKey, requestPayload, responseCode, Set.of());
+    }
+
+    void recordObservedOutcome(String operationKey, String requestPayload, int responseCode, Set<String> mutatedFields) {
         if (valuesByKey.isEmpty() || StringUtils.isBlank(operationKey) || StringUtils.isBlank(requestPayload)) {
             return;
         }
@@ -153,7 +159,8 @@ final class ResponseVocabularyStore {
         }
         JsonElement root = parseSilently(trimmed);
         if (root != null && root.isJsonObject()) {
-            attributeObjectFields(operationKey, root.getAsJsonObject(), responseCode, 0);
+            Set<String> filter = mutatedFields == null ? Set.of() : mutatedFields;
+            attributeObjectFields(operationKey, root.getAsJsonObject(), responseCode, 0, filter);
         }
     }
 
@@ -167,7 +174,8 @@ final class ResponseVocabularyStore {
         feedbackBySource.clear();
     }
 
-    private void attributeObjectFields(String operationKey, JsonObject object, int responseCode, int depth) {
+    private void attributeObjectFields(String operationKey, JsonObject object, int responseCode, int depth,
+                                       Set<String> mutatedFields) {
         if (depth >= MAX_FEEDBACK_JSON_DEPTH) {
             return;
         }
@@ -177,17 +185,20 @@ final class ResponseVocabularyStore {
                 continue;
             }
             if (val.isJsonPrimitive()) {
+                if (!mutatedFields.isEmpty() && !mutatedFields.contains(ResourceSemanticNaming.normalize(entry.getKey()))) {
+                    continue;
+                }
                 extractReusableScalar(val.getAsJsonPrimitive())
                         .ifPresent(scalar -> attributeScalarField(operationKey, entry.getKey(), scalar, responseCode));
             } else if (val.isJsonObject()) {
-                attributeObjectFields(operationKey, val.getAsJsonObject(), responseCode, depth + 1);
+                attributeObjectFields(operationKey, val.getAsJsonObject(), responseCode, depth + 1, mutatedFields);
             }
         }
     }
 
     private void attributeScalarField(String operationKey, String fieldName, Object sentValue, int responseCode) {
         for (VocabularyCandidate candidate : collectCandidatesForField(fieldName)) {
-            if (sentValue.equals(candidate.value()) && StringUtils.isNotBlank(candidate.sourceKey())) {
+            if (ResourceSemanticNaming.sameValue(sentValue, candidate.value()) && StringUtils.isNotBlank(candidate.sourceKey())) {
                 recordFeedback(operationKey, fieldName, candidate.sourceKey(), responseCode);
                 return;
             }
@@ -244,7 +255,9 @@ final class ResponseVocabularyStore {
                 collectObjectValues(item.getAsJsonObject(), nouns, false, highPriorityByKey, secondaryByKey);
             } else if (item != null && item.isJsonPrimitive()) {
                 extractReusableScalar(item.getAsJsonPrimitive())
-                        .ifPresent(scalar -> nouns.forEach(noun -> putValue(noun, scalar, VocabularyCandidate.SOURCE_LITERAL)));
+                        .ifPresent(scalar -> nouns.stream()
+                                .filter(noun -> !isSensitiveKey(noun))
+                                .forEach(noun -> putValue(noun, scalar, VocabularyCandidate.SOURCE_LITERAL)));
             }
         }
         indexRankedGroups(highPriorityByKey, nouns, true);
@@ -393,16 +406,24 @@ final class ResponseVocabularyStore {
             bucket = new LinkedHashMap<>();
             valuesByKey.put(key, bucket);
         }
-        String existingSource = bucket.get(value);
+        Object canonical = normalizeStoredValue(value);
+        String existingSource = bucket.get(canonical);
         if (existingSource != null) {
             if (!existingSource.equals(sourceKey)) {
-                bucket.put(value, AMBIGUOUS_SOURCE);
+                bucket.put(canonical, AMBIGUOUS_SOURCE);
             }
             return;
         }
         if (bucket.size() < MAX_VALUES_PER_KEY) {
-            bucket.put(value, sourceKey == null ? "" : sourceKey);
+            bucket.put(canonical, sourceKey == null ? "" : sourceKey);
         }
+    }
+
+    private static Object normalizeStoredValue(Object value) {
+        if (value instanceof BigDecimal decimal) {
+            return decimal.stripTrailingZeros();
+        }
+        return value;
     }
 
     private static Optional<Object> extractReusableScalar(JsonPrimitive primitive) {

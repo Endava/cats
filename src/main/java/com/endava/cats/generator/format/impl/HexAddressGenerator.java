@@ -29,6 +29,8 @@ public class HexAddressGenerator implements ValidDataFormatGenerator {
             "from", "to", "owner", "sender", "recipient", "account");
     private static final Set<String> CRYPTO_ANCESTOR_SEGMENTS = Set.of(
             "wallet", "contract", "blockchain", "crypto", "eth", "ethereum", "evm", "web3", "erc20", "erc721", "token");
+    private static final Set<String> COMPATIBLE_FORMATS = Set.of(
+            "address", "hexaddress", "evmaddress", "ethaddress", "ethereumaddress", "walletaddress", "hex");
 
     @Override
     public boolean appliesTo(String format, String propertyName) {
@@ -37,6 +39,9 @@ public class HexAddressGenerator implements ValidDataFormatGenerator {
 
     @Override
     public boolean appliesTo(String format, String propertyName, Schema<?> schema) {
+        if (format != null && !format.isBlank() && !COMPATIBLE_FORMATS.contains(PropertySanitizer.sanitize(format))) {
+            return false;
+        }
         return isHexAddress(propertyName, schema);
     }
 

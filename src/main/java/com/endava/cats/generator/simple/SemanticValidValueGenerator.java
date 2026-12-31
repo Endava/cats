@@ -179,10 +179,23 @@ public final class SemanticValidValueGenerator {
             return matchesStringSchema(candidate, schema);
         }
         if (CatsModelUtils.isIntegerSchema(schema)) {
-            return (candidate instanceof Integer || candidate instanceof Long) && isWithinLimits((Number) candidate, schema);
+            return isIntegralNumber(candidate) && isWithinLimits((Number) candidate, schema);
         }
         if (CatsModelUtils.isNumberSchema(schema)) {
             return candidate instanceof Number number && isWithinLimits(number, schema);
+        }
+        return false;
+    }
+
+    private static boolean isIntegralNumber(Object candidate) {
+        if (candidate instanceof Integer || candidate instanceof Long || candidate instanceof Short || candidate instanceof Byte) {
+            return true;
+        }
+        if (candidate instanceof BigDecimal decimal) {
+            BigDecimal normalized = decimal.stripTrailingZeros();
+            return normalized.scale() <= 0
+                    && normalized.compareTo(BigDecimal.valueOf(Long.MIN_VALUE)) >= 0
+                    && normalized.compareTo(BigDecimal.valueOf(Long.MAX_VALUE)) <= 0;
         }
         return false;
     }
@@ -193,6 +206,9 @@ public final class SemanticValidValueGenerator {
         }
         if (items.size() <= maxCount) {
             return List.copyOf(items);
+        }
+        if (maxCount == 1) {
+            return List.of(items.getFirst());
         }
         List<T> selected = new ArrayList<>(maxCount);
         int last = items.size() - 1;
@@ -237,7 +253,11 @@ public final class SemanticValidValueGenerator {
         NumericBounds bounds = NumericBounds.of(schema);
         BigDecimal closest = bounds.closestTo(BigDecimal.valueOf(candidate));
         BigDecimal value = hasStep(schema) ? bounds.multipleNextTo(closest, schema.getMultipleOf()).orElse(closest) : closest;
-        return CatsModelUtils.isIntegerSchema(schema) ? value.longValue() : (Number) value.doubleValue();
+        if (CatsModelUtils.isIntegerSchema(schema)) {
+            BigDecimal clamped = value.max(BigDecimal.valueOf(Long.MIN_VALUE)).min(BigDecimal.valueOf(Long.MAX_VALUE));
+            return clamped.longValue();
+        }
+        return value.doubleValue();
     }
 
     private static boolean isWithinLimits(Number candidate, Schema<?> schema) {
@@ -266,7 +286,11 @@ public final class SemanticValidValueGenerator {
     }
 
     private static String truncateAtWordBoundary(String text, int maxLength) {
-        String cut = text.substring(0, maxLength).trim();
+        int end = Math.min(maxLength, text.length());
+        if (end > 0 && end < text.length() && Character.isHighSurrogate(text.charAt(end - 1))) {
+            end--;
+        }
+        String cut = text.substring(0, end).trim();
         int lastSpace = cut.lastIndexOf(' ');
         if (lastSpace >= Math.max(3, maxLength / 2)) {
             return cut.substring(0, lastSpace).trim();

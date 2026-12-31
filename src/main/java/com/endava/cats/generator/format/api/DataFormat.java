@@ -23,8 +23,9 @@ public abstract class DataFormat<T extends DataFormatGenerator> {
     private static final int MAX_CACHED_LOOKUPS = 4096;
     private static final Comparator<DataFormatGenerator> GENERATOR_ORDER = Comparator.comparing(generator -> generator.getClass().getName());
 
-    private record LookupKey(String format, String propertyName, String pattern, Integer minLength, Integer maxLength,
-                             String description, String example, String defaultValue, String domainContext) {
+    private record LookupKey(String format, String propertyName, String type, int enumCount, String pattern,
+                             Integer minLength, Integer maxLength, String description, String example,
+                             String defaultValue, String domainContext) {
     }
 
     final Instance<T> generators;
@@ -65,11 +66,13 @@ public abstract class DataFormat<T extends DataFormatGenerator> {
 
     private static LookupKey buildLookupKey(String format, String name, Schema<?> schema) {
         if (schema == null) {
-            return new LookupKey(format, name, "", null, null, "", "", "", "");
+            return new LookupKey(format, name, "", 0, "", null, null, "", "", "", "");
         }
         return new LookupKey(
                 format,
                 name,
+                Optional.ofNullable(schema.getType()).orElse(""),
+                schema.getEnum() == null ? 0 : schema.getEnum().size(),
                 Optional.ofNullable(schema.getPattern()).orElse(""),
                 schema.getMinLength(),
                 schema.getMaxLength(),

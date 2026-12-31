@@ -4,6 +4,7 @@ import com.endava.cats.fuzzer.http.ErrorResponseHintExtractor.RepairHint;
 import com.endava.cats.fuzzer.http.ErrorResponseHintExtractor.ValueDomain;
 import com.endava.cats.model.FuzzingData;
 import io.quarkus.test.junit.QuarkusTest;
+import io.swagger.v3.oas.models.media.Schema;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -116,5 +117,22 @@ class ErrorResponseHintExtractorTest {
                 hint,
                 0).orElseThrow();
         Assertions.assertThat(repaired).matches("\\{\"fromAddress\":\"0x[0-9a-f]{40}\"}");
+
+        Schema<String> shortSchema = new Schema<>();
+        shortSchema.setType("string");
+        shortSchema.setMaxLength(10);
+        FuzzingData shortData = FuzzingData.builder().path("/transfer").requestPropertyTypes(Map.of("fromAddress", shortSchema)).build();
+        Assertions.assertThat(InputRepairPlanner.applyDomainRepair("{\"fromAddress\":\"123 Main St\"}", shortData, "fromAddress", hint, 0))
+                .isEmpty();
+
+        Schema<String> upperSchema = new Schema<>();
+        upperSchema.setType("string");
+        upperSchema.setPattern("^0x[0-9A-F]{40}$");
+        FuzzingData upperData = FuzzingData.builder().path("/transfer").requestPropertyTypes(Map.of("fromAddress", upperSchema)).build();
+        Assertions.assertThat(InputRepairPlanner.applyDomainRepair("{\"fromAddress\":\"123 Main St\"}", upperData, "fromAddress", hint, 0))
+                .isPresent()
+                .get()
+                .asString()
+                .matches("\\{\"fromAddress\":\"0x[0-9A-F]{40}\"}");
     }
 }

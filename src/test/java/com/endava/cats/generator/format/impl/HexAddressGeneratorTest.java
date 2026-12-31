@@ -99,4 +99,16 @@ class HexAddressGeneratorTest {
 
         Assertions.assertThat(new HexAddressGenerator().generate(schema) != null).isEqualTo(matches);
     }
+
+    @ParameterizedTest
+    @CsvSource({"uuid,false", "email,false", "uri,false", "address,true", "hex-address,true"})
+    void shouldRejectIncompatibleExplicitFormatsEvenInCryptoContext(String format, boolean expected) {
+        Schema<String> cryptoSchema = new Schema<>();
+        cryptoSchema.setType("string");
+        cryptoSchema.setFormat(format);
+        cryptoSchema.addExtension(CatsModelUtils.X_CATS_DOMAIN_CONTEXT, AddressDomainClassifier.DOMAIN_CRYPTO);
+
+        Assertions.assertThat(new HexAddressGenerator().appliesTo(format, "ownerAddress", cryptoSchema))
+                .isEqualTo(expected);
+    }
 }

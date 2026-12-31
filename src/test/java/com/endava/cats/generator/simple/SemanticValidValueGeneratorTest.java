@@ -344,4 +344,19 @@ class SemanticValidValueGeneratorTest {
         Assertions.assertThat(withObserved)
                 .contains("Observed SUT catalog entry for widget testing", "Second observed summary entry");
     }
+
+    @Test
+    void shouldAcceptIntegralBigDecimalAndGuardInt64OverflowAndSingleItemStratified() {
+        Schema<?> intSchema = new Schema<>().type("integer").minimum(BigDecimal.ONE).maximum(BigDecimal.valueOf(100));
+        Assertions.assertThat(SemanticValidValueGenerator.matchesSchema(new BigDecimal("42"), intSchema)).isTrue();
+        Assertions.assertThat(SemanticValidValueGenerator.matchesSchema(new BigDecimal("42.0"), intSchema)).isTrue();
+        Assertions.assertThat(SemanticValidValueGenerator.matchesSchema(new BigDecimal("42.5"), intSchema)).isFalse();
+
+        Schema<?> hugeMin = new Schema<>().type("integer").minimum(new BigDecimal("1e30"));
+        Assertions.assertThat(SemanticValidValueGenerator.clampToSchema(0, hugeMin).longValue())
+                .isEqualTo(Long.MAX_VALUE);
+
+        Assertions.assertThat(SemanticValidValueGenerator.selectStratified(List.of("a", "b", "c"), 1))
+                .containsExactly("a");
+    }
 }

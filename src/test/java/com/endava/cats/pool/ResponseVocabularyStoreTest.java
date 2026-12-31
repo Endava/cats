@@ -12,6 +12,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Set;
 
 @QuarkusTest
 class ResponseVocabularyStoreTest {
@@ -309,5 +310,21 @@ class ResponseVocabularyStoreTest {
 
         Assertions.assertThat(store.feedbackScoreFor("POST /v2/check", "language", "longcode")).isEqualTo(0.5);
         Assertions.assertThat(store.feedbackScoreFor("POST /v2/check", "language", "code")).isEqualTo(0.5);
+    }
+
+    @Test
+    void shouldSkipSensitiveBareArrayNounsAndNotPenalizeUnmutatedSiblingsOnFuzzedRequests() {
+        store.record("/v1/tokens", "[\"tok_live_secret_123\", \"tok_live_secret_456\"]");
+        Assertions.assertThat(store.valuesForField("token")).isEmpty();
+
+        store.record("/v2/languages", "[{\"code\":\"en\",\"longCode\":\"en-US\"}]");
+        store.recordObservedOutcome("POST /v2/check", "{\"language\":\"en-US\",\"amount\":\"bad\"}", 400, Set.of("amount"));
+        Assertions.assertThat(store.feedbackScoreFor("POST /v2/check", "language", "longcode")).isEqualTo(0.5);
+
+        store.recordObservedOutcome("POST /v2/check", "{\"language\":\"en-US\",\"amount\":10}", 200, Set.of("language"));
+        Assertions.assertThat(store.feedbackScoreFor("POST /v2/check", "language", "longcode")).isGreaterThan(0.5);
+
+        store.record("/v1/tiers", "[{\"tier\":5},{\"tier\":5.0}]");
+        Assertions.assertThat(store.valuesForField("tier")).hasSize(1);
     }
 }

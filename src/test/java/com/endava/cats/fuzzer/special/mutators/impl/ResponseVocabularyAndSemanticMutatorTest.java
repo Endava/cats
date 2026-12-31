@@ -133,5 +133,15 @@ class ResponseVocabularyAndSemanticMutatorTest {
         String fallbackLiteral = mutator.mutate("{\"description\":\"x\"}", "description", impossibleProse);
         Assertions.assertThat(String.valueOf(JsonUtils.getVariableFromJson(fallbackLiteral, "description")))
                 .isEqualTo("example value");
+
+        Schema<String> patternSchema = new Schema<>();
+        patternSchema.setType("string");
+        patternSchema.setPattern("^[0-9]{4}$");
+        FuzzingData constrainedData = FuzzingData.builder()
+                .requestPropertyTypes(Map.of("pin", patternSchema))
+                .build();
+        String preserved = mutator.mutate("{\"pin\":\"1234\"}", "pin", constrainedData);
+        Assertions.assertThat(String.valueOf(JsonUtils.getVariableFromJson(preserved, "pin")))
+                .isEqualTo("1234");
     }
 }

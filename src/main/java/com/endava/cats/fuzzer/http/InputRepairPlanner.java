@@ -19,11 +19,13 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.PatternSyntaxException;
 import java.util.stream.Collectors;
 
 final class InputRepairPlanner {
@@ -239,16 +241,71 @@ final class InputRepairPlanner {
         Schema<?> schema = lookupSchema(data, fieldPath);
         boolean stringTarget = schema == null || CatsModelUtils.isStringSchema(schema);
         return switch (hint.domain()) {
-            case ALLOWED_LITERAL -> attemptIndex < hint.allowedLiterals().size()
-                    ? hint.allowedLiterals().get(attemptIndex) : null;
+            case ALLOWED_LITERAL -> buildAllowedLiteralReplacement(stringTarget, schema, hint, attemptIndex);
             case INTEGER -> buildNumericReplacement(stringTarget, schema, attemptIndex);
-            case DATE -> attemptIndex == 0 ? LocalDate.now(ZoneOffset.UTC).plusDays(2).toString() : null;
-            case DATE_TIME -> attemptIndex == 0 ? LocalDate.now(ZoneOffset.UTC).plusDays(2) + "T10:15:30Z" : null;
-            case UUID -> attemptIndex == 0 ? deterministicUuid() : null;
-            case HEX_ADDRESS -> attemptIndex == 0 ? deterministicHexAddress() : null;
+            case DATE -> stringTarget && attemptIndex == 0
+                    ? validateStringCandidate(LocalDate.now(ZoneOffset.UTC).plusDays(2).toString(), schema) : null;
+            case DATE_TIME -> stringTarget && attemptIndex == 0
+                    ? validateStringCandidate(LocalDate.now(ZoneOffset.UTC).plusDays(2) + "T10:15:30Z", schema) : null;
+            case UUID -> stringTarget && attemptIndex == 0 ? validateStringCandidate(deterministicUuid(), schema) : null;
+            case HEX_ADDRESS -> stringTarget && attemptIndex == 0 ? buildHexAddressReplacement(schema) : null;
             case BOOLEAN -> buildBooleanReplacement(stringTarget, attemptIndex);
             case UNKNOWN -> null;
         };
+    }
+
+    private static Object buildAllowedLiteralReplacement(boolean stringTarget, Schema<?> schema, RepairHint hint, int attemptIndex) {
+        if (attemptIndex >= hint.allowedLiterals().size()) {
+            return null;
+        }
+        String literal = hint.allowedLiterals().get(attemptIndex);
+        if (stringTarget) {
+            return validateStringCandidate(literal, schema);
+        }
+        if (CatsModelUtils.isIntegerSchema(schema)) {
+            try {
+                return Long.parseLong(literal);
+            } catch (NumberFormatException _) {
+                return null;
+            }
+        }
+        if (CatsModelUtils.isNumberSchema(schema)) {
+            try {
+                return Double.parseDouble(literal);
+            } catch (NumberFormatException _) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private static String buildHexAddressReplacement(Schema<?> schema) {
+        String lower = deterministicHexAddress();
+        if (validateStringCandidate(lower, schema) != null) {
+            return lower;
+        }
+        String upper = "0x" + lower.substring(2).toUpperCase(Locale.ROOT);
+        return validateStringCandidate(upper, schema);
+    }
+
+    private static String validateStringCandidate(String candidate, Schema<?> schema) {
+        if (candidate == null || schema == null) {
+            return candidate;
+        }
+        if ((schema.getMinLength() != null && candidate.length() < schema.getMinLength())
+                || (schema.getMaxLength() != null && candidate.length() > schema.getMaxLength())) {
+            return null;
+        }
+        if (StringUtils.isNotBlank(schema.getPattern())) {
+            try {
+                if (!candidate.matches(schema.getPattern())) {
+                    return null;
+                }
+            } catch (PatternSyntaxException _) {
+                return null;
+            }
+        }
+        return candidate;
     }
 
     private static Object buildNumericReplacement(boolean stringTarget, Schema<?> schema, int attemptIndex) {
