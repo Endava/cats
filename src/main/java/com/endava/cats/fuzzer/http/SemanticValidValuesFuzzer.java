@@ -5,6 +5,7 @@ import com.endava.cats.context.CatsGlobalContext;
 import com.endava.cats.fuzzer.api.Fuzzer;
 import com.endava.cats.fuzzer.executor.SimpleExecutor;
 import com.endava.cats.fuzzer.executor.SimpleExecutorContext;
+import com.endava.cats.generator.simple.DescriptionLiteralExtractor;
 import com.endava.cats.generator.simple.SemanticValidValueGenerator;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.http.ResponseCodeFamilyPredefined;
@@ -252,7 +253,9 @@ public class SemanticValidValuesFuzzer implements Fuzzer {
             if (!isEligibleForVocabulary(schema)) {
                 continue;
             }
-            List<Object> candidates = runtimeResourcePool.vocabularyValuesForField(field).stream()
+            LinkedHashSet<Object> combined = new LinkedHashSet<>(runtimeResourcePool.vocabularyValuesForField(field));
+            combined.addAll(DescriptionLiteralExtractor.extractLiterals(schema));
+            List<Object> candidates = combined.stream()
                     .filter(candidate -> SemanticValidValueGenerator.matchesSchema(candidate, schema))
                     .toList();
             if (!candidates.isEmpty()) {

@@ -355,6 +355,27 @@ class SemanticValidValuesFuzzerTest {
         }
     }
 
+    @Test
+    void shouldMineSchemaDescriptionLiteralsWhenNoSiblingGetVocabularyExists() {
+        Schema<String> langSchema = stringSchema(2, 10, null, null);
+        langSchema.setDescription("Target language code, e.g. 'en-US', 'de-DE', 'auto'.");
+        FuzzingData data = FuzzingData.builder()
+                .path("/v2/check")
+                .method(HttpMethod.POST)
+                .payload("{\"language\":\"xx\"}")
+                .requestPropertyTypes(Map.of("language", langSchema))
+                .headers(Set.of())
+                .build();
+
+        Assertions.assertThat(fuzzer.isApplicableTo(data)).isTrue();
+        fuzzer.fuzz(data);
+
+        List<String> sentLanguages = executedContexts().stream()
+                .map(ctx -> String.valueOf(JsonUtils.getVariableFromJson(ctx.getPayload(), "language")))
+                .toList();
+        Assertions.assertThat(sentLanguages).contains("en-US", "de-DE", "auto");
+    }
+
     private List<SimpleExecutorContext> executedContexts() {
         ArgumentCaptor<SimpleExecutorContext> captor = ArgumentCaptor.forClass(SimpleExecutorContext.class);
         Mockito.verify(simpleExecutor, Mockito.atLeastOnce()).execute(captor.capture());

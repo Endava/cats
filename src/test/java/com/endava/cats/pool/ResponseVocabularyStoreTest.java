@@ -136,4 +136,85 @@ class ResponseVocabularyStoreTest {
         Assertions.assertThat(store.valuesForField("authorization")).isEmpty();
         Assertions.assertThat(store.valuesForField("code")).containsExactly("PUBLIC_CODE");
     }
+
+    @Test
+    void shouldRankSiblingCodeKeysByDistinctCardinalityAndInterleaveWithoutStarvation() {
+        StringBuilder languages = new StringBuilder("[");
+        for (int i = 0; i < 80; i++) {
+            if (i > 0) {
+                languages.append(',');
+            }
+            String shortCode = "l" + (i % 10);
+            String longCode = shortCode + "-R" + i;
+            languages.append("{\"code\":\"").append(shortCode).append("\",\"longCode\":\"").append(longCode).append("\"}");
+        }
+        languages.append(']');
+
+        store.record("/v2/languages", languages.toString());
+
+        List<Object> values = store.valuesForField("language");
+        Assertions.assertThat(values).hasSize(ResponseVocabularyStore.MAX_VALUES_PER_KEY);
+        Assertions.assertThat(values.getFirst()).isEqualTo("l0-R0");
+        Assertions.assertThat(values).anyMatch(v -> "l0".equals(v));
+        Assertions.assertThat(values).anyMatch(v -> "l5".equals(v));
+        Assertions.assertThat(values).anyMatch(v -> String.valueOf(v).contains("-R"));
+    }
+
+    @Test
+    void shouldGeneralizeSiblingInterleavingAndCompoundTieBreakToCountriesAndAirports() {
+        StringBuilder countries = new StringBuilder("[");
+        for (int i = 0; i < 70; i++) {
+            if (i > 0) {
+                countries.append(',');
+            }
+            countries.append("{\"cca2\":\"C").append(i).append("\",\"cca3\":\"CTY").append(i).append("\"}");
+        }
+        countries.append(']');
+        store.record("/v3/countries", countries.toString());
+
+        List<Object> countryValues = store.valuesForField("country");
+        Assertions.assertThat(countryValues).hasSize(ResponseVocabularyStore.MAX_VALUES_PER_KEY);
+        Assertions.assertThat(countryValues).anyMatch(v -> String.valueOf(v).startsWith("CTY"));
+        Assertions.assertThat(countryValues).anyMatch(v -> String.valueOf(v).matches("C\\d+"));
+
+        store.clear();
+        String airports = """
+                [
+                  {"iata": "JFK", "icao": "KJFK"},
+                  {"iata": "LHR", "icao": "EGLL"},
+                  {"iata": "CDG", "icao": "LFPG"}
+                ]
+                """;
+        store.record("/v1/airports", airports);
+        Assertions.assertThat(store.valuesForField("airport")).contains("JFK", "KJFK", "LHR", "EGLL");
+
+        store.clear();
+        String regions = """
+                [
+                  {"code": "EU", "regionCode": "EU-WEST-1"},
+                  {"code": "US", "regionCode": "US-EAST-1"}
+                ]
+                """;
+        store.record("/v1/regions", regions);
+        Assertions.assertThat(store.valuesForField("region").getFirst()).isEqualTo("EU-WEST-1");
+    }
+
+    @Test
+    void shouldPrioritizeHigherCardinalityShorterKeyAndIgnoreSensitiveKeySuffixes() {
+        String payload = """
+                [
+                  {"code": "A1", "regionCode": "EU", "privateKey": "priv_1", "accessKey": "acc_1"},
+                  {"code": "A2", "regionCode": "EU"},
+                  {"code": "A3", "regionCode": "US"},
+                  {"code": "A4", "regionCode": "US"}
+                ]
+                """;
+        store.record("/v1/zones", payload);
+
+        List<Object> zoneValues = store.valuesForField("zone");
+        Assertions.assertThat(zoneValues.getFirst()).isEqualTo("A1");
+        Assertions.assertThat(zoneValues).contains("A1", "A2", "A3", "A4", "EU", "US");
+        Assertions.assertThat(store.valuesForField("privateKey")).isEmpty();
+        Assertions.assertThat(store.valuesForField("accessKey")).isEmpty();
+    }
 }

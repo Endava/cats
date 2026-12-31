@@ -2,6 +2,7 @@ package com.endava.cats.fuzzer.special.mutators.impl;
 
 import com.endava.cats.fuzzer.special.mutators.api.BodyMutator;
 import com.endava.cats.fuzzer.special.mutators.api.Mutator;
+import com.endava.cats.generator.simple.DescriptionLiteralExtractor;
 import com.endava.cats.generator.simple.SemanticValidValueGenerator;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.pool.RuntimeResourcePool;
@@ -49,6 +50,10 @@ public class ResponseVocabularyAndSemanticMutator implements BodyMutator {
                 .toList();
         if (!vocabulary.isEmpty()) {
             return pickRandom(vocabulary);
+        }
+        List<String> descriptionLiterals = DescriptionLiteralExtractor.extractLiterals(schema);
+        if (!descriptionLiterals.isEmpty()) {
+            return pickRandom(descriptionLiterals);
         }
         if (SemanticValidValueGenerator.isProseField(selectedField, schema)) {
             List<String> prose = SemanticValidValueGenerator.proseSamplesFor(schema);

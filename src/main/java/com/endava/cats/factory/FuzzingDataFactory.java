@@ -331,6 +331,9 @@ public class FuzzingDataFactory {
         if (schemaCopy.getExample() == null) {
             schemaCopy.setExample(getParameterExample(parameter));
         }
+        if (StringUtils.isBlank(schemaCopy.getDescription()) && StringUtils.isNotBlank(parameter.getDescription())) {
+            schemaCopy.setDescription(parameter.getDescription());
+        }
         return schemaCopy;
     }
 

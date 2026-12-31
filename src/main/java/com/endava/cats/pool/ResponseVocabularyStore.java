@@ -9,7 +9,6 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import org.apache.commons.lang3.StringUtils;
 
-import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -32,7 +31,8 @@ final class ResponseVocabularyStore {
 
     private static final Pattern CAMEL_OR_DELIMITER_SPLIT = Pattern.compile("(?<=[a-z0-9])(?=[A-Z])|[_\\-.\\s]+");
     private static final Set<String> HIGH_PRIORITY_CODE_KEYS = Set.of(
-            "longcode", "code", "iso", "iso2", "iso3", "locale", "slug", "key", "abbr", "abbreviation", "symbol", "tag");
+            "code", "iso", "iso2", "iso3", "cca2", "cca3", "iata", "icao",
+            "locale", "slug", "key", "abbr", "abbreviation", "symbol", "tag");
     private static final Set<String> SECONDARY_IDENTIFYING_KEYS = Set.of(
             "name", "type", "status", "label", "value", "category", "role", "region", "currency");
     private static final Set<String> STOP_TOKENS = Set.of(
@@ -89,20 +89,32 @@ final class ResponseVocabularyStore {
 
     private void recordArray(JsonArray array, Set<String> nouns) {
         int limit = Math.min(array.size(), MAX_ITEMS_PER_RESPONSE);
+        Map<String, LinkedHashSet<Object>> highPriorityByKey = new LinkedHashMap<>();
+        Map<String, LinkedHashSet<Object>> secondaryByKey = new LinkedHashMap<>();
         for (int i = 0; i < limit; i++) {
             JsonElement item = array.get(i);
             if (item != null && item.isJsonObject()) {
-                recordObject(item.getAsJsonObject(), nouns, false);
+                collectObjectValues(item.getAsJsonObject(), nouns, false, highPriorityByKey, secondaryByKey);
             } else if (item != null && item.isJsonPrimitive()) {
                 extractReusableScalar(item.getAsJsonPrimitive())
                         .ifPresent(scalar -> nouns.forEach(noun -> putValue(noun, scalar)));
             }
         }
+        indexRankedGroups(highPriorityByKey, nouns, true);
+        indexRankedGroups(secondaryByKey, nouns, false);
     }
 
     private void recordObject(JsonObject object, Set<String> nouns, boolean descendArrays) {
-        List<Map.Entry<String, Object>> highPriority = new ArrayList<>();
-        List<Map.Entry<String, Object>> secondary = new ArrayList<>();
+        Map<String, LinkedHashSet<Object>> highPriorityByKey = new LinkedHashMap<>();
+        Map<String, LinkedHashSet<Object>> secondaryByKey = new LinkedHashMap<>();
+        collectObjectValues(object, nouns, descendArrays, highPriorityByKey, secondaryByKey);
+        indexRankedGroups(highPriorityByKey, nouns, true);
+        indexRankedGroups(secondaryByKey, nouns, false);
+    }
+
+    private void collectObjectValues(JsonObject object, Set<String> nouns, boolean descendArrays,
+                                     Map<String, LinkedHashSet<Object>> highPriorityByKey,
+                                     Map<String, LinkedHashSet<Object>> secondaryByKey) {
         for (Map.Entry<String, JsonElement> entry : object.entrySet()) {
             String key = entry.getKey();
             JsonElement value = entry.getValue();
@@ -110,21 +122,18 @@ final class ResponseVocabularyStore {
                 continue;
             }
             if (value.isJsonPrimitive()) {
-                classifyPrimitive(key, value.getAsJsonPrimitive(), highPriority, secondary);
+                classifyPrimitive(key, value.getAsJsonPrimitive(), highPriorityByKey, secondaryByKey);
             } else if (descendArrays && value.isJsonArray()) {
                 Set<String> childNouns = new LinkedHashSet<>(extractNounForms(key));
                 childNouns.addAll(nouns);
                 recordArray(value.getAsJsonArray(), childNouns);
             }
         }
-        highPriority.sort(Comparator.comparingInt(entry -> "longcode".equals(entry.getKey()) ? 0 : 1));
-        indexEntries(highPriority, nouns, true);
-        indexEntries(secondary, nouns, false);
     }
 
     private void classifyPrimitive(String key, JsonPrimitive primitive,
-                                   List<Map.Entry<String, Object>> highPriority,
-                                   List<Map.Entry<String, Object>> secondary) {
+                                   Map<String, LinkedHashSet<Object>> highPriorityByKey,
+                                   Map<String, LinkedHashSet<Object>> secondaryByKey) {
         Optional<Object> scalar = extractReusableScalar(primitive);
         if (scalar.isEmpty() || isSensitiveKey(key)) {
             return;
@@ -135,24 +144,41 @@ final class ResponseVocabularyStore {
         }
         putValue(normalized, scalar.get());
         if (isHighPriorityCodeKey(normalized)) {
-            highPriority.add(Map.entry(normalized, scalar.get()));
+            highPriorityByKey.computeIfAbsent(normalized, _ -> new LinkedHashSet<>()).add(scalar.get());
         } else if (SECONDARY_IDENTIFYING_KEYS.contains(normalized)) {
-            secondary.add(Map.entry(normalized, scalar.get()));
+            secondaryByKey.computeIfAbsent(normalized, _ -> new LinkedHashSet<>()).add(scalar.get());
         }
     }
 
-    private void indexEntries(List<Map.Entry<String, Object>> entries, Set<String> nouns, boolean indexOnBareNoun) {
-        for (Map.Entry<String, Object> entry : entries) {
-            String propKey = entry.getKey();
-            Object scalar = entry.getValue();
-            for (String noun : nouns) {
-                if (indexOnBareNoun || isShortSingleToken(scalar)) {
-                    putValue(noun, scalar);
+    private void indexRankedGroups(Map<String, LinkedHashSet<Object>> grouped, Set<String> nouns, boolean indexOnBareNoun) {
+        if (grouped.isEmpty() || nouns.isEmpty()) {
+            return;
+        }
+        List<Map.Entry<String, List<Object>>> ranked = grouped.entrySet().stream()
+                .sorted(Comparator
+                        .<Map.Entry<String, LinkedHashSet<Object>>>comparingInt(e -> e.getValue().size()).reversed()
+                        .thenComparing(Comparator.<Map.Entry<String, LinkedHashSet<Object>>>comparingInt(e -> e.getKey().length()).reversed())
+                        .thenComparing(Map.Entry::getKey))
+                .map(e -> Map.entry(e.getKey(), List.copyOf(e.getValue())))
+                .toList();
+        int maxDepth = ranked.stream().mapToInt(e -> e.getValue().size()).max().orElse(0);
+        for (int round = 0; round < maxDepth; round++) {
+            for (Map.Entry<String, List<Object>> entry : ranked) {
+                if (round < entry.getValue().size()) {
+                    indexSingleValue(entry.getKey(), entry.getValue().get(round), nouns, indexOnBareNoun);
                 }
-                putValue(noun + propKey, scalar);
-                if (propKey.endsWith("code") && !"code".equals(propKey)) {
-                    putValue(noun + "code", scalar);
-                }
+            }
+        }
+    }
+
+    private void indexSingleValue(String propKey, Object scalar, Set<String> nouns, boolean indexOnBareNoun) {
+        for (String noun : nouns) {
+            if (indexOnBareNoun || isShortSingleToken(scalar)) {
+                putValue(noun, scalar);
+            }
+            putValue(noun + propKey, scalar);
+            if (propKey.endsWith("code") && !"code".equals(propKey)) {
+                putValue(noun + "code", scalar);
             }
         }
     }
@@ -231,15 +257,26 @@ final class ResponseVocabularyStore {
     }
 
     private static boolean isSensitiveKey(String key) {
+        String normalized = ResourceSemanticNaming.normalize(key);
         return SensitiveDataPolicy.isSensitiveHeader(key, Set.of(), false)
-                || SensitiveDataPolicy.isSensitiveQueryParam(key, Set.of(), false);
+                || SensitiveDataPolicy.isSensitiveQueryParam(key, Set.of(), false)
+                || normalized.endsWith("privatekey")
+                || normalized.endsWith("accesskey")
+                || normalized.endsWith("signingkey")
+                || normalized.endsWith("encryptionkey")
+                || normalized.endsWith("sessionkey");
     }
 
     private static boolean isHighPriorityCodeKey(String normalized) {
         return HIGH_PRIORITY_CODE_KEYS.contains(normalized)
                 || normalized.endsWith("code")
+                || normalized.contains("iso")
                 || normalized.endsWith("slug")
-                || normalized.endsWith("locale");
+                || normalized.endsWith("locale")
+                || normalized.endsWith("key")
+                || normalized.endsWith("abbr")
+                || normalized.endsWith("symbol")
+                || normalized.endsWith("tag");
     }
 
     private static boolean isShortSingleToken(Object scalar) {
