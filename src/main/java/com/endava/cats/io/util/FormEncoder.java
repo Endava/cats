@@ -190,6 +190,9 @@ public final class FormEncoder {
         if (map == null) {
             return flatParams;
         }
+        if (map.isEmpty() && keyPrefix != null) {
+            return singleParam(keyPrefix, "{}");
+        }
 
         for (Map.Entry<?, ?> entry : map.entrySet()) {
             String key = entry.getKey().toString();

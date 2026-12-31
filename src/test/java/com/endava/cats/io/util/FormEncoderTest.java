@@ -88,4 +88,20 @@ class FormEncoderTest {
         Assertions.assertThat(FormEncoder.createQueryString(List.of(
                 new KeyValuePair<>("key[0]", null)))).isEqualTo("key[0]=null");
     }
+
+    @Test
+    void shouldPreserveEmptyNestedMapsAndArraysOfEmptyMaps() throws IOException {
+        Map<String, Object> params = new LinkedHashMap<>();
+        params.put("recording", Map.of());
+        params.put("custom_fields", List.of(Map.of(), Map.of()));
+
+        HttpContent content = FormEncoder.createHttpContent(params);
+
+        Assertions.assertThat(content.stringContent())
+                .contains("recording=%7B%7D")
+                .contains("custom_fields[0]=%7B%7D&custom_fields[1]=%7B%7D");
+
+        HttpContent emptyRoot = FormEncoder.createHttpContent(Map.of());
+        Assertions.assertThat(emptyRoot.stringContent()).isEmpty();
+    }
 }
