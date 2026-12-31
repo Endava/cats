@@ -118,7 +118,8 @@ public class SemanticValidValuesFuzzer implements Fuzzer {
         String primaryProseField = proseFields.isEmpty() ? null : proseFields.getFirst();
         List<String> proseSamples = primaryProseField == null
                 ? List.of()
-                : SemanticValidValueGenerator.proseSamplesFor(schemaFor(ctx, primaryProseField));
+                : SemanticValidValueGenerator.proseSamplesFor(
+                        primaryProseField, schemaFor(ctx, primaryProseField), runtimeResourcePool.observedFreeTextValues());
 
         for (Map.Entry<String, List<Object>> entry : vocabularyByField.entrySet()) {
             String field = entry.getKey();
@@ -143,7 +144,8 @@ public class SemanticValidValuesFuzzer implements Fuzzer {
         int startIndex = alreadyPairedPrimaryWithVocab ? 1 : 0;
         for (int f = startIndex; f < proseFields.size(); f++) {
             String field = proseFields.get(f);
-            List<String> samples = SemanticValidValueGenerator.proseSamplesFor(schemaFor(ctx, field));
+            List<String> samples = SemanticValidValueGenerator.proseSamplesFor(
+                    field, schemaFor(ctx, field), runtimeResourcePool.observedFreeTextValues());
             for (int i = 0; i < samples.size(); i++) {
                 String mutated = CatsUtil.justReplaceField(ctx.baseJson(), field, samples.get(i)).json();
                 executeProbe(ctx, mutated, Set.of(targetForField(ctx, field)),

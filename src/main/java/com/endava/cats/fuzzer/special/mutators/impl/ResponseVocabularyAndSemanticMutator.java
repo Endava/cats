@@ -56,7 +56,8 @@ public class ResponseVocabularyAndSemanticMutator implements BodyMutator {
             return pickRandom(descriptionLiterals);
         }
         if (SemanticValidValueGenerator.isProseField(selectedField, schema)) {
-            List<String> prose = SemanticValidValueGenerator.proseSamplesFor(schema);
+            List<String> prose = SemanticValidValueGenerator.proseSamplesFor(
+                    selectedField, schema, runtimeResourcePool.observedFreeTextValues());
             if (!prose.isEmpty()) {
                 return pickRandom(prose);
             }

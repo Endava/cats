@@ -864,6 +864,10 @@ public class RuntimeResourcePool {
         return vocabularyStore.valuesForField(fieldName);
     }
 
+    public synchronized List<String> observedFreeTextValues() {
+        return vocabularyStore.observedFreeTextValues();
+    }
+
     /**
      * Clears all values captured by the current run.
      */

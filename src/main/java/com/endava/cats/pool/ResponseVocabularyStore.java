@@ -28,6 +28,9 @@ final class ResponseVocabularyStore {
     static final int MAX_VALUES_PER_KEY = 64;
     static final int MAX_ITEMS_PER_RESPONSE = 100;
     static final int MAX_SCALAR_LENGTH = 64;
+    static final int MAX_FREE_TEXT_VALUES = 16;
+    private static final int MIN_FREE_TEXT_LENGTH = 16;
+    private static final int MAX_FREE_TEXT_LENGTH = 512;
 
     private static final Pattern CAMEL_OR_DELIMITER_SPLIT = Pattern.compile("(?<=[a-z0-9])(?=[A-Z])|[_\\-.\\s]+");
     private static final Set<String> HIGH_PRIORITY_CODE_KEYS = Set.of(
@@ -35,11 +38,15 @@ final class ResponseVocabularyStore {
             "locale", "slug", "key", "abbr", "abbreviation", "symbol", "tag");
     private static final Set<String> SECONDARY_IDENTIFYING_KEYS = Set.of(
             "name", "type", "status", "label", "value", "category", "role", "region", "currency");
+    private static final Set<String> FREE_TEXT_KEYS = Set.of(
+            "title", "description", "summary", "subject", "body", "comment",
+            "content", "headline", "abstract", "caption", "excerpt", "note", "message");
     private static final Set<String> STOP_TOKENS = Set.of(
             "list", "item", "items", "data", "text", "value", "values", "field", "param", "input", "body", "request",
             "default", "preferred", "target", "source", "primary", "secondary", "alt", "alternate", "other", "filter");
 
     private final Map<String, LinkedHashSet<Object>> valuesByKey = new LinkedHashMap<>();
+    private final LinkedHashSet<String> observedFreeText = new LinkedHashSet<>();
 
     void record(String relativePath, String responseBody) {
         if (StringUtils.isBlank(responseBody)) {
@@ -75,8 +82,13 @@ final class ResponseVocabularyStore {
         return List.copyOf(matched);
     }
 
+    List<String> observedFreeTextValues() {
+        return List.copyOf(observedFreeText);
+    }
+
     void clear() {
         valuesByKey.clear();
+        observedFreeText.clear();
     }
 
     private void recordElement(JsonElement element, Set<String> pathNouns) {
@@ -134,12 +146,16 @@ final class ResponseVocabularyStore {
     private void classifyPrimitive(String key, JsonPrimitive primitive,
                                    Map<String, LinkedHashSet<Object>> highPriorityByKey,
                                    Map<String, LinkedHashSet<Object>> secondaryByKey) {
-        Optional<Object> scalar = extractReusableScalar(primitive);
-        if (scalar.isEmpty() || isSensitiveKey(key)) {
+        if (isSensitiveKey(key)) {
             return;
         }
         String normalized = ResourceSemanticNaming.normalize(key);
         if (normalized.isEmpty()) {
+            return;
+        }
+        maybeRecordFreeText(normalized, primitive);
+        Optional<Object> scalar = extractReusableScalar(primitive);
+        if (scalar.isEmpty()) {
             return;
         }
         putValue(normalized, scalar.get());
@@ -148,6 +164,26 @@ final class ResponseVocabularyStore {
         } else if (SECONDARY_IDENTIFYING_KEYS.contains(normalized)) {
             secondaryByKey.computeIfAbsent(normalized, _ -> new LinkedHashSet<>()).add(scalar.get());
         }
+    }
+
+    private void maybeRecordFreeText(String normalizedKey, JsonPrimitive primitive) {
+        if (observedFreeText.size() >= MAX_FREE_TEXT_VALUES || !primitive.isString() || !isFreeTextKey(normalizedKey)) {
+            return;
+        }
+        String trimmed = primitive.getAsString().trim();
+        if (trimmed.length() < MIN_FREE_TEXT_LENGTH || trimmed.length() > MAX_FREE_TEXT_LENGTH
+                || trimmed.indexOf(' ') < 0 || trimmed.startsWith("<") || trimmed.startsWith("{")
+                || trimmed.startsWith("[") || containsLineBreakOrTab(trimmed)) {
+            return;
+        }
+        observedFreeText.add(trimmed);
+    }
+
+    private static boolean isFreeTextKey(String normalizedKey) {
+        return FREE_TEXT_KEYS.contains(normalizedKey)
+                || normalizedKey.endsWith("title")
+                || normalizedKey.endsWith("description")
+                || normalizedKey.endsWith("summary");
     }
 
     private void indexRankedGroups(Map<String, LinkedHashSet<Object>> grouped, Set<String> nouns, boolean indexOnBareNoun) {

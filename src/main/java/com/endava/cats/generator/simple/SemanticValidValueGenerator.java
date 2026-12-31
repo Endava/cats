@@ -25,15 +25,34 @@ public final class SemanticValidValueGenerator {
             "details", "prompt", "input", "caption", "excerpt", "paragraph", "subject", "search", "q",
             "memo", "remark", "remarks", "statement", "abstract");
     private static final Set<String> FREE_TEXT_FORMATS = Set.of("text", "markdown", "plain", "string");
+    private static final Set<String> QUERY_FIELD_NAMES = Set.of("query", "q", "search", "filter");
+    private static final Set<String> MARKUP_FIELD_NAMES = Set.of(
+            "body", "content", "comment", "description", "note", "notes", "markdown",
+            "article", "document", "details", "review", "feedback", "memo", "remark", "remarks");
+    private static final int MAX_OBSERVED_FREE_TEXT_PROBES = 2;
 
-    private static final List<String> PROSE_SAMPLES = List.of(
-            "This is a simple example sentence with two words, a date 2025-01-15, and a quick check. "
-                    + "Their going too the store yesterday; however, its not open yet! Can you verify $19.95 and 3 items?",
-            "The the quick brown fox jumped over a lazy dog on 2025/02/30 at 14:30. "
-                    + "She dont like recieveing emails from http://example.com, and i think its very very important.",
-            "Das ist ein kurzer deutscher Beispielsatz mit Zahlen 42 und Sonderzeichen. "
-                    + "C'est une phrase en francais avec un accent. Esta es una frase corta en espanol.",
-            "search example report status:active created>=2025-01-01 price:10..50");
+    enum ProseEquivalenceClass {
+        NATURAL_LANGUAGE_AND_ENTITIES(
+                "This is a simple example sentence with a date 2025-01-15, a URL https://example.org/status, and a quick check. "
+                        + "Their going too the store yesterday; however, its not open yet! Can you verify $19.95 and 3 items?"),
+        MULTILINGUAL_UNICODE(
+                "Caf\u00e9 \u00fcber r\u00e9sum\u00e9 \u2014 \u201cna\u00efve\u201d fa\u00e7ade, ma\u00f1ana, \u0141\u00f3d\u017a, "
+                        + "and \u6771\u4eac (\u65e5\u672c\u8a9e) collation test with 42 items."),
+        STRUCTURED_QUERY(
+                "search example report status:active created>=2025-01-01 price:10..50 \"priority support\""),
+        RICH_MARKUP(
+                "# Summary\n\n- **Status**: approved (see [docs](https://example.org/spec))\n- `ref`: `v2.1` \u2014 ready for review.");
+
+        private final String sample;
+
+        ProseEquivalenceClass(String sample) {
+            this.sample = sample;
+        }
+
+        String sample() {
+            return sample;
+        }
+    }
 
     private SemanticValidValueGenerator() {
     }
@@ -69,6 +88,14 @@ public final class SemanticValidValueGenerator {
     }
 
     public static List<String> proseSamplesFor(Schema<?> schema) {
+        return proseSamplesFor("", schema, List.of());
+    }
+
+    public static List<String> proseSamplesFor(String fieldName, Schema<?> schema) {
+        return proseSamplesFor(fieldName, schema, List.of());
+    }
+
+    public static List<String> proseSamplesFor(String fieldName, Schema<?> schema, List<String> observedFreeText) {
         Integer minLength = schema == null ? null : schema.getMinLength();
         Integer maxLength = schema == null ? null : schema.getMaxLength();
         if (maxLength != null && maxLength < 3) {
@@ -78,13 +105,49 @@ public final class SemanticValidValueGenerator {
             return List.of();
         }
         LinkedHashSet<String> fitted = new LinkedHashSet<>();
-        for (String sample : PROSE_SAMPLES) {
-            String adjusted = fitToLengthBounds(sample, minLength, maxLength);
-            if (StringUtils.isNotBlank(adjusted)) {
-                fitted.add(adjusted);
+        for (ProseEquivalenceClass proseClass : orderedProseClasses(fieldName)) {
+            addFittedSample(proseClass.sample(), minLength, maxLength, fitted);
+        }
+        if (observedFreeText != null) {
+            int addedObserved = 0;
+            for (String observed : observedFreeText) {
+                if (addedObserved >= MAX_OBSERVED_FREE_TEXT_PROBES) {
+                    break;
+                }
+                if (addFittedSample(observed, minLength, maxLength, fitted)) {
+                    addedObserved++;
+                }
             }
         }
         return List.copyOf(fitted);
+    }
+
+    private static List<ProseEquivalenceClass> orderedProseClasses(String fieldName) {
+        String leaf = normalizedLeaf(fieldName);
+        if (QUERY_FIELD_NAMES.contains(leaf) || leaf.endsWith("query") || leaf.endsWith("search")) {
+            return List.of(
+                    ProseEquivalenceClass.STRUCTURED_QUERY,
+                    ProseEquivalenceClass.NATURAL_LANGUAGE_AND_ENTITIES,
+                    ProseEquivalenceClass.MULTILINGUAL_UNICODE,
+                    ProseEquivalenceClass.RICH_MARKUP);
+        }
+        if (MARKUP_FIELD_NAMES.contains(leaf) || leaf.endsWith("description") || leaf.endsWith("comment")
+                || leaf.endsWith("content") || leaf.endsWith("markdown")) {
+            return List.of(
+                    ProseEquivalenceClass.RICH_MARKUP,
+                    ProseEquivalenceClass.NATURAL_LANGUAGE_AND_ENTITIES,
+                    ProseEquivalenceClass.MULTILINGUAL_UNICODE,
+                    ProseEquivalenceClass.STRUCTURED_QUERY);
+        }
+        return List.of(ProseEquivalenceClass.values());
+    }
+
+    private static boolean addFittedSample(String sample, Integer minLength, Integer maxLength, LinkedHashSet<String> target) {
+        if (StringUtils.isBlank(sample)) {
+            return false;
+        }
+        String adjusted = fitToLengthBounds(sample, minLength, maxLength);
+        return StringUtils.isNotBlank(adjusted) && target.add(adjusted);
     }
 
     public static boolean isNumericSchema(Schema<?> schema) {

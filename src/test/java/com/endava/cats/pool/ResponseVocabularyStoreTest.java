@@ -217,4 +217,29 @@ class ResponseVocabularyStoreTest {
         Assertions.assertThat(store.valuesForField("privateKey")).isEmpty();
         Assertions.assertThat(store.valuesForField("accessKey")).isEmpty();
     }
+
+    @Test
+    void shouldMineBoundedObservedFreeTextFrom2xxResponsesAndFilterNoise() {
+        String body = """
+                [
+                  {
+                    "title": "High-performance wireless ergonomic keyboard",
+                    "description": "Designed for long coding sessions with tactile switches, aluminum chassis, and multi-device pairing support.",
+                    "summary": "short",
+                    "body": "<p>HTML should be ignored</p>",
+                    "comment": "{\\"json\\": true}",
+                    "password": "this is a long secret password value"
+                  }
+                ]
+                """;
+        store.record("/v1/products", body);
+
+        Assertions.assertThat(store.observedFreeTextValues())
+                .containsExactly(
+                        "High-performance wireless ergonomic keyboard",
+                        "Designed for long coding sessions with tactile switches, aluminum chassis, and multi-device pairing support.");
+
+        store.clear();
+        Assertions.assertThat(store.observedFreeTextValues()).isEmpty();
+    }
 }

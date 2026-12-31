@@ -322,4 +322,26 @@ class SemanticValidValueGeneratorTest {
         List<List<Number>> stepTuples = SemanticValidValueGenerator.coVaryingNumericTuples(List.of(hugeStepInt32, hugeStepInt32));
         Assertions.assertThat(stepTuples).containsExactly(List.of(0L, 0L));
     }
+
+    @Test
+    void shouldProvideOrthogonalProseEquivalenceClassesAcrossUnicodeMarkupQueryAndNaturalLanguage() {
+        Schema<?> str = new Schema<>().type("string");
+        List<String> samples = SemanticValidValueGenerator.proseSamplesFor(str);
+
+        Assertions.assertThat(samples).hasSize(4);
+        Assertions.assertThat(samples).anyMatch(s -> s.chars().anyMatch(ch -> ch > 127));
+        Assertions.assertThat(samples).anyMatch(s -> s.contains("status:active") && s.contains("price:10..50"));
+        Assertions.assertThat(samples).anyMatch(s -> s.contains("**") && s.contains("]("));
+        Assertions.assertThat(samples).anyMatch(s -> s.contains("2025-01-15") && s.contains("$19.95"));
+
+        Assertions.assertThat(SemanticValidValueGenerator.proseSamplesFor("query", str).getFirst())
+                .contains("status:active");
+        Assertions.assertThat(SemanticValidValueGenerator.proseSamplesFor("description", str).getFirst())
+                .contains("**Status**");
+
+        List<String> withObserved = SemanticValidValueGenerator.proseSamplesFor(
+                "search", str, List.of("Observed SUT catalog entry for widget testing", "Second observed summary entry"));
+        Assertions.assertThat(withObserved)
+                .contains("Observed SUT catalog entry for widget testing", "Second observed summary entry");
+    }
 }

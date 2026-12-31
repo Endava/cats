@@ -376,6 +376,31 @@ class SemanticValidValuesFuzzerTest {
         Assertions.assertThat(sentLanguages).contains("en-US", "de-DE", "auto");
     }
 
+    @Test
+    void shouldIncludeObserved2xxFreeTextInProseProbes() {
+        resourcePool.observe(
+                ServiceData.builder().relativePath("/v1/reports").httpMethod(HttpMethod.GET).payload("{}").build(),
+                CatsRequest.builder().httpMethod("GET").url("http://localhost/v1/reports").payload("{}").build(),
+                CatsResponse.builder().responseCode(200)
+                        .body("[{\"title\":\"Quarterly revenue report for European logistics\"}]")
+                        .build());
+        FuzzingData data = FuzzingData.builder()
+                .path("/v1/search")
+                .method(HttpMethod.POST)
+                .payload("{\"query\":\"init\"}")
+                .requestPropertyTypes(Map.of("query", stringSchema(null, null, null, null)))
+                .headers(Set.of())
+                .build();
+
+        fuzzer.fuzz(data);
+
+        List<String> sentQueries = executedContexts().stream()
+                .map(ctx -> String.valueOf(JsonUtils.getVariableFromJson(ctx.getPayload(), "query")))
+                .toList();
+        Assertions.assertThat(sentQueries).contains("Quarterly revenue report for European logistics");
+        Assertions.assertThat(sentQueries.getFirst()).contains("status:active");
+    }
+
     private List<SimpleExecutorContext> executedContexts() {
         ArgumentCaptor<SimpleExecutorContext> captor = ArgumentCaptor.forClass(SimpleExecutorContext.class);
         Mockito.verify(simpleExecutor, Mockito.atLeastOnce()).execute(captor.capture());
