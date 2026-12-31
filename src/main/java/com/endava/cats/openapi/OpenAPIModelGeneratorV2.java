@@ -2674,9 +2674,27 @@ public class OpenAPIModelGeneratorV2 {
                 .filter(Objects::nonNull)
                 .toList();
         if (!nonNullEnumValues.isEmpty()) {
-            return nonNullEnumValues.get(CatsRandom.instance().nextInt(nonNullEnumValues.size()));
+            List<T> conforming = nonNullEnumValues.stream()
+                    .filter(candidate -> isEnumCandidateConforming(propertySchema, candidate))
+                    .toList();
+            List<T> pool = conforming.isEmpty() ? nonNullEnumValues : conforming;
+            return pool.get(CatsRandom.instance().nextInt(pool.size()));
         }
         return allowsNullSchema(propertySchema) ? enumValues.getFirst() : null;
+    }
+
+    private static boolean isEnumCandidateConforming(Schema<?> schema, Object candidate) {
+        if (candidate instanceof Number num) {
+            try {
+                return CatsModelUtils.isWithinNumericConstraints(schema, new BigDecimal(num.toString()));
+            } catch (NumberFormatException _) {
+                return false;
+            }
+        }
+        if (candidate instanceof String str) {
+            return isValidDefaultValue(schema, str);
+        }
+        return true;
     }
 
     private <T> Object resolveValidDefaultValue(Schema<T> propertySchema) {

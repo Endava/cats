@@ -28,6 +28,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Predicate;
+import java.util.regex.Pattern;
 
 /**
  * Encodes a JSON payload as a {@code multipart/form-data} request body.
@@ -40,6 +41,8 @@ public final class MultipartEncoder {
     private static final String BOUNDARY_PREFIX = "cats";
     private static final String OCTET_STREAM = "application/octet-stream";
     private static final String APPLICATION_JSON = "application/json";
+    private static final Pattern ARRAY_INDEX_BRACKETS = Pattern.compile("\\[\\d+]");
+    private static final Pattern OBJECT_KEY_BRACKETS = Pattern.compile("\\[([^\\]]+)]");
 
     private MultipartEncoder() {
         //ntd
@@ -160,7 +163,27 @@ public final class MultipartEncoder {
             collector.parts().add(new Part(key, null, APPLICATION_JSON, "[]".getBytes(StandardCharsets.UTF_8)));
             return;
         }
+        if (shouldEncodeComplexPartAsJson(key, value, collector)) {
+            byte[] json = JsonUtils.GSON_NO_PRETTY_PRINTING.toJson(value).getBytes(StandardCharsets.UTF_8);
+            collector.parts().add(new Part(key, null, APPLICATION_JSON, json));
+            return;
+        }
         appendFlattenedFields(FormEncoder.flattenParams(Map.of(key, value)), collector);
+    }
+
+    private static boolean shouldEncodeComplexPartAsJson(String key, Object value, PartCollector collector) {
+        if (!isComplexJsonValue(value) || collector.propertyTypes() == null
+                || !collector.propertyTypes().containsKey(key)
+                || CatsModelUtils.isBinarySchema(collector.propertyTypes().get(key))) {
+            return false;
+        }
+        return FormEncoder.flattenParams(Map.of(key, value)).stream()
+                .noneMatch(field -> isFilePart(field.getKey(), field.getValue(), collector.propertyTypes()));
+    }
+
+    private static boolean isComplexJsonValue(Object value) {
+        return value instanceof Map<?, ?>
+                || (value instanceof Collection<?> col && col.stream().anyMatch(e -> e instanceof Map<?, ?> || e instanceof Collection<?>));
     }
 
     private static void appendFlattenedFields(List<KeyValuePair<String, Object>> flattened, PartCollector collector) {
@@ -276,7 +299,17 @@ public final class MultipartEncoder {
         if (value instanceof String text && text.startsWith(FILE_PREFIX)) {
             return true;
         }
-        return !name.contains("[") && propertyTypes != null && CatsModelUtils.isBinarySchema(propertyTypes.get(name));
+        return propertyTypes != null && CatsModelUtils.isBinarySchema(resolvePropertySchema(name, propertyTypes));
+    }
+
+    private static Schema<?> resolvePropertySchema(String name, Map<String, Schema> propertyTypes) {
+        Schema<?> direct = propertyTypes.get(name);
+        if (direct != null || !name.contains("[")) {
+            return direct;
+        }
+        String withoutIndices = ARRAY_INDEX_BRACKETS.matcher(name).replaceAll("");
+        String normalized = OBJECT_KEY_BRACKETS.matcher(withoutIndices).replaceAll("#$1");
+        return propertyTypes.get(normalized);
     }
 
     private static Part toFilePart(String name, Object value, boolean fuzzed) {

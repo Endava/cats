@@ -15,6 +15,7 @@ import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.parameters.Parameter;
 import io.swagger.v3.oas.models.security.SecurityScheme;
 
+import java.math.BigDecimal;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
@@ -25,6 +26,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -40,6 +42,8 @@ import java.util.stream.StreamSupport;
  */
 final class SchemaTreeNormalizer {
     private static final String X_CATS_CONST = "x-cats-const";
+    private static final String X_CATS_EXCLUSIVE_MINIMUM = "x-cats-exclusive-minimum";
+    private static final String X_CATS_EXCLUSIVE_MAXIMUM = "x-cats-exclusive-maximum";
     private static final String X_CATS_FORMAT = "x-cats-format";
     private static final String X_CATS_TYPES = "x-cats-types";
     private static final int MAX_REFERENCE_HOPS = 10;
@@ -213,6 +217,7 @@ final class SchemaTreeNormalizer {
     private static void normalizeOpenApi30Schema(ObjectNode object) {
         if (mightBeSchema(object) && !object.has("in")) {
             keepConst(object);
+            keepNumericExclusiveBounds(object);
             replaceTypeList(object);
             moveConstrainedRefIntoAllOf(object);
             removeKeywordsOfOtherTypes(object);
@@ -270,6 +275,19 @@ final class SchemaTreeNormalizer {
         JsonNode constant = schema.get("const");
         if (constant != null && !schema.has(X_CATS_CONST)) {
             schema.set(X_CATS_CONST, constant.isNull() ? TextNode.valueOf(NULL_CONST_SENTINEL) : constant.deepCopy());
+        }
+    }
+
+    private static void keepNumericExclusiveBounds(ObjectNode schema) {
+        keepNumericExclusiveBound(schema, "exclusiveMinimum", X_CATS_EXCLUSIVE_MINIMUM);
+        keepNumericExclusiveBound(schema, "exclusiveMaximum", X_CATS_EXCLUSIVE_MAXIMUM);
+    }
+
+    private static void keepNumericExclusiveBound(ObjectNode schema, String keyword, String extension) {
+        JsonNode value = schema.get(keyword);
+        if (value != null && value.isNumber() && !schema.has(extension)) {
+            schema.put(extension, value.decimalValue().toString());
+            schema.remove(keyword);
         }
     }
 
@@ -425,11 +443,32 @@ final class SchemaTreeNormalizer {
         if (constant != null && schema.getConst() == null) {
             schema.setConst(NULL_CONST_SENTINEL.equals(constant) ? NullNode.getInstance() : constant);
         }
+        restoreExclusiveBound(extensions.remove(X_CATS_EXCLUSIVE_MINIMUM),
+                schema.getExclusiveMinimumValue(), schema::setExclusiveMinimumValue);
+        restoreExclusiveBound(extensions.remove(X_CATS_EXCLUSIVE_MAXIMUM),
+                schema.getExclusiveMaximumValue(), schema::setExclusiveMaximumValue);
         if (extensions.remove(X_CATS_TYPES) instanceof List<?> types && !types.isEmpty()) {
             schema.setTypes(types.stream().map(String::valueOf).collect(LinkedHashSet::new, Set::add, Set::addAll));
         }
         if (extensions.isEmpty()) {
             schema.setExtensions(null);
+        }
+    }
+
+    private static void restoreExclusiveBound(Object kept, BigDecimal existing, Consumer<BigDecimal> setter) {
+        if (kept != null && existing == null) {
+            parseDecimal(kept).ifPresent(setter);
+        }
+    }
+
+    private static Optional<BigDecimal> parseDecimal(Object raw) {
+        if (raw instanceof BigDecimal decimal) {
+            return Optional.of(decimal);
+        }
+        try {
+            return Optional.of(new BigDecimal(String.valueOf(raw).trim()));
+        } catch (NumberFormatException _) {
+            return Optional.empty();
         }
     }
 }

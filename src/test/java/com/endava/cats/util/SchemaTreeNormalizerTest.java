@@ -12,6 +12,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -411,6 +412,47 @@ class SchemaTreeNormalizerTest {
         var parameter = openAPI.getPaths().get("/target").getGet().getParameters().getFirst();
 
         Assertions.assertThat(parameter.getName() != null ? parameter.getName() : openAPI.getComponents().getParameters().get("G").getName()).isEqualTo("q");
+    }
+
+    @Test
+    void shouldKeepNumericExclusiveMinimumAndMaximumInOpenApi30() throws IOException {
+        OpenAPI openAPI = read("exclusive-bounds.yaml", openApi30("""
+                Order:
+                  type: object
+                  properties:
+                    amount:
+                      type: integer
+                      exclusiveMinimum: 0
+                      exclusiveMaximum: 100
+                    cfg_scale:
+                      type: number
+                      exclusiveMinimum: 1.5
+                      maximum: 9.0
+                    legacy:
+                      type: integer
+                      minimum: 5
+                      exclusiveMinimum: true
+                """));
+        Map<String, Schema> properties = openAPI.getComponents().getSchemas().get("Order").getProperties();
+        Schema<?> amount = properties.get("amount");
+        Schema<?> cfgScale = properties.get("cfg_scale");
+        Schema<?> legacy = properties.get("legacy");
+
+        Assertions.assertThat(amount.getExclusiveMinimumValue()).isEqualByComparingTo("0");
+        Assertions.assertThat(amount.getExclusiveMaximumValue()).isEqualByComparingTo("100");
+        Assertions.assertThat(amount.getExtensions()).isNull();
+        Assertions.assertThat(NumericBounds.of(amount).contains(BigDecimal.ZERO)).isFalse();
+        Assertions.assertThat(NumericBounds.of(amount).contains(BigDecimal.ONE)).isTrue();
+        Assertions.assertThat(NumericBounds.of(amount).contains(BigDecimal.valueOf(100))).isFalse();
+
+        Assertions.assertThat(cfgScale.getExclusiveMinimumValue()).isEqualByComparingTo("1.5");
+        Assertions.assertThat(cfgScale.getMaximum()).isEqualByComparingTo("9.0");
+        Assertions.assertThat(NumericBounds.of(cfgScale).contains(new BigDecimal("1.5"))).isFalse();
+        Assertions.assertThat(NumericBounds.of(cfgScale).contains(new BigDecimal("2.0"))).isTrue();
+
+        Assertions.assertThat(legacy.getMinimum()).isEqualByComparingTo("5");
+        Assertions.assertThat(legacy.getExclusiveMinimum()).isTrue();
+        Assertions.assertThat(legacy.getExclusiveMinimumValue()).isNull();
     }
 
     private OpenAPI read(String file, String contents) throws IOException {

@@ -1,7 +1,12 @@
 package com.endava.cats.io.util;
 
 import io.quarkus.test.junit.QuarkusTest;
+import io.swagger.v3.oas.models.media.ArraySchema;
 import io.swagger.v3.oas.models.media.BinarySchema;
+import io.swagger.v3.oas.models.media.BooleanSchema;
+import io.swagger.v3.oas.models.media.IntegerSchema;
+import io.swagger.v3.oas.models.media.ObjectSchema;
+import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.media.StringSchema;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -361,5 +366,52 @@ class MultipartEncoderTest {
         Assertions.assertThat(described.summary()).contains("name=x.pdf size=7 ", "name=other.bin size=5 ", "12345678901234567890");
         Assertions.assertThat(described.body()).isSameAs(encoded.body());
         Assertions.assertThat(described.parts()).isEqualTo(encoded.parts());
+    }
+
+    @Test
+    void shouldEncodeSchemaTypedComplexMultipartPartsAsJsonUnlessContainingFiles() {
+        Schema<?> replyMarkupSchema = new Schema<>()
+                .anyOf(List.of(new ObjectSchema()
+                        .addProperty("remove_keyboard", new BooleanSchema())));
+        Schema<?> entitiesSchema = new ArraySchema()
+                .items(new ObjectSchema()
+                        .addProperty("offset", new IntegerSchema()));
+        Schema<?> nestedWithFileSchema = new ObjectSchema()
+                .addProperty("doc", new BinarySchema());
+
+        String payload = """
+                {
+                  "chat_id": "123",
+                  "reply_markup": {"remove_keyboard": false, "selective": true},
+                  "caption_entities": [{"offset": 0, "length": 4}],
+                  "attachment": {"doc": "aGVsbG8=", "label": "invoice"}
+                }
+                """;
+        MultipartEncoder.Result result = MultipartEncoder.encode(
+                payload,
+                true,
+                Map.of(
+                        "chat_id", new StringSchema(),
+                        "reply_markup", replyMarkupSchema,
+                        "caption_entities", entitiesSchema,
+                        "attachment", nestedWithFileSchema,
+                        "attachment#doc", new BinarySchema()),
+                _ -> false);
+
+        List<ParsedPart> parts = parse(result);
+        ParsedPart replyMarkup = part(parts, "reply_markup");
+        Assertions.assertThat(replyMarkup.headers()).contains("Content-Type: application/json");
+        Assertions.assertThat(new String(replyMarkup.content(), StandardCharsets.UTF_8))
+                .contains("\"remove_keyboard\":false")
+                .contains("\"selective\":true");
+
+        ParsedPart entities = part(parts, "caption_entities");
+        Assertions.assertThat(entities.headers()).contains("Content-Type: application/json");
+        Assertions.assertThat(new String(entities.content(), StandardCharsets.UTF_8))
+                .contains("\"offset\":0");
+
+        ParsedPart nestedDoc = part(parts, "attachment[doc]");
+        Assertions.assertThat(nestedDoc.headers()).contains("filename=");
+        Assertions.assertThat(nestedDoc.content()).isEqualTo("hello".getBytes(StandardCharsets.UTF_8));
     }
 }

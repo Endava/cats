@@ -3371,6 +3371,36 @@ class OpenAPIModelGeneratorV2Test {
         Assertions.assertThat(placementJson.get("startDate").getAsJsonPrimitive().isString()).isTrue();
     }
 
+    @Test
+    void shouldFilterEnumCandidatesByDeclaredNumericAndStringConstraints() {
+        Schema<?> weight = new NumberSchema()
+                .minimum(BigDecimal.ONE)
+                .maximum(BigDecimal.ONE)
+                ._enum(List.of(BigDecimal.valueOf(-1), BigDecimal.ONE));
+        Schema<?> code = new StringSchema()
+                .minLength(3)
+                .pattern("^[A-Z]+$")
+                ._enum(List.of("ab", "123", "USD"));
+        Schema<?> contradictory = new StringSchema()
+                .format("uuid")
+                ._enum(List.of("user", "platform"));
+        Schema<?> container = new ObjectSchema()
+                .addProperty("weight", weight)
+                .addProperty("code", code)
+                .addProperty("party", contradictory);
+        globalContext.putSchemaReference("FilteredEnumRef", container);
+
+        OpenAPIModelGeneratorV2 generator = new OpenAPIModelGeneratorV2(
+                globalContext, validDataFormat, new ProcessingArguments.ExamplesFlags(true, true, true, true), 3, true, 2);
+
+        for (int i = 0; i < 15; i++) {
+            JsonObject json = JsonParser.parseString(generator.generate("FilteredEnumRef").getFirst()).getAsJsonObject();
+            Assertions.assertThat(json.get("weight").getAsBigDecimal()).isEqualByComparingTo(BigDecimal.ONE);
+            Assertions.assertThat(json.get("code").getAsString()).isEqualTo("USD");
+            Assertions.assertThat(json.get("party").getAsString()).isIn("user", "platform");
+        }
+    }
+
     private void registerWideNestedSchemas(int rootProperties, int midProperties) {
         Schema<?> leaf = new ObjectSchema().addProperty("leafId", new StringSchema());
         IntStream.range(0, 30).forEach(index -> leaf.addProperty("leafValue" + index, new IntegerSchema()));
