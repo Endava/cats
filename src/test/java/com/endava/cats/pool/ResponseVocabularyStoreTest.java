@@ -242,4 +242,72 @@ class ResponseVocabularyStoreTest {
         store.clear();
         Assertions.assertThat(store.observedFreeTextValues()).isEmpty();
     }
+
+    @Test
+    void shouldBoostWinningSourceKeyAndDemoteFailingSourceKeyPerOperationAndField() {
+        String body = """
+                [
+                  {"code": "en", "longCode": "en-US"},
+                  {"code": "de", "longCode": "de-DE"},
+                  {"code": "fr", "longCode": "fr-FR"}
+                ]
+                """;
+        store.record("/v2/languages", body);
+
+        store.recordFeedback("POST /v2/check", "language", "code", 400);
+        store.recordFeedback("POST /v2/check", "language", "longcode", 200);
+        store.recordFeedback("POST /v2/legacy", "language", "code", 200);
+        store.recordFeedback("POST /v2/legacy", "language", "longcode", 400);
+        store.recordFeedback("POST /v2/legacy", "language", "code", 500);
+
+        List<Object> modern = store.candidatesForField("POST /v2/check", "language").stream()
+                .map(VocabularyCandidate::value).toList();
+        Assertions.assertThat(modern.subList(0, 3)).containsExactly("en-US", "de-DE", "fr-FR");
+        Assertions.assertThat(modern.subList(3, 6)).containsExactly("en", "de", "fr");
+
+        List<Object> legacy = store.candidatesForField("POST /v2/legacy", "language").stream()
+                .map(VocabularyCandidate::value).toList();
+        Assertions.assertThat(legacy.subList(0, 3)).containsExactly("en", "de", "fr");
+        Assertions.assertThat(legacy.subList(3, 6)).containsExactly("en-US", "de-DE", "fr-FR");
+
+        List<VocabularyCandidate> multiSource = List.of(
+                new VocabularyCandidate("en", "code"),
+                new VocabularyCandidate("auto", VocabularyCandidate.SOURCE_DESCRIPTION));
+        store.recordFeedback("POST /v2/check", "language", VocabularyCandidate.SOURCE_DESCRIPTION, 200);
+        store.recordFeedback("POST /v2/check", "language", VocabularyCandidate.SOURCE_DESCRIPTION, 200);
+        Assertions.assertThat(store.rankCandidates("POST /v2/check", "language", multiSource).getFirst().value())
+                .isEqualTo("auto");
+    }
+
+    @Test
+    void shouldPassivelyLearnAcceptedVocabularySourceFrom2xxAnd4xxPoolObservations() {
+        ServiceData getCountries = ServiceData.builder().relativePath("/v3/countries").httpMethod(HttpMethod.GET).payload("{}").build();
+        CatsRequest getReq = CatsRequest.builder().httpMethod("GET").url("http://localhost/v3/countries").payload("{}").build();
+        resourcePool.observe(getCountries, getReq, CatsResponse.builder()
+                .responseCode(200)
+                .body("[{\"cca2\":\"US\",\"cca3\":\"USA\"},{\"cca2\":\"DE\",\"cca3\":\"DEU\"},{\"cca2\":\"FR\",\"cca3\":\"FRA\"}]")
+                .build());
+
+        ServiceData postShip = ServiceData.builder().relativePath("/v3/shipments").httpMethod(HttpMethod.POST).payload("{}").build();
+        resourcePool.observe(postShip,
+                CatsRequest.builder().httpMethod("POST").url("http://localhost/v3/shipments").payload("{\"country\":\"US\"}").build(),
+                CatsResponse.builder().responseCode(400).body("{\"error\":\"Expected ISO-3 country code\"}").build());
+        resourcePool.observe(postShip,
+                CatsRequest.builder().httpMethod("POST").url("http://localhost/v3/shipments").payload("{\"country\":\"USA\"}").build(),
+                CatsResponse.builder().responseCode(200).body("{\"id\":\"ship-1\"}").build());
+
+        List<Object> ranked = resourcePool.vocabularyCandidatesForField("POST /v3/shipments", "country").stream()
+                .map(VocabularyCandidate::value).toList();
+        Assertions.assertThat(ranked.subList(0, 3)).containsExactly("USA", "DEU", "FRA");
+    }
+
+    @Test
+    void shouldNotFalselyBlameSourceKeyWhenValueIsSharedAcrossSiblingKeys() {
+        store.record("/v2/languages", "[{\"code\":\"fr\",\"longCode\":\"fr\"},{\"code\":\"en\",\"longCode\":\"en-US\"}]");
+
+        store.recordObservedOutcome("POST /v2/check", "{\"language\":\"fr\"}", 400);
+
+        Assertions.assertThat(store.feedbackScoreFor("POST /v2/check", "language", "longcode")).isEqualTo(0.5);
+        Assertions.assertThat(store.feedbackScoreFor("POST /v2/check", "language", "code")).isEqualTo(0.5);
+    }
 }

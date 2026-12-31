@@ -1,5 +1,6 @@
 package com.endava.cats.pool;
 
+import com.endava.cats.http.ResponseCodeFamily;
 import com.endava.cats.util.JsonUtils;
 import com.endava.cats.util.SensitiveDataPolicy;
 import com.endava.cats.util.WordUtils;
@@ -20,8 +21,9 @@ import java.util.regex.Pattern;
 
 /**
  * Passively mines bounded scalar response vocabularies (such as language codes, category slugs,
- * country codes, or domain statuses) from 2XX JSON responses so downstream fuzzers and mutators
- * can exercise realistic domain values in sibling query, form, and body fields.
+ * country codes, or domain statuses) and observed 2XX free text from JSON responses, ranking sibling
+ * source keys by distinct cardinality with round-robin interleaving and adapting source priority
+ * from per-(operation, field, sourceKey) 2XX/4XX feedback.
  */
 final class ResponseVocabularyStore {
     static final int MAX_KEYS = 200;
@@ -29,8 +31,11 @@ final class ResponseVocabularyStore {
     static final int MAX_ITEMS_PER_RESPONSE = 100;
     static final int MAX_SCALAR_LENGTH = 64;
     static final int MAX_FREE_TEXT_VALUES = 16;
+    static final int MAX_FEEDBACK_ENTRIES = 1024;
     private static final int MIN_FREE_TEXT_LENGTH = 16;
     private static final int MAX_FREE_TEXT_LENGTH = 512;
+    private static final int MAX_FEEDBACK_JSON_DEPTH = 3;
+    private static final String AMBIGUOUS_SOURCE = "";
 
     private static final Pattern CAMEL_OR_DELIMITER_SPLIT = Pattern.compile("(?<=[a-z0-9])(?=[A-Z])|[_\\-.\\s]+");
     private static final Set<String> HIGH_PRIORITY_CODE_KEYS = Set.of(
@@ -45,8 +50,22 @@ final class ResponseVocabularyStore {
             "list", "item", "items", "data", "text", "value", "values", "field", "param", "input", "body", "request",
             "default", "preferred", "target", "source", "primary", "secondary", "alt", "alternate", "other", "filter");
 
-    private final Map<String, LinkedHashSet<Object>> valuesByKey = new LinkedHashMap<>();
+    private final Map<String, LinkedHashMap<Object, String>> valuesByKey = new LinkedHashMap<>();
     private final LinkedHashSet<String> observedFreeText = new LinkedHashSet<>();
+    private final Map<FeedbackKey, FeedbackStats> feedbackBySource = new LinkedHashMap<>();
+
+    private record FeedbackKey(String operationKey, String fieldKey, String sourceKey) {
+    }
+
+    private record FeedbackStats(int successes, int failures) {
+        double score() {
+            return (successes + 1.0) / (successes + failures + 2.0);
+        }
+
+        FeedbackStats withOutcome(boolean accepted2xx) {
+            return accepted2xx ? new FeedbackStats(successes + 1, failures) : new FeedbackStats(successes, failures + 1);
+        }
+    }
 
     void record(String relativePath, String responseBody) {
         if (StringUtils.isBlank(responseBody)) {
@@ -65,21 +84,77 @@ final class ResponseVocabularyStore {
     }
 
     List<Object> valuesForField(String fieldName) {
-        if (StringUtils.isBlank(fieldName) || valuesByKey.isEmpty()) {
+        return collectCandidatesForField(fieldName).stream()
+                .map(VocabularyCandidate::value)
+                .toList();
+    }
+
+    List<VocabularyCandidate> candidatesForField(String operationKey, String fieldName) {
+        return rankCandidates(operationKey, fieldName, collectCandidatesForField(fieldName));
+    }
+
+    List<VocabularyCandidate> rankCandidates(String operationKey, String fieldName, List<VocabularyCandidate> candidates) {
+        if (candidates == null || candidates.isEmpty()) {
             return List.of();
         }
-        String leaf = extractLeafName(fieldName);
-        String normalized = ResourceSemanticNaming.normalize(leaf);
-        LinkedHashSet<Object> matched = new LinkedHashSet<>();
+        Map<Object, VocabularyCandidate> bestByValue = new LinkedHashMap<>();
+        for (VocabularyCandidate candidate : candidates) {
+            if (candidate == null || candidate.value() == null) {
+                continue;
+            }
+            bestByValue.merge(candidate.value(), candidate, (existing, incoming) ->
+                    feedbackScore(operationKey, fieldName, incoming.sourceKey())
+                            > feedbackScore(operationKey, fieldName, existing.sourceKey()) ? incoming : existing);
+        }
+        if (StringUtils.isBlank(operationKey) || feedbackBySource.isEmpty()) {
+            return List.copyOf(bestByValue.values());
+        }
+        return bestByValue.values().stream()
+                .sorted(Comparator.<VocabularyCandidate>comparingDouble(
+                        c -> feedbackScore(operationKey, fieldName, c.sourceKey())).reversed())
+                .toList();
+    }
 
-        addValuesForKey(normalized, matched);
-        for (String form : WordUtils.nounForms(normalized)) {
-            addValuesForKey(form, matched);
+    double feedbackScoreFor(String operationKey, String fieldName, String sourceKey) {
+        return feedbackScore(operationKey, fieldName, sourceKey);
+    }
+
+    void recordFeedback(String operationKey, String fieldName, String sourceKey, int responseCode) {
+        if (StringUtils.isBlank(operationKey) || StringUtils.isBlank(fieldName) || StringUtils.isBlank(sourceKey)) {
+            return;
         }
-        if (matched.isEmpty()) {
-            addTokenMatches(leaf, matched);
+        boolean accepted2xx = ResponseCodeFamily.is2xxCode(responseCode);
+        if (!accepted2xx && !ResponseCodeFamily.is4xxCode(responseCode)) {
+            return;
         }
-        return List.copyOf(matched);
+        String normalizedField = ResourceSemanticNaming.normalize(extractLeafName(fieldName));
+        String normalizedSource = ResourceSemanticNaming.normalize(sourceKey);
+        if (normalizedField.isEmpty() || normalizedSource.isEmpty()) {
+            return;
+        }
+        FeedbackKey key = new FeedbackKey(operationKey, normalizedField, normalizedSource);
+        FeedbackStats updated = feedbackBySource.getOrDefault(key, new FeedbackStats(0, 0)).withOutcome(accepted2xx);
+        feedbackBySource.put(key, updated);
+        while (feedbackBySource.size() > MAX_FEEDBACK_ENTRIES) {
+            feedbackBySource.remove(feedbackBySource.keySet().iterator().next());
+        }
+    }
+
+    void recordObservedOutcome(String operationKey, String requestPayload, int responseCode) {
+        if (valuesByKey.isEmpty() || StringUtils.isBlank(operationKey) || StringUtils.isBlank(requestPayload)) {
+            return;
+        }
+        if (!ResponseCodeFamily.is2xxCode(responseCode) && !ResponseCodeFamily.is4xxCode(responseCode)) {
+            return;
+        }
+        String trimmed = requestPayload.trim();
+        if (!trimmed.startsWith("{")) {
+            return;
+        }
+        JsonElement root = parseSilently(trimmed);
+        if (root != null && root.isJsonObject()) {
+            attributeObjectFields(operationKey, root.getAsJsonObject(), responseCode, 0);
+        }
     }
 
     List<String> observedFreeTextValues() {
@@ -89,6 +164,66 @@ final class ResponseVocabularyStore {
     void clear() {
         valuesByKey.clear();
         observedFreeText.clear();
+        feedbackBySource.clear();
+    }
+
+    private void attributeObjectFields(String operationKey, JsonObject object, int responseCode, int depth) {
+        if (depth >= MAX_FEEDBACK_JSON_DEPTH) {
+            return;
+        }
+        for (Map.Entry<String, JsonElement> entry : object.entrySet()) {
+            JsonElement val = entry.getValue();
+            if (val == null || val.isJsonNull()) {
+                continue;
+            }
+            if (val.isJsonPrimitive()) {
+                extractReusableScalar(val.getAsJsonPrimitive())
+                        .ifPresent(scalar -> attributeScalarField(operationKey, entry.getKey(), scalar, responseCode));
+            } else if (val.isJsonObject()) {
+                attributeObjectFields(operationKey, val.getAsJsonObject(), responseCode, depth + 1);
+            }
+        }
+    }
+
+    private void attributeScalarField(String operationKey, String fieldName, Object sentValue, int responseCode) {
+        for (VocabularyCandidate candidate : collectCandidatesForField(fieldName)) {
+            if (sentValue.equals(candidate.value()) && StringUtils.isNotBlank(candidate.sourceKey())) {
+                recordFeedback(operationKey, fieldName, candidate.sourceKey(), responseCode);
+                return;
+            }
+        }
+    }
+
+    private double feedbackScore(String operationKey, String fieldName, String sourceKey) {
+        if (StringUtils.isBlank(operationKey) || StringUtils.isBlank(fieldName) || StringUtils.isBlank(sourceKey)) {
+            return 0.5;
+        }
+        FeedbackKey key = new FeedbackKey(
+                operationKey,
+                ResourceSemanticNaming.normalize(extractLeafName(fieldName)),
+                ResourceSemanticNaming.normalize(sourceKey));
+        FeedbackStats stats = feedbackBySource.get(key);
+        return stats == null ? 0.5 : stats.score();
+    }
+
+    private List<VocabularyCandidate> collectCandidatesForField(String fieldName) {
+        if (StringUtils.isBlank(fieldName) || valuesByKey.isEmpty()) {
+            return List.of();
+        }
+        String leaf = extractLeafName(fieldName);
+        String normalized = ResourceSemanticNaming.normalize(leaf);
+        LinkedHashMap<Object, String> matched = new LinkedHashMap<>();
+
+        addValuesForKey(normalized, matched);
+        for (String form : WordUtils.nounForms(normalized)) {
+            addValuesForKey(form, matched);
+        }
+        if (matched.isEmpty()) {
+            addTokenMatches(leaf, matched);
+        }
+        return matched.entrySet().stream()
+                .map(entry -> new VocabularyCandidate(entry.getKey(), entry.getValue()))
+                .toList();
     }
 
     private void recordElement(JsonElement element, Set<String> pathNouns) {
@@ -109,7 +244,7 @@ final class ResponseVocabularyStore {
                 collectObjectValues(item.getAsJsonObject(), nouns, false, highPriorityByKey, secondaryByKey);
             } else if (item != null && item.isJsonPrimitive()) {
                 extractReusableScalar(item.getAsJsonPrimitive())
-                        .ifPresent(scalar -> nouns.forEach(noun -> putValue(noun, scalar)));
+                        .ifPresent(scalar -> nouns.forEach(noun -> putValue(noun, scalar, VocabularyCandidate.SOURCE_LITERAL)));
             }
         }
         indexRankedGroups(highPriorityByKey, nouns, true);
@@ -158,7 +293,7 @@ final class ResponseVocabularyStore {
         if (scalar.isEmpty()) {
             return;
         }
-        putValue(normalized, scalar.get());
+        putValue(normalized, scalar.get(), normalized);
         if (isHighPriorityCodeKey(normalized)) {
             highPriorityByKey.computeIfAbsent(normalized, _ -> new LinkedHashSet<>()).add(scalar.get());
         } else if (SECONDARY_IDENTIFYING_KEYS.contains(normalized)) {
@@ -210,16 +345,16 @@ final class ResponseVocabularyStore {
     private void indexSingleValue(String propKey, Object scalar, Set<String> nouns, boolean indexOnBareNoun) {
         for (String noun : nouns) {
             if (indexOnBareNoun || isShortSingleToken(scalar)) {
-                putValue(noun, scalar);
+                putValue(noun, scalar, propKey);
             }
-            putValue(noun + propKey, scalar);
+            putValue(noun + propKey, scalar, propKey);
             if (propKey.endsWith("code") && !"code".equals(propKey)) {
-                putValue(noun + "code", scalar);
+                putValue(noun + "code", scalar, propKey);
             }
         }
     }
 
-    private void addTokenMatches(String leaf, LinkedHashSet<Object> matched) {
+    private void addTokenMatches(String leaf, LinkedHashMap<Object, String> matched) {
         String[] rawTokens = CAMEL_OR_DELIMITER_SPLIT.split(leaf);
         if (rawTokens.length < 2) {
             return;
@@ -236,30 +371,37 @@ final class ResponseVocabularyStore {
         }
     }
 
-    private void addValuesForKey(String key, LinkedHashSet<Object> target) {
+    private void addValuesForKey(String key, LinkedHashMap<Object, String> target) {
         if (StringUtils.isBlank(key)) {
             return;
         }
-        LinkedHashSet<Object> stored = valuesByKey.get(key);
+        LinkedHashMap<Object, String> stored = valuesByKey.get(key);
         if (stored != null) {
-            target.addAll(stored);
+            stored.forEach(target::putIfAbsent);
         }
     }
 
-    private void putValue(String key, Object value) {
+    private void putValue(String key, Object value, String sourceKey) {
         if (StringUtils.isBlank(key) || value == null) {
             return;
         }
-        LinkedHashSet<Object> bucket = valuesByKey.get(key);
+        LinkedHashMap<Object, String> bucket = valuesByKey.get(key);
         if (bucket == null) {
             if (valuesByKey.size() >= MAX_KEYS) {
                 return;
             }
-            bucket = new LinkedHashSet<>();
+            bucket = new LinkedHashMap<>();
             valuesByKey.put(key, bucket);
         }
+        String existingSource = bucket.get(value);
+        if (existingSource != null) {
+            if (!existingSource.equals(sourceKey)) {
+                bucket.put(value, AMBIGUOUS_SOURCE);
+            }
+            return;
+        }
         if (bucket.size() < MAX_VALUES_PER_KEY) {
-            bucket.add(value);
+            bucket.put(value, sourceKey == null ? "" : sourceKey);
         }
     }
 

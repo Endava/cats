@@ -14,6 +14,7 @@ import com.endava.cats.logging.PrettyLoggerFactory;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.model.RequestTarget;
 import com.endava.cats.pool.RuntimeResourcePool;
+import com.endava.cats.pool.VocabularyCandidate;
 import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.CatsUtil;
 import com.endava.cats.util.ConsoleUtils;
@@ -247,6 +248,7 @@ public class SemanticValidValuesFuzzer implements Fuzzer {
 
     private Map<String, List<Object>> selectVocabularyFields(ContainerContext ctx, List<String> fields) {
         Map<String, List<Object>> selected = new LinkedHashMap<>();
+        String opKey = operationKey(ctx.data());
         for (String field : fields) {
             if (selected.size() >= MAX_VOCABULARY_FIELDS) {
                 break;
@@ -255,16 +257,49 @@ public class SemanticValidValuesFuzzer implements Fuzzer {
             if (!isEligibleForVocabulary(schema)) {
                 continue;
             }
-            LinkedHashSet<Object> combined = new LinkedHashSet<>(runtimeResourcePool.vocabularyValuesForField(field));
-            combined.addAll(DescriptionLiteralExtractor.extractLiterals(schema));
-            List<Object> candidates = combined.stream()
-                    .filter(candidate -> SemanticValidValueGenerator.matchesSchema(candidate, schema))
+            List<VocabularyCandidate> combined = new ArrayList<>(runtimeResourcePool.vocabularyCandidatesForField(opKey, field));
+            DescriptionLiteralExtractor.extractLiterals(schema).forEach(lit ->
+                    combined.add(new VocabularyCandidate(lit, VocabularyCandidate.SOURCE_DESCRIPTION)));
+            List<VocabularyCandidate> ranked = runtimeResourcePool.rankVocabularyCandidates(opKey, field, combined).stream()
+                    .filter(candidate -> SemanticValidValueGenerator.matchesSchema(candidate.value(), schema))
                     .toList();
-            if (!candidates.isEmpty()) {
-                selected.put(field, SemanticValidValueGenerator.selectStratified(candidates, MAX_VOCABULARY_PROBES_PER_FIELD));
+            if (!ranked.isEmpty()) {
+                selected.put(field, selectFeedbackAware(opKey, field, ranked));
             }
         }
         return selected;
+    }
+
+    private List<Object> selectFeedbackAware(String opKey, String field, List<VocabularyCandidate> ranked) {
+        if (ranked.size() <= MAX_VOCABULARY_PROBES_PER_FIELD) {
+            return ranked.stream().map(VocabularyCandidate::value).toList();
+        }
+        double topScore = runtimeResourcePool.vocabularyFeedbackScore(opKey, field, ranked.getFirst().sourceKey());
+        double bottomScore = runtimeResourcePool.vocabularyFeedbackScore(opKey, field, ranked.getLast().sourceKey());
+        if (topScore <= bottomScore) {
+            return SemanticValidValueGenerator.selectStratified(
+                    ranked.stream().map(VocabularyCandidate::value).toList(), MAX_VOCABULARY_PROBES_PER_FIELD);
+        }
+        List<Object> preferred = ranked.stream()
+                .filter(c -> runtimeResourcePool.vocabularyFeedbackScore(opKey, field, c.sourceKey()) >= topScore)
+                .map(VocabularyCandidate::value)
+                .toList();
+        List<Object> exploratory = ranked.stream()
+                .filter(c -> runtimeResourcePool.vocabularyFeedbackScore(opKey, field, c.sourceKey()) < topScore)
+                .map(VocabularyCandidate::value)
+                .toList();
+        int preferredBudget = Math.min(preferred.size(), MAX_VOCABULARY_PROBES_PER_FIELD - Math.min(2, exploratory.size()));
+        List<Object> chosen = new ArrayList<>(SemanticValidValueGenerator.selectStratified(preferred, preferredBudget));
+        chosen.addAll(SemanticValidValueGenerator.selectStratified(exploratory, MAX_VOCABULARY_PROBES_PER_FIELD - chosen.size()));
+        return List.copyOf(chosen);
+    }
+
+    private static String operationKey(FuzzingData data) {
+        if (data == null || data.getMethod() == null) {
+            return "";
+        }
+        String path = StringUtils.defaultIfBlank(data.getContractPath(), StringUtils.defaultString(data.getPath()));
+        return path.isEmpty() ? "" : data.getMethod().name() + " " + path;
     }
 
     private List<String> selectNumericFields(ContainerContext ctx, List<String> fields) {

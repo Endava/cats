@@ -329,6 +329,9 @@ public class RuntimeResourcePool {
         exchangeRecorder.recordOperationDiagnostics(data, request, response, resolvedRequest, effectiveRequestPayload,
                 this::diagnosticTargets);
         updateCorrelationFeedback(data, response, resolvedRequest);
+        if (StringUtils.isBlank(data.getRawRequestTarget()) && data.getHttpMethod() != HttpMethod.DELETE) {
+            vocabularyStore.recordObservedOutcome(operationKey(data), effectiveRequestPayload, response.getResponseCode());
+        }
         evictBaselineOnConflict(data, response);
         if (!ResponseCodeFamily.is2xxCode(response.getResponseCode())
                 || StringUtils.isNotBlank(data.getRawRequestTarget())) {
@@ -864,8 +867,36 @@ public class RuntimeResourcePool {
         return vocabularyStore.valuesForField(fieldName);
     }
 
+    public synchronized List<VocabularyCandidate> vocabularyCandidatesForField(String operationKey, String fieldName) {
+        return vocabularyStore.candidatesForField(operationKey, fieldName);
+    }
+
+    public synchronized List<VocabularyCandidate> rankVocabularyCandidates(String operationKey, String fieldName,
+                                                                           List<VocabularyCandidate> candidates) {
+        return vocabularyStore.rankCandidates(operationKey, fieldName, candidates);
+    }
+
+    public synchronized double vocabularyFeedbackScore(String operationKey, String fieldName, String sourceKey) {
+        return vocabularyStore.feedbackScoreFor(operationKey, fieldName, sourceKey);
+    }
+
+    public synchronized void recordVocabularyFeedback(String operationKey, String fieldName, String sourceKey, int responseCode) {
+        vocabularyStore.recordFeedback(operationKey, fieldName, sourceKey, responseCode);
+    }
+
     public synchronized List<String> observedFreeTextValues() {
         return vocabularyStore.observedFreeTextValues();
+    }
+
+    private static String operationKey(ServiceData data) {
+        if (data == null) {
+            return "";
+        }
+        String method = data.getHttpMethod() == null ? "" : data.getHttpMethod().name();
+        String path = StringUtils.isNotBlank(data.getContractPath())
+                ? data.getContractPath()
+                : StringUtils.defaultString(data.getRelativePath());
+        return method.isEmpty() || path.isEmpty() ? "" : method + " " + path;
     }
 
     /**

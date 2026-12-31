@@ -6,6 +6,7 @@ import com.endava.cats.generator.simple.DescriptionLiteralExtractor;
 import com.endava.cats.generator.simple.SemanticValidValueGenerator;
 import com.endava.cats.model.FuzzingData;
 import com.endava.cats.pool.RuntimeResourcePool;
+import com.endava.cats.pool.VocabularyCandidate;
 import com.endava.cats.util.CatsRandom;
 import com.endava.cats.util.CatsUtil;
 import com.endava.cats.util.JsonUtils;
@@ -14,6 +15,7 @@ import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import org.apache.commons.lang3.StringUtils;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -40,20 +42,19 @@ public class ResponseVocabularyAndSemanticMutator implements BodyMutator {
             return inputJson;
         }
         Schema<?> schema = Mutator.resolveFieldSchema(fuzzingData, selectedField);
-        Object replacement = selectReplacementValue(inputJson, selectedField, schema);
+        Object replacement = selectReplacementValue(inputJson, selectedField, schema, operationKey(fuzzingData));
         return CatsUtil.justReplaceField(inputJson, selectedField, replacement).json();
     }
 
-    private Object selectReplacementValue(String inputJson, String selectedField, Schema<?> schema) {
-        List<Object> vocabulary = runtimeResourcePool.vocabularyValuesForField(selectedField).stream()
-                .filter(candidate -> SemanticValidValueGenerator.matchesSchema(candidate, schema))
+    private Object selectReplacementValue(String inputJson, String selectedField, Schema<?> schema, String operationKey) {
+        List<VocabularyCandidate> combined = new ArrayList<>(runtimeResourcePool.vocabularyCandidatesForField(operationKey, selectedField));
+        DescriptionLiteralExtractor.extractLiterals(schema).forEach(lit ->
+                combined.add(new VocabularyCandidate(lit, VocabularyCandidate.SOURCE_DESCRIPTION)));
+        List<VocabularyCandidate> vocabulary = runtimeResourcePool.rankVocabularyCandidates(operationKey, selectedField, combined).stream()
+                .filter(candidate -> SemanticValidValueGenerator.matchesSchema(candidate.value(), schema))
                 .toList();
         if (!vocabulary.isEmpty()) {
-            return pickRandom(vocabulary);
-        }
-        List<String> descriptionLiterals = DescriptionLiteralExtractor.extractLiterals(schema);
-        if (!descriptionLiterals.isEmpty()) {
-            return pickRandom(descriptionLiterals);
+            return pickFeedbackWeighted(operationKey, selectedField, vocabulary);
         }
         if (SemanticValidValueGenerator.isProseField(selectedField, schema)) {
             List<String> prose = SemanticValidValueGenerator.proseSamplesFor(
@@ -73,8 +74,30 @@ public class ResponseVocabularyAndSemanticMutator implements BodyMutator {
         return fallbackProse.isEmpty() ? "example value" : pickRandom(fallbackProse);
     }
 
+    private Object pickFeedbackWeighted(String operationKey, String fieldName, List<VocabularyCandidate> ranked) {
+        double topScore = runtimeResourcePool.vocabularyFeedbackScore(operationKey, fieldName, ranked.getFirst().sourceKey());
+        double bottomScore = runtimeResourcePool.vocabularyFeedbackScore(operationKey, fieldName, ranked.getLast().sourceKey());
+        if (topScore > bottomScore && CatsRandom.instance().nextInt(5) != 0) {
+            List<VocabularyCandidate> topTier = ranked.stream()
+                    .filter(c -> runtimeResourcePool.vocabularyFeedbackScore(operationKey, fieldName, c.sourceKey()) >= topScore)
+                    .toList();
+            if (!topTier.isEmpty()) {
+                return pickRandom(topTier).value();
+            }
+        }
+        return pickRandom(ranked).value();
+    }
+
     private static <T> T pickRandom(List<T> items) {
         return items.get(CatsRandom.instance().nextInt(items.size()));
+    }
+
+    private static String operationKey(FuzzingData data) {
+        if (data == null || data.getMethod() == null) {
+            return "";
+        }
+        String path = StringUtils.defaultIfBlank(data.getContractPath(), StringUtils.defaultString(data.getPath()));
+        return path.isEmpty() ? "" : data.getMethod().name() + " " + path;
     }
 
     @Override
