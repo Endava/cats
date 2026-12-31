@@ -92,6 +92,17 @@ You can run only these Fuzzers using `cats lint --contract=CONTRACT`.
 
 ![cats lint running all contract linters offline and summarizing the findings](img/cats_lint.gif)
 
+### Report files
+
+`cats lint` writes the summary and an HTML page for each finding, without the `TestN.json` files. These files are written when `HAR` or `WFC_REPORT` is selected with `--reportFormat`, and are needed by `cats triage`. In CI, add `--summaryOnly` to also skip the HTML pages:
+
+```bash
+cats lint -c openapi.yml --reportFormat JUNIT --summaryOnly
+
+# Include the TestN.json files, so the report can be used by cats triage
+cats lint -c openapi.yml --reportFormat HTML_JS,HAR
+```
+
 ### Filtering and Strict Mode in `cats lint`
 `cats lint` supports granular filtering and strictness flags:
 - `--linters=NAME,...` (`--linter`): Run only matching linters (full or partial names).

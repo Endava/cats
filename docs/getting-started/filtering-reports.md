@@ -5,7 +5,29 @@ description: How to ignore specific HTTP response
 
 # Filtering Reports
 CATS reports can be huge. Opening a report with 20k tests it's not the best user experience. 
-Outside the typical [Slicing Strategies](slicing-strategies), you can also choose to ignore reporting for specific HTTP responses.
+Outside the typical [Slicing Strategies](slicing-strategies), you can also write fewer files or choose to ignore reporting for specific HTTP responses.
+
+## Reducing the report size
+By default, CATS writes an HTML page and a JSON file for each test. Two options reduce their number without changing the results, the totals or the quality gate:
+
+| Option | HTML pages | `TestN.json` files | Triage and replay | Compare |
+| --- | --- | --- | --- | --- |
+| *(default)* | all | all | yes | yes |
+| `--maxHtmlPerProblem 10` | at most 10 for each combination of operation, result and result reason | all | yes | yes |
+| `--summaryOnly` | none | none | no | yes |
+
+```bash
+# Large contracts: keep a few example pages for each problem
+cats -c openapi.yml -s http://localhost:8080 --maxHtmlPerProblem 10
+
+# CI: only write the summary files
+cats -c openapi.yml -s http://localhost:8080 --reportFormat HTML_JS,JUNIT --summaryOnly
+```
+
+- Tests without a page link to their JSON file.
+- Failing unmodified requests which other tests refer to always keep their page.
+- `HAR` and `WFC_REPORT` are built from the `TestN.json` files, so these files are written when one of the formats is selected, even with `--summaryOnly`.
+- `cats lint` does not write `TestN.json` files unless `HAR` or `WFC_REPORT` is selected.
 
 
 ## Ignoring Specific HTTP Responses

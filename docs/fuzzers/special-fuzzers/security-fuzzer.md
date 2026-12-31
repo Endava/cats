@@ -14,7 +14,7 @@ description: Fuzz specific fields, field types, headers, or bodies with custom p
 | **Target fields** | `fuzz.fields`, `fuzz.fieldTypes` (`string`, `email`, `http_headers`/`headers`, `http_body`/`body`), either one field at a time (`mode: single`) or simultaneously across all matching fields (`mode: cross`). |
 | **Expected result** | The `status` and `expect` assertions configured on each step (typically `4XX` or a sanitized `2XX`, with `bodyNotContains` checks against error/reflection leaks). |
 | **Fuzzing logic** | For each step with a `fuzz:` block, injects the configured `payloads` / `payloadsFile` into the selected targets while preserving schema-valid generated values (and any `body`/`correlate` overrides) for other fields, and can chain with follow-up steps in the same flow. |
-| **Conditions when this fuzzer will be skipped** | When no security flow file is supplied, a path has no matching step, or required `fuzz` / `status` entries are missing. |
+| **Conditions when this fuzzer will be skipped** | When no security flow file is supplied, a path has no matching step, or required `fuzz` / `status` entries are missing. Steps for operations which the contract does not declare stop the execution with exit code `2`. |
 | **HTTP methods that will be skipped** | Methods not targeted by the step or unavailable on the selected OpenAPI path. |
 | **Reporting** | Reports results against each step's configured `status` and `expect` assertions. |
 
@@ -72,7 +72,7 @@ steps:
 
 ### `fuzz:` Block Reference
 
-- **`fields`**: List of specific field paths (using dot-notation `pet.description` or `#`-notation `pet#description`) to fuzz.
+- **`fields`**: List of specific field paths (using dot-notation `pet.description` or `#`-notation `pet#description`) to fuzz. Path and query parameters can be fuzzed by name, also for operations without a body.
 - **`fieldTypes`**: List of OpenAPI data types or formats (`string`, `integer`, `number`, `email`, `uuid`, `date-time`, etc.), or special request targets:
   - `http_headers` (or `headers`): Fuzzes all HTTP request headers.
   - `http_body` (or `body`): Replaces the entire HTTP request body with each payload.
@@ -85,6 +85,7 @@ steps:
 ### Targeting All Paths, All HTTP Methods, and Multi-Step Second-Order Checks
 
 - **All paths / all methods**: Use `ALL: "/pet"` to target all HTTP methods on `/pet`, `POST: "all"` to target `POST` across all paths, or `ALL: "all"` to target every method on every path. You can also pass a list of paths under `paths: ["/pet", "/users"]` with `method: POST` (or `method: ALL`).
+- **Paths with values**: A step can use a concrete path and a query string, such as `GET: "/orders/7?expand=items"`. The values are sent as supplied, except for the fuzzed ones.
 - **Composition, variables, and step tags**: `SecurityFuzzer` supports `imports:`, typed `variables:`, flow-level `stepTags:` / `skipStepTags:`, and CLI `--stepTags` / `--skipStepTags` identically to [`FunctionalFlowFuzzer`](./functional-fuzzer).
 - **Multi-step second-order checks**: Because `SecurityFuzzer` shares the `steps:` engine with `FunctionalFlowFuzzer`, you can combine a `POST` step containing `fuzz:` and `save:` with a follow-up `GET` step in the same file to detect stored XSS or second-order SQL injection.
 

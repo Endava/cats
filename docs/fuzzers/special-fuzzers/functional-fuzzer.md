@@ -14,7 +14,7 @@ description: Write stateful multi-step functional API tests and cross-field corr
 | **Target fields** | Request body fields, path parameters, query parameters, and HTTP headers configured in each step. |
 | **Expected result** | The `status` and `expect` assertions configured on each step (with OpenAPI response schema validation enabled by default). |
 | **Fuzzing logic** | Starts from a schema-valid payload and OpenAPI-documented headers generated from the contract, applies step `body`/`query`/`path`/`headers` overrides, `omit` lists, and `correlate` rules, executes steps sequentially, captures response data (`save`), and evaluates `expect` assertions. |
-| **Conditions when this fuzzer will be skipped** | When no functional flow file is supplied or a step's method/path does not match any operation in the OpenAPI contract. |
+| **Conditions when this fuzzer will be skipped** | When no functional flow file is supplied. Steps for operations which the contract does not declare stop the execution with exit code `2`. |
 | **HTTP methods that will be skipped** | Any HTTP method not configured in the flow steps. |
 | **Reporting** | Reports `error` on cross-family status mismatches (e.g. `4XX`/`5XX` when `2XX` is expected) or failed `expect` assertions, `warn` on same-family status code mismatches or schema mismatches, and `info`/`success` when all expectations pass. |
 
@@ -30,7 +30,12 @@ Because CATS automatically generates schema-valid request payloads and OpenAPI-d
 - `cats run` applies external `--headers` (`-H`), `--correlations`, and `--refData` (`-R`) files as lower-precedence defaults before flow-level and step-level `headers:`, `correlate:`, `body:`, `omit:`, `path:`, and `query:` overrides. More specific values always win (`OpenAPI defaults < --headers/-H < flow headers: < step headers: < step omit:`).
 - Use `--stepTags` / `--skipStepTags` (or flow-level `stepTags:` / `skipStepTags:`) to run a tagged subset of steps without colliding with OpenAPI operation `--tags`.
 - To export a `--refData` file populated with variables captured by `save:`, pass `--exportRefData=FILE`.
-- Supported auth/config flags on `cats run`: `--configFile`, `-H`, `--headers`, `--queryParams`, `-Q`, `--refData`, `-R`, `--correlations`, `--exportRefData`, `--stepTags`, `--skipStepTags`, `--wfcAuth`, `--basicAuth`, `--oneOfSelection`, `--seed`, `-o`, `-j`, `-q`, `--failOn`, `--qualityGate`, `--baseline`, `--failOnNewWarnings`.
+- Supported auth/config flags on `cats run`: `--configFile`, `-H`, `--headers`, `--queryParams`, `-Q`, `--refData`, `-R`, `--correlations`, `--exportRefData`, `--stepTags`, `--skipStepTags`, `--wfcAuth`, `--basicAuth`, `--oneOfSelection`, `--seed`, `-o`, `-j`, `-q`, `--failOn`, `--qualityGate`, `--baseline`, `--failOnNewWarnings`, `--failOnNewVariants`, `--failOnNotComparable`, `--responseStatusField`.
+- `cats run` does not support `--dryRun`.
+:::
+
+:::caution `--functionalFlow` is deprecated
+Use `cats run <flow.yml>` instead of `cats --functionalFlow <flow.yml>`. A file with a `fuzz:` step runs with [`SecurityFuzzer`](./security-fuzzer) under `cats run`, so the old option remains available for existing files which mix request steps with `fuzz:` steps in the same sequence.
 :::
 
 ---
@@ -104,6 +109,7 @@ steps:
 
 - **HTTP method and target path**:
   - Shorthand method key: `POST: "/go"`, `GET: "/go/${id}"`, or `PATCH: "/risk-rules/${ruleId}?dryRun=false"` (inline path parameters and query strings are extracted automatically).
+  - Paths are matched with the contract using the current values of their variables. Segments with text around a parameter (`/orders/{id}:cancel`) or with several parameters (`/files/{name}.{format}`) are also supported. When several contract paths match, the one with the most fixed text is used.
   - Explicit keys: `method: POST` and `path: "/go"` (or `paths: ["/go", "/go/v2"]`).
 - **`name`** (or `id`) and **`description`**:
   - `name` uniquely identifies the step for cross-step `$steps.<name>.*` references.
@@ -114,7 +120,7 @@ steps:
   - `EMPTY`: Starts from an empty `{}` payload.
 - **`tags`** (or `tag`): Optional list of step tags (e.g. `tags: [smoke, psp]`) for subset execution via flow-level `stepTags:` / `skipStepTags:` or CLI `--stepTags` / `--skipStepTags`.
 - **`body`**: Map, list, scalar, or standalone `"${varName}"` / `"${varName?}"` variable reference overriding the request body. Nested maps merge into existing JSON objects, and dot-notation (`home.country`) or `#`-notation (`home#country`) can target nested fields directly. All YAML types (`integer`, `number`, `boolean`, lists, nested maps) and explicit `null` values are preserved. Set a field to `"cats_remove_field"` or use an optional placeholder `"${varName?}"` (when `varName` is `null` or unset) to omit the field from the payload.
-- **`path`**, **`query`**, **`headers`**: Maps of path parameters, query parameters, and HTTP headers for the step (`headers:` also accepts a standalone `"${varName}"` / `"${varName?}"` reference to a map variable). OpenAPI-documented headers are generated automatically and only need to be listed in `headers:` when overriding a specific value. Set a header value to `null` (or `"${var?}"` when unset/`null`) to remove it.
+- **`path`**, **`query`**, **`headers`**: Maps of path parameters, query parameters, and HTTP headers for the step. Path and query values are sent as supplied, for requests with and without a body, and are never replaced by reused values. Query parameters which the contract does not declare are also sent. (`headers:` also accepts a standalone `"${varName}"` / `"${varName?}"` reference to a map variable). OpenAPI-documented headers are generated automatically and only need to be listed in `headers:` when overriding a specific value. Set a header value to `null` (or `"${var?}"` when unset/`null`) to remove it.
 - **`omit`**: List of field paths (and `headers.<name>` entries) to remove from the generated request payload or headers. Supports variable expansion (`omit: "${fieldsToOmit}"` for a list variable, or `omit: ["${field}"]`).
 - **`variant`**: Selects a specific `oneOf`/`anyOf` schema branch either by schema name suffix (`variant: "DogRequest"`) or by matching discriminator/property values (`variant: { pet.type: "Dog" }`). Explicit variant criteria take precedence over body fields when choosing the branch.
 - **`correlate`**: Optional step-scoped cross-field correlation rule (single object `{ when: "...", set: {...}, omit: [...] }` or list of rules) applied before sending the step's request.
@@ -203,6 +209,11 @@ Before sending any HTTP request, CATS validates the resolved and tag-filtered fl
 - Cyclic or undefined `${varName}` references in global `variables:`, steps, `omit:`, or `headers: "${var}"`.
 - Non-map values supplied to `headers: "${var}"`.
 - A selected step referencing `${varName}`, `$steps.<name>.*`, or `$prev.*` produced only by a step that was excluded by `stepTags` / `skipStepTags`, or used before a later step saves it.
+- A step for an operation which the contract does not declare, usually because of a typo in the path or the HTTP method. CATS exits with code `2` and lists all these steps:
+
+  ```text
+  The contract does not declare the operations of all flow steps: typo [GET /ordres/1]. Check the path and the HTTP method of these steps.
+  ```
 
 ---
 

@@ -85,3 +85,21 @@ In addition to `format` and property-name matching (over **100** built-in format
 - verifies that values produced by a format generator also satisfy any `pattern` regex declared on the same schema, falling back to pattern-driven string generation when they conflict.
 
 CATS generators are continuously evolving so this page might not have listed all. You can see all formats supported by CATS by running `cats list --formats`.
+
+## Numeric limits
+
+CATS respects `minimum`, `maximum` and `multipleOf`, and both forms of exclusive limits: `exclusiveMinimum: true` from OpenAPI 3.0 and `exclusiveMinimum: 0` from OpenAPI 3.1. When a schema declares an inclusive and an exclusive limit together, the stricter one is used.
+
+## Patterns
+
+Patterns can also be written as JavaScript literals, such as `/^[a-z]+$/i`. CATS removes the delimiters and applies the flags.
+
+## YAML values which look like other types
+
+YAML can read words such as `OFF` or `no` as booleans, and `12:30` as a number. CATS keeps the declared text for:
+
+- `enum` and `default` values, and property examples of string schemas
+- names of parameters, headers, components and discriminator mappings
+- names inside `example` and `examples` objects, and values which their schema declares as text, such as `country: NO`
+
+Values are not changed when the schema also accepts a boolean or a number, or when it is in another file than the example. Quote them in these cases: `mode: "OFF"`.

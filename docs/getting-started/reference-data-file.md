@@ -71,8 +71,26 @@ You can use environment (system) variables in a ref data file using: `$$VARIABLE
 Notice double `$$` when supplying environment variables.
 :::
 
+## Adding keys to maps
+Reference data can also add new keys to objects which accept any key, i.e. the ones declared with `additionalProperties`. Use the name of the map followed by the new key:
+
+```yaml
+/orders:
+  labels.region: "EU"
+  labels.priority: 5
+  items[*].labels.source: "web"
+```
+
+The same works from the command line: `-R labels.region=EU`.
+
+- Keys which the map does not allow are not added.
+- Values are converted to the type declared by the map when possible. For a map of integers, `labels.priority: "5"` is sent as `5`.
+- Use an index (`items[0]`) or `[*]` to add keys to the existing items of an array.
+- The other keys of the map are kept.
+- Supply the whole value when a missing parent needs several properties, or when an array has to be created.
+
 ## Setting additionalProperties
-As additional properties are maps i.e. they don't actually have a schema, CATS cannot generate valid values. If the elements within such a data structure are essential for a request,
+You can also supply all the entries of a map at once. As additional properties are maps i.e. they don't actually have a schema, CATS cannot generate valid values. If the elements within such a data structure are essential for a request,
 you can supply them via the `--refData` file using the `additionalProperties` element:
 
 ```yaml
@@ -186,6 +204,21 @@ Precedence order (most specific to least specific):
 
 ### Pinning & Value Replacement
 Every key scope (`all`, `"/path*"`, `"/path"`, `"METHOD /path*"`, `"METHOD /path"`) and field notation (`.` or `#`) replaces values in outgoing requests and protects the pinned field from boundary fuzzers (`MinLengthExactValuesInStringFields`, `MaxLengthExactValuesInStringFields`, `AllFieldsAtMaxBoundary`, and numeric boundary fuzzers) as well as `RuntimeResourcePool` correlation on the matched scope. Standalone `#(...)` expressions preserve numeric and boolean JSON types automatically.
+
+### Path and query parameters
+Reference data also applies to path and query parameters. An optional query parameter with a pinned value is always sent, including for requests with a body.
+
+When a path and a query parameter have the same name, prefix the name with its location to set them separately:
+
+```yaml
+"/orders/{id}/items":
+  path.id: "7"
+  query.id: "8"
+```
+
+- Without a prefix, `id` applies to the path parameter and to a field with the same name from the body.
+- Prefixed entries take precedence over the ones without a prefix.
+- Values pinned for path and query parameters are not added as extra fields to bodies which accept any field.
 
 ## Removing Fields (`omit` and `cats_remove_field`)
 There are cases when some fields may not make sense together (for example, if you send `firstName` and `lastName`, you are not allowed to also send `name`).

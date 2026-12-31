@@ -2,6 +2,7 @@
 
 See `cats list --fuzzers` for the full list in your installed version.
 
+- `AlternateMediaTypes` - send valid and malformed requests using the other request formats declared by an operation (such as XML or YAML next to JSON), and request its other response formats
 - `AnonymousAccessWhereDenied` - second-phase access-policy oracle (WFC 307) checking that removing credentials never grants `2XX` access to an endpoint that denied proven-valid credentials with `401`/`403`
 - `AuthenticatedRejectedAsAnonymous` - second-phase access-policy oracle (WFC 305) checking that proven-valid credentials are not answered with `401 Unauthorized` instead of `403 Forbidden`
 - `BypassAuthentication` - remove all configured authentication headers, `--basicAuth`, and WFC query-param auth and check access control
@@ -46,6 +47,7 @@ See `cats list --fuzzers` for the full list in your installed version.
 - `RandomResources` - send random resource identifiers in path variables
 - `RandomStringBody` - send a random string body
 - `RandomUnicodeBody` - send a random Unicode string body
+- `SemanticValidValues` - send realistic valid values: values known from previous responses, natural text, and related numbers
 - `SensitiveDataExposure` - send a happy flow request and check that the response does not expose `writeOnly` fields or undeclared sensitive fields like passwords, secrets, or API keys
 - `UpdateReadConsistency` - read back a created resource after a successful update and warn on differences in comparable writable fields
 - `ZeroDecimalBody` - send a decimal zero body

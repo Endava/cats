@@ -16,7 +16,7 @@ List the current built-in mutators with:
 cats list --mutators
 ```
 
-The current set of 44 built-in mutators includes:
+The current set of 45 built-in mutators includes:
 
 - `BigListOfNaughtyStringsMutator`, `RandomStringMutator`, `RandomAlphanumericStringMutator`, `FormatPreservingValueMutator`, and `RandomPayloadSizeMutator`
 - `NullStringMutator`, `RandomNumberMutator`, `RandomLargeIntegersMutator`, `RandomLargeDecimalsMutator`, `RandomMinValuesMutator`, `RandomMaxValuesMutator`, and `RandomBoundaryNumbersMutator`
@@ -28,6 +28,7 @@ The current set of 44 built-in mutators includes:
 - `RandomBase64BoundaryMutator`, `RandomRawNumericAndLexemeMutator`, `RandomRegexAndPatternCrashMutator`, and `RandomUnicodeNormalizationMutator` add decoder, numeric parser, regex, and Unicode coverage.
 - `RandomCrossFieldSwapAndSkewMutator` varies relationships between fields.
 - `CharsetAndEncodingCrossMutator`, `ConditionalAndIdempotencyCrossMutator`, and `LocaleAndCaseExpansionCrossMutator` vary headers and body fields together.
+- `ResponseVocabularyAndSemanticMutator` uses realistic values: values known from previous `2XX` responses, natural text, or small numbers within the declared limits.
 
 A random test can now compose compatible mutations on the same field or combine
 body and header mutations in one request.

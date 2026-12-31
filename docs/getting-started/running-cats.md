@@ -29,6 +29,14 @@ cats smoke -c openapi.yaml -s http://localhost:8080 -H 'Authorization=$$API_AUTH
 
 Once a [`cats.yml`](./project-config.md) project configuration file is present, CATS discovers it automatically so you can run `cats`, `cats smoke`, `cats lint`, or `cats run` without repeating common flags.
 
+Use `-p`, `-X`, `--tags` or `--operationIds` to check only some operations with `cats smoke`. Add `--dryRun` to see the planned checks without sending any requests:
+
+```bash
+cats smoke -c openapi.yaml -s http://localhost:8080 -p "/orders*" --dryRun
+```
+
+If the API returns errors inside HTTP `200` responses, see [Response Status Mapping](../advanced-topics/response-status-mapping.md).
+
 After a fuzzing run finishes, use `cats triage` to review grouped problems, auto-mine `--refData` from `2XX` responses, synthesize `--correlations` rules, and verify fixes live against the server (`--verify`):
 
 ```bash
@@ -111,14 +119,36 @@ This will run continuous fuzzing for method `POST` on path `/users/auth`, flag a
 
 Both `--path` (`-p`) and `--httpMethod` (`-X`) are optional: if omitted, `cats random` fuzzes all paths and HTTP methods in the contract.
 
-In addition, when running normal OpenAPI fuzzing with `--stopAfterTimeInSec` and `--fillTimeBudget` (or `--withRandom`), if all deterministic fuzzer waves finish before the time limit expires, CATS uses the remaining time to run continuous `RandomFuzzer` rounds across operations with non-empty payloads, reporting `5XX` responses as errors even when no `--matchXXX` flags are supplied.
+In addition, when running normal OpenAPI fuzzing with `--stopAfterTimeInSec` and `--fillTimeBudget` (or `--withRandom`), if all deterministic fuzzer waves finish before the time limit expires, CATS uses the remaining time to run continuous `RandomFuzzer` rounds, reporting `5XX` responses as errors even when no `--matchXXX` flags are supplied.
+
+These rounds adapt to the responses of the API:
+
+- Operations which did not return a `2XX` or a `5XX` yet get more requests. The ones which only return `405`, or stop returning new responses, get fewer.
+- Requests which were successful or got a new kind of response are kept (up to 8 for each operation) and used as a starting point for new ones.
+- Operations without any fields to change, such as a `GET` without parameters, are also tested, using changed headers and malformed URLs. Operations which only accept binary bodies are skipped.
+
+This applies only to `--fillTimeBudget`. `cats random` always starts from the generated request.
 
 :::caution
-It's recommended to supply a `--stopXXX` argument in order for CATS to stop the execution when the supplied condition is met. 
-Otherwise, it will run indefinitely and won't produce a summary report. It will still produce individual .json and .html test reports.
+`cats random` requires at least one `--stopXXX` argument, such as `--stopAfterTimeInSec`, `--stopAfterErrors` or `--stopAfterMutations`. Without it, the command stops with exit code `2`.
+You can cancel a run at any time with `Ctrl+C`. The report includes the tests executed until then.
 :::
 
 Continuous fuzzing is based on [mutators](./mutators.md).
+
+## Reproducible runs
+
+CATS prints the seed of each run in the banner. Pass it with `--seed` to send the same requests again, in the same order:
+
+```bash
+cats -c openapi.yaml -s http://localhost:8080 --seed 42
+```
+
+Use the same contract, configuration and CATS version. These parts can still be different between runs:
+
+- generated dates and times follow the current time, so APIs which reject expired dates keep accepting them
+- values returned by the API, such as the IDs of new resources, are reused in later requests
+- limits based on time, such as `--stopAfterTimeInSec`, can stop the run after a different number of tests
 
 ## Profiles and health checks
 
@@ -164,6 +194,8 @@ For fast pull-request CI pipelines, scope fuzzing to operations added or modifie
 cats analyze -c openapi.yaml --changedSince git:main:openapi.yaml --failOnBreakingChanges
 cats -c openapi.yaml -s http://localhost:8080 --changedSince git:main:openapi.yaml --profile ci --failOnBreakingChanges
 ```
+
+Schemas composed with `allOf` are compared after combining all their parts, using the strictest limits. A limit which becomes exclusive, such as `minimum: 0` changed to `exclusiveMinimum: 0`, is also reported as a breaking change.
 
 *(Note: `--changedSince` scopes to OpenAPI contract changes, not implementation-only PRs; pair it with scheduled full runs. It cannot be combined with `--inferUndocumentedPaths`.)*
 

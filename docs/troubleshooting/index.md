@@ -27,7 +27,19 @@ If a `pattern` regex on a property is too complex for the built-in regex and for
 
 ## CATS report takes too long to open
 
-Check [Slicing Strategies](../getting-started/slicing-strategies.md) and [Filtering Reports](../getting-started/filtering-reports.md), or use `--srs` (`--skipReportingForSuccess`) / `-k` (`--skipReportingForIgnored`) to keep reports focused on findings.
+Check [Slicing Strategies](../getting-started/slicing-strategies.md) and [Filtering Reports](../getting-started/filtering-reports.md), or use `--srs` (`--skipReportingForSuccess`) / `-k` (`--skipReportingForIgnored`) to keep reports focused on findings. For large contracts, `--maxHtmlPerProblem 10` writes fewer HTML pages and `--summaryOnly` writes only the summary files. See [Reducing the report size](../getting-started/filtering-reports.md#reducing-the-report-size).
+
+## CATS reports rejected requests as accepted, because the API always returns 200
+
+If the API returns the real status in the response body, use `--responseStatusField` or `responseStatusMapping:` in `cats.yml`. See [Response Status Mapping](../advanced-topics/response-status-mapping.md).
+
+## CATS stops, saying the contract does not declare the operations of all flow steps
+
+A step from the file supplied to `cats run` or `--securityFlow` has a path or an HTTP method which is not in the contract. Compare the listed steps with the output of `cats list --paths -c openapi.yml`.
+
+## Triage or replay cannot use a report
+
+Both commands need the `TestXXX.json` files. These are missing from reports created with `--summaryOnly` and, by default, from the ones created by `cats lint`. Run CATS again without `--summaryOnly`, or run `cats lint` with `--reportFormat HTML_JS,HAR` for triage. Lint reports cannot be replayed, because linting does not send any requests.
 
 ## CATS generates the same number of tests in consecutive runs with the same configuration
 
@@ -35,7 +47,7 @@ Unlike purely random fuzzers, CATS uses deterministic fuzzers driven by the Open
 
 ## CATS doesn't generate any tests
 
-Assuming the OpenAPI file contains at least one valid path with at least one operation:
+CATS stops with exit code `2` and the message `No operations defined in the OpenAPI contract.` when the contract has no operations. Otherwise, check for:
 - **Fuzzers are disabled**: Verify fuzzer names supplied to `--fuzzers` (`cats list --fuzzers`). Remember that in 16.0.0, legacy `*TrimValidate*` / `*SanitizeValidate*` suffixes were removed.
 - **Filters are too restrictive**: Check `--ignoreResponse*` or `--matchResponse*` arguments.
 - **Non-existent paths**: Verify paths supplied to `--paths` (`cats list --paths -c openapi.yml`).

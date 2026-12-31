@@ -5,7 +5,7 @@ description: Unified schema-validated cats.yml project configuration
 
 # Project Configuration (`cats.yml`)
 
-Starting with CATS 16.0.0, CATS uses a single, schema-validated YAML configuration file (`cats.yml` or `cats.yaml`) to configure your contract, server, default CLI options, headers, reference data, query/URL parameters, correlations, custom profiles, per-fuzzer overrides, error-leak keywords, path execution order, custom error fingerprinting rules, quality gates, and per-subcommand defaults.
+Starting with CATS 16.0.0, CATS uses a single, schema-validated YAML configuration file (`cats.yml` or `cats.yaml`) to configure your contract, server, default CLI options, headers, reference data, query/URL parameters, correlations, custom profiles, per-fuzzer overrides, error-leak keywords, path execution order, custom error fingerprinting rules, response status mapping, quality gates, and per-subcommand defaults.
 
 :::warning Legacy `.cats.properties` removed in 16.0.0
 `.cats.properties` and `--configFile <file>.properties` are no longer supported in CATS 16.0.0. Auto-discovery ignores legacy `.cats.properties` with a warning, and passing a `.properties` file explicitly to `--configFile` exits with code `2`. See the [16.0.0 migration guide](../upgrading-to-16.md#project-configuration-catsyml-replacing-catsproperties-and-non-yaml-file-flags).
@@ -38,7 +38,7 @@ Config loading is bypassed for `cats help`, `cats generate-completion`, `-h`/`--
 
 ### Precedence and subcommand isolation
 
-- **CLI flags always win** over values in `cats.yml`.
+- **CLI flags always win** over values in `cats.yml`, also when they are placed before the subcommand (`cats --seed 42 smoke ...`).
 - **YAML CLI overlay files** (`--headers`, `--refData`, `--queryParams`, `--correlations`, `--profileFile`) merge with and override matching entries from `cats.yml`.
 - **Subcommand sections** (`lint:`, `triage:`, `compare:`, `replay:`, `smoke:`, `run:`, `random:`, `template:`) take precedence over root `options:` defaults for that subcommand.
 - Root defaults are inherited by a subcommand only for options that take the same kind of value. A root list or value option is never applied to a same-named subcommand switch, so `options: fuzzers: [...]`, `paths: [...]`, or `mutators: ...` do not affect `cats list --fuzzers`, `cats list --paths`, or `cats list --mutators`.
@@ -107,6 +107,13 @@ fingerprinting:
     - "correlationToken"
   genericCodes:
     - "INTERNAL_ERROR"
+
+# Read the real status from the response body, for APIs which return errors inside HTTP 200 responses
+responseStatusMapping:
+  field: "result.code"
+  whenHttpStatus: [200]
+  values:
+    E42: 422
 
 # Scoped HTTP headers (all, /path, /prefix*, "METHOD /path", "METHOD /prefix*")
 headers:
@@ -209,3 +216,5 @@ template:
 :::note Multi-entry map options in `options:`
 For repeatable map flags (`header`, `refDataParam`, `queryParam`, `urlParam`), use the dedicated top-level sections (`headers:`, `refData:`, `queryParams:`, `urlParams:`) in `cats.yml` rather than multi-entry YAML maps under `options:`. Only comma-splittable map options (`oneOfSelection`, `anyOfSelection`) accept multi-entry maps directly under `options:`.
 :::
+
+See [Response Status Mapping](../advanced-topics/response-status-mapping.md) for the `responseStatusMapping:` section.

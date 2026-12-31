@@ -392,7 +392,7 @@ function HomepageHero() {
               Get Started →
             </Link>
             <Link className={styles.secondaryButton} to="/docs/fuzzers">
-              Browse 283 Fuzzers &amp; Linters
+              Browse 296 Fuzzers &amp; Linters
             </Link>
             <Link className={styles.textLink} to="/docs/upgrading-to-16">
               16.0 migration guide

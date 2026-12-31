@@ -30,7 +30,7 @@ cats -c openapi.yml -s http://localhost:8080 --profile crash
 The built-in profiles are:
 
 - `health-check` runs `HappyPath` to verify that endpoints are reachable.
-- `coverage` runs a fast positive, field-removal, and error-guided repair blitz (`HappyPath`, `OnlyRequiredFields`, `DummyContentTypeHeaders`, `EmptyJsonBody`, `DefaultValuesInFields`, `ExamplesFields`, `AlternativeDateTimeFormatsFields`, `QueryObjectAsRequestBody`, `RemoveFields`, `NumericValuesInStringFields`, `ErrorGuidedInputRepair`) to maximize operation and code coverage.
+- `coverage` runs a fast positive, field-removal, realistic-value, and error-guided repair blitz (`HappyPath`, `OnlyRequiredFields`, `DummyContentTypeHeaders`, `EmptyJsonBody`, `DefaultValuesInFields`, `ExamplesFields`, `AlternativeDateTimeFormatsFields`, `QueryObjectAsRequestBody`, `RemoveFields`, `NumericValuesInStringFields`, `AlternateMediaTypes`, `SemanticValidValues`, `ErrorGuidedInputRepair`) to maximize operation and code coverage.
 - `crash` runs high-impact boundary, OpenAPI constraint (`exclusiveMinimum`/`exclusiveMaximum`, `multipleOf`, `minItems`, `minProperties`, `oneOf`, `const`/`not`, simultaneous max boundaries), type-coercion, injection, mass-assignment (`readOnly`), HTTP parameter pollution, verb-override tunneling, control-character, Unicode, and resource fuzzers targeting `5XX` server crashes.
 - `type-coercion` runs type-coercion fuzzers (along with `HappyPath` and `OnlyRequiredFields`) targeting automatic type conversion issues in frameworks and libraries.
 - `security` focuses on OWASP-style injection (SQLi, NoSQLi, LDAP, XXE, SSTI, Command, Path Traversal, XSS, SSRF, ORM sort-column leak, HTTP Parameter Pollution), authentication & access-policy oracles (`BypassAuthentication`, `HeadGetParityAndAuthBypass`, `PathNormalizationAclBypass`, `AuthenticatedRejectedAsAnonymous`, `ResourceExistenceLeakage`, `AnonymousAccessWhereDenied`), IDOR, mass assignment (including `readOnly` and `additionalProperties`), verb-override tunneling, idempotency conflicts, sensitive data exposure, resource lifecycle, and security-header checks.
@@ -40,8 +40,8 @@ The built-in profiles are:
 - `full` runs all fuzzers and is the default.
 
 The `security`, `ci`, and `crash` profiles include the decoder, parser,
-Unicode normalization, content-type parameter, and combined header and body
-checks. The `ci` profile also includes the OPTIONS Allow and collection filter
+Unicode normalization, content-type parameter, alternate media type, and combined
+header and body checks. The `ci` profile also includes the OPTIONS Allow and collection filter
 checks and the PUT and rejected-update consistency checks. See the
 [Field Fuzzers](../fuzzers/field-fuzzers/index.md),
 [Header Fuzzers](../fuzzers/header-fuzzers/index.md), and

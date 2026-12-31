@@ -14,5 +14,5 @@ cats -c openapi.yml -s http://localhost:8080 -P version=v1.0 -P tenantId=acme
 ```
 
 :::note
-You can achieve similar per-path or global behaviour using `refData:` in `cats.yml` or `--refData` (using `all` for global scope).
+You can achieve similar per-path or global behaviour using `refData:` in `cats.yml` or `--refData` (using `all` for global scope). See [Path and query parameters](./reference-data-file.md#path-and-query-parameters) for parameters with the same name.
 :::

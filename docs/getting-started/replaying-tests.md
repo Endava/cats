@@ -53,7 +53,8 @@ When a test case depends on resource IDs created earlier in the run (via runtime
   ```bash
   cats replay Test42 --stateful
   ```
-- Pass `--exportFlow=FILE` to export the selected test(s) and their upstream producer chain as a standalone, runnable `steps:` functional flow YAML file without executing HTTP calls:
+  CATS also creates again the resources needed by the producers themselves, such as the customer of an order. Fresh IDs are replaced in paths, query parameters, headers and JSON, form, XML or multipart bodies. When the report has no successful `POST` which created an ID, CATS prints a warning and uses the recorded value.
+- Pass `--exportFlow=FILE` to export the selected test(s) and their upstream producer chain as a standalone, runnable `steps:` functional flow YAML file without executing HTTP calls. A producer used by several tests is exported once:
   ```bash
   cats replay Test42 --exportFlow reproducer-flow.yml
   cats run reproducer-flow.yml -c openapi.yml -s http://localhost:8080
@@ -72,8 +73,17 @@ The `replay` sub-command also supports replacing the base URL of the service. Th
 This is achieved using the `--server` argument. You can also adjust `--callTimeout`, `--maxResponseBytes`, opt-in same-origin redirect following (`--followRedirects` / `--maxRedirects`), and repeatable `-v` verbosity (`-v` for verbose response and diff output; `-vv` or `-vvv` for debug logging, replacing `-D`/`--debug` in 16.0.0) for replayed requests. When a saved test used a raw non-normalized request target (such as `PathNormalizationAclBypassFuzzer` or raw-target `PathTraversalInStringFieldsFuzzer`), `cats replay` preserves the exact wire path and `--curl` automatically includes `--path-as-is`.
 
 :::note
-Please note that you only need to provide the base URL of the service in the `--server` argument.
+Please note that you only need to provide the base URL of the service in the `--server` argument. It must be an absolute `http` or `https` URL, such as `http://localhost:8080`; other values stop the execution with exit code `2`.
 :::
+
+For APIs which return the real status in the response body, `cats replay` uses the field recorded in the report. See [Response Status Mapping](../advanced-topics/response-status-mapping.md#replay-and-triage).
+
+## Reports which cannot be replayed
+
+Replaying needs the `TestXXX.json` files. The command stops with exit code `2` and explains the reason for:
+
+- reports created with `--summaryOnly`, which do not have these files
+- reports created by `cats lint`, which does not send any requests
 
 # Replaying Errors
 

@@ -39,7 +39,7 @@ Please note that Javascript might not play well with the CI servers.
 You may choose the non-JS version when embedding the report into a CI pipeline.
 :::
 
-Along with the summary from `index.html` each individual test will have a specific `TestXXX.html` page with more details.
+Along with the summary from `index.html` each individual test will have a specific `TestXXX.html` page with more details. Large file uploads are linked from this page instead of being embedded in it. See [Reducing the report size](./filtering-reports.md#reducing-the-report-size) to write fewer pages.
 
 :::tip
 Individual tests are also written as JSON files. This is useful when you want to replay a test using `cats replay TestXXX`. 
@@ -94,6 +94,7 @@ Understanding the `Result Reason` values:
 - `Resource existence leaked via 403 vs 404` (WFC `304`, `warn`), `Authenticated user rejected as anonymous` (WFC `305`, `warn`), `Protected endpoint accessible anonymously` (WFC `307`, `CONFIRMED` `error`) - reported by the second-phase access-policy oracles (`ResourceExistenceLeakageFuzzer`, `AuthenticatedRejectedAsAnonymousFuzzer`, `AnonymousAccessWhereDeniedFuzzer`)
 - `Undocumented path is accessible` - reported by opt-in Wave 5 (`--inferUndocumentedPaths`, WFC `310`) when a live undocumented partial/ancestor or previous-version shadow endpoint passes soft-404 canary checks
 - `Redirect loop detected` (WFC `930`, `error`) and `Max redirects exceeded` (`warn`) - reported when opt-in `--followRedirects` / `--maxRedirects` hits a redirect cycle or exhausts the hop budget; full hop chains (`redirectChain`) are recorded in test details and HAR 1.2 archives
+- `Inconclusive: the API reports its status in the response body, which HEAD responses do not have` - reported as `info` when [response status mapping](../advanced-topics/response-status-mapping.md) is configured and a `HEAD` request which should be rejected returns `2XX`
 - `Empty reply from server`, `Connection refused`, `Read timeout`, `Write timeout`, `Connection timeout`, `HTTP protocol exception`, `Connection reset` - explicit I/O error reasons corresponding to `9XX` communication codes
 
 The following example shows the result, request, and response sections of an individual test page.
@@ -114,7 +115,7 @@ CATS supports [JUnit XML](https://llg.cubic.org/docs/junit/) output (`junit.xml`
 - All other CATS `error` results (contract, validation, security, performance, assertion, and offline linter failures) are mapped as JUnit `<failure type="..." ...>` with semantic types (`CONTRACT_LINT`, security finding types such as `SQL_INJECTION` / `XSS` / `SSRF`, `SCHEMA_VALIDATION_FAILURE`, `UNEXPECTED_RESPONSE_CODE`, `UNEXPECTED_BEHAVIOUR`, `PERFORMANCE_THRESHOLD_EXCEEDED`, `ASSERTION_FAILURE`)
 - CATS `warn` results are mapped as JUnit `<skipped type="warning" message="WARN - <reason>">` so CI JUnit viewers show warning reasons in collapsed views
 
-Individual `Test*.json` files are also written alongside `junit.xml`.
+Individual `Test*.json` files are also written alongside `junit.xml`, unless `--summaryOnly` is used. `cats lint` does not write them by default.
 
 ## SARIF
 `SARIF` generates an OASIS **SARIF 2.1.0** file (`cats-report.sarif`) containing error and warning findings with deduplicated rules, WFC/OWASP tags, `security-severity` scores, `ProblemKey`-backed `partialFingerprints` (`primaryLocationLineHash`) and `properties.problemId`, OpenAPI specification line/column locations (with RFC 3986 artifact URIs), and secret redaction across messages (including runtime-captured sensitive header/query/body values). Upload `cats-report.sarif` directly to GitHub Code Scanning or any SARIF-compatible security/CI platform.
@@ -166,6 +167,13 @@ Keep the summary and referenced `Test*.json` files together. Triage rejects
 incompatible or incomplete reports with exit code `2` and returns exit code `3`
 on I/O or internal execution errors.
 
+Triage needs the `Test*.json` files, so it cannot use reports created with
+`--summaryOnly`. For `cats lint` reports, include these files by running
+`cats lint` with `--reportFormat HTML_JS,HAR`.
+
+For APIs which return the real status in the response body, `--verify` uses the
+field recorded in the report. See [Response Status Mapping](../advanced-topics/response-status-mapping.md#replay-and-triage).
+
 :::tip Keep successful exchanges and warnings when collecting evidence
 Retain `2XX` producer exchanges for `--exportRefData` and stateful replay.
 Run in ordinary reporting mode and omit `--srs`, `--srw`, and `-k` when you
@@ -178,4 +186,4 @@ Recent reports also include the active fuzzer profile (`--profile`), configured
 quality-gate status, stop-condition status, redirect configuration, a **Volatile Fields** section listing response JSON paths passively detected as non-deterministic across identical reads (also stored in `cats-summary-report.json` under `volatileFields`), and execution summaries. A run can
 stop before all generated tests are executed because of `--stopAfterTests`,
 `--stopAfterErrors`, `--stopAfterTimeInSec`, `--stopAfterConsecutiveUnavailable`,
-or user cancellation (`Ctrl+C`); tests already executed remain included in the summary.
+or cancellation (`Ctrl+C` or `SIGTERM`); tests already executed remain included in the summary.

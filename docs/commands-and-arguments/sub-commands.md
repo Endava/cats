@@ -39,13 +39,13 @@ All available subcommands are listed below:
 
 - `cats template` fuzzes based on a given request template (`--data`, `--targetFields`, `-X`, `-H`) rather than an OpenAPI contract *(the legacy `cats fuzz` alias was removed in 16.0.0; supports quality gates, `-j` / `--json`, and `-q` / `--quiet`)*
 
-- `cats run` runs functional and targeted security flows written in the CATS `steps:` YAML format (supports `-j` / `--json` and `-q` / `--quiet`)
+- `cats run` runs functional and targeted security flows written in the CATS `steps:` YAML format. All steps must target operations declared by the contract (supports `-j` / `--json` and `-q` / `--quiet`)
 
 - `cats lint` runs OpenAPI contract linters (68 single-contract linters, also called `Linter` Fuzzers), cross-contract portfolio consistency linters (13 `@PortfolioLinter` checks via `--portfolio` and `--exclude`), and custom declarative YAML rulesets (`--rules` / `--rulesOnly`) in either mode, supporting `--overlay` / `--strictOverlay`, `--idempotencyHeader`, `-j` / `--json`, and `-q` / `--quiet`
 
 - `cats info` prints environment and build debug information useful when submitting bug reports
 
-- `cats stats` displays OpenAPI contract statistics such as number of paths, operations, versioning, and components (use `--detailed` and `--skip`)
+- `cats stats` displays OpenAPI contract statistics such as number of paths, operations, access rules, pagination, and components (use `-v` / `-vv` for more detail and `--skip` to hide sections; see [Contract statistics](#contract-statistics))
 
 - `cats validate` checks if an OpenAPI specification is valid and prints the version used (exits with `0` if valid, `1` if invalid, `3` if unreadable; supports `--overlay` / `--strictOverlay` and `--detailed` for errors)
 
@@ -55,7 +55,7 @@ All available subcommands are listed below:
 
 - `cats init` inspects an OpenAPI contract and scaffolds a unified `cats.yml` project configuration (pre-populated with detected security headers and unresolved path parameters) plus a starter `functionalTests.yml`, and/or installs bundled AI coding agent skills (`--skills [devin,codex,claude,opencode,cursor,all]` and `--global`)
 
-- `cats smoke` (alias `probe`) runs a fast 1-request-per-operation health, route, and authentication check against a live server using `HappyPathFuzzer` (skips `DELETE` by default unless `--includeDelete` is passed; reports `redirects3xx` and redirect loops; supports `--followRedirects` / `--maxRedirects`; exits with `0` OK, `1` for `5XX`/auth/redirect-loop failures, `3` for unreachable server/I/O errors)
+- `cats smoke` (alias `probe`) runs a fast 1-request-per-operation health, route, and authentication check against a live server using `HappyPathFuzzer` (skips `DELETE` by default unless `--includeDelete` is passed; reports `redirects3xx` and redirect loops; supports `--followRedirects` / `--maxRedirects`, and `-p`, `-X`, `--tags` or `--operationIds` to check only some operations; `--dryRun` prints the planned checks without sending requests; exits with `0` OK, `1` for `5XX`/auth/redirect-loop failures, `3` for unreachable server/I/O errors)
 
 - `cats triage` (aliases `diagnose`, `doctor`) reviews persisted report error problems (add `--includeWarnings` for warnings), verifies fixes live against a server (`--verify`), prints full curl commands (`--showReproducers`), mines working `--refData` from `2XX` exchanges (`--exportRefData`), synthesizes `--correlations` rules (`--exportCorrelations`), exports OpenAPI Overlay 1.0.0 drift patches (`--exportContractPatch`, covering undocumented status codes, response `Content-Type`s, and with `--includeResponseFields` undeclared top-level `2XX` JSON response properties), and writes minimal `curl` reproducer scripts (`--exportReproducers`) — automatically creating missing parent directories for any `--export*` path.
 
@@ -78,6 +78,30 @@ cats explain --type linter PathCase
 ```
 
 ![cats list showing contract paths and operations, path details, and cats explain describing a response code](img/cats_list.gif)
+
+## Contract statistics
+
+`cats stats` summarizes what a contract declares, without sending any requests:
+
+```bash
+cats stats -c openapi.yml        # summary
+cats stats -c openapi.yml -v     # adds breakdowns by method, tag, OAuth scope and schema
+cats stats -c openapi.yml -vv    # adds all operations and component names (same as --detailed)
+cats stats -c openapi.yml -j     # complete data as JSON
+```
+
+The overview has these sections:
+
+| Section | JSON key in `overview` | Content |
+| --- | --- | --- |
+| Inventory | `inventory` | Methods, tags, webhooks, callbacks, effective parameters, servers and media types. |
+| Declared access | `access` | Operations with required, optional, explicitly anonymous or unspecified security, and write operations without a declared requirement. |
+| Consumer contract | `completeness` | Success responses with and without a schema, missing examples and descriptions, and declared errors. |
+| Schema use | `schemas` | Schemas referenced by requests and responses, and the most reused ones. |
+| Pagination | `pagination` | Pagination parameters and response shapes. |
+| Operational declarations | `operational` | Retries, conditional requests, streaming, polling and monitoring candidates. |
+
+Some results are inferred from names and protocol conventions, and are labeled as such. Sections without any data are not displayed. Use `--skip` to hide sections from the text output, for example `--skip INVENTORY,PAGINATION`. The JSON output always includes all of them.
 
 :::tip
 Each subcommand has its own help. Run `cats <subcommand> -h` to check all available arguments, for example `cats template -h`.

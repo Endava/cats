@@ -44,16 +44,20 @@ all:
 ## Supported payload formats and `Accept` negotiation
 
 By default, CATS supports request bodies declared with:
-- `application/json` and `*+json` media types
+- `application/json` and `*+json` media types, including variants such as `text/json` and `application/json+v2`
 - `application/x-www-form-urlencoded`
 - `application/xml`, `text/xml`, and `application/*+xml` (serialized using OpenAPI Schema `xml` metadata including element names, namespaces, prefixes, attributes, and wrapped arrays)
+- `application/yaml`, `application/x-yaml`, `text/yaml`, `text/x-yaml`, and `application/*+yaml`
 - `text/plain`
 - `application/x-ndjson` and `application/ndjson`
+- `application/octet-stream`, where the generated value is sent as the entire body
 - `multipart/form-data`, with the selection rules described below
 
 ### Selecting the request content type
 
-When an operation declares more than one request content type, CATS picks the first of its preferred types that the operation declares. By default, the order is JSON, `application/x-www-form-urlencoded`, XML, `text/plain`, and NDJSON. `multipart/form-data` is not part of this list, so an operation that declares both `application/json` and `multipart/form-data` is fuzzed using JSON. An operation that declares `multipart/form-data` and no other supported type is fuzzed as multipart.
+When an operation declares more than one request content type, CATS picks the first of its preferred types that the operation declares. By default, the order is JSON, `application/x-www-form-urlencoded`, XML, YAML, `text/plain`, NDJSON, and `application/octet-stream`. `multipart/form-data` is not part of this list, so an operation that declares both `application/json` and `multipart/form-data` is fuzzed using JSON. An operation that declares `multipart/form-data` and no other supported type is fuzzed as multipart.
+
+The other formats declared by the operation are tested by [`AlternateMediaTypesFuzzer`](../fuzzers/http-fuzzers/alternate-media-types.md), using valid and malformed bodies. To run all the fuzzers with another format, use `--contentType`.
 
 If you supply `--contentType`, only that type is considered. Use `--contentType="multipart/form-data"` to fuzz the multipart variant of operations that also declare other types. Operations that don't declare the supplied type are not selected, so multipart-only operations are not fuzzed when `--contentType` is set to a different type.
 

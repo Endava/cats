@@ -13,11 +13,13 @@ CATS 16.0.0 follows a consistent CLI contract across all commands so CI jobs, sh
 | --- | --- | --- |
 | `0` | `OK` | Execution completed and passed (quality gate, validation, comparison, or smoke check passed). |
 | `1` | `FINDINGS` | Execution completed cleanly, but API/spec findings, baseline regressions, `cats smoke` `5XX`/auth failures, `cats triage --verify` unresolved `5XX` occurrences, or `cats validate` spec errors failed the check or quality gate. |
-| `2` | `USAGE` | CLI usage error, invalid `cats.yml` schema or unknown option key, missing required argument, or incompatible/incomplete report input. |
+| `2` | `USAGE` | CLI usage error, invalid `cats.yml` schema or unknown option key, missing required argument, options which cannot be used together, a contract without operations, flow steps for operations which the contract does not declare, or incompatible/incomplete report input. |
 | `3` | `RUNTIME_ERROR` | Runtime, infrastructure, I/O, unreadable contract/flow/report file, unreachable server (`cats smoke`), or unexpected internal execution error. |
-| `130` | `CANCELLED` | Execution cancelled by the user (`SIGINT` / `Ctrl+C` or pressing `q` in `--tui`). Partial reports are flushed cleanly and the quality gate is marked as not evaluated. |
+| `130` | `CANCELLED` | Execution cancelled by the user (`SIGINT` / `Ctrl+C`, `SIGTERM`, or pressing `q` in `--tui`). Partial reports are flushed cleanly and the quality gate is marked as not evaluated. |
 
 A fuzzing run (`cats`, `cats run`, `cats random`, `cats template`) against a server that refuses connections still completes: every failed request is recorded as an error (up to the `--stopAfterConsecutiveUnavailable` circuit breaker, default `50`), so the run exits with `1` unless the quality gate tolerates those errors. On cancelled (`130`) or failed (`3`) runs, the quality gate is marked as not evaluated. Use `cats smoke` to get exit code `3` for an unreachable server before starting a long run.
+
+CI systems and containers usually send `SIGTERM` when a job is cancelled or times out. CATS then stops sending requests and writes the report for the tests already executed. Other `SIGTERM` signals are ignored while the report is being written; press `Ctrl+C` to exit immediately.
 
 :::warning Breaking change from CATS 15.x
 In CATS 15.x, runtime and I/O errors returned exit code `1` alongside quality-gate failures. Starting in CATS 16.0.0, runtime/infrastructure errors return **`3`** while findings/quality-gate failures return **`1`**.
@@ -51,8 +53,8 @@ CATS 16.0.0 replaces `--verbosity` and `-D`/`--debug` across **all** commands (i
 | Flag | Console output on `stderr` |
 | --- | --- |
 | *(default)* | Compact 2-line startup banner, live hairline wave progress (`1/4 Seed` through `4/4 Full`), errors by reason, final counts, top distinct problems preview, quality gate, and report link. |
-| `-v` | Full startup configuration, final per-path summary table, top 5 fuzzers with most errors, and unresolved parameters summary. *(On `cats replay`: verbose response/diff output; on `cats generate`: info logs; on `cats compare`: full per-occurrence details and uncapped `Not comparable` entries.)* |
-| `-vv` | Per-test execution log (equivalent to the former `--verbosity=DETAILED`). *(On `cats replay` and `cats generate`: enables debug logging.)* |
+| `-v` | Full startup configuration, final per-path summary table, top 5 fuzzers with most errors, and unresolved parameters summary. *(On `cats replay`: verbose response/diff output; on `cats generate`: info logs; on `cats stats`: short breakdowns; on `cats compare`: full per-occurrence details and uncapped `Not comparable` entries.)* |
+| `-vv` | Per-test execution log (equivalent to the former `--verbosity=DETAILED`). *(On `cats replay` and `cats generate`: enables debug logging; on `cats stats`: all operations and component names.)* |
 | `-vvv` | Full diagnostic debug trace including internal logs and stacktraces (replaces `-D` / `--debug` everywhere). |
 
 ## Quiet mode (`-q` / `--quiet`) and root JSON output (`-j` / `--json`)
