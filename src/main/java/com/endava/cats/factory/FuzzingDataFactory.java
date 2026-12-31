@@ -532,7 +532,6 @@ public class FuzzingDataFactory {
             Set<Object> examples = this.extractExamples(mediaType);
             for (String reqSchemaName : reqSchemaNames) {
                 GenerationResult generationResult = this.getRequestPayloadsSamples(mediaType, reqSchemaName);
-                Map<String, Schema> requestPropertyTypes = buildRequestPropertyTypes(selectedMediaType, generationResult);
                 Schema<?> requestSchema = resolveRequestSchema(mediaType, reqSchemaName);
                 fuzzingDataList.addAll(generationResult.generatedPayloads().stream()
                         .map(generatedPayload -> FuzzingData.builder()
@@ -553,7 +552,7 @@ public class FuzzingDataFactory {
                                 .schemaMap(globalContext.getSchemaMap())
                                 .responses(responses)
                                 .responseSchemaDefinitions(responseSchemaDefinitions)
-                                .requestPropertyTypes(requestPropertyTypes)
+                                .requestPropertyTypes(buildRequestPropertyTypes(selectedMediaType, generatedPayload, generationResult))
                                 .parameterPropertyTypes(parameterPropertyTypes)
                                 .openApi(openAPI)
                                 .tags(operation.getTags())
@@ -611,8 +610,11 @@ public class FuzzingDataFactory {
         return supportedMediaTypes;
     }
 
-    private Map<String, Schema> buildRequestPropertyTypes(SelectedMediaType selectedMediaType, GenerationResult generationResult) {
-        Map<String, Schema> requestPropertyTypes = new LinkedHashMap<>(generationResult.requestDataTypes());
+    private Map<String, Schema> buildRequestPropertyTypes(SelectedMediaType selectedMediaType, GeneratedPayload generatedPayload, GenerationResult generationResult) {
+        Map<String, Schema> baseTypes = generatedPayload.propertyTypes().isEmpty()
+                ? generationResult.requestDataTypes()
+                : generatedPayload.propertyTypes();
+        Map<String, Schema> requestPropertyTypes = new LinkedHashMap<>(baseTypes);
         MediaType mediaType = selectedMediaType.mediaType();
         if (PayloadFormat.from(selectedMediaType.contentType()) == PayloadFormat.TEXT && CatsModelUtils.isStringSchema(mediaType.getSchema())) {
             requestPropertyTypes.put("$", mediaType.getSchema());
@@ -1186,7 +1188,7 @@ public class FuzzingDataFactory {
                 .map(payload -> {
                     Set<String> merged = new LinkedHashSet<>(payload.requiredFields());
                     merged.addAll(siblingRequired);
-                    return new GeneratedPayload(payload.payload(), List.copyOf(merged));
+                    return new GeneratedPayload(payload.payload(), List.copyOf(merged), payload.propertyTypes());
                 })
                 .toList();
     }
@@ -1199,8 +1201,10 @@ public class FuzzingDataFactory {
                 .map(example -> serializeAndCoerceRequestExample(example, rootSchema))
                 .filter(Objects::nonNull)
                 .map(json -> normalizeExampleDateFields(json, requestDataTypes))
-                .map(json -> new GeneratedPayload(json, generator.getRequiredFields(reqSchemaName, json)))
-                .filter(candidate -> isCompatibleWithRootSchema(candidate.payload(), rootSchema, candidate.requiredFields(), requestDataTypes))
+                .map(json -> new GeneratedPayload(json, generator.getRequiredFields(reqSchemaName, json),
+                        generator.resolvePropertyTypes(reqSchemaName, json, requestDataTypes)))
+                .filter(candidate -> isCompatibleWithRootSchema(candidate.payload(), rootSchema, candidate.requiredFields(),
+                        candidate.propertyTypes().isEmpty() ? requestDataTypes : candidate.propertyTypes()))
                 .toList();
     }
 
@@ -1350,7 +1354,7 @@ public class FuzzingDataFactory {
         String arrayPayload = singleElement
                 ? "[" + generatedPayload.payload() + "]"
                 : "[" + generatedPayload.payload() + "," + generatedPayload.payload() + "]";
-        return new GeneratedPayload(arrayPayload, generatedPayload.requiredFields());
+        return new GeneratedPayload(arrayPayload, generatedPayload.requiredFields(), generatedPayload.propertyTypes());
     }
 
     private GenerationResult generateRequestSamples(String reqSchemaName, OpenAPIModelGeneratorV2 generator) {

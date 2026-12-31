@@ -3396,4 +3396,101 @@ class FuzzingDataFactoryTest {
         Assertions.assertThat(payload.getAsJsonArray("contacts")).isNotEmpty()
                 .allSatisfy(contact -> Assertions.assertThat(contact.getAsJsonObject().get("id").getAsJsonPrimitive().isNumber()).isTrue());
     }
+
+    @Test
+    void shouldPreservePerVariantRequestPropertyTypesAcrossOneOfBranches(@TempDir Path tempDir) throws Exception {
+        Path spec = Files.writeString(tempDir.resolve("oneof-variant-types.yml"), """
+                openapi: 3.0.1
+                info: {title: t, version: "1"}
+                paths:
+                  /thresholds:
+                    post:
+                      requestBody:
+                        required: true
+                        content:
+                          application/json:
+                            schema:
+                              oneOf:
+                                - $ref: '#/components/schemas/SmallTier'
+                                - $ref: '#/components/schemas/LargeTier'
+                      responses: {'200': {description: ok}}
+                  /property-union:
+                    post:
+                      requestBody:
+                        required: true
+                        content:
+                          application/json:
+                            schema:
+                              type: object
+                              required: [value]
+                              properties:
+                                value:
+                                  oneOf:
+                                    - type: integer
+                                      minimum: 1
+                                      maximum: 5
+                                    - type: string
+                                      pattern: "^[A-Z]{3}$"
+                      responses: {'200': {description: ok}}
+                  /nested-union:
+                    post:
+                      requestBody:
+                        required: true
+                        content:
+                          application/json:
+                            schema:
+                              type: object
+                              required: [config]
+                              properties:
+                                config:
+                                  oneOf:
+                                    - $ref: '#/components/schemas/SmallTier'
+                                    - $ref: '#/components/schemas/LargeTier'
+                      responses: {'200': {description: ok}}
+                components:
+                  schemas:
+                    SmallTier:
+                      type: object
+                      required: [tier, threshold, code]
+                      properties:
+                        tier: {type: string, enum: [SMALL]}
+                        threshold: {type: integer, minimum: 1, maximum: 10}
+                        code: {type: string, minLength: 2, maxLength: 3}
+                    LargeTier:
+                      type: object
+                      required: [tier, threshold, code]
+                      properties:
+                        tier: {type: string, enum: [LARGE]}
+                        threshold: {type: integer, minimum: 100, maximum: 200}
+                        code: {type: string, minLength: 10, maxLength: 12}
+                """);
+
+        List<FuzzingData> topLevel = setupFuzzingData("/thresholds", spec.toString());
+        Assertions.assertThat(topLevel).hasSize(2);
+        FuzzingData small = topLevel.stream().filter(d -> d.getPayload().contains("SMALL")).findFirst().orElseThrow();
+        FuzzingData large = topLevel.stream().filter(d -> d.getPayload().contains("LARGE")).findFirst().orElseThrow();
+
+        Assertions.assertThat(small.getRequestPropertyTypes().get("threshold").getMaximum()).isEqualByComparingTo("10");
+        Assertions.assertThat(small.getRequestPropertyTypes().get("code").getMaxLength()).isEqualTo(3);
+        Assertions.assertThat(large.getRequestPropertyTypes().get("threshold").getMinimum()).isEqualByComparingTo("100");
+        Assertions.assertThat(large.getRequestPropertyTypes().get("code").getMinLength()).isEqualTo(10);
+
+        List<FuzzingData> propUnion = setupFuzzingData("/property-union", spec.toString());
+        Assertions.assertThat(propUnion).hasSize(2);
+        FuzzingData intVariant = propUnion.stream()
+                .filter(d -> JsonUtils.parseAsJsonElement(d.getPayload()).getAsJsonObject().get("value").getAsJsonPrimitive().isNumber())
+                .findFirst().orElseThrow();
+        FuzzingData strVariant = propUnion.stream()
+                .filter(d -> JsonUtils.parseAsJsonElement(d.getPayload()).getAsJsonObject().get("value").getAsJsonPrimitive().isString())
+                .findFirst().orElseThrow();
+        Assertions.assertThat(intVariant.getRequestPropertyTypes().get("value").getType()).isEqualTo("integer");
+        Assertions.assertThat(strVariant.getRequestPropertyTypes().get("value").getType()).isEqualTo("string");
+
+        List<FuzzingData> nested = setupFuzzingData("/nested-union", spec.toString());
+        Assertions.assertThat(nested).hasSize(2);
+        FuzzingData nestedSmall = nested.stream().filter(d -> d.getPayload().contains("SMALL")).findFirst().orElseThrow();
+        FuzzingData nestedLarge = nested.stream().filter(d -> d.getPayload().contains("LARGE")).findFirst().orElseThrow();
+        Assertions.assertThat(nestedSmall.getRequestPropertyTypes().get("config#threshold").getMaximum()).isEqualByComparingTo("10");
+        Assertions.assertThat(nestedLarge.getRequestPropertyTypes().get("config#threshold").getMinimum()).isEqualByComparingTo("100");
+    }
 }

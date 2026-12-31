@@ -161,6 +161,7 @@ public class OpenAPIModelGeneratorV2 {
     private int maxExamples;
     private final ExampleValueValidator exampleValidator;
     private final AdditionalPropertiesPruner additionalPropertiesPruner;
+    private final VariantPropertyTypeResolver variantPropertyTypeResolver;
 
     /**
      * Constructs an OpenAPIModelGeneratorV2 with the specified configuration.
@@ -201,6 +202,7 @@ public class OpenAPIModelGeneratorV2 {
 
         this.exampleValidator = ExampleValueValidator.strict(catsGlobalContext.getSchemaMap(), catsGlobalContext::getSchemaFromReference);
         this.additionalPropertiesPruner = new AdditionalPropertiesPruner(catsGlobalContext::getSchemaFromReference, exampleValidator, ExampleValueValidator.Direction.REQUEST);
+        this.variantPropertyTypeResolver = new VariantPropertyTypeResolver(catsGlobalContext.getSchemaMap(), catsGlobalContext::getSchemaFromReference, exampleValidator);
     }
 
     public OpenAPIModelGeneratorV2 withMaxExamples(int customMaxExamples) {
@@ -346,7 +348,7 @@ public class OpenAPIModelGeneratorV2 {
         GenerationCheckpoint checkpoint = new GenerationCheckpoint(currentPropertiesDepth, new LinkedHashMap<>(requestDataTypes), new HashMap<>(callStackCounter));
         List<GeneratedExample> generated = generateCountingNodes(modelName, schema);
         Optional<List<GeneratedPayload>> payloads = completeGenerationAbandoned
-                ? Optional.empty() : serializeWithinLimit(modelName, generated);
+                ? Optional.empty() : serializeWithinLimit(modelName, schema, generated);
         if (payloads.isEmpty()) {
             restore(checkpoint);
         }
@@ -364,18 +366,19 @@ public class OpenAPIModelGeneratorV2 {
         }
     }
 
-    private Optional<List<GeneratedPayload>> serializeWithinLimit(String modelName, List<GeneratedExample> generated) {
+    private Optional<List<GeneratedPayload>> serializeWithinLimit(String modelName, Schema<?> schema, List<GeneratedExample> generated) {
         List<Optional<GeneratedPayload>> payloads = limitToMaxExamples(generated).stream()
-                .map(example -> serializeWithinLimit(modelName, example))
+                .map(example -> serializeWithinLimit(modelName, schema, example))
                 .toList();
         return payloads.stream().allMatch(Optional::isPresent)
                 ? Optional.of(payloads.stream().flatMap(Optional::stream).toList()) : Optional.empty();
     }
 
-    private Optional<GeneratedPayload> serializeWithinLimit(String modelName, GeneratedExample example) {
+    private Optional<GeneratedPayload> serializeWithinLimit(String modelName, Schema<?> schema, GeneratedExample example) {
         Object sample = unwrapRootExample(modelName, example.value());
         return JsonUtils.serializeSampleWithinLimit(sample, globalContext::recordError)
-                .map(json -> new GeneratedPayload(json, List.copyOf(example.requiredFields())));
+                .map(json -> new GeneratedPayload(json, List.copyOf(example.requiredFields()),
+                        variantPropertyTypeResolver.resolve(schema, json, requestDataTypes)));
     }
 
     private void restore(GenerationCheckpoint checkpoint) {
@@ -395,7 +398,7 @@ public class OpenAPIModelGeneratorV2 {
             List<GeneratedExample> generated = generateExamplesForSchema(modelName, schema);
             globalContext.recordError(COMPACT_SAMPLE_NOTICE.formatted(modelName));
             return limitToMaxExamples(generated).stream()
-                    .map(example -> serializeSample(modelName, example))
+                    .map(example -> serializeSample(modelName, schema, example))
                     .toList();
         } finally {
             compactMode = false;
@@ -407,9 +410,11 @@ public class OpenAPIModelGeneratorV2 {
         return generated.stream().limit(maxExamples).toList();
     }
 
-    private GeneratedPayload serializeSample(String modelName, GeneratedExample example) {
+    private GeneratedPayload serializeSample(String modelName, Schema<?> schema, GeneratedExample example) {
         Object sample = unwrapRootExample(modelName, example.value());
-        return new GeneratedPayload(JsonUtils.serializeSample(sample, globalContext::recordError), List.copyOf(example.requiredFields()));
+        String json = JsonUtils.serializeSample(sample, globalContext::recordError);
+        return new GeneratedPayload(json, List.copyOf(example.requiredFields()),
+                variantPropertyTypeResolver.resolve(schema, json, requestDataTypes));
     }
 
     private Object unwrapRootExample(String modelName, Object generatedExample) {
@@ -974,6 +979,21 @@ public class OpenAPIModelGeneratorV2 {
         }
         JsonElement exampleNode = parseExampleJson(exampleJson);
         return List.copyOf(collectRequiredFields(schema, exampleNode, "", Collections.newSetFromMap(new IdentityHashMap<>())));
+    }
+
+    /**
+     * Resolves per-variant property schemas for a concrete example payload, preserving branch-specific
+     * constraints when {@code oneOf}/{@code anyOf} options declare the same property with different rules.
+     *
+     * @param modelName            the schema name
+     * @param exampleJson          the serialized example payload
+     * @param baseRequestDataTypes the baseline request property types map
+     * @return per-variant property types map for {@code exampleJson}
+     */
+    public Map<String, Schema> resolvePropertyTypes(String modelName, String exampleJson, Map<String, Schema> baseRequestDataTypes) {
+        Schema<?> raw = globalContext.getSchemaMap().get(modelName);
+        Schema<?> schema = raw != null ? raw : globalContext.getSchemaFromReference(modelName);
+        return variantPropertyTypeResolver.resolve(schema, exampleJson, baseRequestDataTypes);
     }
 
     private static JsonElement parseExampleJson(String exampleJson) {
@@ -4308,14 +4328,23 @@ public class OpenAPIModelGeneratorV2 {
     }
 
     /**
-     * A generated JSON payload and the required fields for the exact schema composition variant used to create it.
+     * A generated JSON payload together with the required fields and property schemas for the exact schema
+     * composition variant used to create it.
      *
      * @param payload        generated JSON payload
      * @param requiredFields required field paths, using {@code #} as the nesting separator
+     * @param propertyTypes  per-variant property schemas keyed by {@code #}-separated field path
      */
-    public record GeneratedPayload(String payload, List<String> requiredFields) {
+    public record GeneratedPayload(String payload, List<String> requiredFields, Map<String, Schema> propertyTypes) {
         public GeneratedPayload {
             requiredFields = List.copyOf(requiredFields);
+            propertyTypes = propertyTypes == null || propertyTypes.isEmpty()
+                    ? Map.of()
+                    : Collections.unmodifiableMap(new LinkedHashMap<>(propertyTypes));
+        }
+
+        public GeneratedPayload(String payload, List<String> requiredFields) {
+            this(payload, requiredFields, Map.of());
         }
     }
 }
