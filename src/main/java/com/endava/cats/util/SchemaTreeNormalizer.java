@@ -241,7 +241,6 @@ final class SchemaTreeNormalizer {
             nestedSchemas(object).forEach(SchemaTreeNormalizer::moveObjectKeywordsIntoAllOf);
             Swagger2Keywords.keep(object);
         }
-        filterEnumToDeclaredType(object);
         keepFormatOfConvertedValues(object);
     }
 

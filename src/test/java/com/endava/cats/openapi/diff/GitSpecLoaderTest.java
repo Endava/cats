@@ -239,7 +239,8 @@ class GitSpecLoaderTest {
     @Test
     void shouldHandleUnparseableLocalFileEscapingRefsAndInterrupts() throws Exception {
         Path invalidLocal = Files.writeString(tempDir.resolve("bad.yml"), "not: an: openapi: [");
-        Assertions.assertThatThrownBy(() -> GitSpecLoader.load(invalidLocal.toString()))
+        String invalidLocalPath = invalidLocal.toString();
+        Assertions.assertThatThrownBy(() -> GitSpecLoader.load(invalidLocalPath))
                 .isInstanceOf(CatsUsageException.class);
 
         Files.writeString(tempDir.resolve("escape.yml"), """

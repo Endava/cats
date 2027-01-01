@@ -4,6 +4,8 @@ import com.endava.cats.util.CatsModelUtils;
 import com.endava.cats.util.CatsRandom;
 import com.endava.cats.util.CatsUtil;
 import com.github.curiousoddman.rgxgen.RgxGen;
+import com.github.curiousoddman.rgxgen.config.RgxGenOption;
+import com.github.curiousoddman.rgxgen.config.RgxGenProperties;
 import com.endava.cats.logging.PrettyLogger;
 import com.endava.cats.logging.PrettyLoggerFactory;
 import io.swagger.v3.oas.models.media.Schema;
@@ -522,33 +524,50 @@ public class StringGenerator {
     }
 
     private static String generateUsingRgxGenerator(GeneratorParams generatorParams) {
-        int attempts = 0;
-        String generatedValue;
-        String pattern = generatorParams.cleanedPattern();
-        String originalPattern = generatorParams.originalPattern();
-        int min = generatorParams.min;
-        int max = generatorParams.max;
-
+        String escapedPattern = withUnicodeControlCharacters(generatorParams.cleanedPattern());
         try {
-            RgxGen rgxGen = RgxGen.parse(withUnicodeControlCharacters(pattern));
-            do {
-                generatedValue = rgxGen.generate(CatsRandom.instance());
-                String sanitized = stripIsoControlChars(generatedValue);
-                if (sanitized.isEmpty() == generatedValue.isEmpty() && isAccepted(sanitized, generatorParams)) {
-                    return sanitized;
+            String generatedValue = generateFromRgxGen(RgxGen.parse(escapedPattern), generatorParams);
+            if (!isAccepted(generatedValue, generatorParams) && generatorParams.max > 0) {
+                String bounded = generateFromRgxGen(parseBoundedRgxGen(escapedPattern, generatorParams.min, generatorParams.max), generatorParams);
+                if (isAccepted(bounded, generatorParams)) {
+                    generatedValue = bounded;
                 }
-                if (LINE_BREAKS_ONLY.matcher(generatedValue).matches() && isAccepted(generatedValue, generatorParams)) {
-                    return generatedValue;
-                }
-                generatedValue = composeString(sanitized, min, max);
-                attempts++;
-            } while (attempts < MAX_ATTEMPTS_GENERATE && !matchesPattern(generatedValue, originalPattern));
+            }
+            LOGGER.debug("Generated using RGX {}", generatedValue);
+            return generatedValue;
         } catch (Exception e) {
             LOGGER.debug("RGX generator failed, returning empty.", e);
             return ALPHANUMERIC_VALUE;
         }
-        LOGGER.debug("Generated using RGX {}", generatedValue);
+    }
+
+    private static String generateFromRgxGen(RgxGen rgxGen, GeneratorParams generatorParams) {
+        int attempts = 0;
+        String generatedValue;
+        String originalPattern = generatorParams.originalPattern();
+        int min = generatorParams.min;
+        int max = generatorParams.max;
+        do {
+            generatedValue = rgxGen.generate(CatsRandom.instance());
+            String sanitized = stripIsoControlChars(generatedValue);
+            if (sanitized.isEmpty() == generatedValue.isEmpty() && isAccepted(sanitized, generatorParams)) {
+                return sanitized;
+            }
+            if (LINE_BREAKS_ONLY.matcher(generatedValue).matches() && isAccepted(generatedValue, generatorParams)) {
+                return generatedValue;
+            }
+            generatedValue = composeString(sanitized, min, max);
+            attempts++;
+        } while (attempts < MAX_ATTEMPTS_GENERATE && !matchesPattern(generatedValue, originalPattern));
         return generatedValue;
+    }
+
+    private static RgxGen parseBoundedRgxGen(String pattern, int min, int max) {
+        int effectiveMin = Math.max(1, Math.min(min, max));
+        int repetition = Math.min(100, Math.max(effectiveMin, Math.min(max / 3, 10)));
+        RgxGenProperties properties = new RgxGenProperties();
+        RgxGenOption.INFINITE_PATTERN_REPETITION.setInProperties(properties, repetition);
+        return RgxGen.parse(properties, pattern);
     }
 
     /** The library reads escapes such as {@code \\n} as plain letters. */

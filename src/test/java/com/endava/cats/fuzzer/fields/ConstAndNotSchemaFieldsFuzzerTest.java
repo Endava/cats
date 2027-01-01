@@ -62,7 +62,13 @@ class ConstAndNotSchemaFieldsFuzzerTest {
         Assertions.assertThat(ConstAndNotSchemaFieldsFuzzer.synthesizeValueMatchingNotSchema(new IntegerSchema().minimum(BigDecimal.valueOf(5)))).isEqualTo(5L);
         Assertions.assertThat(ConstAndNotSchemaFieldsFuzzer.synthesizeValueMatchingNotSchema(new BooleanSchema())).isEqualTo(true);
         Assertions.assertThat(ConstAndNotSchemaFieldsFuzzer.synthesizeValueMatchingNotSchema(new IntegerSchema())).isEqualTo(0);
+        Assertions.assertThat(ConstAndNotSchemaFieldsFuzzer.synthesizeValueMatchingNotSchema(new Schema<>().type("number"))).isEqualTo(0);
+        Assertions.assertThat(ConstAndNotSchemaFieldsFuzzer.synthesizeValueMatchingNotSchema(new Schema<>().type("number").minimum(BigDecimal.valueOf(2.5)))).isEqualTo(BigDecimal.valueOf(2.5));
         Assertions.assertThat(ConstAndNotSchemaFieldsFuzzer.synthesizeValueMatchingNotSchema(new StringSchema().minLength(3))).isEqualTo("aaa");
+        Assertions.assertThat(ConstAndNotSchemaFieldsFuzzer.synthesizeValueMatchingNotSchema(new StringSchema())).isEqualTo("aaaa");
+        Assertions.assertThat(ConstAndNotSchemaFieldsFuzzer.synthesizeValueMatchingNotSchema(new Schema<>().type("object"))).isNull();
+        Assertions.assertThat(ConstAndNotSchemaFieldsFuzzer.buildViolatingValues(null, Map.of())).isEmpty();
+        Assertions.assertThat(ConstAndNotSchemaFieldsFuzzer.buildViolatingValues(new Schema<>().not(new Schema<>().type("object")), Map.of())).isEmpty();
     }
 
     @Test

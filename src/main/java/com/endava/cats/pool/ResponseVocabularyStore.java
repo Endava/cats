@@ -68,7 +68,7 @@ final class ResponseVocabularyStore {
         }
     }
 
-    void record(String relativePath, String responseBody) {
+    void recordResponse(String relativePath, String responseBody) {
         if (StringUtils.isBlank(responseBody)) {
             return;
         }

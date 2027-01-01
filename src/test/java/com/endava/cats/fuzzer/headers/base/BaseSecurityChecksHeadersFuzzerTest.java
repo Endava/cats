@@ -1,6 +1,7 @@
 package com.endava.cats.fuzzer.headers.base;
 
 import com.endava.cats.fuzzer.executor.SimpleExecutor;
+import com.endava.cats.generator.simple.StringGenerator;
 import com.endava.cats.http.ResponseCodeFamily;
 import com.endava.cats.http.ResponseCodeFamilyPredefined;
 import com.endava.cats.model.CatsHeader;
@@ -42,14 +43,24 @@ class BaseSecurityChecksHeadersFuzzerTest {
 
             @Override
             public List<Set<CatsHeader>> getHeaders(FuzzingData data) {
-                return filterHeaders(data, "Content-Type", List.of("application/json", "application/cats"));
+                String excluded = StringGenerator.getUnsupportedMediaTypes().getFirst();
+                return filterHeaders(data, "Content-Type", List.of(excluded));
             }
         };
 
-        FuzzingData data = FuzzingData.builder().headers(Set.of()).build();
+        String excluded = StringGenerator.getUnsupportedMediaTypes().getFirst();
+        FuzzingData data = FuzzingData.builder()
+                .headers(Set.of(CatsHeader.builder().name("X-Base").value("keep").build()))
+                .build();
         Assertions.assertThat(fuzzer.getResponseCodeFamily(data, "text/xml")).isEqualTo(ResponseCodeFamilyPredefined.FOURXX);
         Assertions.assertThat(fuzzer.getExpectedResponseCode(data, "text/xml")).isEqualTo("415");
-        Assertions.assertThat(fuzzer.getHeaders(data)).isNotEmpty();
+        List<Set<CatsHeader>> headerSets = fuzzer.getHeaders(data);
+        Assertions.assertThat(headerSets)
+                .hasSize(StringGenerator.getUnsupportedMediaTypes().size() - 1)
+                .allSatisfy(set -> {
+                    Assertions.assertThat(set).anySatisfy(h -> Assertions.assertThat(h.getName()).isEqualTo("X-Base"));
+                    Assertions.assertThat(set).noneSatisfy(h -> Assertions.assertThat(h.getValue()).startsWith(excluded));
+                });
         Assertions.assertThat(fuzzer.description()).contains("415");
     }
 }

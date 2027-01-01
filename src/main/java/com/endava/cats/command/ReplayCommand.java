@@ -843,6 +843,10 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
                 return current;
             }
         }
+
+        private static String escapeYaml(String text) {
+            return text == null ? "" : text.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n");
+        }
     }
 
     private static String toFlowSelector(String sourceLocation) {
@@ -883,10 +887,6 @@ public class ReplayCommand implements Runnable, CommandLine.IExitCodeGenerator {
         String clean = StringUtils.stripEnd(path, "/");
         int slash = clean.lastIndexOf('/');
         return slash >= 0 ? clean.substring(slash + 1) : clean;
-    }
-
-    private static String escapeYaml(String text) {
-        return text == null ? "" : text.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n");
     }
 
     private void updateStats(CatsTestCase testCase, ResponseStatusMapper.ReplayResolution resolution, ReplayStats stats) {

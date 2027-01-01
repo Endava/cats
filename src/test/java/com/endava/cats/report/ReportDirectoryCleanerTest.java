@@ -308,9 +308,12 @@ class ReportDirectoryCleanerTest {
         CompletableFuture<Void> slowFirst = new CompletableFuture<>();
         CompletableFuture<Void> slowSecond = new CompletableFuture<>();
         var progressCalls = new AtomicInteger();
+        var startedCount = new AtomicInteger();
+        var finishedCount = new AtomicInteger();
         ReportCleanupProgressObserver observer = new ReportCleanupProgressObserver() {
             @Override
             public void onCleanupStarted(Path reportingPath) {
+                startedCount.incrementAndGet();
             }
 
             @Override
@@ -323,6 +326,7 @@ class ReportDirectoryCleanerTest {
 
             @Override
             public void onCleanupFinished(Path reportingPath, long removedFiles) {
+                finishedCount.incrementAndGet();
             }
         };
 
@@ -337,7 +341,9 @@ class ReportDirectoryCleanerTest {
 
         Assertions.assertThat(cleaner.hasPendingCleanup()).isTrue();
         cleaner.awaitPendingCleanup(observer);
+        Assertions.assertThat(startedCount.get()).isEqualTo(1);
         Assertions.assertThat(progressCalls.get()).isGreaterThanOrEqualTo(1);
+        Assertions.assertThat(finishedCount.get()).isEqualTo(1);
 
         CompletableFuture<Void> failed = CompletableFuture.failedFuture(new IOException("boom"));
         Object failedPending = ctor.newInstance(report, new AtomicLong(0), failed);

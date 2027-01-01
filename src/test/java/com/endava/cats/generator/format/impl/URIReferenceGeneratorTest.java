@@ -14,6 +14,12 @@ class URIReferenceGeneratorTest {
     void shouldGenerate() {
         URIReferenceGenerator uriReferenceGenerator = new URIReferenceGenerator();
         Assertions.assertThat(uriReferenceGenerator.generate(new Schema<>()).toString()).startsWith("/fuzzing");
+        Assertions.assertThat(uriReferenceGenerator.generate(null).toString()).startsWith("/fuzzing");
+        Assertions.assertThat(uriReferenceGenerator.generate(new Schema<>().pattern("^/fuzzing.*")).toString()).startsWith("/fuzzing");
+        Assertions.assertThat(uriReferenceGenerator.generate(new Schema<>().pattern("^urn:.*")).toString()).startsWith("/fuzzing");
+        Assertions.assertThat(uriReferenceGenerator.matchingFormats()).containsExactly("uri-reference");
+        Assertions.assertThat(uriReferenceGenerator.getAlmostValidValue()).contains(" ");
+        Assertions.assertThat(uriReferenceGenerator.getTotallyWrongValue()).contains("[invalid");
     }
 
     @Test

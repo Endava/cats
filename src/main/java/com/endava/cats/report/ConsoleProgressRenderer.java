@@ -81,9 +81,9 @@ final class ConsoleProgressRenderer {
                                 long startedAtNanos) {
     }
 
-    private record LiveFrameState(String path, int pathIndex, int denominator, String fuzzerPlain,
-                                  WaveSnapshot wave, long errors, long warns, long success,
-                                  long startedAtNanos) {
+    record LiveFrameState(String path, int pathIndex, int denominator, String fuzzerPlain,
+                          WaveSnapshot wave, long errors, long warns, long success,
+                          long startedAtNanos) {
     }
 
     private record CleanupState(String folderLabel, long removedFiles, long startedAtNanos,
@@ -594,7 +594,7 @@ final class ConsoleProgressRenderer {
         return tail.isEmpty() ? fixedColumns : fixedColumns + COLUMN_GAP + tail;
     }
 
-    private String formatCompactNarrowLiveRow(String bar, LiveFrameState state, int maxLineWidth) {
+    String formatCompactNarrowLiveRow(String bar, LiveFrameState state, int maxLineWidth) {
         String compactLabel = singlePassLabel.length() > 4 ? singlePassLabel.substring(0, 4) : singlePassLabel;
         String wave = state.wave() == null
                 ? AnsiUtils.bold(compactLabel)

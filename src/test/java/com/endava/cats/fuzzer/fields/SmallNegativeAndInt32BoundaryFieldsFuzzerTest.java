@@ -129,5 +129,11 @@ class SmallNegativeAndInt32BoundaryFieldsFuzzerTest {
                 .requestPropertyTypes(Map.of("name", new StringSchema()))
                 .build());
         Mockito.verifyNoInteractions(simpleExecutor);
+
+        FuzzingData nullPropsData = FuzzingData.builder().requestPropertyTypes(null).build();
+        Assertions.assertThat(fuzzer.expectedResponseCode(nullPropsData, "a", 0))
+                .isEqualTo(ResponseCodeFamilyPredefined.FOURXX_TWOXX);
+        Assertions.assertThat(fuzzer.expectedResponseCode(strictData, "a", "notANumber"))
+                .isEqualTo(ResponseCodeFamilyPredefined.FOURXX_TWOXX);
     }
 }

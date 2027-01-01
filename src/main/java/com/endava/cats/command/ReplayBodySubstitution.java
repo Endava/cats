@@ -30,7 +30,7 @@ record ReplayBodySubstitution(String field, String oldValue) {
     private static final Pattern INTEGER = Pattern.compile("-?(0|[1-9]\\d*)");
     private static final Pattern XML_ATTRIBUTE = Pattern.compile("(?<name>[^\\s=]+)\\s*=\\s*([\"'])(?<value>.*?)\\2", Pattern.DOTALL);
     private static final Pattern MULTIPART_FIELD = Pattern.compile(
-            "(?i)Content-Disposition:[^\\r\\n]*?;\\s*name=\"(?<name>[^\"]*)\"[^\\r\\n]*\\r\\n(?:[^\\r\\n]+\\r\\n)*\\r\\n(?<value>.*?)(?=\\r\\n--)", Pattern.DOTALL);
+            "(?i)Content-Disposition:[^\\r\\n]*;\\s*name=\"(?<name>[^\"]*)\"[^\\r\\n]*\\r\\n(?:[^\\r\\n]+\\r\\n)*\\r\\n(?<value>.*?)\\r\\n--", Pattern.DOTALL);
 
     /** A part of the body and the text which replaces it. */
     private record Edit(int start, int end, String text) {

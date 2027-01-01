@@ -25,8 +25,11 @@ class RawRequestTargetMutatorTest {
             targets.add(RawRequestTargetMutator.mutate(withQueryParams));
         }
 
-        Assertions.assertThat(targets).hasSize(7)
-                .allSatisfy(t -> Assertions.assertThat(t).startsWith("/pets").doesNotContain("existing=1"));
+        Assertions.assertThat(targets)
+                .hasSize(7)
+                .allSatisfy(t -> Assertions.assertThat(t).startsWith("/pets").doesNotContain("existing=1"))
+                .anyMatch(t -> t.contains("filter="))
+                .anyMatch(t -> t.contains("%"));
 
         FuzzingData blankPathNoParams = FuzzingData.builder().path("   ").queryParams(Set.of()).build();
         Assertions.assertThat(RawRequestTargetMutator.mutate(blankPathNoParams)).startsWith("/");

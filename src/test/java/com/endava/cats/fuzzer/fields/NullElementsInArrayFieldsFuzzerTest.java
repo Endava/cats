@@ -90,5 +90,13 @@ class NullElementsInArrayFieldsFuzzerTest {
         nullElementsInArrayFieldsFuzzer.fuzz(data);
         Mockito.verify(testCaseListener, Mockito.times(3))
                 .reportResult(Mockito.any(), Mockito.eq(data), Mockito.any(), Mockito.eq(ResponseCodeFamilyPredefined.FOURXX));
+
+        // Missing schema in requestPropertyTypes should still run for array field, while non-array field is skipped
+        Mockito.when(data.getRequestPropertyTypes()).thenReturn(Map.of());
+        Mockito.when(data.getAllFieldsByHttpMethod()).thenReturn(Set.of("arrayField", "primitiveField"));
+        Mockito.when(data.getPayload()).thenReturn("{\"arrayField\":[\"a\"],\"primitiveField\":\"x\"}");
+        nullElementsInArrayFieldsFuzzer.fuzz(data);
+        Mockito.verify(testCaseListener, Mockito.times(4))
+                .reportResult(Mockito.any(), Mockito.eq(data), Mockito.any(), Mockito.eq(ResponseCodeFamilyPredefined.FOURXX));
     }
 }

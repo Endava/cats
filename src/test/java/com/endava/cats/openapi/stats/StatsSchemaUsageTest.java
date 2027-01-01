@@ -8,6 +8,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -18,7 +19,8 @@ class StatsSchemaUsageTest {
     void shouldHandleUnavailableAuthoredContractDynamicRefsDiscriminatorsAndCallbacks(@TempDir Path tempDir) throws Exception {
         StatsSource unavailable = new StatsSource(new OpenAPI(), Optional.empty(), "3.0.3", 0);
         StatsSchemaUsage.Result unavailResult = StatsSchemaUsage.analyze(unavailable, new StatsInventory(unavailable), Set.of());
-        Assertions.assertThat(unavailResult.section().summary().get("status")).isEqualTo("unavailable");
+        Assertions.assertThat(Map.<String, Object>copyOf(unavailResult.section().summary()))
+                .containsEntry("status", "unavailable");
 
         Path oas31 = Files.writeString(tempDir.resolve("oas31.yaml"), """
                 openapi: 3.1.0
@@ -73,7 +75,8 @@ class StatsSchemaUsageTest {
         StatsSchemaUsage.Result result = StatsSchemaUsage.analyze(src, inv,
                 Set.of("Pet", "Dog", "Extra", "DynamicHolder", "NotAnObject", "Unused"));
 
-        Assertions.assertThat(result.section().summary().get("status")).isEqualTo("partial");
+        Assertions.assertThat(Map.<String, Object>copyOf(result.section().summary()))
+                .containsEntry("status", "partial");
         Assertions.assertThat(result.unusedSchemas()).isEmpty();
     }
 }

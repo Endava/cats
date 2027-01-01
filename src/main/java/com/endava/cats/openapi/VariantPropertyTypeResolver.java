@@ -36,6 +36,32 @@ final class VariantPropertyTypeResolver {
     private final Function<String, Schema<?>> schemaResolver;
     private final ExampleValueValidator validator;
 
+    private record ChoiceScanState(Set<Schema<?>> visited, Set<String> visitedRefs) {
+    }
+
+    private record WalkPosition(JsonNode node, String path, boolean insideVariant, int depth) {
+        WalkPosition deeper(int nextDepth) {
+            return new WalkPosition(node, path, insideVariant, nextDepth);
+        }
+
+        WalkPosition enterVariant() {
+            return new WalkPosition(node, path, true, depth + 1);
+        }
+
+        WalkPosition child(JsonNode childNode, String childPath) {
+            return new WalkPosition(childNode, childPath, insideVariant, depth + 1);
+        }
+    }
+
+    private record WalkState(Map<String, List<Schema<?>>> overrides, Set<String> discriminatorPaths) {
+        void recordOverride(String path, Schema<?> schema) {
+            List<Schema<?>> list = overrides.computeIfAbsent(path, _ -> new ArrayList<>());
+            if (list.stream().noneMatch(existing -> existing == schema)) {
+                list.add(schema);
+            }
+        }
+    }
+
     VariantPropertyTypeResolver(Map<String, Schema> schemaMap,
                                 Function<String, Schema<?>> schemaResolver,
                                 ExampleValueValidator validator) {
@@ -53,15 +79,18 @@ final class VariantPropertyTypeResolver {
         if (rootNode == null || rootNode.isNull()) {
             return safeBase;
         }
-        Map<String, List<Schema<?>>> overrides = new LinkedHashMap<>();
-        Set<String> discriminatorPaths = new HashSet<>();
-        walk(rootSchema, rootNode, "", false, 0, overrides, discriminatorPaths, Collections.newSetFromMap(new IdentityHashMap<>()));
-        if (overrides.isEmpty()) {
+        WalkState state = new WalkState(new LinkedHashMap<>(), new HashSet<>());
+        walk(rootSchema, new WalkPosition(rootNode, "", false, 0), state, newIdentitySet());
+        if (state.overrides().isEmpty()) {
             return safeBase;
         }
         Map<String, Schema> merged = new LinkedHashMap<>(safeBase);
-        overrides.forEach((path, schemas) -> applyOverride(merged, path, schemas, discriminatorPaths));
+        state.overrides().forEach((path, schemas) -> applyOverride(merged, path, schemas, state.discriminatorPaths()));
         return Collections.unmodifiableMap(merged);
+    }
+
+    private static Set<Schema<?>> newIdentitySet() {
+        return Collections.newSetFromMap(new IdentityHashMap<>());
     }
 
     private static JsonNode parseJson(String json) {
@@ -73,49 +102,61 @@ final class VariantPropertyTypeResolver {
     }
 
     private boolean containsPolymorphicChoice(Schema<?> schema) {
-        return containsPolymorphicChoice(schema, Collections.newSetFromMap(new IdentityHashMap<>()), new LinkedHashSet<>(), 0);
+        return containsPolymorphicChoice(schema, new ChoiceScanState(newIdentitySet(), new LinkedHashSet<>()), 0);
     }
 
-    @SuppressWarnings("unchecked")
-    private boolean containsPolymorphicChoice(Schema<?> schema, Set<Schema<?>> visited, Set<String> visitedRefs, int depth) {
-        if (schema == null || depth > MAX_DEPTH || !visited.add(schema)) {
-            return false;
-        }
-        if (StringUtils.isNotBlank(schema.get$ref()) && !visitedRefs.add(schema.get$ref())) {
+    private boolean containsPolymorphicChoice(Schema<?> schema, ChoiceScanState scan, int depth) {
+        if (!canVisitForChoiceScan(schema, scan, depth)) {
             return false;
         }
         if (hasChoices(schema) || schema.getDiscriminator() != null) {
             return true;
         }
         Schema<?> resolved = resolveRef(schema);
-        if (resolved != schema && containsPolymorphicChoice(resolved, visited, visitedRefs, depth + 1)) {
+        if (resolved != schema && containsPolymorphicChoice(resolved, scan, depth + 1)) {
             return true;
         }
-        if (schema.getAllOf() != null && schema.getAllOf().stream().anyMatch(s -> containsPolymorphicChoice(s, visited, visitedRefs, depth + 1))) {
+        return containsPolymorphicChoiceInChildren(schema, scan, depth + 1);
+    }
+
+    private static boolean canVisitForChoiceScan(Schema<?> schema, ChoiceScanState scan, int depth) {
+        if (schema == null || depth > MAX_DEPTH || !scan.visited().add(schema)) {
+            return false;
+        }
+        return StringUtils.isBlank(schema.get$ref()) || scan.visitedRefs().add(schema.get$ref());
+    }
+
+    @SuppressWarnings("unchecked")
+    private boolean containsPolymorphicChoiceInChildren(Schema<?> schema, ChoiceScanState scan, int nextDepth) {
+        if (schema.getAllOf() != null && containsChoiceInList(schema.getAllOf(), scan, nextDepth)) {
             return true;
         }
-        if (schema.getItems() != null && containsPolymorphicChoice(schema.getItems(), visited, visitedRefs, depth + 1)) {
+        if (schema.getItems() != null && containsPolymorphicChoice(schema.getItems(), scan, nextDepth)) {
             return true;
         }
-        if (schema.getProperties() != null) {
-            for (Object prop : schema.getProperties().values()) {
-                if (prop instanceof Schema<?> propSchema && containsPolymorphicChoice(propSchema, visited, visitedRefs, depth + 1)) {
-                    return true;
-                }
-            }
+        if (schema.getProperties() != null && containsChoiceInProperties(schema.getProperties(), scan, nextDepth)) {
+            return true;
         }
         return schema.getAdditionalProperties() instanceof Schema<?> addProps
-                && containsPolymorphicChoice(addProps, visited, visitedRefs, depth + 1);
+                && containsPolymorphicChoice(addProps, scan, nextDepth);
+    }
+
+    private boolean containsChoiceInList(List<Schema> schemas, ChoiceScanState scan, int nextDepth) {
+        return schemas.stream().anyMatch(s -> containsPolymorphicChoice(s, scan, nextDepth));
+    }
+
+    private boolean containsChoiceInProperties(Map<String, Schema> properties, ChoiceScanState scan, int nextDepth) {
+        return properties.values().stream()
+                .filter(Objects::nonNull)
+                .anyMatch(propSchema -> containsPolymorphicChoice(propSchema, scan, nextDepth));
     }
 
     private static boolean hasChoices(Schema<?> schema) {
         return !CatsUtil.isEmpty(schema.getOneOf()) || !CatsUtil.isEmpty(schema.getAnyOf());
     }
 
-    private void walk(Schema<?> rawSchema, JsonNode node, String path, boolean insideVariant,
-                      int depth, Map<String, List<Schema<?>>> overrides, Set<String> discriminatorPaths,
-                      Set<Schema<?>> activeAtNode) {
-        if (rawSchema == null || node == null || node.isNull() || depth > MAX_DEPTH) {
+    private void walk(Schema<?> rawSchema, WalkPosition pos, WalkState state, Set<Schema<?>> activeAtNode) {
+        if (rawSchema == null || pos.node() == null || pos.node().isNull() || pos.depth() > MAX_DEPTH) {
             return;
         }
         Schema<?> resolved = resolveRef(rawSchema);
@@ -124,99 +165,114 @@ final class VariantPropertyTypeResolver {
         }
         try {
             if (resolved != rawSchema) {
-                walkStructure(rawSchema, node, path, insideVariant, depth, overrides, discriminatorPaths, activeAtNode);
+                walkStructure(rawSchema, pos, state, activeAtNode);
             }
-            walkStructure(resolved, node, path, insideVariant, depth, overrides, discriminatorPaths, activeAtNode);
+            walkStructure(resolved, pos, state, activeAtNode);
         } finally {
             activeAtNode.remove(resolved);
         }
     }
 
-    private void walkStructure(Schema<?> schema, JsonNode node, String path, boolean insideVariant,
-                               int depth, Map<String, List<Schema<?>>> overrides, Set<String> discriminatorPaths,
-                               Set<Schema<?>> activeAtNode) {
+    private void walkStructure(Schema<?> schema, WalkPosition pos, WalkState state, Set<Schema<?>> activeAtNode) {
         if (schema.getAllOf() != null) {
-            for (Schema<?> part : schema.getAllOf()) {
-                walk(part, node, path, insideVariant, depth + 1, overrides, discriminatorPaths, activeAtNode);
-            }
+            WalkPosition nextPos = pos.deeper(pos.depth() + 1);
+            schema.getAllOf().forEach(part -> walk(part, nextPos, state, activeAtNode));
         }
+        recordDiscriminatorPath(schema, pos.path(), state);
+        Optional<Schema<?>> subtype = resolveDiscriminatorSubtype(schema, pos.node());
+        if (subtype.isPresent()) {
+            walk(subtype.get(), pos.enterVariant(), state, activeAtNode);
+        } else if (hasChoices(schema)) {
+            walkChoices(schema, pos, state, activeAtNode);
+        }
+        walkCompositeNode(schema, pos, state);
+    }
+
+    private static void recordDiscriminatorPath(Schema<?> schema, String path, WalkState state) {
         if (schema.getDiscriminator() != null && StringUtils.isNotBlank(schema.getDiscriminator().getPropertyName())) {
             String discProp = schema.getDiscriminator().getPropertyName();
-            discriminatorPaths.add(path.isEmpty() ? discProp : path + "#" + discProp);
-        }
-        Optional<Schema<?>> subtype = resolveDiscriminatorSubtype(schema, node);
-        if (subtype.isPresent()) {
-            walk(subtype.get(), node, path, true, depth + 1, overrides, discriminatorPaths, activeAtNode);
-        } else if (hasChoices(schema)) {
-            walkChoices(schema, node, path, depth, overrides, discriminatorPaths, activeAtNode);
-        }
-        if (node.isObject()) {
-            walkObjectProperties(schema, node, path, insideVariant, depth, overrides, discriminatorPaths);
-        } else if (node.isArray() && !node.isEmpty() && schema.getItems() != null) {
-            walk(schema.getItems(), node.get(0), path, insideVariant, depth + 1, overrides, discriminatorPaths,
-                    Collections.newSetFromMap(new IdentityHashMap<>()));
+            state.discriminatorPaths().add(childPath(path, discProp));
         }
     }
 
-    private void walkChoices(Schema<?> schema, JsonNode node, String path, int depth,
-                             Map<String, List<Schema<?>>> overrides, Set<String> discriminatorPaths,
-                             Set<Schema<?>> activeAtNode) {
-        boolean isOneOf = !CatsUtil.isEmpty(schema.getOneOf());
-        List<Schema<?>> rawBranches = (isOneOf ? schema.getOneOf() : schema.getAnyOf()).stream()
-                .<Schema<?>>map(s -> (Schema<?>) s)
+    private void walkCompositeNode(Schema<?> schema, WalkPosition pos, WalkState state) {
+        if (pos.node().isObject()) {
+            walkObjectProperties(schema, pos, state);
+        } else if (pos.node().isArray() && !pos.node().isEmpty() && schema.getItems() != null) {
+            walk(schema.getItems(), pos.child(pos.node().get(0), pos.path()), state, newIdentitySet());
+        }
+    }
+
+    private void walkChoices(Schema<?> schema, WalkPosition pos, WalkState state, Set<Schema<?>> activeAtNode) {
+        List<Schema> declaredBranches = !CatsUtil.isEmpty(schema.getOneOf()) ? schema.getOneOf() : schema.getAnyOf();
+        List<Schema<?>> rawBranches = declaredBranches.stream()
                 .filter(Objects::nonNull)
                 .filter(branch -> !isNullOnlySchema(branch))
+                .map(VariantPropertyTypeResolver::asWildcard)
                 .toList();
         if (rawBranches.isEmpty()) {
             return;
         }
-        List<Schema<?>> selected = selectMatchingBranches(rawBranches, node, isOneOf);
-        for (Schema<?> branch : selected) {
+        for (Schema<?> branch : selectMatchingBranches(rawBranches, pos.node())) {
             Schema<?> resolvedBranch = resolveRef(branch);
-            if (!path.isEmpty() && resolvedBranch != null && !hasChoices(resolvedBranch)) {
-                recordOverride(overrides, path, resolvedBranch);
+            if (!pos.path().isEmpty() && resolvedBranch != null && !hasChoices(resolvedBranch)) {
+                state.recordOverride(pos.path(), resolvedBranch);
             }
-            walk(branch, node, path, true, depth + 1, overrides, discriminatorPaths, activeAtNode);
+            walk(branch, pos.enterVariant(), state, activeAtNode);
         }
     }
 
     @SuppressWarnings("unchecked")
-    private void walkObjectProperties(Schema<?> schema, JsonNode node, String path, boolean insideVariant,
-                                      int depth, Map<String, List<Schema<?>>> overrides, Set<String> discriminatorPaths) {
+    private void walkObjectProperties(Schema<?> schema, WalkPosition pos, WalkState state) {
         Map<String, Schema> props = schema.getProperties();
         if (props != null) {
-            for (Map.Entry<String, Schema> entry : props.entrySet()) {
-                String propName = entry.getKey();
-                Schema<?> propSchema = entry.getValue();
-                String childPath = path.isEmpty() ? propName : path + "#" + propName;
-                Schema<?> resolvedProp = resolveRef(propSchema);
-                if (insideVariant && resolvedProp != null && !hasChoices(resolvedProp)) {
-                    recordOverride(overrides, childPath, resolvedProp);
-                }
-                if (node.has(propName)) {
-                    walk(propSchema, node.get(propName), childPath, insideVariant, depth + 1, overrides,
-                            discriminatorPaths, Collections.newSetFromMap(new IdentityHashMap<>()));
-                }
-            }
+            walkDeclaredProperties(props, pos, state);
         }
         if (schema.getAdditionalProperties() instanceof Schema<?> addProps
                 && addProps.getBooleanSchemaValue() == null) {
-            for (Map.Entry<String, JsonNode> field : node.properties()) {
-                if (props != null && props.containsKey(field.getKey())) {
-                    continue;
-                }
-                String childPath = path.isEmpty() ? field.getKey() : path + "#" + field.getKey();
-                Schema<?> resolvedAdd = resolveRef(addProps);
-                if (insideVariant && resolvedAdd != null && !hasChoices(resolvedAdd)) {
-                    recordOverride(overrides, childPath, resolvedAdd);
-                }
-                walk(addProps, field.getValue(), childPath, insideVariant, depth + 1, overrides,
-                        discriminatorPaths, Collections.newSetFromMap(new IdentityHashMap<>()));
+            walkAdditionalProperties(addProps, props, pos, state);
+        }
+    }
+
+    private void walkDeclaredProperties(Map<String, Schema> props, WalkPosition pos, WalkState state) {
+        for (Map.Entry<String, Schema> entry : props.entrySet()) {
+            String propName = entry.getKey();
+            Schema<?> propSchema = entry.getValue();
+            String child = childPath(pos.path(), propName);
+            recordVariantPropertyOverride(propSchema, child, pos.insideVariant(), state);
+            if (pos.node().has(propName)) {
+                walk(propSchema, pos.child(pos.node().get(propName), child), state, newIdentitySet());
             }
         }
     }
 
-    private List<Schema<?>> selectMatchingBranches(List<Schema<?>> branches, JsonNode node, boolean isOneOf) {
+    private void walkAdditionalProperties(Schema<?> addProps, Map<String, Schema> declaredProps,
+                                          WalkPosition pos, WalkState state) {
+        for (Map.Entry<String, JsonNode> field : pos.node().properties()) {
+            if (declaredProps != null && declaredProps.containsKey(field.getKey())) {
+                continue;
+            }
+            String child = childPath(pos.path(), field.getKey());
+            recordVariantPropertyOverride(addProps, child, pos.insideVariant(), state);
+            walk(addProps, pos.child(field.getValue(), child), state, newIdentitySet());
+        }
+    }
+
+    private void recordVariantPropertyOverride(Schema<?> propSchema, String childPath, boolean insideVariant, WalkState state) {
+        if (!insideVariant) {
+            return;
+        }
+        Schema<?> resolvedProp = resolveRef(propSchema);
+        if (resolvedProp != null && !hasChoices(resolvedProp)) {
+            state.recordOverride(childPath, resolvedProp);
+        }
+    }
+
+    private static String childPath(String parentPath, String propertyName) {
+        return parentPath.isEmpty() ? propertyName : parentPath + "#" + propertyName;
+    }
+
+    private List<Schema<?>> selectMatchingBranches(List<Schema<?>> branches, JsonNode node) {
         List<Schema<?>> strictlyAccepted = branches.stream()
                 .filter(branch -> validator.acceptsExample(node, branch, ExampleValueValidator.Direction.REQUEST))
                 .toList();
@@ -226,7 +282,7 @@ final class VariantPropertyTypeResolver {
         }
         return pool.stream()
                 .max(Comparator.comparingInt(branch -> scoreBranch(branch, node)))
-                .map(branch -> List.<Schema<?>>of(branch))
+                .<List<Schema<?>>>map(List::of)
                 .orElseGet(List::of);
     }
 
@@ -239,19 +295,16 @@ final class VariantPropertyTypeResolver {
             return scoreScalarOrArrayBranch(resolved, node);
         }
         Map<String, Schema<?>> declaredProps = new LinkedHashMap<>();
-        collectObjectProperties(branch, declaredProps, Collections.newSetFromMap(new IdentityHashMap<>()));
-        int score = 0;
-        for (Map.Entry<String, Schema<?>> entry : declaredProps.entrySet()) {
-            if (!node.has(entry.getKey())) {
-                continue;
-            }
-            score += 10;
-            Schema<?> propResolved = resolveRef(entry.getValue());
-            if (propResolved != null && matchesConstOrEnum(propResolved, node.get(entry.getKey()))) {
-                score += 20;
-            }
-        }
-        return score;
+        collectObjectProperties(branch, declaredProps, newIdentitySet());
+        return declaredProps.entrySet().stream()
+                .filter(entry -> node.has(entry.getKey()))
+                .mapToInt(entry -> scoreMatchingProperty(entry.getValue(), node.get(entry.getKey())))
+                .sum();
+    }
+
+    private int scoreMatchingProperty(Schema<?> propSchema, JsonNode propValue) {
+        Schema<?> resolved = resolveRef(propSchema);
+        return resolved != null && matchesConstOrEnum(resolved, propValue) ? 30 : 10;
     }
 
     private int scoreScalarOrArrayBranch(Schema<?> resolved, JsonNode node) {
@@ -267,10 +320,7 @@ final class VariantPropertyTypeResolver {
         } else if (node.isArray() && CatsModelUtils.isArraySchema(resolved)) {
             score += 10;
         }
-        if (matchesConstOrEnum(resolved, node)) {
-            score += 20;
-        }
-        return score;
+        return matchesConstOrEnum(resolved, node) ? score + 20 : score;
     }
 
     private static boolean matchesConstOrEnum(Schema<?> schema, JsonNode node) {
@@ -291,8 +341,9 @@ final class VariantPropertyTypeResolver {
         if (resolved == null || !visited.add(resolved)) {
             return;
         }
-        if (resolved.getProperties() != null) {
-            resolved.getProperties().forEach((k, v) -> target.putIfAbsent(String.valueOf(k), (Schema<?>) v));
+        Map<String, Schema> props = resolved.getProperties();
+        if (props != null) {
+            props.forEach((k, v) -> target.putIfAbsent(String.valueOf(k), v));
         }
         if (resolved.getAllOf() != null) {
             resolved.getAllOf().forEach(part -> collectObjectProperties(part, target, visited));
@@ -309,65 +360,88 @@ final class VariantPropertyTypeResolver {
             return Optional.empty();
         }
         String discValue = discNode.asText();
-        Map<String, String> mapping = discriminator.getMapping();
-        if (!CatsUtil.isEmpty(mapping)) {
-            String mapped = mapping.get(discValue);
-            if (mapped == null) {
-                mapped = mapping.entrySet().stream()
-                        .filter(e -> e.getKey().equalsIgnoreCase(discValue))
-                        .map(Map.Entry::getValue)
-                        .findFirst()
-                        .orElse(null);
-            }
-            if (mapped != null) {
-                Schema<?> target = schemaResolver.apply(mapped);
-                if (target != null && target != schema) {
-                    return Optional.of(target);
-                }
-            }
+        return resolveMappedDiscriminator(schema, discriminator.getMapping(), discValue)
+                .or(() -> resolveChoiceBranchDiscriminator(schema, discValue))
+                .or(() -> resolveSchemaMapDiscriminator(schema, discValue));
+    }
+
+    private Optional<Schema<?>> resolveMappedDiscriminator(Schema<?> schema, Map<String, String> mapping, String discValue) {
+        if (CatsUtil.isEmpty(mapping)) {
+            return Optional.empty();
         }
-        for (Schema<?> variant : CatsModelUtils.getChoiceBranches(schema)) {
-            if (variant.get$ref() != null && CatsModelUtils.getSimpleRef(variant.get$ref()).equalsIgnoreCase(discValue)) {
-                Schema<?> target = schemaResolver.apply(variant.get$ref());
-                if (target != null && target != schema) {
-                    return Optional.of(target);
-                }
-            }
+        String mapped = mapping.get(discValue);
+        if (mapped == null) {
+            mapped = mapping.entrySet().stream()
+                    .filter(e -> e.getKey().equalsIgnoreCase(discValue))
+                    .map(Map.Entry::getValue)
+                    .findFirst()
+                    .orElse(null);
         }
+        return resolveDistinctTarget(schema, mapped);
+    }
+
+    private Optional<Schema<?>> resolveChoiceBranchDiscriminator(Schema<?> schema, String discValue) {
+        return CatsModelUtils.getChoiceBranches(schema).stream()
+                .map(Schema::get$ref)
+                .filter(Objects::nonNull)
+                .filter(ref -> CatsModelUtils.getSimpleRef(ref).equalsIgnoreCase(discValue))
+                .map(ref -> resolveDistinctTarget(schema, ref))
+                .flatMap(Optional::stream)
+                .findFirst();
+    }
+
+    private Optional<Schema<?>> resolveSchemaMapDiscriminator(Schema<?> schema, String discValue) {
         Schema<?> byName = schemaMap.get(discValue);
         return byName != null && byName != schema ? Optional.of(byName) : Optional.empty();
     }
 
-    private static void recordOverride(Map<String, List<Schema<?>>> overrides, String path, Schema<?> schema) {
-        List<Schema<?>> list = overrides.computeIfAbsent(path, _ -> new ArrayList<>());
-        if (list.stream().noneMatch(existing -> existing == schema)) {
-            list.add(schema);
+    private Optional<Schema<?>> resolveDistinctTarget(Schema<?> currentSchema, String ref) {
+        if (ref == null) {
+            return Optional.empty();
         }
+        Schema<?> target = schemaResolver.apply(ref);
+        return target != null && target != currentSchema ? Optional.of(target) : Optional.empty();
     }
 
     private static void applyOverride(Map<String, Schema> merged, String path, List<Schema<?>> schemas,
                                       Set<String> discriminatorPaths) {
         Schema<?> chosen = schemas.size() == 1 ? schemas.getFirst() : mergeSchemas(schemas);
         Schema<?> existing = merged.get(path);
-        if (discriminatorPaths.contains(path) && existing != null && !CatsUtil.isEmpty(existing.getEnum())
-                && CatsUtil.isEmpty(chosen.getEnum()) && chosen.getConst() == null
-                && Objects.equals(existing.getType(), chosen.getType()) && isSameBoundsAndPattern(existing, chosen)) {
+        if (shouldPreserveDiscriminatorEnum(path, existing, chosen, discriminatorPaths)) {
             return;
         }
         merged.put(path, chosen);
     }
 
+    private static boolean shouldPreserveDiscriminatorEnum(String path, Schema<?> existing, Schema<?> chosen,
+                                                           Set<String> discriminatorPaths) {
+        return discriminatorPaths.contains(path)
+                && existing != null
+                && !CatsUtil.isEmpty(existing.getEnum())
+                && CatsUtil.isEmpty(chosen.getEnum())
+                && chosen.getConst() == null
+                && Objects.equals(existing.getType(), chosen.getType())
+                && isSameBoundsAndPattern(existing, chosen);
+    }
+
     private static boolean isSameBoundsAndPattern(Schema<?> a, Schema<?> b) {
-        return Objects.equals(a.getMinimum(), b.getMinimum())
-                && Objects.equals(a.getMaximum(), b.getMaximum())
+        return sameDecimal(a.getMinimum(), b.getMinimum())
+                && sameDecimal(a.getMaximum(), b.getMaximum())
                 && Objects.equals(a.getMinLength(), b.getMinLength())
                 && Objects.equals(a.getMaxLength(), b.getMaxLength())
                 && Objects.equals(a.getPattern(), b.getPattern())
                 && Objects.equals(a.getFormat(), b.getFormat());
     }
 
+    private static boolean sameDecimal(BigDecimal a, BigDecimal b) {
+        return a == null ? b == null : (b != null && a.compareTo(b) == 0);
+    }
+
     private static Schema<?> mergeSchemas(List<Schema<?>> schemas) {
         Schema<?> merged = CatsModelUtils.copySchema(schemas.getFirst());
+        if (schemas.getFirst().getType() == null) {
+            merged.setType(null);
+        }
         for (int i = 1; i < schemas.size(); i++) {
             mergeConstraintsInto(merged, schemas.get(i));
         }
@@ -376,6 +450,13 @@ final class VariantPropertyTypeResolver {
 
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static void mergeConstraintsInto(Schema target, Schema<?> source) {
+        mergeTypeAndStringConstraints(target, source);
+        mergeNumericConstraints(target, source);
+        mergeEnumAndMetaConstraints(target, source);
+    }
+
+    @SuppressWarnings("rawtypes")
+    private static void mergeTypeAndStringConstraints(Schema target, Schema<?> source) {
         if (target.getType() == null && source.getType() != null) {
             target.setType(source.getType());
         }
@@ -387,6 +468,10 @@ final class VariantPropertyTypeResolver {
         }
         target.setMinLength(maxInt(target.getMinLength(), source.getMinLength()));
         target.setMaxLength(minInt(target.getMaxLength(), source.getMaxLength()));
+    }
+
+    @SuppressWarnings("rawtypes")
+    private static void mergeNumericConstraints(Schema target, Schema<?> source) {
         target.setMinimum(maxDecimal(target.getMinimum(), source.getMinimum()));
         target.setMaximum(minDecimal(target.getMaximum(), source.getMaximum()));
         if (Boolean.TRUE.equals(source.getExclusiveMinimum())) {
@@ -400,6 +485,10 @@ final class VariantPropertyTypeResolver {
         if (target.getMultipleOf() == null && source.getMultipleOf() != null) {
             target.setMultipleOf(source.getMultipleOf());
         }
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static void mergeEnumAndMetaConstraints(Schema target, Schema<?> source) {
         if (CatsUtil.isEmpty(target.getEnum()) && !CatsUtil.isEmpty(source.getEnum())) {
             target.setEnum(new ArrayList<>(source.getEnum()));
         }
@@ -448,6 +537,10 @@ final class VariantPropertyTypeResolver {
         boolean oas31Null = resolved.getType() == null && resolved.getTypes() != null
                 && resolved.getTypes().size() == 1 && resolved.getTypes().contains("null");
         return oas30Null || oas31Null;
+    }
+
+    private static Schema<?> asWildcard(Schema<?> schema) {
+        return schema;
     }
 
     private Schema<?> resolveRef(Schema<?> schema) {

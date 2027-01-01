@@ -257,21 +257,23 @@ public class SemanticValidValuesFuzzer implements Fuzzer {
             if (selected.size() >= MAX_VOCABULARY_FIELDS) {
                 break;
             }
-            Schema<?> schema = schemaFor(ctx, field);
-            if (!isEligibleForVocabulary(schema)) {
-                continue;
-            }
-            List<VocabularyCandidate> combined = new ArrayList<>(runtimeResourcePool.vocabularyCandidatesForField(opKey, field));
-            DescriptionLiteralExtractor.extractLiterals(schema).forEach(lit ->
-                    combined.add(new VocabularyCandidate(lit, VocabularyCandidate.SOURCE_DESCRIPTION)));
-            List<VocabularyCandidate> ranked = runtimeResourcePool.rankVocabularyCandidates(opKey, field, combined).stream()
-                    .filter(candidate -> SemanticValidValueGenerator.matchesSchema(candidate.value(), schema))
-                    .toList();
-            if (!ranked.isEmpty()) {
-                selected.put(field, selectFeedbackAware(opKey, field, ranked));
-            }
+            resolveVocabularyProbes(ctx, opKey, field).ifPresent(probes -> selected.put(field, probes));
         }
         return selected;
+    }
+
+    private Optional<List<Object>> resolveVocabularyProbes(ContainerContext ctx, String opKey, String field) {
+        Schema<?> schema = schemaFor(ctx, field);
+        if (!isEligibleForVocabulary(schema)) {
+            return Optional.empty();
+        }
+        List<VocabularyCandidate> combined = new ArrayList<>(runtimeResourcePool.vocabularyCandidatesForField(opKey, field));
+        DescriptionLiteralExtractor.extractLiterals(schema).forEach(lit ->
+                combined.add(new VocabularyCandidate(lit, VocabularyCandidate.SOURCE_DESCRIPTION)));
+        List<VocabularyCandidate> ranked = runtimeResourcePool.rankVocabularyCandidates(opKey, field, combined).stream()
+                .filter(candidate -> SemanticValidValueGenerator.matchesSchema(candidate.value(), schema))
+                .toList();
+        return ranked.isEmpty() ? Optional.empty() : Optional.of(selectFeedbackAware(opKey, field, ranked));
     }
 
     private List<Object> selectFeedbackAware(String opKey, String field, List<VocabularyCandidate> ranked) {

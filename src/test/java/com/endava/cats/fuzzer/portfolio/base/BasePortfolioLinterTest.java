@@ -42,6 +42,6 @@ class BasePortfolioLinterTest {
         Fuzzer adapter = fuzzerCaptor.getValue();
         adapter.fuzz(FuzzingData.builder().build());
         Assertions.assertThat(adapter.description()).isEqualTo("sample portfolio linter");
-        Assertions.assertThat(adapter.toString()).isEqualTo(linter.toString());
+        Assertions.assertThat(adapter).hasToString(linter.toString());
     }
 }

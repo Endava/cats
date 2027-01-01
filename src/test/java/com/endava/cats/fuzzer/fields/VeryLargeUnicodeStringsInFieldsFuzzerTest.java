@@ -11,6 +11,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mockito;
 
+import java.util.Set;
+
 @QuarkusTest
 class VeryLargeUnicodeStringsInFieldsFuzzerTest {
     private ProcessingArguments processingArguments;
@@ -59,6 +61,15 @@ class VeryLargeUnicodeStringsInFieldsFuzzerTest {
         realArgs.setExtremePayloads(true);
         String extremeUrlValue = fuzzer.getFieldFuzzingStrategy(getData, "q").getFirst().getData().toString();
         Assertions.assertThat(extremeUrlValue.length()).isGreaterThan(ProcessingArguments.EXTREME_LARGE_STRINGS_SIZE);
+
+        realArgs.setExtremePayloads(false);
+        FuzzingData postWithQuery = FuzzingData.builder().method(HttpMethod.POST).queryParams(Set.of("filter")).build();
+        String postQueryValue = fuzzer.getFieldFuzzingStrategy(postWithQuery, "filter").getFirst().getData().toString();
+        String postBodyValue = fuzzer.getFieldFuzzingStrategy(postWithQuery, "name").getFirst().getData().toString();
+        String postNullField = fuzzer.getFieldFuzzingStrategy(postWithQuery, null).getFirst().getData().toString();
+        Assertions.assertThat(postQueryValue.length()).isLessThanOrEqualTo(ProcessingArguments.DEFAULT_URL_UNICODE_STRINGS_SIZE + "cats".length());
+        Assertions.assertThat(postBodyValue.length()).isGreaterThan(ProcessingArguments.DEFAULT_LARGE_STRINGS_SIZE);
+        Assertions.assertThat(postNullField.length()).isGreaterThan(ProcessingArguments.DEFAULT_LARGE_STRINGS_SIZE);
     }
 
     @Test

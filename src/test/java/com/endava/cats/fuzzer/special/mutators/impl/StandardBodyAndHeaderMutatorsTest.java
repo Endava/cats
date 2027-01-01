@@ -92,6 +92,48 @@ class StandardBodyAndHeaderMutatorsTest {
     }
 
     @Test
+    void shouldMutateSpecificPayloadClassesWithExpectedMutations() {
+        String largeInt = new RandomLargeIntegersMutator().mutate(SAMPLE_JSON, "count");
+        Assertions.assertThat(String.valueOf(JsonUtils.getVariableFromJson(largeInt, "count")))
+                .matches("-?\\d{10,}");
+
+        String largeDec = new RandomLargeDecimalsMutator().mutate(SAMPLE_JSON, "count");
+        Assertions.assertThat(String.valueOf(JsonUtils.getVariableFromJson(largeDec, "count")))
+                .contains(".");
+
+        String alnum = new RandomAlphanumericStringMutator().mutate(SAMPLE_JSON, "name");
+        Assertions.assertThat(String.valueOf(JsonUtils.getVariableFromJson(alnum, "name")))
+                .matches("[A-Za-z0-9]+");
+
+        String singleEmoji = new RandomSingleCodepointEmojisMutator().mutate(SAMPLE_JSON, "name");
+        String multiEmoji = new RandomMultiCodepointEmojisMutator().mutate(SAMPLE_JSON, "name");
+        Assertions.assertThat(List.of(singleEmoji, multiEmoji))
+                .hasSize(2)
+                .allSatisfy(json -> Assertions.assertThat(
+                        String.valueOf(JsonUtils.getVariableFromJson(json, "name"))
+                                .chars().anyMatch(ch -> ch > 127)).isTrue());
+
+        String controlKey = new RandomControlCharsInFieldKeysMutator().mutate(SAMPLE_JSON, "name");
+        String whitespaceKey = new RandomWhitespacesInFieldKeysMutator().mutate(SAMPLE_JSON, "name");
+        Assertions.assertThat(List.of(controlKey, whitespaceKey))
+                .hasSize(2)
+                .allSatisfy(json -> Assertions.assertThat(json)
+                        .contains("\"count\":42")
+                        .doesNotContain("\"name\":\"alice\""));
+
+        List<String> caseExpanded = List.of(
+                new LowercaseExpandingBytesMutator().mutate(SAMPLE_JSON, "name"),
+                new LowercaseExpandingLengthMutator().mutate(SAMPLE_JSON, "name"),
+                new UppercaseExpandingBytesMutator().mutate(SAMPLE_JSON, "name"),
+                new UppercaseExpandingLengthMutator().mutate(SAMPLE_JSON, "name"));
+        Assertions.assertThat(caseExpanded)
+                .hasSize(4)
+                .allSatisfy(json -> Assertions.assertThat(
+                        String.valueOf(JsonUtils.getVariableFromJson(json, "name"))
+                                .chars().anyMatch(ch -> ch > 127)).isTrue());
+    }
+
+    @Test
     void shouldMutateTransferEncodingContentTypeAndAcceptHeaders() {
         RandomTransferEncodingHeaderMutator transferMutator = new RandomTransferEncodingHeaderMutator();
         RandomContentTypeHeaderMutator contentTypeMutator = new RandomContentTypeHeaderMutator();
@@ -104,16 +146,19 @@ class StandardBodyAndHeaderMutatorsTest {
 
         Assertions.assertThat(transferMutator.description()).isNotBlank();
         Assertions.assertThat(transferMutated)
-                .extracting(CatsHeader::getName)
-                .contains("X-Test", HttpHeaders.TRANSFER_ENCODING);
+                .anySatisfy(h -> Assertions.assertThat(h.getName()).isEqualTo(HttpHeaders.TRANSFER_ENCODING))
+                .filteredOn(h -> HttpHeaders.TRANSFER_ENCODING.equals(h.getName()))
+                .allSatisfy(h -> Assertions.assertThat(h.getValue()).isNotBlank());
         Assertions.assertThat(contentTypeMutator.description()).isNotBlank();
         Assertions.assertThat(contentTypeMutated)
-                .extracting(CatsHeader::getName)
-                .contains("X-Test", HttpHeaders.CONTENT_TYPE);
+                .filteredOn(h -> HttpHeaders.CONTENT_TYPE.equals(h.getName()))
+                .isNotEmpty()
+                .allSatisfy(h -> Assertions.assertThat(h.getValue()).isNotBlank());
         Assertions.assertThat(acceptMutator.description()).isNotBlank();
         Assertions.assertThat(acceptMutated)
-                .extracting(CatsHeader::getName)
-                .contains("X-Test", HttpHeaders.ACCEPT);
+                .filteredOn(h -> HttpHeaders.ACCEPT.equals(h.getName()))
+                .isNotEmpty()
+                .allSatisfy(h -> Assertions.assertThat(h.getValue()).isNotBlank());
         Assertions.assertThat(initial).hasSize(1);
     }
 
@@ -122,9 +167,5 @@ class StandardBodyAndHeaderMutatorsTest {
         Assertions.assertThat(RandomZalgoTextMutator.generateZalgoText("hi")).hasSizeGreaterThan(6);
         Assertions.assertThat(RandomAbugidasMutator.generateRandomTeluguCharacter()).contains("\u200C");
         Assertions.assertThat(RandomAbugidasMutator.generateRandomBengaliCharacter()).contains("\u200C");
-        Assertions.assertThat(List.of(
-                new RandomLargeIntegersMutator().mutate(SAMPLE_JSON, "count"),
-                new RandomLargeDecimalsMutator().mutate(SAMPLE_JSON, "count"))).allSatisfy(json ->
-                Assertions.assertThat(json).contains("\"count\""));
     }
 }

@@ -882,7 +882,9 @@ class YamlTextScalarsTest {
 
     @Test
     void shouldSupportManyAliasesInsideExamples() {
-        String levels = IntStream.range(1, 60).mapToObj(i -> "  l%d: &l%d [*l%d, *l%d]\n".formatted(i, i, i - 1, i - 1)).collect(Collectors.joining());
+        String levels = IntStream.range(1, 60)
+                .mapToObj(i -> "  l%d: &l%d [*l%d, *l%d]".formatted(i, i, i - 1, i - 1) + "\n")
+                .collect(Collectors.joining());
         String contents = "schema: {additionalProperties: {type: string}}\nexample:\n  l0: &l0 [no]\n" + levels;
 
         Assertions.assertThat(YamlTextScalars.quote(contents)).isEqualTo(contents);

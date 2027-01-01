@@ -51,6 +51,10 @@ class ArraySchemaLimitPathLevelLinterTest {
         Assertions.assertThat(linter).hasToString("ArraySchemaLimitPathLevelLinter");
         Assertions.assertThat(linter.description())
                 .isEqualTo("verifies that array schemas specify maxItems for inline schemas of the current path/method");
+        var validator = linter.getContext().validator();
+        Assertions.assertThat(validator.test(null)).isFalse();
+        Assertions.assertThat(validator.test(new Schema<>().type("array").maxItems(0))).isFalse();
+        Assertions.assertThat(validator.test(new Schema<>().type("array").maxItems(5))).isTrue();
     }
 
     @Test

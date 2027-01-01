@@ -43,7 +43,7 @@ class ModelUtilsTest {
     }
 
     @Test
-    void shouldClassifyObjectComposedMapArrayEnumAndCompositionPredicates() {
+    void shouldClassifyObjectComposedAndCompositionPredicates() {
         Assertions.assertThat(ModelUtils.isObjectSchema(null)).isFalse();
         Assertions.assertThat(ModelUtils.isObjectSchema(new ObjectSchema())).isTrue();
         Assertions.assertThat(ModelUtils.isObjectSchema(new Schema<>().type("object"))).isTrue();
@@ -57,6 +57,24 @@ class ModelUtilsTest {
         Assertions.assertThat(ModelUtils.isComposedSchema(new Schema<>().allOf(List.of(new StringSchema())))).isTrue();
         Assertions.assertThat(ModelUtils.isComposedSchema(new StringSchema())).isFalse();
 
+        Schema<?> allOfOnly = new Schema<>().allOf(List.of(new StringSchema()));
+        Schema<?> allOfWithProps = new Schema<>().allOf(List.of(new StringSchema())).addProperty("x", new StringSchema());
+        Schema<?> oneOfOnly = new Schema<>().oneOf(List.of(new StringSchema()));
+        Schema<?> anyOfOnly = new Schema<>().anyOf(List.of(new StringSchema()));
+        Assertions.assertThat(ModelUtils.isAllOf(allOfOnly)).isTrue();
+        Assertions.assertThat(ModelUtils.isAllOf(allOfWithProps)).isFalse();
+        Assertions.assertThat(ModelUtils.isAllOfWithProperties(allOfWithProps)).isTrue();
+        Assertions.assertThat(ModelUtils.isAllOfWithProperties(allOfOnly)).isFalse();
+        Assertions.assertThat(ModelUtils.isOneOf(null)).isFalse();
+        Assertions.assertThat(ModelUtils.isOneOf(oneOfOnly)).isTrue();
+        Assertions.assertThat(ModelUtils.isOneOf(allOfOnly)).isFalse();
+        Assertions.assertThat(ModelUtils.isAnyOf(null)).isFalse();
+        Assertions.assertThat(ModelUtils.isAnyOf(anyOfOnly)).isTrue();
+        Assertions.assertThat(ModelUtils.isAnyOf(oneOfOnly)).isFalse();
+    }
+
+    @Test
+    void shouldClassifyMapAndAdditionalPropertiesSchemas() {
         Assertions.assertThat(ModelUtils.isMapSchema(null)).isFalse();
         Assertions.assertThat(ModelUtils.isMapSchema(new MapSchema())).isTrue();
         Assertions.assertThat(ModelUtils.isMapSchema(new Schema<>().additionalProperties(false))).isFalse();
@@ -75,6 +93,15 @@ class ModelUtilsTest {
         Assertions.assertThat(ModelUtils.isMapSchema(jsonMapSchema)).isTrue();
         Assertions.assertThat(ModelUtils.isMapSchema(jsonNonMap)).isFalse();
 
+        Assertions.assertThat(ModelUtils.getAdditionalProperties(new Schema<>().additionalProperties(new StringSchema())))
+                .isInstanceOf(StringSchema.class);
+        Assertions.assertThat(ModelUtils.getAdditionalProperties(new Schema<>())).isNull();
+        Assertions.assertThat(ModelUtils.getAdditionalProperties(new Schema<>().additionalProperties(true))).isNotNull();
+        Assertions.assertThat(ModelUtils.getAdditionalProperties(new Schema<>().additionalProperties(false))).isNull();
+    }
+
+    @Test
+    void shouldClassifyArrayEnumAndSchemaTypePredicates() {
         Assertions.assertThat(ModelUtils.isArraySchema(null)).isFalse();
         Assertions.assertThat(ModelUtils.isArraySchema(new ArraySchema())).isTrue();
         Assertions.assertThat(ModelUtils.isArraySchema(new Schema<>().type("array"))).isTrue();
@@ -95,27 +122,6 @@ class ModelUtilsTest {
         Schema<String> emptyEnum = new StringSchema();
         emptyEnum.setEnum(List.of());
         Assertions.assertThat(ModelUtils.isEnumSchema(emptyEnum)).isFalse();
-
-        Assertions.assertThat(ModelUtils.getAdditionalProperties(new Schema<>().additionalProperties(new StringSchema())))
-                .isInstanceOf(StringSchema.class);
-        Assertions.assertThat(ModelUtils.getAdditionalProperties(new Schema<>())).isNull();
-        Assertions.assertThat(ModelUtils.getAdditionalProperties(new Schema<>().additionalProperties(true))).isNotNull();
-        Assertions.assertThat(ModelUtils.getAdditionalProperties(new Schema<>().additionalProperties(false))).isNull();
-
-        Schema<?> allOfOnly = new Schema<>().allOf(List.of(new StringSchema()));
-        Schema<?> allOfWithProps = new Schema<>().allOf(List.of(new StringSchema())).addProperty("x", new StringSchema());
-        Schema<?> oneOfOnly = new Schema<>().oneOf(List.of(new StringSchema()));
-        Schema<?> anyOfOnly = new Schema<>().anyOf(List.of(new StringSchema()));
-        Assertions.assertThat(ModelUtils.isAllOf(allOfOnly)).isTrue();
-        Assertions.assertThat(ModelUtils.isAllOf(allOfWithProps)).isFalse();
-        Assertions.assertThat(ModelUtils.isAllOfWithProperties(allOfWithProps)).isTrue();
-        Assertions.assertThat(ModelUtils.isAllOfWithProperties(allOfOnly)).isFalse();
-        Assertions.assertThat(ModelUtils.isOneOf(null)).isFalse();
-        Assertions.assertThat(ModelUtils.isOneOf(oneOfOnly)).isTrue();
-        Assertions.assertThat(ModelUtils.isOneOf(allOfOnly)).isFalse();
-        Assertions.assertThat(ModelUtils.isAnyOf(null)).isFalse();
-        Assertions.assertThat(ModelUtils.isAnyOf(anyOfOnly)).isTrue();
-        Assertions.assertThat(ModelUtils.isAnyOf(oneOfOnly)).isFalse();
 
         Assertions.assertThat(ModelUtils.getType(null)).isNull();
         JsonSchema typed31 = new JsonSchema();

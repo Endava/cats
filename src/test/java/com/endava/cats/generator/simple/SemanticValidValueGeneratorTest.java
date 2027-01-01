@@ -126,7 +126,7 @@ class SemanticValidValueGeneratorTest {
 
         List<List<Number>> tuples = SemanticValidValueGenerator.coVaryingNumericTuples(List.of(schema, schema));
 
-        Assertions.assertThat(tuples).isNotEmpty().allSatisfy(tuple -> Assertions.assertThat(tuple).allSatisfy(value -> {
+        Assertions.assertThat(tuples).isNotEmpty().allSatisfy(tuple -> Assertions.assertThat(tuple).isNotEmpty().allSatisfy(value -> {
             BigDecimal exact = new BigDecimal(value.toString());
             Assertions.assertThat(exact).isBetween(minimum, maximum);
             Assertions.assertThat(multipleOf == null || exact.remainder(multipleOf).signum() == 0).isTrue();
@@ -151,7 +151,7 @@ class SemanticValidValueGeneratorTest {
     }
 
     @Test
-    void shouldCoverProseMatchingLengthBoundsStratifiedSelectionAndSchemaChecks() {
+    void shouldIdentifyProseFieldsByNameAndUnconstrainedSchema() {
         Schema<?> str = new Schema<>().type("string");
         Assertions.assertThat(SemanticValidValueGenerator.isProseField(null, str)).isFalse();
         Assertions.assertThat(SemanticValidValueGenerator.isProseField("   ", str)).isFalse();
@@ -172,7 +172,6 @@ class SemanticValidValueGeneratorTest {
         Schema<?> patternStr = new Schema<>().type("string").pattern("^[a-z]+$");
         Schema<?> constStr = new Schema<>().type("string");
         constStr.setConst("fixed");
-        Schema<?> badRegexStr = new Schema<>().type("string").pattern("[unclosed");
         Schema<?> markdownStr = new Schema<>().type("string").format("markdown");
         Schema<?> dateStr = new Schema<>().type("string").format("date");
         Schema<?> boolSchema = new Schema<>().type("boolean");
@@ -184,7 +183,10 @@ class SemanticValidValueGeneratorTest {
         Assertions.assertThat(SemanticValidValueGenerator.isUnconstrainedFreeTextSchema(constStr)).isFalse();
         Assertions.assertThat(SemanticValidValueGenerator.isUnconstrainedFreeTextSchema(markdownStr)).isTrue();
         Assertions.assertThat(SemanticValidValueGenerator.isUnconstrainedFreeTextSchema(dateStr)).isFalse();
+    }
 
+    @Test
+    void shouldGenerateProseSamplesWithinDeclaredLengthBoundsAndSelectStratified() {
         Assertions.assertThat(SemanticValidValueGenerator.proseSamplesFor(null)).isNotEmpty();
         Assertions.assertThat(SemanticValidValueGenerator.proseSamplesFor(new Schema<>().type("string").maxLength(2))).isEmpty();
         Assertions.assertThat(SemanticValidValueGenerator.proseSamplesFor(new Schema<>().type("string").minLength(10).maxLength(5))).isEmpty();
@@ -194,6 +196,21 @@ class SemanticValidValueGeneratorTest {
         Assertions.assertThat(SemanticValidValueGenerator.proseSamplesFor(new Schema<>().type("string").minLength(44).maxLength(44)))
                 .isNotEmpty()
                 .allSatisfy(s -> Assertions.assertThat(s).hasSize(44));
+
+        Assertions.assertThat(SemanticValidValueGenerator.selectStratified(null, 2)).isEmpty();
+        Assertions.assertThat(SemanticValidValueGenerator.selectStratified(List.of(), 2)).isEmpty();
+        Assertions.assertThat(SemanticValidValueGenerator.selectStratified(List.of("a", "b"), 0)).isEmpty();
+        Assertions.assertThat(SemanticValidValueGenerator.selectStratified(List.of("a", "b"), 5)).containsExactly("a", "b");
+        Assertions.assertThat(SemanticValidValueGenerator.selectStratified(List.of("a", "b", "c", "d", "e"), 3))
+                .containsExactly("a", "c", "e");
+    }
+
+    @Test
+    void shouldValidateValuesAgainstStringNumberAndPatternSchemas() {
+        Schema<?> patternStr = new Schema<>().type("string").pattern("^[a-z]+$");
+        Schema<?> badRegexStr = new Schema<>().type("string").pattern("[unclosed");
+        Schema<?> dateStr = new Schema<>().type("string").format("date");
+        Schema<?> boolSchema = new Schema<>().type("boolean");
 
         Assertions.assertThat(SemanticValidValueGenerator.randomDomainNumber(null)).isNotNull();
         Assertions.assertThat(SemanticValidValueGenerator.matchesSchema(null, null)).isFalse();
@@ -207,13 +224,6 @@ class SemanticValidValueGeneratorTest {
         Assertions.assertThat(SemanticValidValueGenerator.matchesSchema("abc", badRegexStr)).isFalse();
         Assertions.assertThat(SemanticValidValueGenerator.matchesSchema(Double.NaN, new Schema<>().type("number"))).isFalse();
         Assertions.assertThat(SemanticValidValueGenerator.matchesSchema("not-num", new Schema<>().type("number"))).isFalse();
-
-        Assertions.assertThat(SemanticValidValueGenerator.selectStratified(null, 2)).isEmpty();
-        Assertions.assertThat(SemanticValidValueGenerator.selectStratified(List.of(), 2)).isEmpty();
-        Assertions.assertThat(SemanticValidValueGenerator.selectStratified(List.of("a", "b"), 0)).isEmpty();
-        Assertions.assertThat(SemanticValidValueGenerator.selectStratified(List.of("a", "b"), 5)).containsExactly("a", "b");
-        Assertions.assertThat(SemanticValidValueGenerator.selectStratified(List.of("a", "b", "c", "d", "e"), 3))
-                .containsExactly("a", "c", "e");
     }
 
     @Test
@@ -223,16 +233,17 @@ class SemanticValidValueGeneratorTest {
 
         List<List<Number>> tuples = SemanticValidValueGenerator.coVaryingNumericTuples(List.of(minPrice, maxPrice));
 
-        Assertions.assertThat(tuples).hasSizeGreaterThanOrEqualTo(5);
-        Assertions.assertThat(tuples).allSatisfy(tuple -> {
-            Assertions.assertThat(SemanticValidValueGenerator.matchesSchema(tuple.get(0), minPrice)).isTrue();
-            Assertions.assertThat(SemanticValidValueGenerator.matchesSchema(tuple.get(1), maxPrice)).isTrue();
-        });
-        Assertions.assertThat(tuples).anyMatch(t -> t.get(0).longValue() == t.get(1).longValue() && t.get(0).longValue() == 100L);
-        Assertions.assertThat(tuples).anyMatch(t -> t.get(0).longValue() == t.get(1).longValue() && t.get(0).longValue() == 10_000L);
-        Assertions.assertThat(tuples).anyMatch(t -> t.get(0).longValue() == t.get(1).longValue() && t.get(0).longValue() > 100L && t.get(0).longValue() < 10_000L);
-        Assertions.assertThat(tuples).anyMatch(t -> t.get(0).longValue() < t.get(1).longValue());
-        Assertions.assertThat(tuples).anyMatch(t -> t.get(0).longValue() > t.get(1).longValue());
+        Assertions.assertThat(tuples)
+                .hasSizeGreaterThanOrEqualTo(5)
+                .allSatisfy(tuple -> {
+                    Assertions.assertThat(SemanticValidValueGenerator.matchesSchema(tuple.get(0), minPrice)).isTrue();
+                    Assertions.assertThat(SemanticValidValueGenerator.matchesSchema(tuple.get(1), maxPrice)).isTrue();
+                })
+                .anyMatch(t -> t.get(0).longValue() == t.get(1).longValue() && t.get(0).longValue() == 100L)
+                .anyMatch(t -> t.get(0).longValue() == t.get(1).longValue() && t.get(0).longValue() == 10_000L)
+                .anyMatch(t -> t.get(0).longValue() == t.get(1).longValue() && t.get(0).longValue() > 100L && t.get(0).longValue() < 10_000L)
+                .anyMatch(t -> t.get(0).longValue() < t.get(1).longValue())
+                .anyMatch(t -> t.get(0).longValue() > t.get(1).longValue());
     }
 
     @Test
@@ -242,17 +253,18 @@ class SemanticValidValueGeneratorTest {
 
         List<List<Number>> tuples = SemanticValidValueGenerator.coVaryingNumericTuples(List.of(lat, lon));
 
-        Assertions.assertThat(tuples).hasSizeGreaterThanOrEqualTo(6);
-        Assertions.assertThat(tuples).allSatisfy(tuple -> {
-            Assertions.assertThat(SemanticValidValueGenerator.matchesSchema(tuple.get(0), lat)).isTrue();
-            Assertions.assertThat(SemanticValidValueGenerator.matchesSchema(tuple.get(1), lon)).isTrue();
-        });
-        Assertions.assertThat(tuples).anyMatch(t -> t.get(0).doubleValue() == 0.0 && t.get(1).doubleValue() > 0.0);
-        Assertions.assertThat(tuples).anyMatch(t -> t.get(0).doubleValue() < 0.0 && t.get(1).doubleValue() > 0.0);
-        Assertions.assertThat(tuples).anyMatch(t -> t.get(0).doubleValue() > 0.0 && t.get(1).doubleValue() < 0.0);
-        Assertions.assertThat(tuples).anyMatch(t -> t.get(0).doubleValue() < 0.0 && t.get(1).doubleValue() < 0.0);
-        Assertions.assertThat(tuples).anyMatch(t -> t.get(0).doubleValue() != Math.rint(t.get(0).doubleValue())
-                || t.get(1).doubleValue() != Math.rint(t.get(1).doubleValue()));
+        Assertions.assertThat(tuples)
+                .hasSizeGreaterThanOrEqualTo(6)
+                .allSatisfy(tuple -> {
+                    Assertions.assertThat(SemanticValidValueGenerator.matchesSchema(tuple.get(0), lat)).isTrue();
+                    Assertions.assertThat(SemanticValidValueGenerator.matchesSchema(tuple.get(1), lon)).isTrue();
+                })
+                .anyMatch(t -> t.get(0).doubleValue() == 0.0 && t.get(1).doubleValue() > 0.0)
+                .anyMatch(t -> t.get(0).doubleValue() < 0.0 && t.get(1).doubleValue() > 0.0)
+                .anyMatch(t -> t.get(0).doubleValue() > 0.0 && t.get(1).doubleValue() < 0.0)
+                .anyMatch(t -> t.get(0).doubleValue() < 0.0 && t.get(1).doubleValue() < 0.0)
+                .anyMatch(t -> t.get(0).doubleValue() != Math.rint(t.get(0).doubleValue())
+                        || t.get(1).doubleValue() != Math.rint(t.get(1).doubleValue()));
     }
 
     @Test
@@ -261,39 +273,45 @@ class SemanticValidValueGeneratorTest {
         Schema<?> maxOnly = new Schema<>().type("integer").maximum(BigDecimal.valueOf(-50));
 
         List<List<Number>> minTuples = SemanticValidValueGenerator.coVaryingNumericTuples(List.of(minOnly, minOnly));
-        Assertions.assertThat(minTuples).hasSizeGreaterThanOrEqualTo(4);
-        Assertions.assertThat(minTuples).anyMatch(t -> t.get(0).longValue() < t.get(1).longValue());
-        Assertions.assertThat(minTuples).anyMatch(t -> t.get(0).longValue() > t.get(1).longValue());
-        Assertions.assertThat(minTuples).allSatisfy(t -> Assertions.assertThat(t.get(0).longValue()).isGreaterThanOrEqualTo(500L));
+        Assertions.assertThat(minTuples)
+                .hasSizeGreaterThanOrEqualTo(4)
+                .anyMatch(t -> t.get(0).longValue() < t.get(1).longValue())
+                .anyMatch(t -> t.get(0).longValue() > t.get(1).longValue())
+                .allSatisfy(t -> Assertions.assertThat(t.get(0).longValue()).isGreaterThanOrEqualTo(500L));
 
         List<List<Number>> maxTuples = SemanticValidValueGenerator.coVaryingNumericTuples(List.of(maxOnly, maxOnly));
-        Assertions.assertThat(maxTuples).hasSizeGreaterThanOrEqualTo(4);
-        Assertions.assertThat(maxTuples).anyMatch(t -> t.get(0).longValue() < t.get(1).longValue());
-        Assertions.assertThat(maxTuples).anyMatch(t -> t.get(0).longValue() > t.get(1).longValue());
-        Assertions.assertThat(maxTuples).allSatisfy(t -> Assertions.assertThat(t.get(0).longValue()).isLessThanOrEqualTo(-50L));
+        Assertions.assertThat(maxTuples)
+                .hasSizeGreaterThanOrEqualTo(4)
+                .anyMatch(t -> t.get(0).longValue() < t.get(1).longValue())
+                .anyMatch(t -> t.get(0).longValue() > t.get(1).longValue())
+                .allSatisfy(t -> Assertions.assertThat(t.get(0).longValue()).isLessThanOrEqualTo(-50L));
 
         Schema<?> bounded = new Schema<>().type("integer").minimum(BigDecimal.valueOf(100))
                 .maximum(BigDecimal.valueOf(1000)).multipleOf(BigDecimal.valueOf(25));
         List<List<Number>> triTuples = SemanticValidValueGenerator.coVaryingNumericTuples(List.of(bounded, bounded, bounded));
-        Assertions.assertThat(triTuples).anyMatch(t -> t.get(0).longValue() == t.get(1).longValue() && t.get(1).longValue() < t.get(2).longValue());
-        Assertions.assertThat(triTuples).anyMatch(t -> t.get(0).longValue() < t.get(1).longValue() && t.get(1).longValue() == t.get(2).longValue());
-        Assertions.assertThat(triTuples).allSatisfy(t -> t.forEach(v -> {
-            Assertions.assertThat(v.longValue()).isBetween(100L, 1000L);
-            Assertions.assertThat(v.longValue() % 25L).isZero();
-        }));
+        Assertions.assertThat(triTuples)
+                .isNotEmpty()
+                .anyMatch(t -> t.get(0).longValue() == t.get(1).longValue() && t.get(1).longValue() < t.get(2).longValue())
+                .anyMatch(t -> t.get(0).longValue() < t.get(1).longValue() && t.get(1).longValue() == t.get(2).longValue())
+                .allSatisfy(t -> t.forEach(v -> {
+                    Assertions.assertThat(v.longValue()).isBetween(100L, 1000L);
+                    Assertions.assertThat(v.longValue() % 25L).isZero();
+                }));
     }
 
     @Test
     void shouldPreserveUnboundedOrderTypesAndExploreFullBoundedRangeInRandomDomainNumber() {
         Schema<?> unboundedInt = new Schema<>().type("integer");
         List<List<Number>> tuples = SemanticValidValueGenerator.coVaryingNumericTuples(List.of(unboundedInt, unboundedInt, unboundedInt));
-        Assertions.assertThat(tuples).anyMatch(t -> t.get(0).longValue() == t.get(1).longValue() && t.get(1).longValue() == t.get(2).longValue());
-        Assertions.assertThat(tuples).anyMatch(t -> t.get(0).longValue() < t.get(1).longValue() && t.get(1).longValue() < t.get(2).longValue());
-        Assertions.assertThat(tuples).anyMatch(t -> t.get(0).longValue() > t.get(1).longValue() && t.get(1).longValue() > t.get(2).longValue());
-        Assertions.assertThat(tuples).anyMatch(t -> t.get(0).longValue() == t.get(1).longValue() && t.get(1).longValue() < t.get(2).longValue());
-        Assertions.assertThat(tuples).anyMatch(t -> t.get(0).longValue() == 0L);
-        Assertions.assertThat(tuples).anyMatch(t -> t.get(0).longValue() < 0L && t.get(1).longValue() > 0L);
-        Assertions.assertThat(tuples).anyMatch(t -> t.get(0).longValue() < 0L && t.get(1).longValue() < 0L && t.get(2).longValue() < 0L);
+        Assertions.assertThat(tuples)
+                .isNotEmpty()
+                .anyMatch(t -> t.get(0).longValue() == t.get(1).longValue() && t.get(1).longValue() == t.get(2).longValue())
+                .anyMatch(t -> t.get(0).longValue() < t.get(1).longValue() && t.get(1).longValue() < t.get(2).longValue())
+                .anyMatch(t -> t.get(0).longValue() > t.get(1).longValue() && t.get(1).longValue() > t.get(2).longValue())
+                .anyMatch(t -> t.get(0).longValue() == t.get(1).longValue() && t.get(1).longValue() < t.get(2).longValue())
+                .anyMatch(t -> t.get(0).longValue() == 0L)
+                .anyMatch(t -> t.get(0).longValue() < 0L && t.get(1).longValue() > 0L)
+                .anyMatch(t -> t.get(0).longValue() < 0L && t.get(1).longValue() < 0L && t.get(2).longValue() < 0L);
 
         Schema<?> highRange = new Schema<>().type("integer").minimum(BigDecimal.valueOf(2000)).maximum(BigDecimal.valueOf(2030));
         Set<Long> observed = new HashSet<>();
@@ -311,11 +329,12 @@ class SemanticValidValueGeneratorTest {
                 .exclusiveMinimumValue(BigDecimal.ZERO)
                 .exclusiveMaximumValue(BigDecimal.ONE);
         List<List<Number>> probTuples = SemanticValidValueGenerator.coVaryingNumericTuples(List.of(probability, probability));
-        Assertions.assertThat(probTuples).hasSizeGreaterThanOrEqualTo(4);
-        Assertions.assertThat(probTuples).anyMatch(t -> t.get(0).doubleValue() < t.get(1).doubleValue());
-        Assertions.assertThat(probTuples).anyMatch(t -> t.get(0).doubleValue() > t.get(1).doubleValue());
-        Assertions.assertThat(probTuples).allSatisfy(t -> t.forEach(v ->
-                Assertions.assertThat(v.doubleValue()).isGreaterThan(0.0).isLessThan(1.0)));
+        Assertions.assertThat(probTuples)
+                .hasSizeGreaterThanOrEqualTo(4)
+                .anyMatch(t -> t.get(0).doubleValue() < t.get(1).doubleValue())
+                .anyMatch(t -> t.get(0).doubleValue() > t.get(1).doubleValue())
+                .allSatisfy(t -> t.forEach(v ->
+                        Assertions.assertThat(v.doubleValue()).isGreaterThan(0.0).isLessThan(1.0)));
 
         Schema<?> hugeStepInt32 = new Schema<>().type("integer").format("int32")
                 .multipleOf(BigDecimal.valueOf(3_000_000_000L));
@@ -328,11 +347,12 @@ class SemanticValidValueGeneratorTest {
         Schema<?> str = new Schema<>().type("string");
         List<String> samples = SemanticValidValueGenerator.proseSamplesFor(str);
 
-        Assertions.assertThat(samples).hasSize(4);
-        Assertions.assertThat(samples).anyMatch(s -> s.chars().anyMatch(ch -> ch > 127));
-        Assertions.assertThat(samples).anyMatch(s -> s.contains("status:active") && s.contains("price:10..50"));
-        Assertions.assertThat(samples).anyMatch(s -> s.contains("**") && s.contains("]("));
-        Assertions.assertThat(samples).anyMatch(s -> s.contains("2025-01-15") && s.contains("$19.95"));
+        Assertions.assertThat(samples)
+                .hasSize(4)
+                .anyMatch(s -> s.chars().anyMatch(ch -> ch > 127))
+                .anyMatch(s -> s.contains("status:active") && s.contains("price:10..50"))
+                .anyMatch(s -> s.contains("**") && s.contains("]("))
+                .anyMatch(s -> s.contains("2025-01-15") && s.contains("$19.95"));
 
         Assertions.assertThat(SemanticValidValueGenerator.proseSamplesFor("query", str).getFirst())
                 .contains("status:active");

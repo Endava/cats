@@ -70,5 +70,26 @@ class UnderflowArraySizeFieldsFuzzerTest {
 
         Mockito.verify(testCaseListener, Mockito.times(2))
                 .reportResult(Mockito.any(), Mockito.eq(data), Mockito.any(), Mockito.eq(ResponseCodeFamilyPredefined.FOURXX), Mockito.eq(true), Mockito.eq(true));
+
+        // Verify filter skips fields with null schema, null/zero minItems, or non-array values, and fallback element for empty array
+        FuzzingData edgeData = FuzzingData.builder()
+                .path("/orders")
+                .method(HttpMethod.POST)
+                .payload("{\"noMin\":[\"a\"],\"zeroMin\":[\"a\"],\"notArr\":\"text\",\"empty\":[]}")
+                .requestPropertyTypes(Map.of(
+                        "noMin", new ArraySchema(),
+                        "zeroMin", new ArraySchema().minItems(0),
+                        "notArr", new ArraySchema().minItems(2),
+                        "empty", new ArraySchema().minItems(2)))
+                .allFieldsByHttpMethod(Set.of("missing", "noMin", "zeroMin", "notArr", "empty"))
+                .requestContentTypes(List.of("application/json"))
+                .headers(Set.of())
+                .build();
+        Mockito.clearInvocations(testCaseListener);
+        fuzzer.fuzz(edgeData);
+        Mockito.verify(testCaseListener, Mockito.times(1))
+                .reportResult(Mockito.any(), Mockito.eq(edgeData), Mockito.any(), Mockito.eq(ResponseCodeFamilyPredefined.FOURXX), Mockito.eq(true), Mockito.eq(true));
+        Assertions.assertThat(UnderflowArraySizeFieldsFuzzer.buildUnderflowArray(edgeData, new ArraySchema().minItems(3), "empty"))
+                .isEqualTo("[\"NOT_SET\",\"NOT_SET\"]");
     }
 }

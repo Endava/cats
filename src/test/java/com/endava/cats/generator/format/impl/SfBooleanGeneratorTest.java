@@ -9,6 +9,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
+import java.util.HashSet;
+import java.util.Set;
+
 @QuarkusTest
 class SfBooleanGeneratorTest {
     private SfBooleanGenerator generator;
@@ -28,7 +31,12 @@ class SfBooleanGeneratorTest {
 
     @Test
     void shouldGenerateValidStructuredFieldsBoolean() {
-        Assertions.assertThat(generator.generate(new Schema<>()).toString()).isIn("?0", "?1");
+        Set<Object> values = new HashSet<>();
+        for (int i = 0; i < 20; i++) {
+            values.add(generator.generate(new Schema<>()));
+        }
+        Assertions.assertThat(values).containsExactlyInAnyOrder("?0", "?1");
+        Assertions.assertThat(generator.generate(new Schema<>().pattern("^true$"))).isNull();
     }
 
     @Test

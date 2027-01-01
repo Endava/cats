@@ -22,6 +22,7 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.HashMap;
 import java.util.List;
@@ -945,5 +946,90 @@ final class ResourceRequestEnricher {
         return matchesResourceNoun &&
                 (!Collections.disjoint(resource.allAliases(), fieldForms)
                         || !Collections.disjoint(resource.allAliases(), resource.resourceNameForms()));
+    }
+
+    boolean hasLiveResourceFor(String path, Set<String> observedProducers) {
+        if (StringUtils.isBlank(path)) {
+            return true;
+        }
+        List<String> variables = new ArrayList<>(OpenApiUtils.getPathVariables(path));
+        if (variables.isEmpty()) {
+            return true;
+        }
+        Map<String, ResourceInstance> requestBindings = new LinkedHashMap<>();
+        ResourceInstance[] pathBoundResource = new ResourceInstance[1];
+        String normalizedPath = normalizeTemplatePath(path);
+        String parentCollectionPath = directParentCollectionPath(normalizedPath);
+        boolean parentCollectionProduced = parentCollectionPath != null && isObservedProducerPath(parentCollectionPath, observedProducers);
+        for (int i = variables.size() - 1; i >= 0; i--) {
+            String variable = variables.get(i);
+            TargetField target = new TargetField(variable, variable, RequestTarget.Location.PATH, ValueShape.STRING);
+            String bindingKey = ResourceSemanticNaming.bindingKey(path, target);
+            ResourceInstance bound = requestBindings.getOrDefault(bindingKey, pathBoundResource[0]);
+            boolean boundOnly = bound != null && bound.values().containsKey(variable);
+            ResolvedValue resolved = resolve(path, target, bound, boundOnly, null, null).orElse(null);
+            boolean leafVariable = i == variables.size() - 1;
+            if (!isLiveResolution(resolved, path, target)
+                    || (leafVariable && parentCollectionProduced && !isAllowedLeafProducer(resolved, parentCollectionPath, normalizedPath))) {
+                return false;
+            }
+            requestBindings.put(bindingKey, resolved.resource());
+            if (pathBoundResource[0] == null) {
+                pathBoundResource[0] = resolved.resource();
+            }
+        }
+        return true;
+    }
+
+    private boolean isLiveResolution(ResolvedValue resolved, String path, TargetField target) {
+        return resolved != null
+                && feedbackScore(resolved.resource(), resolved.storedValue(), path, target) >= 0;
+    }
+
+    private static boolean isAllowedLeafProducer(ResolvedValue resolved, String parentCollectionPath, String itemPath) {
+        String sourcePath = normalizeTemplatePath(resolved.resource().sourcePath());
+        return isAllowedLeafProducerSourcePath(sourcePath, parentCollectionPath, itemPath);
+    }
+
+    private static boolean isObservedProducerPath(String candidatePath, Set<String> observedProducers) {
+        return observedProducers.stream().anyMatch(entry -> {
+            int space = entry.indexOf(' ');
+            return space >= 0 && candidatePath.equals(normalizeTemplatePath(entry.substring(space + 1)));
+        });
+    }
+
+    private static boolean isAllowedLeafProducerSourcePath(String sourcePath, String parentCollectionPath, String itemPath) {
+        if (sourcePath == null || sourcePath.equals(parentCollectionPath) || sourcePath.equals(itemPath)) {
+            return true;
+        }
+        if (singleLiteralSubSegment(sourcePath, parentCollectionPath) != null) {
+            return true;
+        }
+        String itemSubSegment = singleLiteralSubSegment(sourcePath, itemPath);
+        return itemSubSegment != null && !ResourceSemanticNaming.isPlural(itemSubSegment);
+    }
+
+    private static String singleLiteralSubSegment(String sourcePath, String prefixPath) {
+        if (prefixPath == null || !sourcePath.startsWith(prefixPath + "/")) {
+            return null;
+        }
+        String tail = sourcePath.substring(prefixPath.length() + 1);
+        return tail.isEmpty() || tail.contains("/") || tail.startsWith("{") ? null : tail;
+    }
+
+    private static String normalizeTemplatePath(String path) {
+        if (path == null) {
+            return null;
+        }
+        return path.endsWith("/") && path.length() > 1 ? path.substring(0, path.length() - 1) : path;
+    }
+
+    private static String directParentCollectionPath(String path) {
+        String trimmed = normalizeTemplatePath(path);
+        if (trimmed == null) {
+            return null;
+        }
+        int lastSlash = trimmed.lastIndexOf('/');
+        return lastSlash <= 0 || !trimmed.startsWith("{", lastSlash + 1) ? null : trimmed.substring(0, lastSlash);
     }
 }

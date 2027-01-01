@@ -46,6 +46,11 @@ class NumericSchemaBoundsGlobalLinterTest {
         Assertions.assertThat(context.validator().test(new Schema<>().minimum(BigDecimal.ZERO))).isFalse();
         Assertions.assertThat(context.validator().test(new Schema<>()._enum(List.of(1, 2, 3)))).isTrue();
         Assertions.assertThat(context.validator().test(new Schema<>())).isFalse();
+        Assertions.assertThat(NumericSchemaBoundsGlobalLinter.hasBoundsOrEnum(null)).isFalse();
+        Assertions.assertThat(NumericSchemaBoundsGlobalLinter.hasBoundsOrEnum(
+                new Schema<>().exclusiveMinimumValue(BigDecimal.ZERO).exclusiveMaximumValue(BigDecimal.TEN))).isTrue();
+        Assertions.assertThat(NumericSchemaBoundsGlobalLinter.hasBoundsOrEnum(
+                new Schema<>().maximum(BigDecimal.TEN))).isFalse();
         Assertions.assertThat(context.format().apply(global, new Schema<>()))
                 .contains("components.schemas.Order.quantity", "does not specify minimum/maximum bounds or enum");
     }

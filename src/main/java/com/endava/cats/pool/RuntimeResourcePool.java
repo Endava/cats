@@ -5,15 +5,12 @@ import com.endava.cats.args.ProcessingArguments;
 import com.endava.cats.http.HttpMethod;
 import com.endava.cats.http.ResponseCodeFamily;
 import com.endava.cats.io.ServiceData;
-import com.endava.cats.model.CatsHeader;
 import com.endava.cats.model.CatsRequest;
 import com.endava.cats.model.CatsResponse;
 import com.endava.cats.model.RequestTarget;
 import com.endava.cats.model.ResourceCorrelation;
-import com.endava.cats.strategy.FuzzingStrategy;
 import com.endava.cats.util.KeyValuePair;
 import com.endava.cats.util.OpenApiUtils;
-import com.google.gson.JsonObject;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import org.apache.commons.lang3.StringUtils;
@@ -24,14 +21,12 @@ import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -46,8 +41,6 @@ public class RuntimeResourcePool {
     private static final int MAX_WILDCARD_ACCEPT_OPERATIONS = 500;
     private static final String URL_PATH_SEPARATOR = "/";
     private static final int MAX_FEEDBACK_REWARD = 500;
-    private static final Pattern RESPONSE_ROOT_PREFIX = Pattern.compile("^\\$(?:\\[\\d*])?\\.");
-    private static final Pattern ARRAY_INDEX_SEGMENT = Pattern.compile("\\[\\d*]");
     private static final int MIN_FEEDBACK_PENALTY = -5_000;
     private static final int SUCCESS_REWARD = 100;
     private static final int NOT_FOUND_PENALTY = -1_000;
@@ -202,63 +195,12 @@ public class RuntimeResourcePool {
         if (!processingArguments.isReuseSuccessfulResources() || !data.isReplaceRefData() || resources.isEmpty()) {
             return new ResolvedHeaders(List.copyOf(headers), List.of());
         }
-        List<KeyValuePair<String, Object>> enriched = new ArrayList<>(headers);
-        List<ResourceCorrelation> correlations = new ArrayList<>();
-        Map<String, ResourceInstance> requestBindings = new LinkedHashMap<>();
         ResourceInstance pathResource = resolvedPathResource(data, resolvedRequest).orElse(null);
         if (resolvedRequest != null && !OpenApiUtils.getPathVariables(data.getRelativePath()).isEmpty() &&
                 pathResource == null) {
             return new ResolvedHeaders(List.copyOf(headers), List.of());
         }
-        headers.stream().map(KeyValuePair::getKey).distinct()
-                .forEach(name -> enrichHeader(data, headers, name, pathResource, requestBindings, enriched, correlations));
-        return new ResolvedHeaders(List.copyOf(enriched), List.copyOf(correlations));
-    }
-
-    private void enrichHeader(ServiceData data, List<KeyValuePair<String, Object>> headers, String name,
-                              ResourceInstance pathResource, Map<String, ResourceInstance> requestBindings,
-                              List<KeyValuePair<String, Object>> enriched, List<ResourceCorrelation> correlations) {
-        if (!ResourceSemanticNaming.isCorrelatableHeader(name) || enricher.hasExplicitHeader(data, name)) {
-            return;
-        }
-        Object currentValue = headers.stream().filter(header -> header.getKey().equalsIgnoreCase(name))
-                .map(KeyValuePair::getValue).findFirst().orElse("");
-        TargetField target = new TargetField(name, name, RequestTarget.Location.HEADER,
-                ResourceSemanticNaming.valueShape(currentValue));
-        String bindingKey = ResourceSemanticNaming.bindingKey(data.getRelativePath(), target);
-        ResourceInstance boundResource = pathResource == null ? requestBindings.get(bindingKey) : pathResource;
-        enricher.resolve(data.getRelativePath(), target, boundResource, pathResource != null).ifPresent(value -> {
-            Object replacement = data.isFuzzedHeader(name)
-                    ? FuzzingStrategy.mergeFuzzing(currentValue, value.value()) : value.value();
-            if (Objects.equals(currentValue, replacement) || !matchesDeclaredHeaderFormat(data, name, replacement)) {
-                return;
-            }
-            for (int i = 0; i < enriched.size(); i++) {
-                KeyValuePair<String, Object> header = enriched.get(i);
-                if (header.getKey().equalsIgnoreCase(name)) {
-                    enriched.set(i, new KeyValuePair<>(header.getKey(), replacement));
-                }
-            }
-            requestBindings.put(bindingKey, value.resource());
-            correlations.add(ResourceCorrelation.builder()
-                    .sourceMethod(value.resource().sourceMethod().name())
-                    .sourcePath(value.resource().sourcePath())
-                    .sourceLocation(value.storedValue().sourceLocation())
-                    .target(RequestTarget.header(name))
-                    .value(value.value())
-                    .build());
-        });
-    }
-
-    private static boolean matchesDeclaredHeaderFormat(ServiceData data, String headerName, Object candidate) {
-        if (data.getHeaders() == null || candidate == null) {
-            return true;
-        }
-        return data.getHeaders().stream()
-                .filter(header -> header.getName() != null && header.getName().equalsIgnoreCase(headerName))
-                .map(CatsHeader::getFormat)
-                .filter(StringUtils::isNotBlank)
-                .allMatch(format -> ServiceData.isValidRuntimeFormat(format, String.valueOf(candidate)));
+        return ResourceHeaderEnricher.enrichHeaders(enricher, data, headers, pathResource);
     }
 
     private Optional<ResourceInstance> resolvedPathResource(ServiceData data, ResolvedRequest resolvedRequest) {
@@ -338,7 +280,7 @@ public class RuntimeResourcePool {
             return;
         }
         if (!response.isBodyTruncated()) {
-            vocabularyStore.record(data.getRelativePath(), response.getBody());
+            vocabularyStore.recordResponse(data.getRelativePath(), response.getBody());
         }
         exchangeRecorder.recordSuccessfulExchange(data, request, response);
         if (data.getHttpMethod() == HttpMethod.DELETE) {
@@ -357,16 +299,9 @@ public class RuntimeResourcePool {
         if (isReadWithFuzzedPath(data, pathValues.size() < rawPathValueCount)) {
             return;
         }
-        List<JsonObject> requestObjects = unfuzzedRequestObjects(data, effectiveRequestPayload);
-        if (response.isBodyTruncated()) {
-            addFromLocation(data, request.getUrl(), response, resolvedRequest, pathValues, requestObjects);
-            return;
-        }
-        if (isUnmatchedCollectionGet(data, response)) {
-            addResourceFromReusableIndicators(data, response, pathValues);
-            return;
-        }
-        observeResponseObjects(data, request.getUrl(), effectiveRequestPayload, response, resolvedRequest, pathValues, requestObjects);
+        ResourceResponseObserver.observe(data, effectiveRequestPayload, response, pathValues,
+                (values, fuzzed) -> addResource(data, values, fuzzed),
+                () -> markDeleted(data, request.getUrl(), resolvedRequest));
     }
 
     private static CatsResponse responseForResourceReuse(CatsResponse response) {
@@ -398,11 +333,6 @@ public class RuntimeResourcePool {
         return pathParameterFuzzed && (data.getHttpMethod() == HttpMethod.GET || data.getHttpMethod() == HttpMethod.HEAD);
     }
 
-    private static List<JsonObject> unfuzzedRequestObjects(ServiceData data, String effectiveRequestPayload) {
-        return data.hasRequestBody() && !ResourceValueExtractor.isRequestBodyFuzzed(data)
-                ? ResourceValueExtractor.requestObjects(effectiveRequestPayload) : List.of();
-    }
-
     private boolean isPathParameterFuzzed(ServiceData data, String name) {
         if (data.isFuzzedField(name, RequestTarget.Location.PATH)) {
             return true;
@@ -413,185 +343,6 @@ public class RuntimeResourcePool {
     private static boolean isResourceProducingMethod(HttpMethod method) {
         return method == HttpMethod.POST || method == HttpMethod.PUT || method == HttpMethod.PATCH ||
                 method == HttpMethod.GET || method == HttpMethod.HEAD;
-    }
-
-    private boolean isUnmatchedCollectionGet(ServiceData data, CatsResponse response) {
-        return data.getHttpMethod() == HttpMethod.GET &&
-                (!ResourceSemanticNaming.isCollectionPath(data.getRelativePath()) ||
-                        !ResourceValueExtractor.isCollectionResponse(response.getBody()));
-    }
-
-    private void addResourceFromReusableIndicators(ServiceData data, CatsResponse response, Map<String, StoredValue> pathValues) {
-        boolean reusableHeaders = ResourceValueExtractor.collectResponseHeaders(response, pathValues);
-        boolean reusableItemPath = !ResourceSemanticNaming.isCollectionPath(data.getRelativePath()) && !pathValues.isEmpty();
-        if (ResourceSemanticNaming.isCollectionPath(data.getRelativePath())
-                && ResourceValueExtractor.collectRootObjectPrimitives(response.getBody(), pathValues)) {
-            removeMutatedResponseValues(data, pathValues);
-            if (!pathValues.isEmpty()) {
-                addResource(data, pathValues);
-                return;
-            }
-        }
-        if (reusableHeaders || reusableItemPath) {
-            addResource(data, pathValues);
-        }
-    }
-
-    private void observeResponseObjects(ServiceData data, String actualUrl, String effectiveRequestPayload,
-                                        CatsResponse response, ResolvedRequest resolvedRequest,
-                                        Map<String, StoredValue> pathValues, List<JsonObject> requestObjects) {
-        List<ResponseObject> responseObjects = ResourceValueExtractor.responseObjects(
-                response.getBody(), data.getHttpMethod() == HttpMethod.GET);
-        if (responseObjects.isEmpty()) {
-            addFromLocation(data, actualUrl, response, resolvedRequest, pathValues, requestObjects);
-            return;
-        }
-        boolean singleResponseObject = responseObjects.size() == 1;
-        StoredValue locationIdentifier = singleResponseObject
-                ? ResourceValueExtractor.locationIdentifier(response).orElse(null) : null;
-        boolean alignedRequestObjects = ResourceValueExtractor.alignedObjectPayloads(
-                effectiveRequestPayload, response.getBody(), requestObjects.size(), responseObjects.size());
-        boolean fuzzedRequest = ResourceValueExtractor.isFuzzedRequest(data);
-        int limit = Math.min(responseObjects.size(), ResourceValueExtractor.MAX_COLLECTION_ITEMS);
-        String collectionResource = ResourceSemanticNaming.lastRawResourceSegment(data.getRelativePath());
-        ResponseObjectContext context = new ResponseObjectContext(data, response, pathValues, requestObjects,
-                singleResponseObject, alignedRequestObjects, locationIdentifier, collectionResource,
-                inferCollectionKeyField(data, responseObjects, limit, collectionResource));
-        for (int i = 0; i < limit; i++) {
-            ResponseObject responseObject = responseObjects.get(i);
-            if (!isInactiveResponseObject(context, responseObject, i)) {
-                addResource(data, collectResponseObjectValues(context, responseObject, i), fuzzedRequest);
-            } else if (singleResponseObject && !pathValues.isEmpty() && data.getHttpMethod() != HttpMethod.GET) {
-                markDeleted(data, actualUrl, resolvedRequest);
-            }
-        }
-        if (!singleResponseObject) {
-            Map<String, StoredValue> headerValues = new LinkedHashMap<>(pathValues);
-            if (ResourceValueExtractor.collectResponseHeaders(response, headerValues)) {
-                addResource(data, headerValues, fuzzedRequest);
-            }
-        }
-    }
-
-    private record ResponseObjectContext(ServiceData data, CatsResponse response, Map<String, StoredValue> pathValues,
-                                         List<JsonObject> requestObjects, boolean singleResponseObject,
-                                         boolean alignedRequestObjects, StoredValue locationIdentifier,
-                                         String collectionResource, String inferredCollectionKey) {
-    }
-
-    private static String inferCollectionKeyField(ServiceData data, List<ResponseObject> responseObjects, int limit,
-                                                  String collectionResource) {
-        if (data.getHttpMethod() != HttpMethod.GET || !ResourceSemanticNaming.isCollectionPath(data.getRelativePath())) {
-            return null;
-        }
-        return ResourceValueExtractor.inferObjectArrayKeyField(
-                        responseObjects.subList(0, limit).stream().map(ResponseObject::value).toList(),
-                        collectionResource)
-                .orElse(null);
-    }
-
-    private static boolean isInactiveResponseObject(ResponseObjectContext context, ResponseObject responseObject, int index) {
-        return context.data().getHttpMethod() != HttpMethod.POST &&
-                (ResourceSemanticNaming.hasInactiveLifecycleState(responseObject.value()) ||
-                        (context.alignedRequestObjects()
-                                && ResourceSemanticNaming.hasInactiveLifecycleState(context.requestObjects().get(index))));
-    }
-
-    private Map<String, StoredValue> collectResponseObjectValues(ResponseObjectContext context, ResponseObject responseObject,
-                                                                 int index) {
-        String relativePath = context.data().getRelativePath();
-        Map<String, StoredValue> values = new LinkedHashMap<>(context.pathValues());
-        ResourceValueExtractor.collectPrimitiveValues(
-                responseObject.value(), responseObject.sourcePrefix(), "response.body.", values);
-        removeMutatedResponseValues(context.data(), values);
-        if (context.alignedRequestObjects()) {
-            ResourceValueExtractor.collectPrimitiveValues(context.requestObjects().get(index), "$.", "request.body.", values);
-        }
-        if (context.singleResponseObject()) {
-            ResourceValueExtractor.collectResponseHeaders(context.response(), values);
-        }
-        ResourceValueExtractor.collectKeyedMapIdentifier(relativePath, responseObject.value(), values);
-        if (!ResourceValueExtractor.hasResourceIdentifier(values, relativePath) && context.inferredCollectionKey() != null) {
-            ResourceValueExtractor.applyInferredKeyAlias(
-                    context.collectionResource(), responseObject.sourcePrefix() + context.inferredCollectionKey(), values);
-        }
-        assignFallbackIdentifier(relativePath, Optional.ofNullable(context.locationIdentifier()), values);
-        return values;
-    }
-
-    private static void removeMutatedResponseValues(ServiceData data, Map<String, StoredValue> values) {
-        if (!data.hasDeclaredMutation() || values.isEmpty()) {
-            return;
-        }
-        Set<String> mutatedPaths = data.getAllMutationTargets().stream()
-                .filter(target -> target.location() == RequestTarget.Location.BODY
-                        || target.location() == RequestTarget.Location.QUERY
-                        || target.location() == RequestTarget.Location.PATH)
-                .map(target -> normalizeFieldPath(target.name()))
-                .filter(StringUtils::isNotBlank)
-                .collect(Collectors.toSet());
-        if (mutatedPaths.isEmpty()) {
-            return;
-        }
-        values.entrySet().removeIf(entry -> isMutatedResponseValue(entry, mutatedPaths));
-    }
-
-    private static boolean isMutatedResponseValue(Map.Entry<String, StoredValue> entry, Set<String> mutatedPaths) {
-        if (!entry.getValue().sourceLocation().startsWith("response.body.")) {
-            return false;
-        }
-        String responsePath = normalizeFieldPath(entry.getKey());
-        return mutatedPaths.stream()
-                .anyMatch(mutated -> responsePath.equals(mutated) || responsePath.startsWith(mutated + "."));
-    }
-
-    private static String normalizeFieldPath(String fieldPath) {
-        if (StringUtils.isBlank(fieldPath)) {
-            return "";
-        }
-        String strippedRoot = RESPONSE_ROOT_PREFIX.matcher(fieldPath.trim()).replaceFirst("");
-        String normalized = ARRAY_INDEX_SEGMENT.matcher(strippedRoot).replaceAll("").replace('#', '.');
-        return normalized.toLowerCase(Locale.ROOT);
-    }
-
-    private void assignFallbackIdentifier(String relativePath, Optional<StoredValue> locationIdentifier,
-                                          Map<String, StoredValue> values) {
-        if (ResourceValueExtractor.hasResourceIdentifier(values, relativePath)) {
-            return;
-        }
-        locationIdentifier.or(() -> ResourceValueExtractor.wrapperIdentifier(values))
-                .ifPresent(value -> values.put("id", value));
-    }
-
-    private void addFromLocation(ServiceData data, String actualUrl, CatsResponse response,
-                                 ResolvedRequest resolvedRequest, Map<String, StoredValue> pathValues,
-                                 List<JsonObject> requestObjects) {
-        if (requestObjects.size() == 1 && ResourceSemanticNaming.hasInactiveLifecycleState(requestObjects.getFirst())) {
-            if (!pathValues.isEmpty() && data.getHttpMethod() != HttpMethod.GET) {
-                markDeleted(data, actualUrl, resolvedRequest);
-            }
-            return;
-        }
-        Map<String, StoredValue> values = new LinkedHashMap<>(pathValues);
-        if (requestObjects.size() == 1) {
-            ResourceValueExtractor.collectPrimitiveValues(requestObjects.getFirst(), "$.", "request.body.", values);
-        }
-        ResourceValueExtractor.collectResponseHeaders(response, values);
-        Optional<StoredValue> locId = ResourceValueExtractor.locationIdentifier(response);
-        if (locId.isPresent()) {
-            values.put("id", locId.get());
-        } else {
-            boolean isPost = data.getHttpMethod() == HttpMethod.POST;
-            boolean collectionGet = data.getHttpMethod() == HttpMethod.GET
-                    && ResourceSemanticNaming.isCollectionPath(data.getRelativePath());
-            ResourceValueExtractor.populateFallbackBodyIdentifier(
-                    data.getRelativePath(), isPost, collectionGet, response.getBody(), values);
-        }
-        addResource(data, values, ResourceValueExtractor.isFuzzedRequest(data));
-    }
-
-    private void addResource(ServiceData data, Map<String, StoredValue> values) {
-        addResource(data, values, ResourceValueExtractor.isFuzzedRequest(data));
     }
 
     private void addResource(ServiceData data, Map<String, StoredValue> values, boolean fuzzedRequest) {
@@ -910,7 +661,7 @@ public class RuntimeResourcePool {
         if (StringUtils.isBlank(targetName)) {
             return "";
         }
-        String normalized = normalizeFieldPath(targetName);
+        String normalized = ResourceResponseObserver.normalizeFieldPath(targetName);
         int dot = normalized.lastIndexOf('.');
         String leaf = dot >= 0 ? normalized.substring(dot + 1) : normalized;
         return ResourceSemanticNaming.normalize(leaf);
@@ -1008,95 +759,7 @@ public class RuntimeResourcePool {
      * @return true when the path has no parameters or every parameter resolves to an active resource
      */
     public synchronized boolean hasLiveResourceFor(String path) {
-        if (StringUtils.isBlank(path)) {
-            return true;
-        }
-        List<String> variables = new ArrayList<>(OpenApiUtils.getPathVariables(path));
-        if (variables.isEmpty()) {
-            return true;
-        }
-        Map<String, ResourceInstance> requestBindings = new LinkedHashMap<>();
-        ResourceInstance[] pathBoundResource = new ResourceInstance[1];
-        String normalizedPath = normalizeTemplatePath(path);
-        String parentCollectionPath = directParentCollectionPath(normalizedPath);
-        boolean parentCollectionProduced = parentCollectionPath != null && isObservedProducerPath(parentCollectionPath);
-        for (int i = variables.size() - 1; i >= 0; i--) {
-            String variable = variables.get(i);
-            TargetField target = new TargetField(variable, variable, RequestTarget.Location.PATH, ValueShape.STRING);
-            String bindingKey = ResourceSemanticNaming.bindingKey(path, target);
-            ResourceInstance bound = requestBindings.getOrDefault(bindingKey, pathBoundResource[0]);
-            boolean boundOnly = bound != null && bound.values().containsKey(variable);
-            ResolvedValue resolved = enricher.resolve(path, target, bound, boundOnly, null, null).orElse(null);
-            boolean leafVariable = i == variables.size() - 1;
-            if (!isLiveResolution(resolved, path, target)
-                    || (leafVariable && parentCollectionProduced && !isAllowedLeafProducer(resolved, parentCollectionPath, normalizedPath))) {
-                return false;
-            }
-            requestBindings.put(bindingKey, resolved.resource());
-            if (pathBoundResource[0] == null) {
-                pathBoundResource[0] = resolved.resource();
-            }
-        }
-        return true;
-    }
-
-    private boolean isLiveResolution(ResolvedValue resolved, String path, TargetField target) {
-        return resolved != null
-                && correlationFeedbackScore(resolved.resource(), resolved.storedValue().sourceLocation(), path, target) >= 0;
-    }
-
-    private static boolean isAllowedLeafProducer(ResolvedValue resolved, String parentCollectionPath, String itemPath) {
-        String sourcePath = normalizeTemplatePath(resolved.resource().sourcePath());
-        return isAllowedLeafProducerSourcePath(sourcePath, parentCollectionPath, itemPath);
-    }
-
-    private boolean isObservedProducerPath(String candidatePath) {
-        return observedProducers.stream().anyMatch(entry -> {
-            int space = entry.indexOf(' ');
-            return space >= 0 && candidatePath.equals(normalizeTemplatePath(entry.substring(space + 1)));
-        });
-    }
-
-    private static boolean isAllowedLeafProducerSourcePath(String sourcePath, String parentCollectionPath, String itemPath) {
-        if (sourcePath == null || sourcePath.equals(parentCollectionPath) || sourcePath.equals(itemPath)) {
-            return true;
-        }
-        String parentActionSegment = singleLiteralSubSegment(sourcePath, parentCollectionPath);
-        if (parentActionSegment != null) {
-            return true;
-        }
-        String itemSubSegment = singleLiteralSubSegment(sourcePath, itemPath);
-        return itemSubSegment != null && !ResourceSemanticNaming.isPlural(itemSubSegment);
-    }
-
-    private static String singleLiteralSubSegment(String sourcePath, String prefixPath) {
-        if (prefixPath == null || !sourcePath.startsWith(prefixPath + "/")) {
-            return null;
-        }
-        String tail = sourcePath.substring(prefixPath.length() + 1);
-        if (tail.isEmpty() || tail.contains("/") || tail.startsWith("{")) {
-            return null;
-        }
-        return tail;
-    }
-
-    private static String normalizeTemplatePath(String path) {
-        if (path == null) {
-            return null;
-        }
-        return path.endsWith("/") && path.length() > 1 ? path.substring(0, path.length() - 1) : path;
-    }
-
-    private static String directParentCollectionPath(String path) {
-        String trimmed = normalizeTemplatePath(path);
-        if (trimmed == null) {
-            return null;
-        }
-        int lastSlash = trimmed.lastIndexOf('/');
-        if (lastSlash <= 0 || !trimmed.startsWith("{", lastSlash + 1)) {
-            return null;
-        }
-        return trimmed.substring(0, lastSlash);
+        return enricher.hasLiveResourceFor(path, observedProducers);
     }
 
     public synchronized List<SuccessfulExchange> successfulExchanges(String path, HttpMethod method) {

@@ -42,7 +42,7 @@ class ResponseVocabularyStoreTest {
                 ]
                 """;
 
-        store.record("/v2/languages", body);
+        store.recordResponse("/v2/languages", body);
 
         Assertions.assertThat(store.valuesForField("longCode")).containsExactly("en-US", "de-DE", "fr");
         Assertions.assertThat(store.valuesForField("language")).contains("en-US", "de-DE", "fr", "en", "de");
@@ -61,7 +61,7 @@ class ResponseVocabularyStoreTest {
                 }
                 """;
 
-        store.record("/api/categories", body);
+        store.recordResponse("/api/categories", body);
 
         Assertions.assertThat(store.valuesForField("code")).containsExactly("BOOKS", "MUSIC");
         Assertions.assertThat(store.valuesForField("category")).contains("BOOKS", "MUSIC");
@@ -82,7 +82,7 @@ class ResponseVocabularyStoreTest {
         }
         json.append(']');
 
-        store.record("/items", json.toString());
+        store.recordResponse("/items", json.toString());
 
         List<Object> values = store.valuesForField("code");
         Assertions.assertThat(values).hasSizeLessThanOrEqualTo(ResponseVocabularyStore.MAX_VALUES_PER_KEY);
@@ -129,7 +129,7 @@ class ResponseVocabularyStoreTest {
                 }
                 """;
 
-        store.record("/auth/login", body);
+        store.recordResponse("/auth/login", body);
 
         Assertions.assertThat(store.valuesForField("token")).isEmpty();
         Assertions.assertThat(store.valuesForField("password")).isEmpty();
@@ -151,7 +151,7 @@ class ResponseVocabularyStoreTest {
         }
         languages.append(']');
 
-        store.record("/v2/languages", languages.toString());
+        store.recordResponse("/v2/languages", languages.toString());
 
         List<Object> values = store.valuesForField("language");
         Assertions.assertThat(values).hasSize(ResponseVocabularyStore.MAX_VALUES_PER_KEY);
@@ -171,7 +171,7 @@ class ResponseVocabularyStoreTest {
             countries.append("{\"cca2\":\"C").append(i).append("\",\"cca3\":\"CTY").append(i).append("\"}");
         }
         countries.append(']');
-        store.record("/v3/countries", countries.toString());
+        store.recordResponse("/v3/countries", countries.toString());
 
         List<Object> countryValues = store.valuesForField("country");
         Assertions.assertThat(countryValues).hasSize(ResponseVocabularyStore.MAX_VALUES_PER_KEY);
@@ -186,7 +186,7 @@ class ResponseVocabularyStoreTest {
                   {"iata": "CDG", "icao": "LFPG"}
                 ]
                 """;
-        store.record("/v1/airports", airports);
+        store.recordResponse("/v1/airports", airports);
         Assertions.assertThat(store.valuesForField("airport")).contains("JFK", "KJFK", "LHR", "EGLL");
 
         store.clear();
@@ -196,7 +196,7 @@ class ResponseVocabularyStoreTest {
                   {"code": "US", "regionCode": "US-EAST-1"}
                 ]
                 """;
-        store.record("/v1/regions", regions);
+        store.recordResponse("/v1/regions", regions);
         Assertions.assertThat(store.valuesForField("region").getFirst()).isEqualTo("EU-WEST-1");
     }
 
@@ -210,7 +210,7 @@ class ResponseVocabularyStoreTest {
                   {"code": "A4", "regionCode": "US"}
                 ]
                 """;
-        store.record("/v1/zones", payload);
+        store.recordResponse("/v1/zones", payload);
 
         List<Object> zoneValues = store.valuesForField("zone");
         Assertions.assertThat(zoneValues.getFirst()).isEqualTo("A1");
@@ -233,7 +233,7 @@ class ResponseVocabularyStoreTest {
                   }
                 ]
                 """;
-        store.record("/v1/products", body);
+        store.recordResponse("/v1/products", body);
 
         Assertions.assertThat(store.observedFreeTextValues())
                 .containsExactly(
@@ -253,7 +253,7 @@ class ResponseVocabularyStoreTest {
                   {"code": "fr", "longCode": "fr-FR"}
                 ]
                 """;
-        store.record("/v2/languages", body);
+        store.recordResponse("/v2/languages", body);
 
         store.recordFeedback("POST /v2/check", "language", "code", 400);
         store.recordFeedback("POST /v2/check", "language", "longcode", 200);
@@ -304,7 +304,7 @@ class ResponseVocabularyStoreTest {
 
     @Test
     void shouldNotFalselyBlameSourceKeyWhenValueIsSharedAcrossSiblingKeys() {
-        store.record("/v2/languages", "[{\"code\":\"fr\",\"longCode\":\"fr\"},{\"code\":\"en\",\"longCode\":\"en-US\"}]");
+        store.recordResponse("/v2/languages", "[{\"code\":\"fr\",\"longCode\":\"fr\"},{\"code\":\"en\",\"longCode\":\"en-US\"}]");
 
         store.recordObservedOutcome("POST /v2/check", "{\"language\":\"fr\"}", 400);
 
@@ -314,17 +314,17 @@ class ResponseVocabularyStoreTest {
 
     @Test
     void shouldSkipSensitiveBareArrayNounsAndNotPenalizeUnmutatedSiblingsOnFuzzedRequests() {
-        store.record("/v1/tokens", "[\"tok_live_secret_123\", \"tok_live_secret_456\"]");
+        store.recordResponse("/v1/tokens", "[\"tok_live_secret_123\", \"tok_live_secret_456\"]");
         Assertions.assertThat(store.valuesForField("token")).isEmpty();
 
-        store.record("/v2/languages", "[{\"code\":\"en\",\"longCode\":\"en-US\"}]");
+        store.recordResponse("/v2/languages", "[{\"code\":\"en\",\"longCode\":\"en-US\"}]");
         store.recordObservedOutcome("POST /v2/check", "{\"language\":\"en-US\",\"amount\":\"bad\"}", 400, Set.of("amount"));
         Assertions.assertThat(store.feedbackScoreFor("POST /v2/check", "language", "longcode")).isEqualTo(0.5);
 
         store.recordObservedOutcome("POST /v2/check", "{\"language\":\"en-US\",\"amount\":10}", 200, Set.of("language"));
         Assertions.assertThat(store.feedbackScoreFor("POST /v2/check", "language", "longcode")).isGreaterThan(0.5);
 
-        store.record("/v1/tiers", "[{\"tier\":5},{\"tier\":5.0}]");
+        store.recordResponse("/v1/tiers", "[{\"tier\":5},{\"tier\":5.0}]");
         Assertions.assertThat(store.valuesForField("tier")).hasSize(1);
     }
 }

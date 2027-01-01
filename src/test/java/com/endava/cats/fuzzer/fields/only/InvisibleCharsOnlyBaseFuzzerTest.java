@@ -66,6 +66,8 @@ class InvisibleCharsOnlyBaseFuzzerTest {
         FuzzingData data = FuzzingData.builder()
                 .requestPropertyTypes(Map.of("name", new Schema<>().type("string")))
                 .build();
-        Assertions.assertThat(validateFuzzer.getFieldFuzzingStrategy(data, "name")).hasSize(2);
+        Assertions.assertThat(validateFuzzer.getFieldFuzzingStrategy(data, "name"))
+                .extracting(strategy -> strategy.getData())
+                .containsExactly(" ", "\u200B");
     }
 }

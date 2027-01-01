@@ -22,7 +22,6 @@ import com.endava.cats.util.AnsiUtils;
 import com.endava.cats.util.ConsoleStyleUtils;
 import com.endava.cats.util.CatsUtil;
 import com.endava.cats.util.ConsoleUtils;
-import com.endava.cats.util.JsonUtils;
 import com.endava.cats.logging.PrettyLogger;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.Operation;

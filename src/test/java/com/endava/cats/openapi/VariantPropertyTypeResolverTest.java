@@ -138,4 +138,90 @@ class VariantPropertyTypeResolverTest {
         Assertions.assertThat(resolvedLow.get("val").getMinimum()).isEqualByComparingTo("1");
         Assertions.assertThat(resolvedLow.get("val").getMaximum()).isEqualByComparingTo("5");
     }
+
+    @Test
+    void shouldResolveAdditionalPropertiesCaseInsensitiveDiscriminatorAndMergedConstraints() {
+        Schema<?> part1 = new Schema<>().type("object")
+                .addProperty("kind", new Schema<>().type("string").minimum(new BigDecimal("1.0")))
+                .addProperty("amount", new Schema<>().minimum(BigDecimal.ONE).minLength(2).maxLength(10)
+                        .exclusiveMinimumValue(BigDecimal.ZERO).exclusiveMaximumValue(BigDecimal.valueOf(50)));
+        Schema<?> part2 = new Schema<>().type("object")
+                .addProperty("amount", new Schema<>().type("number").format("double").pattern("^\\d+$")
+                        .minimum(BigDecimal.valueOf(5)).maximum(BigDecimal.valueOf(40))
+                        .minLength(4).maxLength(8)
+                        .exclusiveMinimum(true).exclusiveMaximum(true)
+                        .exclusiveMinimumValue(BigDecimal.valueOf(2)).exclusiveMaximumValue(BigDecimal.valueOf(30))
+                        .multipleOf(BigDecimal.valueOf(2))
+                        ._enum(List.of(10, 20))
+                        .description("merged amount"));
+        part2.getProperties().get("amount").setConst(10);
+
+        Schema<?> variantWithAddProps = new Schema<>()
+                .allOf(List.of(part1, part2))
+                .additionalProperties(new Schema<>().type("integer").minimum(BigDecimal.ZERO));
+
+        Discriminator caseInsensitiveDisc = new Discriminator()
+                .propertyName("kind")
+                .mapping(Map.of("OrderVariant", "#/components/schemas/OrderVariant"));
+        Schema<?> root = new Schema<>().discriminator(caseInsensitiveDisc)
+                .oneOf(List.of(new Schema<>().$ref("#/components/schemas/OrderVariant")));
+
+        Map<String, Schema> schemaMap = Map.of("OrderVariant", variantWithAddProps);
+        Map<String, Schema> base = new LinkedHashMap<>();
+        base.put("kind", new Schema<>().type("string").minimum(new BigDecimal("1"))._enum(List.of("ordervariant", "other")));
+
+        Map<String, Schema> resolved = resolver(schemaMap)
+                .resolve(root, "{\"kind\":\"ordervariant\",\"amount\":10,\"extraKey\":7}", base);
+
+        Assertions.assertThat(resolved.get("kind").getEnum()).containsExactly("ordervariant", "other");
+        Schema<?> mergedAmount = resolved.get("amount");
+        Assertions.assertThat(mergedAmount.getType()).isEqualTo("number");
+        Assertions.assertThat(mergedAmount.getFormat()).isEqualTo("double");
+        Assertions.assertThat(mergedAmount.getPattern()).isEqualTo("^\\d+$");
+        Assertions.assertThat(mergedAmount.getMinLength()).isEqualTo(4);
+        Assertions.assertThat(mergedAmount.getMaxLength()).isEqualTo(8);
+        Assertions.assertThat(mergedAmount.getMinimum()).isEqualByComparingTo("5");
+        Assertions.assertThat(mergedAmount.getMaximum()).isEqualByComparingTo("40");
+        Assertions.assertThat(mergedAmount.getExclusiveMinimum()).isTrue();
+        Assertions.assertThat(mergedAmount.getExclusiveMaximum()).isTrue();
+        Assertions.assertThat(mergedAmount.getExclusiveMinimumValue()).isEqualByComparingTo("2");
+        Assertions.assertThat(mergedAmount.getExclusiveMaximumValue()).isEqualByComparingTo("30");
+        Assertions.assertThat(mergedAmount.getMultipleOf()).isEqualByComparingTo("2");
+        Assertions.assertThat(List.<Object>copyOf(mergedAmount.getEnum())).containsExactly(10, 20);
+        Assertions.assertThat(mergedAmount.getConst()).isEqualTo(10);
+        Assertions.assertThat(mergedAmount.getDescription()).isEqualTo("merged amount");
+        Assertions.assertThat(resolved.get("extraKey").getType()).isEqualTo("integer");
+    }
+
+    @Test
+    void shouldScoreScalarArrayBooleanBranchesAndResolveImplicitSchemaMapDiscriminator() {
+        Schema<?> oas30Null = new Schema<>().type("null");
+        Schema<?> boolBranch = new Schema<>().type("boolean");
+        Schema<?> numBranch = new Schema<>().type("number");
+        Schema<?> arrBranch = new Schema<>().type("array").items(new Schema<>().type("string"));
+        Schema<?> constStr = new Schema<>().type("string");
+        constStr.setConst("EXACT");
+        Schema<?> plainStr = new Schema<>().type("string");
+
+        Schema<?> scalarChoice = new Schema<>().type("object")
+                .addProperty("flag", new Schema<>().oneOf(List.of(oas30Null, boolBranch, numBranch)))
+                .addProperty("ratio", new Schema<>().oneOf(List.of(boolBranch, numBranch)))
+                .addProperty("tags", new Schema<>().oneOf(List.of(boolBranch, arrBranch)))
+                .addProperty("token", new Schema<>().oneOf(List.of(plainStr, constStr)));
+
+        Map<String, Schema> resolved = resolver(Map.of()).resolve(scalarChoice,
+                "{\"flag\":true,\"ratio\":1.5,\"tags\":[\"a\"],\"token\":\"EXACT\"}", Map.of());
+        Assertions.assertThat(resolved.get("flag").getType()).isEqualTo("boolean");
+        Assertions.assertThat(resolved.get("ratio").getType()).isEqualTo("number");
+        Assertions.assertThat(resolved.get("tags").getType()).isEqualTo("array");
+        Assertions.assertThat(resolved.get("token").getConst()).isEqualTo("EXACT");
+
+        Schema<?> cat = new Schema<>().type("object").addProperty("meows", new Schema<>().type("boolean"));
+        Schema<?> implicitDiscRoot = new Schema<>()
+                .discriminator(new Discriminator().propertyName("petType"))
+                .addProperty("petType", new Schema<>().type("string"));
+        Map<String, Schema> resolvedBySchemaMap = resolver(Map.of("Cat", cat))
+                .resolve(implicitDiscRoot, "{\"petType\":\"Cat\",\"meows\":true}", Map.of());
+        Assertions.assertThat(resolvedBySchemaMap.get("meows").getType()).isEqualTo("boolean");
+    }
 }

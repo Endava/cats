@@ -21,7 +21,6 @@ import java.util.regex.Pattern;
  * and {@code *+yaml} request bodies.
  */
 public final class YamlPayloadEncoder {
-    private static final int MAX_PLAIN_SCALE = 500;
     /** Keeps numbers exactly as declared: {@code double} loses digits and writes {@code 1.0E7}, which some YAML parsers read as text. */
     private static final ObjectMapper JSON_MAPPER = JsonMapper.builder()
             .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
@@ -45,6 +44,8 @@ public final class YamlPayloadEncoder {
     }
 
     private static final class BoundedBigDecimalGenerator extends JsonGeneratorDelegate {
+        private static final int MAX_PLAIN_SCALE = 500;
+
         private BoundedBigDecimalGenerator(JsonGenerator delegate) {
             super(delegate, false);
         }
@@ -56,6 +57,22 @@ public final class YamlPayloadEncoder {
                 return;
             }
             delegate.writeNumber(formatBigDecimal(value));
+        }
+
+        private static String formatBigDecimal(BigDecimal value) {
+            int scale = value.scale();
+            if (scale >= -MAX_PLAIN_SCALE && scale <= MAX_PLAIN_SCALE) {
+                return value.toPlainString();
+            }
+            return ensureYamlScientificFloat(value.toString());
+        }
+
+        private static String ensureYamlScientificFloat(String text) {
+            int expIndex = text.indexOf('E');
+            if (expIndex < 0 || text.indexOf('.') >= 0) {
+                return text;
+            }
+            return text.substring(0, expIndex) + ".0" + text.substring(expIndex);
         }
     }
 
@@ -83,21 +100,5 @@ public final class YamlPayloadEncoder {
             YAML_MAPPER.writeTree(generator, tree);
         }
         return writer.toString().stripTrailing();
-    }
-
-    private static String formatBigDecimal(BigDecimal value) {
-        int scale = value.scale();
-        if (scale >= -MAX_PLAIN_SCALE && scale <= MAX_PLAIN_SCALE) {
-            return value.toPlainString();
-        }
-        return ensureYamlScientificFloat(value.toString());
-    }
-
-    private static String ensureYamlScientificFloat(String text) {
-        int expIndex = text.indexOf('E');
-        if (expIndex < 0 || text.indexOf('.') >= 0) {
-            return text;
-        }
-        return text.substring(0, expIndex) + ".0" + text.substring(expIndex);
     }
 }

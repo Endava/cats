@@ -776,22 +776,14 @@ class ConsoleProgressRendererTest {
         Assertions.assertThat((String) ReflectionTestUtils.invokeMethod(renderer, "truncatePath", "/abcdef", 3))
                 .isEqualTo("/ab");
 
-        Class<?> liveFrameClass = Arrays.stream(ConsoleProgressRenderer.class.getDeclaredClasses())
-                .filter(c -> c.getSimpleName().equals("LiveFrameState"))
-                .findFirst().orElseThrow();
-        try {
-            var ctor = liveFrameClass.getDeclaredConstructors()[0];
-            ctor.setAccessible(true);
-            Object noWaveState = ctor.newInstance("/items", 1, 10, "HP", null, 1L, 2L, 3L, 1_000_000L);
-            String narrow = ReflectionTestUtils.invokeMethod(renderer, "formatCompactNarrowLiveRow", "━━", noWaveState, 22);
-            String ultraNarrow = ReflectionTestUtils.invokeMethod(renderer, "formatCompactNarrowLiveRow", "━━━━━━━━", noWaveState, 12);
-            String midNarrow = ReflectionTestUtils.invokeMethod(renderer, "formatCompactNarrowLiveRow", "━━━━", noWaveState, 18);
-            Assertions.assertThat(ConsoleUtils.stripAnsi(narrow)).contains("(1/10)");
-            Assertions.assertThat(ConsoleUtils.stripAnsi(ultraNarrow)).contains("(1/10)");
-            Assertions.assertThat(ConsoleUtils.stripAnsi(midNarrow)).contains("(1/10)");
-        } catch (ReflectiveOperationException e) {
-            Assertions.fail(e.getMessage());
-        }
+        ConsoleProgressRenderer.LiveFrameState noWaveState =
+                new ConsoleProgressRenderer.LiveFrameState("/items", 1, 10, "HP", null, 1L, 2L, 3L, 1_000_000L);
+        String narrow = renderer.formatCompactNarrowLiveRow("━━", noWaveState, 22);
+        String ultraNarrow = renderer.formatCompactNarrowLiveRow("━━━━━━━━", noWaveState, 12);
+        String midNarrow = renderer.formatCompactNarrowLiveRow("━━━━", noWaveState, 18);
+        Assertions.assertThat(ConsoleUtils.stripAnsi(narrow)).contains("(1/10)");
+        Assertions.assertThat(ConsoleUtils.stripAnsi(ultraNarrow)).contains("(1/10)");
+        Assertions.assertThat(ConsoleUtils.stripAnsi(midNarrow)).contains("(1/10)");
     }
 
     private static ReportingArguments parseArgs(String... cliArgs) {

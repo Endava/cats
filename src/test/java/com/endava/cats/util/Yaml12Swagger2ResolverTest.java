@@ -7,7 +7,9 @@ import io.swagger.models.RefModel;
 import io.swagger.models.Swagger;
 import io.swagger.models.parameters.BodyParameter;
 import io.swagger.models.parameters.Parameter;
+import io.swagger.models.parameters.QueryParameter;
 import io.swagger.models.parameters.RefParameter;
+import io.swagger.models.properties.StringProperty;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -73,8 +75,17 @@ class Yaml12Swagger2ResolverTest {
         Swagger resolved = Yaml12Swagger2Resolver.resolve(swagger, List.of(), rootSpec.getAbsolutePath());
 
         Assertions.assertThat(resolved).isSameAs(swagger);
-        Assertions.assertThat(resolved.getParameters().get("flag")).isNotInstanceOf(RefParameter.class);
-        Assertions.assertThat(resolved.getDefinitions()).isNotEmpty();
+        Assertions.assertThat(resolved.getParameters().get("flag"))
+                .isInstanceOfSatisfying(QueryParameter.class, qp -> {
+                    Assertions.assertThat(qp.getName()).isEqualTo("flag");
+                    Assertions.assertThat(qp.getEnum()).containsExactly("yes", "no");
+                });
+        Assertions.assertThat(resolved.getDefinitions()).hasSize(1);
+        String resolvedRef = ((RefModel) bodyA.getSchema()).getSimpleRef();
+        Assertions.assertThat(((RefModel) bodyB.getSchema()).getSimpleRef()).isEqualTo(resolvedRef);
+        Assertions.assertThat(resolved.getDefinitions().get(resolvedRef).getProperties().get("status"))
+                .isInstanceOfSatisfying(StringProperty.class, sp ->
+                        Assertions.assertThat(sp.getEnum()).containsExactly("on", "off"));
     }
 
     @Test

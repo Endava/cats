@@ -17,6 +17,6 @@ class TimeExecutionTest {
         Assertions.assertThat(timeExecution.getTestId()).isEqualTo("Test 7");
         Assertions.assertThat(timeExecution.getExecutionInMs()).isEqualTo(125L);
         Assertions.assertThat(timeExecution.executionTimeString()).isEqualTo("Test 7 - 125ms");
-        Assertions.assertThat(timeExecution.toString()).isEqualTo("Test 7 - 125ms");
+        Assertions.assertThat(timeExecution).hasToString("Test 7 - 125ms");
     }
 }

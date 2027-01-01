@@ -72,5 +72,24 @@ class UnderflowMapSizeFieldsFuzzerTest {
 
         Mockito.verify(testCaseListener, Mockito.times(2))
                 .reportResult(Mockito.any(), Mockito.eq(data), Mockito.any(), Mockito.eq(ResponseCodeFamilyPredefined.FOURXX), Mockito.eq(true), Mockito.eq(true));
+
+        FuzzingData edgeData = FuzzingData.builder()
+                .path("/orders")
+                .method(HttpMethod.POST)
+                .payload("{\"noMin\":{\"a\":1},\"zeroMin\":{\"a\":1},\"notMap\":\"str\"}")
+                .requestPropertyTypes(Map.of(
+                        "noMin", new MapSchema(),
+                        "zeroMin", new MapSchema().minProperties(0),
+                        "notMap", new MapSchema().minProperties(2)))
+                .allFieldsByHttpMethod(Set.of("missing", "noMin", "zeroMin", "notMap"))
+                .requestContentTypes(List.of("application/json"))
+                .headers(Set.of())
+                .build();
+        Mockito.clearInvocations(testCaseListener);
+        fuzzer.fuzz(edgeData);
+        Mockito.verify(testCaseListener, Mockito.never())
+                .reportResult(Mockito.any(), Mockito.eq(edgeData), Mockito.any(), Mockito.any(), Mockito.anyBoolean(), Mockito.anyBoolean());
+        Assertions.assertThat(UnderflowMapSizeFieldsFuzzer.buildUnderflowMap(edgeData, new MapSchema().minProperties(2), "notMap"))
+                .isEqualTo("{}");
     }
 }

@@ -107,8 +107,28 @@ class GenericMasksTest {
                 Arguments.of("Fields user_AddressLine1 and json_SchemaDraft07 and auth_OAuth2Provider",
                         "Fields user_AddressLine1 and json_SchemaDraft07 and auth_OAuth2Provider"),
                 Arguments.of("Static XEL-4040 and ERR_INVALID_TOKEN and sha-256bitkey and aes-256gcm128 and order_pending",
-                        "Static XEL-NUM and ERR_INVALID_TOKEN and sha-256bitkey and aes-256gcm128 and order_pending")
+                        "Static XEL-NUM and ERR_INVALID_TOKEN and sha-256bitkey and aes-256gcm128 and order_pending"),
+                Arguments.of("Wed, 16 Dec 2026 15:22:05 +0200 and Wed, 16 Dec 2026 15:22:05 +02",
+                        "TIMESTAMP and Wed, NUM Dec NUM NUM:NUM:NUM NUM"),
+                Arguments.of("Tue Dec 15 2026 18:30:00 GMT+0000 (123) and Tue Dec 15 2026 18:30:00 GMT+0000 (ab)",
+                        "TIMESTAMP (NUM) and TIMESTAMP (ab)"),
+                Arguments.of("Mon Jan NUM NUM:NUM:NUM UTC NUM and Foo Jan 15 2026",
+                        "TIMESTAMP and Foo Jan NUM NUM"),
+                Arguments.of("bad ipv6 2001::db8::1 and ::ffff:999.1.1 and 2001:db8::1.2 and 12345::1 and ::1",
+                        "bad ipv6 NUM::db8::NUM and ::ffff:NUM.NUM and NUM:db8::NUM and NUM::NUM and ::NUM"),
+                Arguments.of("compressed 2001:db8::1:2 and ::1:2:3 and 2001:db8:1:2:3:4:5:6:7:8",
+                        "compressed IP and IP and NUM:db8:NUM:NUM:NUM:NUM:NUM:NUM:NUM:NUM"),
+                Arguments.of("trace_id: NUM and task 0x80070005-E_ACCESSDENIED and task 0x00070005",
+                        "trace_id: HASH and task 0x80070005-E_ACCESSDENIED and task HASH"),
+                Arguments.of("bad ulid user_01ARZ3NDEKTSV4RRFFQ69G5FAI and short ref: abc1",
+                        "bad ulid user_HASH and short ref: abc1")
         );
+    }
+
+    @Test
+    void shouldNormalizeForClusteringWithQuoteMasking() {
+        String result = GenericMasks.normalizeForClustering("Order '507f1f77bcf86cd799439011' failed at 2026-12-15T18:30:00Z");
+        assertThat(result).contains("TIMESTAMP").contains("HASH");
     }
 
     @ParameterizedTest

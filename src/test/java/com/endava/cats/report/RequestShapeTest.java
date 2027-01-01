@@ -124,6 +124,24 @@ class RequestShapeTest {
         Assertions.assertThat(RequestShape.of(request("POST", deeplyNested, "application/json"))).isNull();
         String extremeNesting = "[".repeat(1024) + "0" + "]".repeat(1024);
         Assertions.assertThat(RequestShape.of(request("POST", extremeNesting, "application/json"))).isNull();
+
+        // Escaped quotes and braces inside JSON strings should not trip nesting detection
+        String escapedBraces = "{\"msg\":\"{\\\"nested\\\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}\"}";
+        CatsTestCase tc = new CatsTestCase();
+        tc.setRequest(request("POST", escapedBraces, "application/json"));
+        Assertions.assertThat(RequestShape.of(tc)).hasSize(16);
+        Assertions.assertThat(RequestShape.of(tc, Set.of("msg"))).hasSize(16);
+
+        // Exceeding MAX_FEATURES (256) returns null
+        StringBuilder manyFields = new StringBuilder("{");
+        for (int i = 0; i < 260; i++) {
+            if (i > 0) {
+                manyFields.append(',');
+            }
+            manyFields.append("\"f").append(i).append("\":1");
+        }
+        manyFields.append('}');
+        Assertions.assertThat(RequestShape.of(request("POST", manyFields.toString(), "application/json"))).isNull();
     }
 
     private static CatsRequest request(String method, String payload, String contentType) {

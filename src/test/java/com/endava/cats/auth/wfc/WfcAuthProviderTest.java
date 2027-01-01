@@ -917,12 +917,14 @@ class WfcAuthProviderTest {
                         sendName: Authorization
                 """);
         enable(headerTokenCfg, "hdr");
-        Assertions.assertThatThrownBy(() -> provider.headersFor("", successfulClient("{}", Map.of())))
+        OkHttpClient missingHeaderClient = successfulClient("{}", Map.of());
+        Assertions.assertThatThrownBy(() -> provider.headersFor("", missingHeaderClient))
                 .isInstanceOf(CatsException.class)
                 .hasMessageContaining("token header not found");
 
         enable(headerTokenCfg, "bodyTok");
-        Assertions.assertThatThrownBy(() -> provider.getHeaders(successfulClient("{}", Map.of())))
+        OkHttpClient missingBodyClient = successfulClient("{}", Map.of());
+        Assertions.assertThatThrownBy(() -> provider.getHeaders(missingBodyClient))
                 .isInstanceOf(CatsException.class)
                 .hasMessageContaining("token selector not found");
     }

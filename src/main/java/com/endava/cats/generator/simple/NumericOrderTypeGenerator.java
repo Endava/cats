@@ -94,19 +94,44 @@ final class NumericOrderTypeGenerator {
 
     private static void addZeroAndSignTuples(LinkedHashSet<List<Number>> tuples, List<Anchors> anchors,
                                              List<Schema<?>> schemas) {
+        addZeroPositiveTuple(tuples, anchors, schemas);
+        addAlternatingSignTuple(tuples, anchors, schemas, true);
+        addAlternatingSignTuple(tuples, anchors, schemas, false);
+        addAllNegativeTuple(tuples, anchors, schemas);
+    }
+
+    private static void addZeroPositiveTuple(LinkedHashSet<List<Number>> tuples, List<Anchors> anchors,
+                                             List<Schema<?>> schemas) {
         if (anchors.getFirst().zero() != null && anchors.stream().skip(1).allMatch(a -> a.pos() != null)) {
-            addTuple(tuples, schemas, i -> i == 0 ? anchors.get(i).zero() : anchors.get(i).pos());
+            addTuple(tuples, schemas, i -> pickZeroOrPos(anchors.get(i), i));
         }
-        if (supportsAlternatingSigns(anchors, true)) {
-            addTuple(tuples, schemas, i -> i % 2 == 0 ? anchors.get(i).neg() : anchors.get(i).pos());
+    }
+
+    private static void addAlternatingSignTuple(LinkedHashSet<List<Number>> tuples, List<Anchors> anchors,
+                                                List<Schema<?>> schemas, boolean negFirst) {
+        if (supportsAlternatingSigns(anchors, negFirst)) {
+            addTuple(tuples, schemas, i -> pickAlternatingSign(anchors.get(i), i, negFirst));
         }
-        if (supportsAlternatingSigns(anchors, false)) {
-            addTuple(tuples, schemas, i -> i % 2 == 0 ? anchors.get(i).pos() : anchors.get(i).neg());
-        }
+    }
+
+    private static void addAllNegativeTuple(LinkedHashSet<List<Number>> tuples, List<Anchors> anchors,
+                                            List<Schema<?>> schemas) {
         if (anchors.stream().allMatch(a -> a.neg() != null)) {
-            addTuple(tuples, schemas, i -> i == 0 && anchors.get(i).negAlt() != null
-                    ? anchors.get(i).negAlt() : anchors.get(i).neg());
+            addTuple(tuples, schemas, i -> pickNegative(anchors.get(i), i));
         }
+    }
+
+    private static Number pickZeroOrPos(Anchors anchor, int index) {
+        return index == 0 ? anchor.zero() : anchor.pos();
+    }
+
+    private static Number pickAlternatingSign(Anchors anchor, int index, boolean negFirst) {
+        boolean wantNeg = negFirst ? (index % 2 == 0) : (index % 2 != 0);
+        return wantNeg ? anchor.neg() : anchor.pos();
+    }
+
+    private static Number pickNegative(Anchors anchor, int index) {
+        return index == 0 && anchor.negAlt() != null ? anchor.negAlt() : anchor.neg();
     }
 
     private static boolean supportsAlternatingSigns(List<Anchors> anchors, boolean negFirst) {

@@ -67,6 +67,7 @@ class PathTraversalInStringFieldsFuzzerTest {
     @ParameterizedTest
     @CsvSource({
             "200, 'root:x:0:0:root:/root:/bin/bash', true",
+            "200, 'root:x:0:0:superuser', true",
             "200, '[fonts]\n[extensions]', true",
             "200, 'PATH=/usr/bin\nHOME=/root\nUSER=root', true",
             "200, 'java.nio.file.NoSuchFileException: /etc/passwd', true",
@@ -75,6 +76,9 @@ class PathTraversalInStringFieldsFuzzerTest {
             "500, 'Warning: fopen(../../../../etc/passwd): failed to open stream: No such file or directory', true",
             "500, 'open ../../../../etc/passwd: no such file or directory', true",
             "500, 'Errno::ENOENT: No such file or directory @ rb_sysopen', true",
+            "200, '[extensions] only without fonts', false",
+            "200, 'PATH=/usr/bin HOME=/root', false",
+            "200, 'root: only', false",
             "400, '{\"error\":\"Invalid path\"}', false",
             "200, '{\"status\":\"ok\"}', false"
     })

@@ -180,6 +180,58 @@ class BooleanDifferentialOracleTest {
         Assertions.assertThat(finding.orElseThrow().confidence()).isEqualTo(FindingConfidence.CONFIRMED);
     }
 
+    @Test
+    void shouldEvaluateEligibleStatusesTruncateLongValuesAndRejectBadBaselineNeutralOrReplay() {
+        Assertions.assertThat(BooleanDifferentialOracle.isEligibleDivergentStatus(null, false)).isFalse();
+        Assertions.assertThat(BooleanDifferentialOracle.isEligibleDivergentStatus(response(200, "ok"), true)).isTrue();
+        Assertions.assertThat(BooleanDifferentialOracle.isEligibleDivergentStatus(response(404, "no"), true)).isFalse();
+        Assertions.assertThat(BooleanDifferentialOracle.isEligibleDivergentStatus(response(401, "u"), false)).isTrue();
+        Assertions.assertThat(BooleanDifferentialOracle.isEligibleDivergentStatus(response(403, "f"), false)).isTrue();
+        Assertions.assertThat(BooleanDifferentialOracle.isEligibleDivergentStatus(response(404, "m"), false)).isTrue();
+
+        BooleanInjectionPair pair = BooleanInjectionPair.andSuffix("SQL AND", "' AND '1'='1", "' AND '1'='2");
+        String longNeutral = "a".repeat(60);
+        String longDivergent = "b".repeat(60);
+        CatsResponse divergent404 = response(404, "{\"error\":\"not found\"}");
+
+        Optional<SecurityFinding> confirmed = BooleanDifferentialOracle.verify(divergent404,
+                new BooleanDifferentialOracle.DifferentialCheck(pair,
+                        new BooleanDifferentialOracle.ProbeValues("orig", longNeutral, longDivergent),
+                        new BooleanDifferentialOracle.ProbeTransport(
+                                () -> MATCHING_USER, () -> MATCHING_USER,
+                                p -> p.equals(longNeutral) ? MATCHING_USER : divergent404),
+                        SQL_META, null));
+        Assertions.assertThat(confirmed).isPresent();
+        Assertions.assertThat(confirmed.orElseThrow().message()).contains("...").contains("reproduced on replay");
+
+        var values = new BooleanDifferentialOracle.ProbeValues("orig", "neutral", "divergent");
+        Assertions.assertThat(BooleanDifferentialOracle.verify(divergent404,
+                new BooleanDifferentialOracle.DifferentialCheck(pair, values,
+                        new BooleanDifferentialOracle.ProbeTransport(() -> response(500, "err"), () -> MATCHING_USER, _ -> MATCHING_USER),
+                        SQL_META))).isEmpty();
+        Assertions.assertThat(BooleanDifferentialOracle.verify(divergent404,
+                new BooleanDifferentialOracle.DifferentialCheck(pair, values,
+                        new BooleanDifferentialOracle.ProbeTransport(() -> MATCHING_USER, () -> MATCHING_USER, _ -> response(500, "err")),
+                        SQL_META))).isEmpty();
+
+        AtomicInteger neutralCalls = new AtomicInteger();
+        Assertions.assertThat(BooleanDifferentialOracle.verify(divergent404,
+                new BooleanDifferentialOracle.DifferentialCheck(pair, values,
+                        new BooleanDifferentialOracle.ProbeTransport(() -> MATCHING_USER, () -> MATCHING_USER,
+                                p -> p.equals("neutral") && neutralCalls.getAndIncrement() == 0 ? MATCHING_USER : response(500, "err")),
+                        SQL_META))).isEmpty();
+        Assertions.assertThat(BooleanDifferentialOracle.verify(divergent404,
+                new BooleanDifferentialOracle.DifferentialCheck(pair, values,
+                        new BooleanDifferentialOracle.ProbeTransport(() -> MATCHING_USER, () -> MATCHING_USER,
+                                p -> p.equals("neutral") ? MATCHING_USER : response(500, "err")),
+                        SQL_META))).isEmpty();
+        Assertions.assertThat(BooleanDifferentialOracle.verify(divergent404,
+                new BooleanDifferentialOracle.DifferentialCheck(pair, values,
+                        new BooleanDifferentialOracle.ProbeTransport(() -> MATCHING_USER, () -> MATCHING_USER,
+                                p -> p.equals("neutral") ? MATCHING_USER : response(403, "{\"different\":true}")),
+                        SQL_META))).isEmpty();
+    }
+
     private static CatsResponse response(int status, String body) {
         return CatsResponse.builder().responseCode(status).body(body).build();
     }

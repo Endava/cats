@@ -43,6 +43,27 @@ class SchemaPathResolverTest {
         Assertions.assertThat(resolver.findUnambiguous(null, "id")).isEmpty();
         Assertions.assertThat(resolver.findUnambiguous(ref("Base"), "")).isEmpty();
         Assertions.assertThat(resolver.unwrapArrayItems(null)).isNull();
+        Assertions.assertThat(resolver.findAll(ref("Base"), null)).containsExactly(SCHEMAS.get("Base"));
+        Assertions.assertThat(resolver.findUnambiguous(ref("Order"), "items##id")).isEmpty();
+    }
+
+    @Test
+    void shouldHandleAnyOfCyclicArraysAndBooleanAdditionalProperties() {
+        Schema<?> shared = new Schema<>().type("string");
+        Schema<?> cyclicArray = new Schema<>().type("array");
+        cyclicArray.setItems(cyclicArray);
+        Schema<?> boolAddProps = new Schema<>().type("object").additionalProperties(new Schema<>().booleanSchemaValue(true));
+        Schema<?> anyOfSame = new Schema<>().anyOf(List.of(
+                new Schema<>().type("object").addProperty("code", shared),
+                new Schema<>().type("object").addProperty("code", shared)));
+        Schema<?> cyclicObj = new Schema<>().type("object");
+        cyclicObj.setAllOf(List.of(cyclicObj));
+
+        Assertions.assertThat(resolver.unwrapArrayItems(cyclicArray)).isSameAs(cyclicArray);
+        Assertions.assertThat(resolver.findUnambiguous(boolAddProps, "anything")).isEmpty();
+        Assertions.assertThat(resolver.findUnambiguous(anyOfSame, "code")).containsSame(shared);
+        Assertions.assertThat(resolver.findAll(cyclicObj, "missing")).isEmpty();
+        Assertions.assertThat(resolver.findUnambiguous(cyclicObj, "missing")).isEmpty();
     }
 
     private static Schema<?> ref(String name) {

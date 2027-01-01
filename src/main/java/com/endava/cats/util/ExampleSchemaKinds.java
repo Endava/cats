@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Collection;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -65,6 +66,7 @@ record ExampleSchemaKinds(Node root) {
     private final class Lookup {
         private final List<Step> path;
         private final Map<Position, Optional<Set<Kind>>> found = new HashMap<>();
+        private final Set<Position> visiting = new HashSet<>();
 
         private Lookup(List<Step> path) {
             this.path = path;
@@ -75,12 +77,21 @@ record ExampleSchemaKinds(Node root) {
                 return Optional.of(Kind.any());
             }
             Position position = new Position(schema, depth);
-            if (!found.containsKey(position)) {
-                // recursive schemas do not add constraints to themselves
-                found.put(position, Optional.empty());
-                found.put(position, combine(schema, depth));
+            Optional<Set<Kind>> cached = found.get(position);
+            if (cached != null) {
+                return cached;
             }
-            return found.get(position);
+            if (!visiting.add(position)) {
+                // recursive schemas do not add constraints to themselves
+                return Optional.empty();
+            }
+            try {
+                Optional<Set<Kind>> result = combine(schema, depth);
+                found.put(position, result);
+                return result;
+            } finally {
+                visiting.remove(position);
+            }
         }
 
         /** A value has to respect the keywords of the schema, all the {@code allOf} parts and one of the alternatives. */

@@ -95,7 +95,7 @@ class ConsoleUtilsTest {
     }
 
     @Test
-    void shouldFormatAnsiNumbersDurationsAndScoreBars() {
+    void shouldStripAnsiAndFormatTextAndNumbers() {
         Assertions.assertThat(ConsoleUtils.stripAnsi(null)).isEmpty();
         Assertions.assertThat(ConsoleUtils.stripAnsi("")).isEmpty();
         Assertions.assertThat(ConsoleUtils.stripAnsi("\u001B[31mhello\u001B[0m")).isEqualTo("hello");
@@ -111,7 +111,10 @@ class ConsoleUtilsTest {
         Assertions.assertThat(ConsoleUtils.pluralize(2, "path")).isEqualTo("2 paths");
         Assertions.assertThat(ConsoleUtils.getTerminalType()).isNotBlank();
         Assertions.assertThat(ConsoleUtils.getShell()).isNotBlank();
+    }
 
+    @Test
+    void shouldFormatDurationsScoreColorsAndScoreBars() {
         Assertions.assertThat(ConsoleUtils.formatDurationMillis(-10)).isEqualTo("0ms");
         Assertions.assertThat(ConsoleUtils.formatDurationMillis(240)).isEqualTo("240ms");
         Assertions.assertThat(ConsoleUtils.formatDurationMillis(13_600)).isEqualTo("13.6s");
@@ -138,8 +141,8 @@ class ConsoleUtilsTest {
 
         PrintStream originalErr = System.err;
         ByteArrayOutputStream captured = new ByteArrayOutputStream();
-        try {
-            System.setErr(new PrintStream(captured, true, StandardCharsets.UTF_8));
+        try (PrintStream captureErr = new PrintStream(captured, true, StandardCharsets.UTF_8)) {
+            System.setErr(captureErr);
             ConsoleUtils.renderSameRow("GET /pets  200", '✔');
             ConsoleUtils.renderNewRow("POST /pets  201", '✔');
             ConsoleUtils.renderRawRow("\r", "raw-row");
