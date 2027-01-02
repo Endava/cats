@@ -3493,4 +3493,86 @@ class FuzzingDataFactoryTest {
         Assertions.assertThat(nestedSmall.getRequestPropertyTypes().get("config#threshold").getMaximum()).isEqualByComparingTo("10");
         Assertions.assertThat(nestedLarge.getRequestPropertyTypes().get("config#threshold").getMinimum()).isEqualByComparingTo("100");
     }
+
+    @Test
+    void shouldExtractOpenApiCookieParametersSeparatelyFromHeaders(@TempDir Path tempDir) throws Exception {
+        Mockito.when(filesArguments.isNotUrlParam(Mockito.anyString())).thenReturn(true);
+        Path spec = Files.writeString(tempDir.resolve("cookie-params.yml"), """
+                openapi: 3.0.3
+                info: {title: Cookie Params, version: "1"}
+                paths:
+                  /avtaler/{avtaleId}:
+                    parameters:
+                      - name: avtaleId
+                        in: path
+                        required: true
+                        schema: {type: string}
+                      - name: shared_cookie
+                        in: cookie
+                        required: false
+                        schema: {type: string, enum: [PATH_VAL]}
+                    get:
+                      parameters:
+                        - name: innlogget-part
+                          in: cookie
+                          required: true
+                          schema:
+                            type: string
+                            enum: [DELTAKER, MENTOR, ARBEIDSGIVER]
+                        - name: X-Custom
+                          in: header
+                          required: true
+                          schema: {type: string, enum: [HDR_VAL]}
+                      responses: {'200': {description: ok}}
+                    post:
+                      parameters:
+                        - $ref: '#/components/parameters/PartCookie'
+                      requestBody:
+                        required: true
+                        content:
+                          application/json:
+                            schema:
+                              type: object
+                              required: [title]
+                              properties:
+                                title: {type: string}
+                      responses: {'200': {description: ok}}
+                components:
+                  parameters:
+                    PartCookie:
+                      name: innlogget-part
+                      in: cookie
+                      required: true
+                      schema:
+                        $ref: '#/components/schemas/PartEnum'
+                  schemas:
+                    PartEnum:
+                      type: string
+                      enum: [VEILEDER, BESLUTTER]
+                """);
+
+        List<FuzzingData> results = setupFuzzingData("/avtaler/{avtaleId}", spec.toString());
+        FuzzingData getData = results.stream().filter(d -> d.getMethod() == HttpMethod.GET).findFirst().orElseThrow();
+        FuzzingData postData = results.stream().filter(d -> d.getMethod() == HttpMethod.POST).findFirst().orElseThrow();
+
+        Assertions.assertThat(getData.getHeaders()).extracting(CatsHeader::getName).containsExactly("X-Custom");
+        Assertions.assertThat(getData.getCookies())
+                .extracting(CatsHeader::getName, CatsHeader::isRequired)
+                .containsExactlyInAnyOrder(
+                        Assertions.tuple("shared_cookie", false),
+                        Assertions.tuple("innlogget-part", true));
+        Assertions.assertThat(getData.getCookies())
+                .filteredOn(c -> "innlogget-part".equals(c.getName()))
+                .singleElement()
+                .satisfies(c -> Assertions.assertThat(c.getValue()).isIn("DELTAKER", "MENTOR", "ARBEIDSGIVER"));
+
+        Assertions.assertThat(postData.getHeaders()).isEmpty();
+        Assertions.assertThat(postData.getCookies())
+                .filteredOn(c -> "innlogget-part".equals(c.getName()))
+                .singleElement()
+                .satisfies(c -> {
+                    Assertions.assertThat(c.isRequired()).isTrue();
+                    Assertions.assertThat(c.getValue()).isIn("VEILEDER", "BESLUTTER");
+                });
+    }
 }

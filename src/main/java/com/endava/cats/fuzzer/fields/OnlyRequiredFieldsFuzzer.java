@@ -68,11 +68,11 @@ public class OnlyRequiredFieldsFuzzer implements Fuzzer {
         }
         List<String> fallbacks = RequiredOnlyPayloadGenerator.generateFallbackMinimalPayloads(
                 data.getPayload(), data.getAllRequiredFields(), payload, data.getRequestPropertyTypes(), MAX_FALLBACK_CANDIDATES);
-        Set<CatsHeader> requiredHeadersOnly = data.getHeaders() == null ? null
-                : data.getHeaders().stream()
-                        .filter(CatsHeader::isRequired)
-                        .collect(Collectors.toSet());
-        if (requiredHeadersOnly != null && requiredHeadersOnly.size() < data.getHeaders().size() && fallbacks.isEmpty()) {
+        Set<CatsHeader> requiredHeadersOnly = requiredOnly(data.getHeaders());
+        Set<CatsHeader> requiredCookiesOnly = requiredOnly(data.getCookies());
+        boolean droppedOptionalHeaders = requiredHeadersOnly != null && requiredHeadersOnly.size() < data.getHeaders().size();
+        boolean droppedOptionalCookies = requiredCookiesOnly != null && requiredCookiesOnly.size() < data.getCookies().size();
+        if ((droppedOptionalHeaders || droppedOptionalCookies) && fallbacks.isEmpty()) {
             fallbacks = List.of(payload);
         }
         for (String fallbackPayload : fallbacks) {
@@ -85,6 +85,7 @@ public class OnlyRequiredFieldsFuzzer implements Fuzzer {
                     .fuzzer(this)
                     .payload(fallbackPayload)
                     .headers(requiredHeadersOnly)
+                    .cookies(requiredCookiesOnly)
                     .mutationTarget(target)
                     .scenario("Send a request containing required fields and minimal optional fields")
                     .responseProcessor((response, fuzzData) -> {
@@ -94,6 +95,12 @@ public class OnlyRequiredFieldsFuzzer implements Fuzzer {
                     .logger(logger)
                     .build());
         }
+    }
+
+    private static Set<CatsHeader> requiredOnly(Set<CatsHeader> params) {
+        return params == null ? null : params.stream()
+                .filter(CatsHeader::isRequired)
+                .collect(Collectors.toSet());
     }
 
     @Override

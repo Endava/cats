@@ -50,6 +50,8 @@ public class FuzzingData {
     private final String contractPath;
     private final String path;
     private final Set<CatsHeader> headers;
+    @Builder.Default
+    private final Set<CatsHeader> cookies = Collections.emptySet();
     private final String payload;
     private final Set<String> responseCodes;
     private final Schema reqSchema;

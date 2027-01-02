@@ -1518,8 +1518,7 @@ public class TestCaseListener {
     private void reportContractResult(PrettyLogger logger, FuzzingData data, CatsResponse response,
                                       ResponseCodeFamily expectedResultCode, ResponseAssertions assertions,
                                       ResponseSchemaValidator.ValidationResult schemaValidation) {
-        boolean unexpectedRedirect = ResponseCodeFamily.is3xxCode(CatsResponse.wireCode(response)) && !assertions.responseCodeExpected;
-        if (unexpectedRedirect) {
+        if (!assertions.responseCodeExpected) {
             reportUnexpectedResponseCode(logger, response, expectedResultCode, assertions);
         } else if (assertions.isNotMatchingContentType() && !ignoreArguments.isIgnoreResponseContentTypeCheck()) {
             this.logger.debug("Response content type not matching contract");
@@ -1534,13 +1533,11 @@ public class TestCaseListener {
             this.reportWarnOrInfoBasedOnCheck(logger, data,
                     CatsResultFactory.createNotMatchingResponseSchema(CatsResponse.displayCode(response), schemaValidation.details()),
                     ignoreArguments.isIgnoreResponseBodyCheck());
-        } else if (assertions.isResponseCodeExpectedButNotDocumented()) {
+        } else {
             this.logger.debug("Response code expected but not documented");
             this.reportWarnOrInfoBasedOnCheck(logger, data,
                     CatsResultFactory.createUndocumentedResponseCode(response, String.valueOf(expectedResultCode.allowedResponseCodes()), String.valueOf(data.getResponseCodes())),
                     ignoreArguments.isIgnoreResponseCodeUndocumentedCheck());
-        } else {
-            reportUnexpectedResponseCode(logger, response, expectedResultCode, assertions);
         }
     }
 
@@ -1958,10 +1955,6 @@ public class TestCaseListener {
 
         private boolean isResponseCodeDocumentedButNotExpected() {
             return responseCodeDocumented && !responseCodeExpected;
-        }
-
-        private boolean isResponseCodeExpectedButNotDocumented() {
-            return responseCodeExpected && !responseCodeDocumented;
         }
 
         private boolean isResponseCodeUnimplemented() {

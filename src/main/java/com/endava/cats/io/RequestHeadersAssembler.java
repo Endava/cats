@@ -27,6 +27,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -72,6 +73,7 @@ final class RequestHeadersAssembler {
             replaceHeaderWithUserSuppliedHeader(headers, HttpHeaders.CONTENT_TYPE, effectiveContentType);
         }
         addWfcAuthHeaders(data, headers);
+        mergeDeclaredCookies(data, headers);
         WfcAuthProvider wfcAuth = wfcAuthSupplier.get();
         if (wfcAuth != null && observers.reporting() != null) {
             observers.reporting().registerSensitiveHeaders(wfcAuth.getAuthenticationHeaderNames());
@@ -134,6 +136,20 @@ final class RequestHeadersAssembler {
         Map<String, Object> suppliedHeaders = Objects.requireNonNullElse(resolveHeadersForOperation(data), Map.of());
         return suppliedHeaders.keySet().stream().anyMatch(this::isAuthenticationHeader)
                 || safeHeaders(data).stream().anyMatch(h -> isAuthenticationHeader(h.getName()));
+    }
+
+    boolean hasConfiguredCookieHeader(ServiceData data) {
+        if (isSkippedHeader(data, HttpHeaders.COOKIE)) {
+            return false;
+        }
+        WfcAuthProvider wfcAuth = wfcAuthSupplier.get();
+        boolean wfcProvidesCookie = wfcAuth != null && wfcAuth.isEnabled()
+                && wfcAuth.getAuthenticationHeaderNames().stream().anyMatch(HttpHeaders.COOKIE::equalsIgnoreCase);
+        Map<String, Object> suppliedHeaders = Objects.requireNonNullElse(resolveHeadersForOperation(data), Map.of());
+        boolean userProvidesCookie = suppliedHeaders.keySet().stream().anyMatch(HttpHeaders.COOKIE::equalsIgnoreCase);
+        boolean explicitCookieHeader = safeHeaders(data).stream()
+                .anyMatch(header -> HttpHeaders.COOKIE.equalsIgnoreCase(header.getName()));
+        return wfcProvidesCookie || userProvidesCookie || explicitCookieHeader;
     }
 
     Map<String, Object> resolveHeadersForOperation(ServiceData data) {
@@ -278,6 +294,64 @@ final class RequestHeadersAssembler {
             return List.of();
         }
         return data.getHeaders().stream().filter(Objects::nonNull).toList();
+    }
+
+    private static Collection<CatsHeader> safeCookies(ServiceData data) {
+        if (data.getCookies() == null) {
+            return List.of();
+        }
+        return data.getCookies().stream().filter(Objects::nonNull).toList();
+    }
+
+    private static void mergeDeclaredCookies(ServiceData data, List<KeyValuePair<String, Object>> headers) {
+        Collection<CatsHeader> declaredCookies = safeCookies(data);
+        if (declaredCookies.isEmpty()
+                || data.isFuzzedHeader(HttpHeaders.COOKIE)
+                || isProtectedHeader(data, HttpHeaders.COOKIE)
+                || isSkippedHeader(data, HttpHeaders.COOKIE)) {
+            return;
+        }
+        Map<String, String> cookiePairs = parseExistingCookiePairs(headers);
+        declaredCookies.stream()
+                .filter(cookie -> StringUtils.isNotBlank(cookie.getName()))
+                .forEach(cookie -> cookiePairs.putIfAbsent(cookie.getName().trim(), sanitizeCookieValue(cookie.getValue())));
+        if (cookiePairs.isEmpty()) {
+            return;
+        }
+        String serialized = cookiePairs.entrySet().stream()
+                .map(entry -> entry.getKey() + "=" + entry.getValue())
+                .collect(Collectors.joining("; "));
+        headers.removeIf(header -> HttpHeaders.COOKIE.equalsIgnoreCase(header.getKey()));
+        headers.add(new KeyValuePair<>(HttpHeaders.COOKIE, serialized));
+    }
+
+    private static Map<String, String> parseExistingCookiePairs(List<KeyValuePair<String, Object>> headers) {
+        Map<String, String> pairs = new LinkedHashMap<>();
+        headers.stream()
+                .filter(header -> HttpHeaders.COOKIE.equalsIgnoreCase(header.getKey()) && header.getValue() != null)
+                .map(header -> String.valueOf(header.getValue()))
+                .forEach(raw -> addCookieHeaderPairs(raw, pairs));
+        return pairs;
+    }
+
+    private static void addCookieHeaderPairs(String rawHeader, Map<String, String> pairs) {
+        for (String segment : rawHeader.split(";", -1)) {
+            int separator = segment.indexOf('=');
+            if (separator <= 0) {
+                continue;
+            }
+            String name = segment.substring(0, separator).trim();
+            if (!name.isEmpty()) {
+                pairs.put(name, segment.substring(separator + 1).trim());
+            }
+        }
+    }
+
+    private static String sanitizeCookieValue(String rawValue) {
+        if (rawValue == null) {
+            return "";
+        }
+        return rawValue.replace("\r", "").replace("\n", "").replace("\0", "").replace(";", "").trim();
     }
 
     private static boolean isProtectedHeader(ServiceData data, String headerName) {

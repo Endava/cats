@@ -2126,6 +2126,51 @@ class ServiceCallerTest {
         Assertions.assertThat(result).isEqualTo(url);
     }
 
+    @Test
+    void shouldSendDeclaredOpenApiCookieParameterOnTheWireAndKeepAnonymousIdentity() {
+        ReflectionTestUtils.setField(authArguments, "basicAuth", null);
+        ReflectionTestUtils.setField(filesArguments, "headersFile", null);
+        ReflectionTestUtils.setField(filesArguments, "headers", Collections.emptyMap());
+        wireMockServer.stubFor(WireMock.get(WireMock.urlEqualTo("/avtaler"))
+                .withHeader("Cookie", WireMock.equalTo("innlogget-part=DELTAKER"))
+                .willReturn(WireMock.okJson("{\"ok\":true}")));
+
+        String contract = """
+                openapi: 3.0.1
+                info: {title: Cookie API, version: "1.0"}
+                paths:
+                  /avtaler:
+                    get:
+                      parameters:
+                        - name: innlogget-part
+                          in: cookie
+                          required: true
+                          schema:
+                            type: string
+                            enum: [DELTAKER]
+                      responses:
+                        '200':
+                          description: OK
+                """;
+        OpenAPI openAPI = new OpenAPIParser().readContents(contract, null, new ParseOptions()).getOpenAPI();
+        catsGlobalContext.getSchemaMap().clear();
+        catsGlobalContext.getSchemaMap().put(NoMediaType.EMPTY_BODY, NoMediaType.EMPTY_BODY_SCHEMA);
+        catsGlobalContext.setOpenAPI(openAPI);
+        FuzzingDataFactory fuzzingDataFactory = new FuzzingDataFactory(filesArguments, processingArguments,
+                catsGlobalContext, validDataFormat, filterArguments);
+        FuzzingData fuzzingData = fuzzingDataFactory
+                .fromPathItem("/avtaler", openAPI.getPaths().get("/avtaler"), openAPI).getFirst();
+
+        ServiceData serviceData = ServiceData.from(fuzzingData).build();
+        serviceCaller.initHttpClient();
+        CatsResponse response = serviceCaller.call(serviceData);
+
+        Assertions.assertThat(response.getResponseCode()).isEqualTo(200);
+        ArgumentCaptor<CatsRequest> requestCaptor = ArgumentCaptor.forClass(CatsRequest.class);
+        Mockito.verify(testCaseListener).addRequest(requestCaptor.capture());
+        Assertions.assertThat(serviceCaller.classifyRequestIdentity(serviceData, requestCaptor.getValue()).isAnonymous()).isTrue();
+    }
+
     private int callSelfSignedServer() throws IOException {
         Request request = new Request.Builder().url("https://localhost:" + wireMockServer.httpsPort() + "/secure").build();
         try (Response response = serviceCaller.okHttpClient.newCall(request).execute()) {

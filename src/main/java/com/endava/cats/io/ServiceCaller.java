@@ -324,7 +324,7 @@ public class ServiceCaller {
     }
 
     private boolean shouldRetryWithoutAuthentication(ServiceData data, CatsRequest catsRequest, CatsResponse response) {
-        if (!hasRequestAuthenticationHeaders(catsRequest)) {
+        if (!hasRequestAuthenticationHeaders(data, catsRequest)) {
             return false;
         }
         int wireCode = CatsResponse.wireCode(response);
@@ -337,15 +337,22 @@ public class ServiceCaller {
                 && !wfcAuthProvider.hasAnyRequestSucceeded();
     }
 
-    private boolean hasRequestAuthenticationHeaders(CatsRequest catsRequest) {
+    private boolean hasRequestAuthenticationHeaders(ServiceData data, CatsRequest catsRequest) {
         return catsRequest.getHeaders() != null
-                && catsRequest.getHeaders().stream().anyMatch(header -> this.isAuthenticationHeader(header.getKey()));
+                && catsRequest.getHeaders().stream().anyMatch(header -> isRequestAuthenticationHeader(data, header.getKey()));
+    }
+
+    private boolean isRequestAuthenticationHeader(ServiceData data, String headerName) {
+        if (HttpHeaders.COOKIE.equalsIgnoreCase(headerName) && !requestHeadersAssembler.hasConfiguredCookieHeader(data)) {
+            return false;
+        }
+        return this.isAuthenticationHeader(headerName);
     }
 
     private RetryOutcome retryWithoutAuthentication(CatsRequest catsRequest, ServiceData data,
                                                     CatsResponse initialResponse) throws IOException {
         List<KeyValuePair<String, Object>> unauthenticatedHeaders = catsRequest.getHeaders().stream()
-                .filter(header -> !this.isAuthenticationHeader(header.getKey()))
+                .filter(header -> !isRequestAuthenticationHeader(data, header.getKey()))
                 .toList();
         CatsRequest retryRequest = catsRequest.toBuilder()
                 .headers(unauthenticatedHeaders)
@@ -447,7 +454,7 @@ public class ServiceCaller {
         if (StringUtils.isNotBlank(data.getRawRequestTarget()) || hasHttpMethodMutation(data)) {
             return AccessOutcomeLedger.Identity.tampered();
         }
-        boolean hasAuth = hasRequestAuthenticationHeaders(catsRequest) || hasRequestAuthenticationQueryParams(catsRequest);
+        boolean hasAuth = hasRequestAuthenticationHeaders(data, catsRequest) || hasRequestAuthenticationQueryParams(catsRequest);
         if (!hasAuth) {
             return AccessOutcomeLedger.Identity.anonymous();
         }

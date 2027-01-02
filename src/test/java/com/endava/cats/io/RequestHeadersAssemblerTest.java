@@ -155,4 +155,73 @@ class RequestHeadersAssemblerTest {
         Assertions.assertThat(headers).anyMatch(h -> HttpHeaders.ACCEPT.equalsIgnoreCase(h.getKey()));
         Assertions.assertThat(assembler.hasConfiguredAuthentication(data)).isFalse();
     }
+
+    @Test
+    void shouldEmitAndMergeDeclaredCookiesWithUserAndWfcAuthPrecedence() {
+        ServiceData onlyDeclared = ServiceData.builder()
+                .relativePath("/avtaler").contractPath("/avtaler").httpMethod(HttpMethod.GET)
+                .cookies(List.of(
+                        CatsHeader.from("innlogget-part", "DELTAKER", true, null),
+                        CatsHeader.from("prefs", "a;b\r\nc", false, null)))
+                .contentType("application/json")
+                .build();
+
+        List<KeyValuePair<String, Object>> declaredHeaders = assembler.buildHeaders(onlyDeclared, "application/json");
+        Assertions.assertThat(declaredHeaders)
+                .filteredOn(h -> HttpHeaders.COOKIE.equalsIgnoreCase(h.getKey()))
+                .extracting(KeyValuePair::getValue)
+                .containsExactly("innlogget-part=DELTAKER; prefs=abc");
+        Assertions.assertThat(assembler.hasConfiguredAuthentication(onlyDeclared)).isFalse();
+
+        ReflectionTestUtils.setField(filesArguments, "headers",
+                Map.of("/avtaler", Map.of("Cookie", "JSESSIONID=sess123; innlogget-part=VEILEDER")));
+        List<KeyValuePair<String, Object>> mergedHeaders = assembler.buildHeaders(onlyDeclared, "application/json");
+        Assertions.assertThat(mergedHeaders)
+                .filteredOn(h -> HttpHeaders.COOKIE.equalsIgnoreCase(h.getKey()))
+                .extracting(KeyValuePair::getValue)
+                .containsExactly("JSESSIONID=sess123; innlogget-part=VEILEDER; prefs=abc");
+        Assertions.assertThat(assembler.hasConfiguredCookieHeader(onlyDeclared)).isTrue();
+
+        ServiceData duplicateCookies = ServiceData.builder()
+                .relativePath("/dup").contractPath("/dup").httpMethod(HttpMethod.GET)
+                .headers(List.of(
+                        CatsHeader.from("Cookie", "a=1", false, null),
+                        CatsHeader.from("cookie", "b=2", false, null)))
+                .cookies(List.of(CatsHeader.from("c", " 3\0 ", true, null)))
+                .contentType("application/json")
+                .build();
+        Assertions.assertThat(assembler.buildHeaders(duplicateCookies, "application/json"))
+                .filteredOn(h -> HttpHeaders.COOKIE.equalsIgnoreCase(h.getKey()))
+                .extracting(KeyValuePair::getValue)
+                .containsExactly("a=1; b=2; c=3");
+    }
+
+    @Test
+    void shouldNotInjectDeclaredCookiesWhenCookieHeaderIsSkippedProtectedOrFuzzed() {
+        List<CatsHeader> declared = List.of(CatsHeader.from("innlogget-part", "DELTAKER", true, null));
+
+        ServiceData skipped = ServiceData.builder()
+                .relativePath("/avtaler").contractPath("/avtaler").httpMethod(HttpMethod.GET)
+                .cookies(declared).skippedHeaders(Set.of("cookie")).contentType("application/json").build();
+        Assertions.assertThat(assembler.buildHeaders(skipped, "application/json"))
+                .noneMatch(h -> HttpHeaders.COOKIE.equalsIgnoreCase(h.getKey()));
+
+        ServiceData protectedCookie = ServiceData.builder()
+                .relativePath("/avtaler").contractPath("/avtaler").httpMethod(HttpMethod.GET)
+                .headers(Set.of(CatsHeader.from("Cookie", "custom=1", false, null)))
+                .cookies(declared).protectedHeaders(Set.of("Cookie")).contentType("application/json").build();
+        Assertions.assertThat(assembler.buildHeaders(protectedCookie, "application/json"))
+                .filteredOn(h -> HttpHeaders.COOKIE.equalsIgnoreCase(h.getKey()))
+                .extracting(KeyValuePair::getValue)
+                .containsExactly("custom=1");
+
+        ServiceData fuzzedCookie = ServiceData.builder()
+                .relativePath("/avtaler").contractPath("/avtaler").httpMethod(HttpMethod.GET)
+                .headers(Set.of(CatsHeader.from("Cookie", "fuzzed=bad", false, null)))
+                .cookies(declared).mutationTarget(RequestTarget.header("Cookie")).contentType("application/json").build();
+        Assertions.assertThat(assembler.buildHeaders(fuzzedCookie, "application/json"))
+                .filteredOn(h -> HttpHeaders.COOKIE.equalsIgnoreCase(h.getKey()))
+                .extracting(KeyValuePair::getValue)
+                .containsExactly("fuzzed=bad");
+    }
 }

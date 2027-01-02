@@ -541,6 +541,7 @@ public class FuzzingDataFactory {
                                 .method(method).path(path)
                                 .contractPath(path)
                                 .headers(this.extractHeaders(item, operation))
+                                .cookies(this.extractCookies(item, operation))
                                 .payload(generatedPayload.payload())
                                 .allRequiredFields(mergeCorrelationRequiredFields(
                                         path, method, generatedPayload.payload(), generatedPayload.requiredFields(), correlationRules))
@@ -697,6 +698,7 @@ public class FuzzingDataFactory {
                 .sourceContractPath(request.sourcePath())
                 .inferredPath(true)
                 .headers(this.extractHeaders(request.pathItem(), operation))
+                .cookies(this.extractCookies(request.pathItem(), operation))
                 .payload(payload)
                 .pathParamsPayload(pathParamsJson)
                 .allRequiredFields(Collections.emptyList())
@@ -777,6 +779,7 @@ public class FuzzingDataFactory {
                         .method(method).path(path)
                         .contractPath(path)
                         .headers(this.extractHeaders(item, operation))
+                        .cookies(this.extractCookies(item, operation))
                         .payload(generatedPayload.payload())
                         .allRequiredFields(mergeCorrelationRequiredFields(
                                 path, method, generatedPayload.payload(), generatedPayload.requiredFields(), correlationRules))
@@ -1560,23 +1563,35 @@ public class FuzzingDataFactory {
     }
 
     private Set<CatsHeader> extractHeaders(PathItem pathItem, Operation operation) {
-        Set<CatsHeader> headers = new HashSet<>();
+        return extractParametersByLocation(pathItem, operation, "header");
+    }
+
+    private Set<CatsHeader> extractCookies(PathItem pathItem, Operation operation) {
+        return extractParametersByLocation(pathItem, operation, "cookie");
+    }
+
+    private Set<CatsHeader> extractParametersByLocation(PathItem pathItem, Operation operation, String location) {
+        Set<CatsHeader> parameters = new LinkedHashSet<>();
         List<Parameter> mergedParameters = this.getResolvedParameters(mergeParameters(pathItem, operation));
         for (Parameter param : mergedParameters) {
-            if ("header".equalsIgnoreCase(param.getIn())) {
-                this.inlineSchemaIfNeeded(param);
-                Schema<?> resolvedHeaderSchema = resolveHeaderSchema(param.getSchema(), getParameterExample(param), 0);
-                try {
-                    headers.add(CatsHeader.fromHeaderParameter(param, resolvedHeaderSchema));
-                } catch (IllegalArgumentException _) {
-                    String pattern = resolvedHeaderSchema != null ? resolvedHeaderSchema.getPattern() : null;
-                    globalContext.recordError("A valid string could not be generated for the header '" + param.getName() + "' using the pattern '" + pattern + "'. Please consider either changing the pattern or simplifying it.");
-                    headers.add(CatsHeader.from(param.getName(), OpenAPIModelGeneratorV2.DEFAULT_STRING_WHEN_GENERATION_FAILS, param.getRequired(), Optional.ofNullable(resolvedHeaderSchema).map(Schema::getFormat).orElse(null)));
-                }
+            if (location.equalsIgnoreCase(param.getIn()) && StringUtils.isNotBlank(param.getName())) {
+                parameters.add(toCatsParameter(param, location));
             }
         }
+        return parameters;
+    }
 
-        return headers;
+    private CatsHeader toCatsParameter(Parameter param, String location) {
+        this.inlineSchemaIfNeeded(param);
+        Schema<?> resolvedSchema = resolveHeaderSchema(param.getSchema(), getParameterExample(param), 0);
+        try {
+            return CatsHeader.fromHeaderParameter(param, resolvedSchema);
+        } catch (IllegalArgumentException _) {
+            String pattern = resolvedSchema != null ? resolvedSchema.getPattern() : null;
+            globalContext.recordError("A valid string could not be generated for the " + location + " '" + param.getName() + "' using the pattern '" + pattern + "'. Please consider either changing the pattern or simplifying it.");
+            return CatsHeader.from(param.getName(), OpenAPIModelGeneratorV2.DEFAULT_STRING_WHEN_GENERATION_FAILS, param.getRequired(),
+                    Optional.ofNullable(resolvedSchema).map(Schema::getFormat).orElse(null));
+        }
     }
 
     private Schema<?> resolveHeaderSchema(Schema<?> schema, Object parameterExample, int depth) {

@@ -139,6 +139,7 @@ public class SimpleExecutor {
                 .relativePath(context.getPath())
                 .rawRequestTarget(context.getRawRequestTarget())
                 .headers(context.getHeaders())
+                .cookies(context.getCookies())
                 .payload(context.getPayload())
                 .pathParamsPayload(context.getPathParamsPayload() != null
                         ? context.getPathParamsPayload()

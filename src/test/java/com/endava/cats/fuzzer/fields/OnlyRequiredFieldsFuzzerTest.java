@@ -351,6 +351,39 @@ class OnlyRequiredFieldsFuzzerTest {
     }
 
     @Test
+    void shouldDropOptionalCookiesOnFallbackWhenInitialCallFails() {
+        FuzzingData data = FuzzingData.builder()
+                .method(HttpMethod.GET)
+                .path("/JWT/votings")
+                .headers(Set.of())
+                .cookies(Set.of(
+                        CatsHeader.from("innlogget-part", "DELTAKER", true, null),
+                        CatsHeader.from("access_token", "garbage", false, null)))
+                .payload("{}")
+                .reqSchema(new ObjectSchema())
+                .schemaMap(Map.of())
+                .allRequiredFields(List.of())
+                .requestPropertyTypes(Map.of())
+                .requestContentTypes(List.of("application/json"))
+                .build();
+
+        Mockito.doAnswer(inv -> {
+            SimpleExecutorContext ctx = inv.getArgument(0);
+            boolean hasOptionalCookie = ctx.getCookies().stream().anyMatch(c -> "access_token".equals(c.getName()));
+            ctx.getResponseProcessor().accept(CatsResponse.builder().responseCode(hasOptionalCookie ? 400 : 200).build(), data);
+            return null;
+        }).when(simpleExecutor).execute(Mockito.any());
+
+        fuzzer.fuzz(data);
+
+        ArgumentCaptor<SimpleExecutorContext> captor = ArgumentCaptor.forClass(SimpleExecutorContext.class);
+        Mockito.verify(simpleExecutor, Mockito.times(2)).execute(captor.capture());
+        Assertions.assertThat(captor.getAllValues().getLast().getCookies())
+                .extracting(CatsHeader::getName)
+                .containsExactly("innlogget-part");
+    }
+
+    @Test
     void shouldPreserveMinPropertiesMapsAndRequiredFormOrMultipartBodies() {
         Schema<?> actionsSchema = new Schema<>().type("object").minProperties(1)
                 .additionalProperties(new Schema<>().type("string"));

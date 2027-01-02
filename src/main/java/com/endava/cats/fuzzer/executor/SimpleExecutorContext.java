@@ -90,6 +90,8 @@ public class SimpleExecutorContext {
      */
     Collection<CatsHeader> headers;
 
+    Collection<CatsHeader> cookies;
+
     /**
      * A custom response processor. The Executor only calls {@code TestCaseListener#reportResult}. If more complex logic is needed
      * to process the response and decide the expected behaviours, you can supply your own processor.
@@ -209,6 +211,13 @@ public class SimpleExecutorContext {
             return fuzzingData.getHeaders();
         }
         return headers;
+    }
+
+    public Collection<CatsHeader> getCookies() {
+        if (cookies == null) {
+            return fuzzingData.getCookies();
+        }
+        return cookies;
     }
 
     /**

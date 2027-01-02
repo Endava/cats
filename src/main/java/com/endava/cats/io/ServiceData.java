@@ -58,6 +58,8 @@ public class ServiceData {
     /** Optional raw HTTP request-target written verbatim on the wire, bypassing URL normalization. */
     private final String rawRequestTarget;
     private final Collection<CatsHeader> headers;
+    @Builder.Default
+    private final Collection<CatsHeader> cookies = List.of();
     private final String payload;
     /** The generated payload before a fuzzer applied mutations. */
     private final String originalPayload;
@@ -176,6 +178,7 @@ public class ServiceData {
                 .relativePath(data.getPath())
                 .contractPath(data.getContractPath())
                 .headers(data.getHeaders())
+                .cookies(data.getCookies() == null ? List.of() : data.getCookies())
                 .payload(data.getPayload())
                 .originalPayload(data.getPayload())
                 .queryParams(data.getQueryParams())

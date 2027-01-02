@@ -39,10 +39,13 @@ import com.endava.cats.model.RequestTarget;
 import com.endava.cats.model.ResourceCorrelation;
 import com.endava.cats.model.RunOutcome;
 import com.endava.cats.model.SecurityFinding;
+import com.endava.cats.report.wfc.WfcReportBuilder;
 import com.endava.cats.tui.event.CatsExecutionEvent;
 import com.endava.cats.tui.event.CatsExecutionEventPublisher;
 import com.endava.cats.util.ConsoleUtils;
 import com.endava.cats.util.KeyValuePair;
+import com.webfuzzing.commons.faults.DefinedFaultCategory;
+import com.webfuzzing.commons.report.Report;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -55,6 +58,7 @@ import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.Operation;
 import io.swagger.v3.oas.models.PathItem;
+import io.swagger.v3.oas.models.Paths;
 import io.swagger.v3.oas.models.SpecVersion;
 import io.swagger.v3.oas.models.media.ArraySchema;
 import io.swagger.v3.oas.models.media.Content;
@@ -2622,5 +2626,100 @@ class TestCaseListenerTest {
         } finally {
             ReflectionTestUtils.setField(testCaseListener, "namingArguments", null);
         }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"application/xml", "text/html", "text/plain"})
+    void shouldReportUnexpected500ErrorAndPreserveInWfcReportWhenWarningsSkippedAndContentTypeDiffers(String responseContentType, @TempDir Path tempDir) {
+        Mockito.when(ignoreArguments.isNotIgnoredResponse(Mockito.any())).thenReturn(true);
+        Mockito.when(ignoreArguments.isSkipReportingForWarnings()).thenReturn(true);
+        Mockito.when(ignoreArguments.isSkipReportingForSuccess()).thenReturn(true);
+
+        CatsResponse response = CatsResponse.builder()
+                .responseCode(500)
+                .httpMethod("GET")
+                .body("<error>boom</error>")
+                .responseContentType(responseContentType)
+                .build();
+        FuzzingData data = FuzzingData.builder()
+                .path("/movies").contractPath("/movies").method(HttpMethod.GET)
+                .responseCodes(Set.of("200"))
+                .responseContentTypes(Map.of("200", List.of("application/xml")))
+                .build();
+
+        prepareTestCaseListenerSimpleSetup(response, () -> {
+            testCaseListener.addRequest(CatsRequest.builder().httpMethod("GET").build());
+            testCaseListener.addContractPath("/movies");
+            testCaseListener.addPath("/movies");
+            testCaseListener.reportResult(logger, data, response, ResponseCodeFamilyPredefined.FOURXX);
+        });
+
+        Mockito.verify(executionStatisticsListener).increaseErrors(Mockito.any());
+        Mockito.verify(executionStatisticsListener, Mockito.never()).increaseWarns(Mockito.any());
+        Assertions.assertThat(testCaseListener.testCaseSummaryDetails).hasSize(1);
+        CatsTestCaseSummary summary = testCaseListener.testCaseSummaryDetails.getLast();
+        Assertions.assertThat(summary.getError()).isTrue();
+        Assertions.assertThat(summary.getHttpResponseCode()).isEqualTo(500);
+        Assertions.assertThat(summary.getResultReason()).isEqualTo("Unexpected behaviour 500");
+
+        OpenAPI openAPI = new OpenAPI().paths(new Paths().addPathItem("/movies", new PathItem().get(new Operation())));
+        Report wfcReport = WfcReportBuilder.build(
+                testCaseListener.testCaseSummaryDetails, null, openAPI, List.of(), tempDir, "16.0.2", 1L);
+        Assertions.assertThat(wfcReport.getProblemDetails().getRest().getCoveredHttpStatus())
+                .anyMatch(covered -> "GET:/movies".equals(covered.getEndpointId()) && covered.getHttpStatus().contains(500));
+        Assertions.assertThat(wfcReport.getFaults().getFoundFaults())
+                .flatExtracting(fault -> fault.getFaultCategories())
+                .anyMatch(category -> Integer.valueOf(DefinedFaultCategory.HTTP_STATUS_500.getCode()).equals(category.getCode()));
+        MDC.remove(TestCaseListener.ID);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"200,FOURXX,Unexpected response code: 200", "400,TWOXX,Unexpected behaviour 400"})
+    void shouldReportUnexpectedStatusErrorInsteadOfContentTypeMismatch(int responseCode, ResponseCodeFamilyPredefined expected, String expectedReason) {
+        Mockito.when(ignoreArguments.isNotIgnoredResponse(Mockito.any())).thenReturn(true);
+        CatsResponse response = CatsResponse.builder()
+                .responseCode(responseCode)
+                .body("<html>error</html>")
+                .responseContentType("text/html")
+                .build();
+        FuzzingData data = FuzzingData.builder()
+                .path("/movies").contractPath("/movies").method(HttpMethod.GET)
+                .responseCodes(Set.of("200"))
+                .responseContentTypes(Map.of("200", List.of("application/json")))
+                .build();
+
+        prepareTestCaseListenerSimpleSetup(response,
+                () -> testCaseListener.reportResult(logger, data, response, expected));
+
+        Mockito.verify(executionStatisticsListener).increaseErrors(Mockito.any());
+        Mockito.verify(executionStatisticsListener, Mockito.never()).increaseWarns(Mockito.any());
+        Assertions.assertThat(testCaseListener.testCaseSummaryDetails.getLast().getResultReason())
+                .isEqualTo(expectedReason);
+        MDC.remove(TestCaseListener.ID);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"200,TWOXX", "400,FOURXX"})
+    void shouldStillReportContentTypeMismatchWarnWhenResponseCodeIsExpected(int responseCode, ResponseCodeFamilyPredefined expected) {
+        Mockito.when(ignoreArguments.isNotIgnoredResponse(Mockito.any())).thenReturn(true);
+        CatsResponse response = CatsResponse.builder()
+                .responseCode(responseCode)
+                .body("<html>mismatch</html>")
+                .responseContentType("text/html")
+                .build();
+        FuzzingData data = FuzzingData.builder()
+                .path("/movies").contractPath("/movies").method(HttpMethod.GET)
+                .responseCodes(Set.of("200", "400"))
+                .responseContentTypes(Map.of("200", List.of("application/json"), "400", List.of("application/json")))
+                .build();
+
+        prepareTestCaseListenerSimpleSetup(response,
+                () -> testCaseListener.reportResult(logger, data, response, expected));
+
+        Mockito.verify(executionStatisticsListener).increaseWarns(Mockito.any());
+        Mockito.verify(executionStatisticsListener, Mockito.never()).increaseErrors(Mockito.any());
+        Assertions.assertThat(testCaseListener.testCaseSummaryDetails.getLast().getResultReason())
+                .isEqualTo("Response content type not matching the contract");
+        MDC.remove(TestCaseListener.ID);
     }
 }
