@@ -28,6 +28,14 @@ Always write a clear log message for your commits. One-line messages are fine fo
     > 
     > A paragraph describing what changed and its impact."
 
+### Changing a workflow
+
+The GitHub Actions used here are locked in `.github/workflows/actions.lock`. After adding a workflow or changing a
+`uses:` line, regenerate the file and commit it with your change:
+
+    $ gh extension install github/gh-actions-lock
+    $ gh actions-lock
+
 
 ## Any contributions you make will be under the Apache 2.0 Software License
 

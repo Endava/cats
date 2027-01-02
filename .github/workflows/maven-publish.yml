@@ -7,15 +7,21 @@ on:
   release:
     types: [created]
 
+permissions:
+  contents: read
+  packages: write # mvn deploy to GitHub Packages
+
 jobs:
   build:
 
     runs-on: ubuntu-latest
 
     steps:
-    - uses: actions/checkout@v2
+    - uses: actions/checkout@v2.8.0
+      with:
+        persist-credentials: false
     - name: Set up JDK 1.8
-      uses: actions/setup-java@v1
+      uses: actions/setup-java@v1.4.5
       with:
         java-version: 1.8
         server-id: github # Value of the distributionManagement/repository/id field of the pom.xml
