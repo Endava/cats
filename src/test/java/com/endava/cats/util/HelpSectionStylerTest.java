@@ -36,6 +36,13 @@ class HelpSectionStylerTest {
         Assertions.assertThat(ConsoleUtils.stripAnsi(HelpSectionStyler.styleGroupHeadings("  -a  alpha\n\nGroup\n  -b  beta\n", Set.of("Group"))))
                 .isEqualTo("  -a  alpha\n\n▌Group\n  -b  beta\n");
         Assertions.assertThat(ConsoleUtils.stripAnsi(HelpSectionStyler.styleHeading("%nUsage:%n".formatted()))).isEqualTo("%n▌Usage%n".formatted());
+        Assertions.assertThat(ConsoleUtils.stripAnsi(HelpSectionStyler.styleHeading("Plain"))).isEqualTo("▌Plain");
+        Assertions.assertThat(HelpSectionStyler.styleGroupHeadings("", Set.of("Group"))).isEmpty();
+        Assertions.assertThat(ConsoleUtils.stripAnsi(HelpSectionStyler.styleGroupHeadings("Group\n  -b  beta", Set.of("Group"))))
+                .isEqualTo("▌Group\n  -b  beta");
+        Assertions.assertThat(HelpSectionStyler.styleExamples("")).isEmpty();
+        Assertions.assertThat(ConsoleUtils.stripAnsi(HelpSectionStyler.styleExamples("  cats info")))
+                .isEqualTo("  $ cats info");
     }
 
     @CommandLine.Command(name = "cats", subcommands = ListSub.class)

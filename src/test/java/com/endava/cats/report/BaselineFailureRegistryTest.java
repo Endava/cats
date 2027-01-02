@@ -173,6 +173,12 @@ class BaselineFailureRegistryTest {
         Assertions.assertThat(sameRedirect.getSameErrorAsBaselineTest()).isEqualTo("Test 1");
         Assertions.assertThat(sameRedirect.getSameErrorAsBaselineFuzzer()).isEqualTo("HappyPath");
         Assertions.assertThat(differentRedirect.getSameErrorAsBaselineTest()).isNull();
+
+        CatsTestCase noLocationSeed = testCase("Test 4", "HappyPath", "error", "GET", "/no-loc", 302, "", "");
+        CatsTestCase noLocationOther = testCase("Test 5", "RemoveFields", "error", "GET", "/no-loc", 302, "", "");
+        registry.recordOrAnnotate(noLocationSeed);
+        registry.recordOrAnnotate(noLocationOther);
+        Assertions.assertThat(noLocationOther.getSameErrorAsBaselineTest()).isEqualTo("Test 4");
     }
 
     @Test

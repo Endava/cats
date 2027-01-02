@@ -36,5 +36,8 @@ class RandomContainerWrappingAndGadgetMutatorTest {
                 "{\"id\":{\"__proto__\":{\"admin\":true},\"constructor\":{\"prototype\":{}}}}");
         Assertions.assertThat(RandomContainerWrappingAndGadgetMutator.extractLeafKey("")).isEqualTo("value");
         Assertions.assertThat(RandomContainerWrappingAndGadgetMutator.extractLeafKey(null)).isEqualTo("value");
+        Assertions.assertThat(RandomContainerWrappingAndGadgetMutator.extractLeafKey("parent#")).isEqualTo("parent#");
+        Assertions.assertThat(mutator.isComposable()).isTrue();
+        Assertions.assertThat(mutator.mutate("{\"id\":null}", "id")).isNotEqualTo("{\"id\":null}");
     }
 }

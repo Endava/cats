@@ -6,6 +6,7 @@ import com.endava.cats.util.CatsRandom;
 import com.endava.cats.util.HttpHeaders;
 import com.endava.cats.util.JsonUtils;
 import io.quarkus.test.junit.QuarkusTest;
+import org.apache.commons.lang3.StringUtils;
 import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -167,5 +168,20 @@ class StandardBodyAndHeaderMutatorsTest {
         Assertions.assertThat(RandomZalgoTextMutator.generateZalgoText("hi")).hasSizeGreaterThan(6);
         Assertions.assertThat(RandomAbugidasMutator.generateRandomTeluguCharacter()).contains("\u200C");
         Assertions.assertThat(RandomAbugidasMutator.generateRandomBengaliCharacter()).contains("\u200C");
+    }
+
+    @Test
+    void shouldGenerateFourSpaceSeparatedKeywordsAcrossAllLanguageSets() {
+        RandomLanguageIdentifiersMutator mutator = new RandomLanguageIdentifiersMutator();
+        Assertions.assertThat(mutator.description()).contains("programming languages");
+
+        List<String> generated = Stream.generate(() -> String.valueOf(
+                        JsonUtils.getVariableFromJson(mutator.mutate(SAMPLE_JSON, "name"), "name")))
+                .limit(120)
+                .toList();
+        Assertions.assertThat(generated)
+                .hasSize(120)
+                .allSatisfy(value -> Assertions.assertThat(StringUtils.split(value, ' ')).hasSize(4));
+        Assertions.assertThat(generated.stream().distinct().count()).isGreaterThan(30);
     }
 }

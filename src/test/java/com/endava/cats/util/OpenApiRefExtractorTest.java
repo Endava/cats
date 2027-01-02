@@ -407,4 +407,18 @@ class OpenApiRefExtractorTest {
 
         assertThat(result).containsExactlyInAnyOrder("Card", "Token");
     }
+
+    @Test
+    void shouldDecodePointerEscapesAndFallbackOnMalformedPercentEncoding() throws IOException {
+        Files.writeString(mainFile, """
+                $ref: '#/components/schemas/Foo~1Bar~0Baz'
+                $ref: '#/components/schemas/Bad%ZZEncoding'
+                $ref: 'external.yaml#notAValidPointer'
+                """);
+        Files.writeString(tempDir.resolve("external.yaml"), "type: object\n");
+
+        Set<String> result = OpenApiRefExtractor.extractRefsFromOpenAPI(mainFile.toString());
+
+        assertThat(result).containsExactlyInAnyOrder("Foo/Bar~Baz", "Bad%ZZEncoding");
+    }
 }

@@ -52,4 +52,26 @@ class CrossLayerMutatorsTest {
                 .anyMatch(h -> "Content-Type".equalsIgnoreCase(h.getName())
                         && h.getValue().startsWith("application/vnd.kafka.json.v2+json; charset"));
     }
+
+    @Test
+    void shouldResolveCharsetMutatorFallbacksForNullBlankAndMissingContentTypeAndNullFieldValue() {
+        CharsetAndEncodingCrossMutator charsetMutator = new CharsetAndEncodingCrossMutator();
+
+        Assertions.assertThat(charsetMutator.mutate("{\"name\":null}", "name")).contains("cats");
+        Assertions.assertThat(charsetMutator.mutate("{\"name\":\"NOT_SET\"}", "name")).contains("cats");
+
+        Assertions.assertThat(charsetMutator.mutate((Collection<CatsHeader>) null))
+                .anyMatch(h -> "Content-Type".equalsIgnoreCase(h.getName())
+                        && h.getValue().startsWith("application/json; charset"));
+        Assertions.assertThat(charsetMutator.mutate(List.of(
+                        CatsHeader.builder().name(null).value("ignored").build(),
+                        CatsHeader.from("Content-Type", "   ", false, null),
+                        CatsHeader.from("Content-Type", "; charset=utf-8", false, null))))
+                .anyMatch(h -> "Content-Type".equalsIgnoreCase(h.getName())
+                        && h.getValue().startsWith("application/json; charset"));
+        Assertions.assertThat(charsetMutator.mutate(List.of(
+                        CatsHeader.from("Content-Type", "text/plain", false, null))))
+                .anyMatch(h -> "Content-Type".equalsIgnoreCase(h.getName())
+                        && h.getValue().startsWith("text/plain; charset"));
+    }
 }

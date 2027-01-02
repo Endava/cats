@@ -121,5 +121,27 @@ class XmlPayloadEncoderTest {
 
         String jsonStringRootXml = XmlPayloadEncoder.encode("123", new IntegerSchema(), Map.of());
         Assertions.assertThat(jsonStringRootXml).isEqualTo("<root>123</root>");
+
+        Assertions.assertThat(XmlPayloadEncoder.encode("null", new ObjectSchema().xml(new XML().name("empty")), Map.of()))
+                .isEqualTo("<empty/>");
+        Assertions.assertThat(XmlPayloadEncoder.encode("<broken>", new StringSchema(), Map.of()))
+                .isEqualTo("<broken>");
+        Assertions.assertThat(XmlPayloadEncoder.encode("{not<json", new StringSchema(), Map.of()))
+                .isEqualTo("{not<json");
+        Assertions.assertThat(XmlPayloadEncoder.encode("{\"name\":\"ok\"}",
+                        new ObjectSchema().xml(new XML().name("   ")), Map.of(), true))
+                .isEqualTo("<root><name>ok</name></root>");
+
+        Schema<?> unresolvedRef = new Schema<>().$ref("#/components/schemas/Missing");
+        Assertions.assertThat(XmlPayloadEncoder.encode("{\"a\":1}", unresolvedRef, Map.of()))
+                .isEqualTo("<root><a>1</a></root>");
+
+        ObjectSchema objAttrSchema = new ObjectSchema();
+        objAttrSchema.addProperty("meta", new ObjectSchema().xml(new XML().name("  ").attribute(true)));
+        Assertions.assertThat(XmlPayloadEncoder.encode("{\"meta\":{\"k\":\"v\"}}", objAttrSchema, Map.of()))
+                .isEqualTo("<root><meta><k>v</k></meta></root>");
+
+        Assertions.assertThat(XmlPayloadEncoder.encode("[null, 7]", null, null))
+                .isEqualTo("<root><item>7</item></root>");
     }
 }

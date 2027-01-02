@@ -52,4 +52,15 @@ class DuplicateJsonFieldKeyMutatorTest {
     void shouldReturnOriginalWhenInputOrFieldInvalid(String payload, String field) {
         Assertions.assertThat(mutator.mutate(payload, field)).isEqualTo(payload);
     }
+
+    @Test
+    void shouldHandlePrimitiveRootEmptyArraysAndNonObjectIntermediatePaths() {
+        Assertions.assertThat(mutator.isComposable()).isTrue();
+        Assertions.assertThat(mutator.mutate("123", "role")).isEqualTo("123");
+        Assertions.assertThat(mutator.mutate("{\"items\":[]}", "items#code")).isEqualTo("{\"items\":[]}");
+        Assertions.assertThat(mutator.mutate("{\"user\":\"plain\"}", "user#role")).isEqualTo("{\"user\":\"plain\"}");
+        Assertions.assertThat(mutator.mutate("{\"items\":[{\"code\":\"A\"},{\"code\":\"B\"}]}", "items#code"))
+                .contains("\"code\":\"A\",\"code\":")
+                .contains("\"code\":\"B\",\"code\":");
+    }
 }

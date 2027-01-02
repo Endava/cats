@@ -64,5 +64,21 @@ class RandomCrossFieldSwapAndSkewMutatorTest {
                 .contains("primary", "confirm");
         Assertions.assertThat(mutator.mutate("", "onlyOne")).isEmpty();
         Assertions.assertThat(mutator.mutate(singleFieldJson, "")).isEqualTo(singleFieldJson);
+        Assertions.assertThat(mutator.mutate(singleFieldJson, null)).isEqualTo(singleFieldJson);
+        Assertions.assertThat(mutator.isComposable()).isTrue();
+
+        FuzzingData arrayData = FuzzingData.builder()
+                .allFieldsByHttpMethod(Set.of("items", "items[0]", "other"))
+                .build();
+        Assertions.assertThat(RandomCrossFieldSwapAndSkewMutator.resolveSiblingFields(
+                "{\"items\":[1],\"other\":\"ok\"}", "items", arrayData)).containsExactly("other");
+        Assertions.assertThat(RandomCrossFieldSwapAndSkewMutator.resolveSiblingFields(
+                "{\"items\":[1],\"other\":\"ok\"}", "items[0]", arrayData)).containsExactly("other");
+        Assertions.assertThat(RandomCrossFieldSwapAndSkewMutator.resolveSiblingFields(
+                "[1,2]", "a", FuzzingData.builder().allFieldsByHttpMethod(null).build())).isEmpty();
+        Assertions.assertThat(RandomCrossFieldSwapAndSkewMutator.resolveSiblingFields(
+                "{broken", "a", null)).isEmpty();
+        Assertions.assertThat(mutator.mutate("{\"onlyNull\":null}", "onlyNull"))
+                .contains("catsValue");
     }
 }

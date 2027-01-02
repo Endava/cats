@@ -72,6 +72,46 @@ class TriageConsoleRendererTest {
                 .noneMatch(line -> line.contains("HTTP 953"));
     }
 
+    @Test
+    void shouldRenderWarningsAttributionsSecurityConfidenceBadgesAndCorrelations() {
+        CapturingLogger logger = new CapturingLogger();
+        var baselineFixed = TriageOccurrence.builder()
+                .operation("POST /orders").statusCodes(List.of(400)).testCount(2).severityRank(1)
+                .category("SECURITY_REVIEW").diagnosis("").remediation("Check POST /orders")
+                .attribution(TriageOccurrence.SAME_AS_BASELINE)
+                .fields(List.of("a", "b", "c", "d", "e")).fuzzers(List.of("F1")).messages(List.of("m1", "m2"))
+                .sampleTestIds(List.of("Test 1", "Test 2"))
+                .sample(new TriageSample("Test 1", 400, List.of(), null, "Reflected"))
+                .verificationStatus("FIXED").verifiedStatusCode(422).verificationNote("Fixed on retry")
+                .curlReproducer("curl http://localhost/orders").build();
+        var stillFailing = baselineFixed.toBuilder()
+                .severityRank(2).attribution("Custom note").sample(null)
+                .verificationStatus("STILL_FAILING").verifiedStatusCode(null).verificationNote("").build();
+        var changed = baselineFixed.toBuilder()
+                .severityRank(0).attribution("").sample(null)
+                .verificationStatus("CHANGED").verifiedStatusCode(503).build();
+
+        var problem = new TriageProblem("abcd1234", ProblemKind.SERVER_ERROR, "Warning title", "warning",
+                List.of("Warn reason"), 3, null, null, List.of(baselineFixed, stillFailing, changed));
+        var report = new TriageReport("report", 3, 0, 0, 3, 1, 3, 66, List.of(problem),
+                List.of(new SynthesizedCorrelationRule("/orders", null, null, null, "REQUIRE", "a", "x", "err")), "rules:\n  - a", "", "");
+
+        TriageConsoleRenderer.render(logger, report, false);
+
+        Assertions.assertThat(logger.plainLines())
+                .anyMatch(line -> line.contains("0 errors") && line.contains("3 warnings"))
+                .anyMatch(line -> line.contains("Also observed on an unmodified request"))
+                .anyMatch(line -> line.contains("Custom note"))
+                .anyMatch(line -> line.contains("expected not recorded"))
+                .anyMatch(line -> line.contains("not recorded; no confirmation inferred"))
+                .anyMatch(line -> line.contains("Messages"))
+                .anyMatch(line -> line.contains("FIXED → HTTP 422"))
+                .anyMatch(line -> line.contains("STILL FAILING → HTTP n/a"))
+                .anyMatch(line -> line.contains("CHANGED → HTTP 503"))
+                .anyMatch(line -> line.contains("Verification"))
+                .anyMatch(line -> line.contains("Synthesized --correlations rules"));
+    }
+
     private static TriageReport report() {
         var occurrence = TriageOccurrence.builder().operation("GET /items").statusCodes(List.of(500)).testCount(1)
                 .category("SERVER_CRASH_5XX").diagnosis("Server returned 500").remediation("Inspect the response")

@@ -17,7 +17,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 
 @QuarkusTest
 class ResponseVocabularyAndSemanticMutatorTest {
@@ -143,5 +145,53 @@ class ResponseVocabularyAndSemanticMutatorTest {
         String preserved = mutator.mutate("{\"pin\":\"1234\"}", "pin", constrainedData);
         Assertions.assertThat(String.valueOf(JsonUtils.getVariableFromJson(preserved, "pin")))
                 .isEqualTo("1234");
+
+        String missingField = mutator.mutate("{\"pin\":null}", "pin", constrainedData);
+        Assertions.assertThat(String.valueOf(JsonUtils.getVariableFromJson(missingField, "pin")))
+                .isEqualTo("example value");
+
+        Schema<String> freeStringSchema = new Schema<>();
+        freeStringSchema.setType("string");
+        FuzzingData unconstrainedNonProse = FuzzingData.builder()
+                .method(HttpMethod.POST)
+                .path("/items")
+                .requestPropertyTypes(Map.of("label", freeStringSchema))
+                .build();
+        String freeText = mutator.mutate("{\"label\":\"x\"}", "label", unconstrainedNonProse);
+        Assertions.assertThat(String.valueOf(JsonUtils.getVariableFromJson(freeText, "label"))).isNotBlank();
+    }
+
+    @Test
+    void shouldUseDescriptionLiteralsFeedbackWeightedRankingAndOperationKeyFallbacks() {
+        resourcePool.observe(
+                ServiceData.builder().relativePath("/v2/status").httpMethod(HttpMethod.GET).payload("{}").build(),
+                CatsRequest.builder().httpMethod("GET").url("http://localhost/v2/status").payload("{}").build(),
+                CatsResponse.builder().responseCode(200).body("[{\"status\":\"ACTIVE\"}]").build());
+
+        Schema<String> describedSchema = new Schema<>();
+        describedSchema.setType("string");
+        describedSchema.setDescription("Allowed values: `PENDING` or `CLOSED`");
+
+        String opKey = "POST /orders";
+        resourcePool.recordVocabularyFeedback(opKey, "status", "description", 200);
+        resourcePool.recordVocabularyFeedback(opKey, "status", "description", 200);
+        resourcePool.recordVocabularyFeedback(opKey, "status", "response", 400);
+
+        FuzzingData withContractPath = FuzzingData.builder()
+                .method(HttpMethod.POST)
+                .contractPath("/orders")
+                .requestPropertyTypes(Map.of("status", describedSchema))
+                .build();
+
+        Set<String> seen = new HashSet<>();
+        for (int i = 0; i < 30; i++) {
+            String mutated = mutator.mutate("{\"status\":\"x\"}", "status", withContractPath);
+            seen.add(String.valueOf(JsonUtils.getVariableFromJson(mutated, "status")));
+        }
+        Assertions.assertThat(seen).containsAnyOf("PENDING", "CLOSED", "ACTIVE");
+
+        FuzzingData blankPath = FuzzingData.builder().method(HttpMethod.GET).path("").build();
+        Assertions.assertThat(mutator.mutate("{\"flag\":false}", "flag", blankPath))
+                .contains("true");
     }
 }

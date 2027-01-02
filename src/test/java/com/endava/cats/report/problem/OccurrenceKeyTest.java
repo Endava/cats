@@ -71,4 +71,41 @@ class OccurrenceKeyTest {
         var port2 = OccurrenceKey.message(problem, occurrence, variant, "connection refused for user @ dbhost:6432");
         Assertions.assertThat(port1).isNotEqualTo(port2);
     }
+
+    @Test
+    void shouldHandleTypedKeysRedundantStatusesErrorMessageFamilyAndNonFrameComparisons() {
+        Problem errorMsg = Problem.builder().id("p1").kind(ProblemKind.ERROR_MESSAGE).title("t").level("error")
+                .reasons(List.of("Unexpected response code: 400")).testCount(1).occurrences(List.of()).build();
+        Problem noReasons = errorMsg.toBuilder().reasons(List.of()).build();
+        Problem serverErr = errorMsg.toBuilder().kind(ProblemKind.SERVER_ERROR).build();
+
+        var occ500 = new Problem.Occurrence("POST /items", List.of(), List.of("Test 1"), List.of(500), List.of("HappyPath"));
+        var occ400 = new Problem.Occurrence("POST /items", List.of(), List.of("Test 1"), List.of(400), List.of("HappyPath"));
+
+        var numericCode = new Problem.MessageVariant("INTERNAL_SERVER_ERROR: db down", "500", "", List.of("Test 1"), List.of("HappyPath"), "error", null);
+        var appFrameVariant = new Problem.MessageVariant("boom", "ERR_X", "com.acme.App.run@App.java:14", List.of("Test 1"), List.of("HappyPath"), "error", null);
+        var businessCode = new Problem.MessageVariant("bad", "BIZ_42", "", List.of("Test 1"), List.of("HappyPath"), "error", null);
+        var genericCode = new Problem.MessageVariant("bad", "IllegalArgumentException", "", List.of("Test 1"), List.of("HappyPath"), "error", null);
+
+        Assertions.assertThat(OccurrenceKey.message(serverErr, occ500, numericCode, "INTERNAL_SERVER_ERROR: db down").problemId())
+                .endsWith("|message:db down");
+        Assertions.assertThat(OccurrenceKey.message(noReasons, occ400, businessCode, "bad").problemId())
+                .contains("ERROR_MESSAGE|[400]||");
+        Assertions.assertThat(OccurrenceKey.typed(serverErr, occ500, numericCode)).isEmpty();
+        Assertions.assertThat(OccurrenceKey.typed(errorMsg, occ400, genericCode)).isEmpty();
+        Assertions.assertThat(OccurrenceKey.typed(errorMsg, occ400, businessCode)).isPresent();
+        Assertions.assertThat(OccurrenceKey.typed(serverErr, occ500, appFrameVariant)).isPresent()
+                .get().extracting(OccurrenceKey::problemId).asString().contains("frame:com.acme.App.run@App.java:14|code:ERR_X");
+
+        var noFrame = new OccurrenceKey("SERVER_ERROR|[500]||message:boom", "POST /items", "");
+        var withFrame = new OccurrenceKey("SERVER_ERROR|[500]||frame:App.java:10|code:X", "POST /items", "");
+        var otherOp = new OccurrenceKey("SERVER_ERROR|[500]||frame:App.java:12|code:X", "GET /items", "");
+
+        Assertions.assertThat(noFrame.sameCrashSiteAs(withFrame)).isFalse();
+        Assertions.assertThat(withFrame.sameCrashSiteAs(withFrame)).isFalse();
+        Assertions.assertThat(withFrame.sameCrashSiteAs(otherOp)).isFalse();
+        Assertions.assertThat(noFrame.lineDistance(withFrame)).isEqualTo(Integer.MAX_VALUE);
+        Assertions.assertThat(OccurrenceKey.discriminator(new ErrorSignature("500", List.of("boom"), "", "500"), 500))
+                .isEqualTo("message:boom");
+    }
 }

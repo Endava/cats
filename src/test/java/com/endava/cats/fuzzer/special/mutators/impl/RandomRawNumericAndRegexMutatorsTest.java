@@ -25,8 +25,14 @@ class RandomRawNumericAndRegexMutatorsTest {
             Assertions.assertThat(mutated).isNotEqualTo(input).contains("\"keep\":\"ok\"");
         }
         Assertions.assertThat(rawMutator.mutate("", "amount")).isEmpty();
+        Assertions.assertThat(rawMutator.mutate(input, null)).isEqualTo(input);
+        Assertions.assertThat(rawMutator.mutate(input, "  ")).isEqualTo(input);
         Assertions.assertThat(RandomRawNumericAndLexemeMutator.spliceRawLexeme("not-json", "amount", "1e10000"))
                 .isEqualTo("not-json");
+        Assertions.assertThat(RandomRawNumericAndLexemeMutator.spliceRawLexeme(
+                        "{\"amount\":5,\"marker\":\"__CATS_RAW_LEXEME__\"}", "amount", "-0.0"))
+                .contains("\"amount\":-0.0")
+                .contains("\"marker\":\"__CATS_RAW_LEXEME__\"");
     }
 
     @Test
@@ -38,5 +44,6 @@ class RandomRawNumericAndRegexMutatorsTest {
         for (int i = 0; i < 15; i++) {
             Assertions.assertThat(regexMutator.mutate(input, "pattern")).isNotEqualTo(input);
         }
+        Assertions.assertThat(regexMutator.mutate("{\"pattern\":null}", "pattern")).isNotEqualTo("{\"pattern\":null}");
     }
 }

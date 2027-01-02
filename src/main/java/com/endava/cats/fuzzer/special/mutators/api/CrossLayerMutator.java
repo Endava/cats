@@ -28,7 +28,7 @@ public interface CrossLayerMutator extends BodyMutator, HeadersMutator {
      */
     static Set<CatsHeader> replaceHeader(Collection<CatsHeader> headers, String headerName, String value) {
         Set<CatsHeader> clone = Cloner.cloneMe(headers);
-        clone.removeIf(existing -> existing.getName().equalsIgnoreCase(headerName));
+        clone.removeIf(existing -> headerName.equalsIgnoreCase(existing.getName()));
         clone.add(CatsHeader.builder().name(headerName).value(value).build());
         return clone;
     }
